@@ -1,6 +1,7 @@
 """사람을 찾아 다가가는 ROS2 노드 (3단계 시험용).
 
 컬러 사진 → HailoPersonDetector → 사람 후보(방향·거리) → PersonApproach → controller/cmd_vel.
+앞이 막히면 옆걸음(linear.y)으로 비켜 간다 (#94).
 처음에는 서 있고, 시작 명령을 받아야 움직인다. 멈춤 명령은 받는 즉시 0 속도를 보낸다.
 바퀴 노드는 #82가 맡으므로 이 노드는 시험할 때만 켜고, 다른 바퀴 노드와 동시에 켜지 않는다.
 
@@ -125,12 +126,13 @@ class ApproachNode(Node):
         now = time.monotonic()
         targets = self._find_people()
         command = self._approach.update(targets, self._sensor.latest(), now)
-        self._send(command.linear_mps, command.angular_radps)
+        self._send(command.linear_mps, command.angular_radps, command.side_mps)
         if now - self._last_log >= LOG_PERIOD_S:
             self._last_log = now
             self.get_logger().info(
                 f"{_describe(targets)} | linear {command.linear_mps:.2f} m/s "
-                f"angular {command.angular_radps:+.2f} rad/s | {command.reason}"
+                f"side {command.side_mps:+.2f} m/s angular {command.angular_radps:+.2f} rad/s "
+                f"| {command.reason}"
             )
 
     def _find_people(self):
@@ -143,9 +145,10 @@ class ApproachNode(Node):
             self.get_logger().error(f"color frame skipped: {err}")
             return []
 
-    def _send(self, linear_mps: float, angular_radps: float) -> None:
+    def _send(self, linear_mps: float, angular_radps: float, side_mps: float = 0.0) -> None:
         twist = Twist()
         twist.linear.x = float(linear_mps)
+        twist.linear.y = float(side_mps)
         twist.angular.z = float(angular_radps)
         self._cmd_pub.publish(twist)
 

@@ -1,5 +1,5 @@
-' 사람 찾아서 다가가기 (car/person_detector.py, car/person_target.py, car/approach_policy.py, car/approach_node.py)
-' 컬러 사진 → 사람 상자 → 사람 후보(방향·거리) → 다가가기 판단 → controller/cmd_vel
+' 사람 찾아서 다가가기 (car/person_detector.py, car/person_target.py, car/approach_policy.py, car/sidestep.py, car/approach_node.py)
+' 컬러 사진 → 사람 상자 → 사람 후보(방향·거리) → 다가가기 판단(막히면 옆걸음, #94) → controller/cmd_vel
 ' PersonTarget·PersonApproach는 모터·카메라에 접근하지 않는다. 주인 구별은 TargetSelector를 바꿔 끼워서 한다.
 @startuml
 skinparam classAttributeIconSize 0
@@ -75,6 +75,8 @@ class ApproachConfig <<data>> {
     + search_timeout_s: float
     + target_max_age_s: float
     + max_run_s: float
+    + behind_margin_m: float
+    + max_sidesteps: int
 }
 
 enum ApproachState {
@@ -84,12 +86,14 @@ enum ApproachState {
     TIME_LIMIT
     ARRIVED
     LOST
+    BLOCKED
 }
 
 class ApproachCommand <<data>> {
     + linear_mps: float
     + angular_radps: float
     + reason: str
+    + side_mps: float
     + is_stop: bool
 }
 
@@ -97,11 +101,47 @@ class PersonApproach {
     - _cfg: ApproachConfig
     - _selector: TargetSelector
     - _stop_policy: StopPolicy
+    - _sidestep: Sidestep
+    - _sidesteps: int
     - _state: ApproachState
     + state: ApproachState
     + start(now: float): None
     + stop(): None
     + update(targets: list[PersonTarget], obstacle: ObstacleReading | None, now: float): ApproachCommand
+}
+
+enum Side {
+    LEFT = 1
+    RIGHT = -1
+}
+
+class SidestepConfig <<data>> {
+    + side_speed_mps: float
+    + max_shift_m: float
+    + extra_shift_m: float
+    + blocked_distance_m: float
+    + side_clear_m: float
+}
+
+class Sidestep {
+    - _cfg: SidestepConfig
+    - _side: Side | None
+    - _started_at: float
+    - _cleared_at_m: float | None
+    - _blocked: bool
+    + active: bool
+    + blocked: bool
+    + side: Side | None
+    + is_path_blocked(reading: ObstacleReading): bool
+    + begin(reading: ObstacleReading, prefer: Side, now: float): bool
+    + cancel(): None
+    + update(reading: ObstacleReading, now: float): float | None
+}
+
+class "sidestep" as sidestep_module <<module>> {
+    + choose_side(reading: ObstacleReading, prefer: Side, clear_m: float): Side | None
+    + is_side_clear(reading: ObstacleReading, side: Side, clear_m: float): bool
+    + side_distance(reading: ObstacleReading, side: Side): float | None
 }
 
 class StopPolicy
@@ -128,6 +168,10 @@ TargetSelector <|.. WatchSelector
 PersonApproach *-- ApproachConfig
 PersonApproach o-- TargetSelector
 PersonApproach *-- StopPolicy
+PersonApproach *-- Sidestep
+Sidestep *-- SidestepConfig
+Sidestep --> Side
+Sidestep --> sidestep_module : choose_side()
 PersonApproach --> ApproachState
 PersonApproach --> ApproachCommand : 만듦
 ApproachNode *-- PersonApproach
@@ -136,14 +180,14 @@ ApproachNode o-- HailoPersonDetector
 ApproachNode --> person_target : make_targets()
 note right of ApproachNode
   구독: /approach/stop (먼저), /approach/start, 컬러·거리 사진
-  발행: controller/cmd_vel (0.1초마다, linear.x + angular.z)
+  발행: controller/cmd_vel (0.1초마다, linear.x + linear.y + angular.z)
 end note
 @enduml
 
 ' 판단 순서
 @startuml
 start
-if (시작 전 / 멈춤 / 도착 / 놓침?) then (예)
+if (시작 전 / 멈춤 / 도착 / 놓침 / 막힘?) then (예)
   :멈춤;
   stop
 endif
@@ -154,6 +198,17 @@ endif
 if (장애물 거리 값 없음?) then (예)
   :멈춤, 회전도 안 함 (no_data);
   stop
+endif
+if (옆걸음 중?) then (예)
+  if (가는 쪽이 막힘 또는 30cm 가도 앞이 막힘?) then (예)
+    :멈춤 (blocked);
+    stop
+  elseif (앞이 뚫리고 10cm 더 감?) then (예)
+    :옆걸음 끝, 아래로 계속;
+  else
+    :옆으로 0.1m/s (sidestep);
+    stop
+  endif
 endif
 if (사람 안 보임?) then (예)
   if (0.5초 안?) then (예)
@@ -172,6 +227,12 @@ elseif (사람 거리 모름?) then (예)
   :방향만 맞추기 (no_distance);
 elseif (60cm 안?) then (예)
   :도착, 멈춤 (arrived);
+elseif (앞 40cm 안이 막혔고 사람이 장애물보다 20cm 이상 뒤?) then (예)
+  if (옆걸음 3번 다 씀 또는 양쪽 다 막힘?) then (예)
+    :멈춤 (blocked);
+  else
+    :더 빈 쪽으로 옆걸음 시작 (sidestep)\n비슷하면 사람 쪽;
+  endif
 else
   :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤;
 endif
