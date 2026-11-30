@@ -23,7 +23,7 @@
 | **공동** | 데모 영상 촬영 | 일정·이슈 관리 | 발표 자료, 테스트·성공 기준 측정 |
 | **관련 UC** | UC1, UC2 | UC5 | UC1~UC4 |
 
-> 🔗 **HW ↔ SW 약속**: 두 팀이 만나는 지점은 "명령 메시지"(예: `{"cmd": "approach"}`, `{"cmd": "grab", "target": "phone"}`)와 "카메라 영상"이다. **M2 전에 이 형식을 먼저 정하면** 두 팀이 따로 개발할 수 있다.
+> 🔗 **HW ↔ SW 약속**: 두 팀은 "명령 메시지"(예: `{"cmd": "approach"}`, `{"cmd": "grab", "target": "phone"}`)로 만난다. 형식(MQTT 토픽·명령 목록·판단 기준값)은 [CLAUDE.md "명령 메시지 형식"](CLAUDE.md#명령-메시지-형식-34)에 정해 두었다.
 
 ## ❓ 문제 정의
 ### 배경
@@ -48,7 +48,9 @@
 | **로봇팔 도움** | 약이나 휴대폰 같은 물건을 집어 사용자에게 가져다준다. |
 | **영상 보호** | 카메라 영상은 로봇카 안에서만 분석하고, 응급 상황에서만 가족에게 사진을 보낸다. |
 
-### 성공 기준 (예시)
+### 성공 기준
+> 측정 결과는 통합 테스트(#51) 뒤에 이 자리에 기록한다.
+
 - 쓰러짐 시연 10회 중 9회 이상 감지, 일상 동작(앉기, 손 내려놓기) 오알림 1회 이하
 - 충격 감지부터 가족 알림까지 1분 이내
 - 로봇팔로 정해진 물건 집기 성공률 70% 이상
@@ -68,40 +70,126 @@
 | UC5 | 로봇팔로 물건 전달 | 제스처나 앱으로 요청 → 카메라로 물건 찾기 → 로봇팔로 집어서 가져옴 | 움직이기 힘들 때 도움 |
 
 ## 🏗️ High Level Design
+**폰이 가운데**에서 워치·로봇카·보호자를 잇는다. 워치는 폰과만 이야기하고, 폰이 같은 Wi-Fi의 로봇카에 MQTT로 연결한다.
+카메라 영상은 로봇카 안에서만 처리하고, 쓰러짐이 확정됐을 때만 작은 사진 한 장을 폰으로 보낸다.
+
 ```mermaid
 flowchart LR
-    subgraph Watch["⌚ 워치"]
+    subgraph Watch["⌚ 워치 (Wear OS)"]
         S[가속도·자이로 센서] --> GR[제스처 인식]
+        V[음성 명령] --> GR
         S --> IM[충격 감지]
         IM --> OK{괜찮으세요?<br/>10초 내 취소?}
     end
-    subgraph Car["🚗 로봇카 (영상은 차 안에서만 처리)"]
-        CTRL[주행 제어]
-        CAM[카메라] --> FD[쓰러짐 판단<br/>자세 추정]
-        CAM --> ST[상태 파악<br/>움직임 여부]
-        CAM --> OBJ[물건 찾기]
-        OBJ --> ARM[로봇팔]
+    subgraph Phone["📱 환자 폰 앱"]
+        RELAY[명령 전달]
+        FALL[낙상 결과 처리]
+        SMS[보호자 문자]
     end
-    subgraph Server["☁️ 서버"]
-        DB[(계정·보호자 연락처)]
-        NOTI[응급 알림]
+    subgraph Car["🚗 로봇카 TurboPi (영상은 차 안에서만)"]
+        NODE[WatchOut 노드<br/>멈춤 우선·끊기면 멈춤]
+        DRV[주행 + 장애물 멈춤]
+        CAM[카메라] --> FD[쓰러짐 판단<br/>AI 전: 사람이 y/n]
+        ARM[로봇팔]
     end
-    GR -->|명령| CTRL
-    OK -->|취소 안 함| CTRL
-    CTRL --> CAM
-    FD -->|쓰러짐 확정| NOTI
-    ST --> NOTI
-    NOTI --> FAM[👪 가족 앱]
-    NOTI --> E119[🚑 119<br/>시뮬레이션]
-    DB --- NOTI
+    subgraph Firebase["☁️ Firebase"]
+        DB[(계정·보호자·응급 알림)]
+        FN[푸시 함수<br/>배포 대기]
+    end
+    GR -->|Data Layer| RELAY
+    OK -->|취소 안 함| RELAY
+    RELAY -->|MQTT cmd / fall| NODE
+    NODE --> DRV
+    NODE --> CAM
+    NODE --> ARM
+    FD -->|fall/result + 사진| FALL
+    FALL --> DB
+    FALL --> SMS
+    SMS --> FAM[👪 보호자 폰]
+    DB --> GAPP[👪 보호자 앱<br/>알림·사진]
+    DB -.-> FN -.->|푸시| GAPP
+    FALL --> E119[🚑 119<br/>시뮬레이션]
 ```
 
-## 🛠️ 기술 스택 (안)
-- **워치:** Wear OS (Kotlin), 제스처 인식 TensorFlow Lite
-- **로봇카·로봇팔:** 조립 완료된 로봇카·로봇팔 + 카메라, 제어 코드는 Python
-- **비전 AI:** MediaPipe Pose 또는 YOLO-Pose (쓰러짐 판단), OpenCV
-- **통신:** 워치 ↔ 로봇카 BLE 또는 Wi-Fi(MQTT)
-- **서버:** Firebase (Authentication, Firestore, Cloud Messaging 알림)
+## 🛠️ 기술 스택
+| 부분 | 쓰는 것 |
+|---|---|
+| ⌚ 워치 | Wear OS (Kotlin, Compose). 제스처는 규칙 기반 + 내 제스처 등록(DTW), 음성 명령은 기기 안 인식. TFLite 모델은 예정(#44) |
+| 📱 폰 앱 | Android (Kotlin, Compose). 환자/보호자 모드, 워치 ↔ 폰은 Wear OS Data Layer |
+| 🚗 로봇카 | Hiwonder TurboPi + 뎁스 카메라, Raspberry Pi 도커 컨테이너의 ROS2 Humble (`ROS_DOMAIN_ID=2`), 제어 코드는 Python |
+| 📡 폰 ↔ 로봇카 | Wi-Fi + MQTT (차 본체의 mosquitto), UDP 47474 방송으로 차 자동 찾기 |
+| 👁️ 비전 | 장애물: 뎁스 카메라 거리(#80). 쓰러짐 판단: MediaPipe Pose 또는 YOLO-Pose 예정(#46) |
+| ☁️ 서버 | Firebase Authentication, Firestore(보호자·응급 알림·사진), Cloud Messaging(푸시, #77) |
+| 💬 문자 | 환자 폰이 `SmsManager`로 직접 보낸다 (팀 결정). 119는 항상 시뮬레이션 |
+| ✅ 검사 | GitHub Actions: Python(ruff, pytest), Android(JUnit, Lint) |
+
+## 🚦 구현 현황
+> ✅ 완료 · 🔄 진행 중 · ⏳ 예정 (2026-11-30 기준)
+
+| 유즈케이스 | 기능 | 상태 |
+|---|---|---|
+| UC1 제스처 놀기 | 워치 제스처 인식(규칙 기반)·내 제스처 등록 → 폰 → 로봇카 | ✅ |
+| | 워치 음성 명령 ("이리 와", "멈춰") | ✅ #69 |
+| | 제스처 인식 TFLite 모델 | ⏳ #44 |
+| UC2 쓰러짐 감지 | 워치 충격 감지 (자유낙하 → 충격 → 정지) | ✅ #45 |
+| | 실제 로봇카가 명령·낙상 의심을 받아 다가가기 (최대 5초, 장애물 앞 멈춤) | ✅ #82 #80 |
+| | 사람을 찾아서 다가가기 | ⏳ #84 |
+| | 카메라로 쓰러짐 판단 (지금은 사람이 y/n으로 대신) | ⏳ #46 |
+| UC3 오알림 취소 | "괜찮으세요?" 진동 + 10초 안에 취소 | ✅ #45 |
+| UC4 응급 연락 | 보호자 연결(초대 코드), 보호자 앱 알림·사진·움직임 여부 | ✅ #50 #78 |
+| | 보호자 번호로 문자 (폰이 보냄), 119 시뮬레이션 | ✅ #78 |
+| | 앱이 꺼져 있어도 오는 푸시 | 🔄 앱 쪽 완료, 서버 배포 대기 #77 |
+| UC5 로봇팔 | 집기·놓기, 물건 찾기, 가져다주기 | ⏳ #40 #47 #48 |
+| 기타 | 로봇카 음성 안내 (스피커) | 🔄 #68 |
+
+## 🚀 실행 방법
+자세한 순서는 각 문서에 있다. 여기서는 무엇을 어디서 보는지만 정리한다.
+
+| 하고 싶은 것 | 문서 |
+|---|---|
+| Firebase 준비 (`google-services.json`, 보안 규칙 게시) | [docs/mobile-login.md](docs/mobile-login.md) "1. 한 번만 하는 Firebase 설정" |
+| 폰 앱 설치 | [docs/mobile-login.md](docs/mobile-login.md) "2. 빌드·실행" |
+| 워치 앱 설치 (무선 디버깅) | [docs/gesture-tool.md](docs/gesture-tool.md) |
+| **PC를 로봇카 대신** 써서 전체 흐름 보기 | [docs/demo.md](docs/demo.md) |
+| **실제 로봇카** 켜고 폰과 연결 | [docs/robot-car-connect.md](docs/robot-car-connect.md) "폰 앱에 실제 차 연결하기 (#82)" |
+| 보호자 연결·응급 알림·문자·푸시 | [docs/mobile-guardian.md](docs/mobile-guardian.md) |
+
+### 빠르게 해 보기
+```powershell
+# 폰·워치 앱 (android 폴더, 폰·워치는 USB 또는 무선 디버깅으로 연결)
+cd android
+.\gradlew :mobile:installDebug
+.\gradlew :wear:installDebug
+
+# PC 데모 로봇카 (리포 폴더)
+python -m venv demo\.venv
+demo\.venv\Scripts\python -m pip install -r demo\requirements.txt
+demo\.venv\Scripts\python -m demo.car
+```
+폰 앱 → 🚗 로봇카 → **로봇카 찾기** → 목록에서 고르면 연결된다 (폰과 PC·차는 같은 Wi-Fi).
+
+- `google-services.json`, `.env`, 키 파일은 **커밋하지 않는다** (공유 드라이브에서 받는다).
+- 실제 로봇카로 처음 시험할 때는 **바퀴를 띄우고** 한다.
+
+### 검사 (PR 올리기 전)
+```powershell
+pip install -r requirements-dev.txt
+ruff check .
+ruff format --check .
+pytest
+```
+
+## 📁 폴더 구조
+| 폴더 | 내용 |
+|---|---|
+| `android/wear` | 워치 앱 (제스처·음성 명령·충격 감지·괜찮으세요?) |
+| `android/mobile` | 폰 앱 (로그인, 환자/보호자 모드, 로봇카 연결, 보호자 알림·문자·푸시) |
+| `android/gesture`, `android/command` | 워치·폰이 같이 쓰는 제스처 인식·낙상 판단·메시지 규약, 음성 명령 해석 |
+| `car/` | 실제 로봇카 노드 (명령·낙상 확인·장애물 멈춤), Python + ROS2 |
+| `demo/` | PC 데모 로봇카와 메시지 규약(`protocol.py`) |
+| `firebase/` | Firestore 보안 규칙, 푸시 함수(`functions/`) |
+| `tools/` | 제스처 데이터 수집 도구 |
+| `docs/`, `docs/uml/` | 사용·설치 문서, PlantUML 설계 그림 |
 
 ## 📅 마일스톤
 > 🎤 최종 발표: **12/18(금)**
