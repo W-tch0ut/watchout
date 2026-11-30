@@ -1,0 +1,72 @@
+' 장애물 센서 (car/obstacle_sensor.py, car/depth_obstacle.py, car/depth_obstacle_node.py)
+' 주행 코드는 ObstacleSensor만 본다. 지금은 뎁스 카메라, 나중에 라이다를 같은 틀로 끼운다.
+@startuml
+skinparam classAttributeIconSize 0
+
+abstract class ObstacleSensor {
+    + {abstract} latest(): ObstacleReading | None
+    + fresh(now: float, max_age_s: float): ObstacleReading | None
+}
+
+class ObstacleReading <<data>> {
+    + stamp: float
+    + left_m: float | None
+    + center_m: float | None
+    + right_m: float | None
+    + unknown_ratio: float
+    + nearest_m(): float | None
+    + age(now: float): float
+}
+
+class DepthObstacleSensor {
+    - _config: DepthObstacleConfig
+    - _intrinsics: CameraIntrinsics | None
+    - _latest: ObstacleReading | None
+    + has_intrinsics: bool
+    + set_intrinsics(intrinsics: CameraIntrinsics): None
+    + update(depth_mm: ndarray, stamp: float): ObstacleReading
+    + latest(): ObstacleReading | None
+}
+
+class DepthObstacleConfig <<data>> {
+    + camera_height_m: float
+    + camera_pitch_deg: float
+    + min_obstacle_height_m: float
+    + max_obstacle_height_m: float
+    + max_range_m: float
+    + path_half_width_m: float
+    + pixel_step: int
+    + min_points: int
+}
+
+class CameraIntrinsics <<data>> {
+    + width: int
+    + height: int
+    + fx: float
+    + fy: float
+    + cx: float
+    + cy: float
+}
+
+class "depth_obstacle" as depth_obstacle <<module>> {
+    + analyze_depth(depth_mm: ndarray, intrinsics: CameraIntrinsics, config: DepthObstacleConfig, stamp: float): ObstacleReading
+    + depth_from_buffer(data: bytes, width: int, height: int, step: int, big_endian: bool): ndarray
+}
+
+class DepthObstacleNode <<ROS2 node>> {
+    - _sensor: DepthObstacleSensor
+    - _last_log: float
+    - _on_info(msg: CameraInfo): None
+    - _on_depth(msg: Image): None
+}
+
+class "LidarObstacleSensor\n(나중에)" as Lidar #EEEEEE
+
+ObstacleSensor <|-- DepthObstacleSensor
+ObstacleSensor <|-- Lidar
+ObstacleSensor --> ObstacleReading
+DepthObstacleSensor *-- DepthObstacleConfig
+DepthObstacleSensor o-- CameraIntrinsics
+DepthObstacleSensor --> depth_obstacle : analyze_depth()
+DepthObstacleNode *-- DepthObstacleSensor
+@enduml
