@@ -1,0 +1,119 @@
+' 장애물 앞에서 멈추기 (car/stop_policy.py, car/forward_drive.py, car/obstacle_stop_node.py)
+' 장애물 거리 → 속도 비율(StopPolicy) → 앞쪽 속도(ForwardDrive) → controller/cmd_vel(노드)
+' StopPolicy와 ForwardDrive는 모터에 접근하지 않는다.
+@startuml
+skinparam classAttributeIconSize 0
+
+class StopPolicy {
+    - _config: StopPolicyConfig
+    - _near_seen: bool
+    + decide(reading: ObstacleReading | None, now: float): SpeedDecision
+    + reset(): None
+}
+
+class StopPolicyConfig <<data>> {
+    + stop_distance_m: float
+    + slow_distance_m: float
+    + min_speed_ratio: float
+    + blind_distance_m: float
+    + max_age_s: float
+}
+
+class SpeedDecision <<data>> {
+    + ratio: float
+    + reason: Reason
+    + is_stop: bool
+}
+
+enum Reason {
+    CLEAR
+    SLOW
+    OBSTACLE
+    BLIND_SPOT
+    NO_DATA
+}
+
+class ObstacleReading <<data>> {
+    + stamp: float
+    + center_m: float | None
+    + age(now: float): float
+}
+
+enum DriveState {
+    IDLE
+    DRIVING
+    USER_STOP
+    TIME_LIMIT
+}
+
+class DriveCommand <<data>> {
+    + speed_mps: float
+    + reason: str
+    + is_stop: bool
+}
+
+class ForwardDrive {
+    - _policy: StopPolicy
+    - _max_speed: float
+    - _max_run_s: float
+    - _state: DriveState
+    - _started_at: float
+    + state: DriveState
+    + start(now: float): None
+    + stop(): None
+    + update(reading: ObstacleReading | None, now: float): DriveCommand
+}
+
+class ObstacleStopNode <<ROS2 node>> {
+    - _sensor: DepthObstacleSensor
+    - _drive: ForwardDrive
+    - _cmd_pub: Publisher[Twist]
+    - _on_stop(msg: Empty): None
+    - _on_start(msg: Empty): None
+    - _on_depth(msg: Image): None
+    - _on_timer(): None
+    + stop_now(): None
+}
+
+class DepthObstacleSensor
+
+StopPolicy *-- StopPolicyConfig
+StopPolicy --> ObstacleReading : 읽음
+StopPolicy --> SpeedDecision : 만듦
+SpeedDecision --> Reason
+ForwardDrive *-- StopPolicy
+ForwardDrive --> DriveState
+ForwardDrive --> DriveCommand : 만듦
+ObstacleStopNode *-- ForwardDrive
+ObstacleStopNode *-- DepthObstacleSensor
+note right of ObstacleStopNode
+  구독: /obstacle_stop/stop (먼저), /obstacle_stop/start, 뎁스 카메라
+  발행: controller/cmd_vel (0.1초마다)
+end note
+@enduml
+
+' 판단 순서
+@startuml
+start
+if (값이 없거나 0.5초보다 오래됨?) then (예)
+  :멈춤 (NO_DATA);
+  stop
+endif
+if (가운데 장애물 안 보임?) then (예)
+  if (직전에 30cm 안에서 봤음?) then (예)
+    :멈춤 유지 (BLIND_SPOT)\n사각지대 15~20cm;
+  else (아니오)
+    :정상 속도 (CLEAR);
+  endif
+  stop
+endif
+:30cm 안이면 "가까이 봤음" 기억;
+if (40cm 안?) then (예)
+  :멈춤 (OBSTACLE);
+elseif (70cm 안?) then (예)
+  :거리에 비례해 느리게 (SLOW)\n0.3 ~ 1.0;
+else
+  :정상 속도 (CLEAR);
+endif
+stop
+@enduml
