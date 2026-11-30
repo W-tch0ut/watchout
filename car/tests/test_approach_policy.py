@@ -25,9 +25,9 @@ def person(distance_m, bearing_deg=0.0, stamp=NOW, height=200.0):
     )
 
 
-def obstacle(center_m=None, stamp=NOW):
+def obstacle(center_m=None, stamp=NOW, left_m=None, right_m=None):
     return ObstacleReading(
-        stamp=stamp, left_m=None, center_m=center_m, right_m=None, unknown_ratio=0.99
+        stamp=stamp, left_m=left_m, center_m=center_m, right_m=right_m, unknown_ratio=0.99
     )
 
 
@@ -108,9 +108,9 @@ def test_unknown_distance_only_turns():
     assert command.reason == "no_distance"
 
 
-def test_obstacle_in_front_stops_forward_motion():
-    # 사람은 2m인데 차 앞 35cm에 다른 물건
-    command = started().update([person(2.0, bearing_deg=8)], obstacle(0.35), NOW)
+def test_obstacle_close_to_person_stops_forward_motion():
+    # 장애물과 사람 거리가 비슷하면 사람 발일 수 있어서 비키지 않는다
+    command = started(behind_margin_m=2.0).update([person(2.0, bearing_deg=8)], obstacle(0.35), NOW)
 
     assert command.linear_mps == 0.0
     assert command.reason == "obstacle"
@@ -189,9 +189,99 @@ def test_nearest_selector_uses_biggest_box_when_no_distance():
     assert selector.select([]) is None
 
 
+def test_sidesteps_when_person_is_behind_obstacle():
+    command = started().update([person(2.0)], obstacle(0.35, right_m=0.3), NOW)
+
+    assert command.reason == "sidestep"
+    assert command.side_mps == pytest.approx(0.10)  # 오른쪽이 막혀서 왼쪽(+)
+    assert command.linear_mps == 0.0
+    assert command.angular_radps == 0.0
+    assert not command.is_stop
+
+
+def test_sidesteps_toward_person_when_both_sides_are_open():
+    command = started().update([person(2.0, bearing_deg=8)], obstacle(0.35), NOW)
+
+    assert command.side_mps < 0  # 사람이 오른쪽 → 오른쪽(-)으로
+
+
+def test_finishes_sidestep_even_if_person_is_briefly_lost():
+    approach = started()
+    approach.update([person(2.0)], obstacle(0.35), NOW)
+
+    command = approach.update([], obstacle(0.35, stamp=NOW + 1), NOW + 1)
+
+    assert command.reason == "sidestep"
+
+
+def test_resumes_approach_after_path_clears():
+    approach = started()
+    # 30cm 안까지 다가간 장애물: 비키지 않으면 사각지대(blind_spot)로 볼 거리
+    approach.update([person(2.0)], obstacle(0.28), NOW)
+    approach.update([person(2.0, stamp=NOW + 1)], obstacle(None, stamp=NOW + 1), NOW + 1)
+
+    t = NOW + 2.1  # 앞이 뚫린 뒤 11cm 더 감
+    command = approach.update([person(2.0, stamp=t)], obstacle(None, stamp=t), t)
+
+    assert command.reason == "approach"
+    assert command.linear_mps > 0
+    assert command.side_mps == 0.0
+
+
+def test_gives_up_when_both_sides_blocked():
+    approach = started()
+
+    command = approach.update([person(2.0)], obstacle(0.35, left_m=0.3, right_m=0.4), NOW)
+
+    assert command.is_stop
+    assert command.reason == "blocked"
+    assert approach.state is ApproachState.BLOCKED
+
+
+def test_gives_up_when_path_never_clears():
+    approach = started()
+    approach.update([person(2.0)], obstacle(0.35), NOW)
+
+    t = NOW + 3.0  # 30cm 비켜도 막힘
+    command = approach.update([person(2.0, stamp=t)], obstacle(0.35, stamp=t), t)
+
+    assert command.reason == "blocked"
+
+
+def test_gives_up_after_too_many_sidesteps():
+    approach = started(max_sidesteps=0)
+
+    command = approach.update([person(2.0)], obstacle(0.35), NOW)
+
+    assert command.reason == "blocked"
+
+
+def test_user_stop_cancels_sidestep():
+    approach = started()
+    approach.update([person(2.0)], obstacle(0.35), NOW)
+
+    approach.stop()
+    command = approach.update([person(2.0)], obstacle(0.35), NOW + 0.1)
+
+    assert command.is_stop
+    assert command.reason == "user_stop"
+
+
+def test_sidestep_pauses_without_camera_data():
+    approach = started()
+    approach.update([person(2.0)], obstacle(0.35), NOW)
+
+    command = approach.update([person(2.0)], None, NOW + 0.1)
+
+    assert command.is_stop
+    assert command.reason == "no_data"
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"behind_margin_m": -0.1},
+        {"max_sidesteps": -1},
         {"arrive_distance_m": 1.0, "slow_distance_m": 1.0},
         {"max_linear_mps": 0.5},
         {"max_angular_radps": 1.0},

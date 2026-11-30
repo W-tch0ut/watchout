@@ -12,8 +12,11 @@
 6. 사람 거리를 모른다 → 방향만 맞추기
 7. 도착 거리 안 → 도착 (다시 start()할 때까지 멈춤)
 8. 그 밖 → 다가가기. 가까울수록 느리게, 앞에 장애물이 있으면 StopPolicy가 줄이거나 멈춤
+9. 앞이 장애물로 막혔고 사람이 그 뒤에 있다 → 옆걸음으로 비켜 간 뒤 다시 다가가기 (#94)
+   옆걸음 중에는 사람이 잠깐 안 보여도 옆걸음을 마친다. 비킬 곳이 없으면 멈춤 (blocked)
 
-ROS 규칙: 회전 속도 +는 왼쪽(반시계). 사람 방향(bearing) +는 오른쪽이라 부호가 반대다.
+ROS 규칙: 회전 속도 +는 왼쪽(반시계), 옆 속도 +는 왼쪽.
+사람 방향(bearing) +는 오른쪽이라 부호가 반대다.
 누가 주인인지는 여기서 정하지 않는다. TargetSelector를 바꿔 끼워 정한다 (#84).
 """
 
@@ -28,6 +31,7 @@ from enum import Enum
 from car.forward_drive import MAX_ALLOWED_SPEED_MPS
 from car.obstacle_sensor import ObstacleReading
 from car.person_target import PersonTarget
+from car.sidestep import Side, Sidestep
 from car.stop_policy import Reason, StopPolicy
 
 # 사람 앞 이 거리에서 멈춘다. 2단계 멈춤 거리(40cm)보다 멀어서 장애물 멈춤과 겹치지 않는다.
@@ -53,6 +57,11 @@ DEFAULT_SEARCH_TIMEOUT_S = 10.0
 # 사람 후보가 이보다 오래되면 쓰지 않는다.
 DEFAULT_TARGET_MAX_AGE_S = 0.5
 DEFAULT_MAX_RUN_S = 30.0
+# 사람이 장애물보다 이만큼 이상 멀어야 "장애물 뒤에 있다"고 보고 비켜 간다.
+# 가까우면 그 장애물이 사람 발일 수 있다.
+DEFAULT_BEHIND_MARGIN_M = 0.20
+# 한 번 다가가는 동안 옆걸음 횟수 상한. 같은 곳에서 왔다 갔다 하지 않게 한다.
+DEFAULT_MAX_SIDESTEPS = 3
 
 
 class TargetSelector(ABC):
@@ -89,8 +98,12 @@ class ApproachConfig:
     search_timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
     target_max_age_s: float = DEFAULT_TARGET_MAX_AGE_S
     max_run_s: float = DEFAULT_MAX_RUN_S
+    behind_margin_m: float = DEFAULT_BEHIND_MARGIN_M
+    max_sidesteps: int = DEFAULT_MAX_SIDESTEPS
 
     def __post_init__(self) -> None:
+        if self.behind_margin_m < 0 or self.max_sidesteps < 0:
+            raise ValueError("behind_margin_m and max_sidesteps must not be negative")
         if not 0 < self.arrive_distance_m < self.slow_distance_m:
             raise ValueError("need 0 < arrive_distance_m < slow_distance_m")
         if not 0 < self.min_approach_ratio <= 1:
@@ -123,6 +136,7 @@ class ApproachState(Enum):
     TIME_LIMIT = "time_limit"
     ARRIVED = "arrived"
     LOST = "lost"
+    BLOCKED = "blocked"
 
 
 @dataclass(frozen=True)
@@ -130,10 +144,12 @@ class ApproachCommand:
     linear_mps: float
     angular_radps: float
     reason: str
+    side_mps: float = 0.0
+    """옆 속도 (ROS linear.y, + 왼쪽). 옆걸음 중에만 0이 아니다."""
 
     @property
     def is_stop(self) -> bool:
-        return self.linear_mps == 0.0 and self.angular_radps == 0.0
+        return self.linear_mps == 0.0 and self.angular_radps == 0.0 and self.side_mps == 0.0
 
 
 def _stop(reason: str) -> ApproachCommand:
@@ -146,14 +162,17 @@ class PersonApproach:
         config: ApproachConfig | None = None,
         selector: TargetSelector | None = None,
         stop_policy: StopPolicy | None = None,
+        sidestep: Sidestep | None = None,
     ) -> None:
         self._cfg = config or ApproachConfig()
         self._selector = selector or NearestPersonSelector()
         self._stop_policy = stop_policy or StopPolicy()
+        self._sidestep = sidestep or Sidestep()
         self._state = ApproachState.IDLE
         self._started_at = 0.0
         self._last_seen_at = 0.0
         self._last_bearing = 0.0
+        self._sidesteps = 0
 
     @property
     def state(self) -> ApproachState:
@@ -161,13 +180,16 @@ class PersonApproach:
 
     def start(self, now: float) -> None:
         self._stop_policy.reset()
+        self._sidestep.cancel()
         self._state = ApproachState.DRIVING
         self._started_at = now
         self._last_seen_at = now
         self._last_bearing = 0.0
+        self._sidesteps = 0
 
     def stop(self) -> None:
         """사람이 누르는 멈춤. 다시 start()할 때까지 움직이지 않는다."""
+        self._sidestep.cancel()
         self._state = ApproachState.USER_STOP
 
     def update(
@@ -183,8 +205,17 @@ class PersonApproach:
             self._state = ApproachState.TIME_LIMIT
             return _stop(self._state.value)
         obstacle_decision = self._stop_policy.decide(obstacle, now)
-        if obstacle_decision.reason is Reason.NO_DATA:
+        if obstacle_decision.reason is Reason.NO_DATA or obstacle is None:
             return _stop(Reason.NO_DATA.value)
+        if self._sidestep.active:
+            side_speed = self._sidestep.update(obstacle, now)
+            if side_speed is not None:
+                return ApproachCommand(0.0, 0.0, "sidestep", side_mps=side_speed)
+            if self._sidestep.blocked:
+                return self._give_up()
+            # 장애물이 앞에서 옆으로 빠졌다. 사각지대로 들어간 것이 아니므로 기억을 지운다.
+            self._stop_policy.reset()
+            obstacle_decision = self._stop_policy.decide(obstacle, now)
 
         fresh = [t for t in targets if now - t.stamp <= cfg.target_max_age_s]
         target = self._selector.select(fresh)
@@ -202,11 +233,37 @@ class PersonApproach:
             self._state = ApproachState.ARRIVED
             return _stop(self._state.value)
 
+        if self._should_sidestep(obstacle, obstacle_decision.reason, target.distance_m):
+            return self._begin_sidestep(obstacle, target.bearing_rad, now)
         approach_ratio = self._approach_ratio(target.distance_m)
         if obstacle_decision.ratio < approach_ratio:
             linear = cfg.max_linear_mps * obstacle_decision.ratio
             return ApproachCommand(linear, angular, obstacle_decision.reason.value)
         return ApproachCommand(cfg.max_linear_mps * approach_ratio, angular, "approach")
+
+    def _should_sidestep(
+        self, obstacle: ObstacleReading, reason: Reason, person_distance_m: float
+    ) -> bool:
+        if reason is not Reason.OBSTACLE or obstacle.center_m is None:
+            return False
+        return person_distance_m >= obstacle.center_m + self._cfg.behind_margin_m
+
+    def _begin_sidestep(
+        self, obstacle: ObstacleReading, bearing: float, now: float
+    ) -> ApproachCommand:
+        if self._sidesteps >= self._cfg.max_sidesteps:
+            return self._give_up()
+        # 비슷하게 비었으면 사람 쪽으로 비킨다. 사람 방향 +는 오른쪽.
+        prefer = Side.RIGHT if bearing > 0 else Side.LEFT
+        if not self._sidestep.begin(obstacle, prefer, now):
+            return self._give_up()
+        self._sidesteps += 1
+        side_speed = self._sidestep.update(obstacle, now) or 0.0
+        return ApproachCommand(0.0, 0.0, "sidestep", side_mps=side_speed)
+
+    def _give_up(self) -> ApproachCommand:
+        self._state = ApproachState.BLOCKED
+        return _stop(self._state.value)
 
     def _search(self, now: float) -> ApproachCommand:
         cfg = self._cfg
