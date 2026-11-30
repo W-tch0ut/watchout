@@ -85,6 +85,15 @@ def test_box_on_the_left_is_reported_on_left_only():
     assert reading.right_m is None
 
 
+def test_box_with_small_gap_beside_car_counts_as_center():
+    # 차 오른쪽 끝(8.75cm)에서 약 7cm 떨어진 물건: 빠르게 꺾으면 부딪힌다 (#97)
+    depth = add_box(floor(), distance_m=0.8, center_x_m=0.18, half_width_m=0.02)
+
+    reading = analyze_depth(depth, CAM, CONFIG, stamp=0.0)
+
+    assert reading.center_m == pytest.approx(0.8, abs=0.01)
+
+
 def test_nearest_of_two_boxes():
     depth = add_box(floor(), distance_m=1.5, center_x_m=0.0, half_width_m=0.1)
     depth = add_box(depth, distance_m=0.6, center_x_m=0.3, half_width_m=0.05)

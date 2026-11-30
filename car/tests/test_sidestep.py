@@ -7,6 +7,8 @@ from car.sidestep import Side, Sidestep, SidestepConfig, choose_side
 
 NOW = 10.0
 CLEAR_M = 0.5
+# 시간으로 간 거리를 계산하는 테스트는 0.10m/s(1초에 10cm) 기준으로 쓴다.
+SLOW = SidestepConfig(side_speed_mps=0.10)
 
 
 def reading(left=None, center=None, right=None, stamp=NOW):
@@ -32,7 +34,7 @@ def test_choose_side(left, right, prefer, expected):
 
 
 def test_moves_left_with_positive_side_speed():
-    step = Sidestep()
+    step = Sidestep(SLOW)
 
     assert step.begin(reading(center=0.4, right=0.3), Side.RIGHT, NOW)
     speed = step.update(reading(center=0.4, right=0.3), NOW)
@@ -42,14 +44,14 @@ def test_moves_left_with_positive_side_speed():
 
 
 def test_moves_right_with_negative_side_speed():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.RIGHT, NOW)
 
     assert step.update(reading(center=0.4), NOW) == pytest.approx(-0.10)
 
 
 def test_keeps_going_a_bit_after_path_clears_then_finishes():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
 
     step.update(reading(center=0.4), NOW + 1.0)  # 10cm 감
@@ -65,7 +67,7 @@ def test_keeps_going_a_bit_after_path_clears_then_finishes():
 
 
 def test_far_obstacle_ahead_does_not_count_as_blocked():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
 
     step.update(reading(center=1.2), NOW + 0.5)  # 앞 장애물 너머 먼 벽
@@ -75,7 +77,7 @@ def test_far_obstacle_ahead_does_not_count_as_blocked():
 
 
 def test_gives_up_after_max_shift():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
 
     assert step.update(reading(center=0.4), NOW + 2.9) is not None
@@ -84,7 +86,7 @@ def test_gives_up_after_max_shift():
 
 
 def test_total_shift_never_exceeds_max_even_while_clearing():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
     step.update(reading(center=0.4), NOW + 2.5)  # 25cm까지 막힘
 
@@ -95,7 +97,7 @@ def test_total_shift_never_exceeds_max_even_while_clearing():
 
 
 def test_gives_up_when_moving_side_gets_blocked():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
 
     assert step.update(reading(left=0.45, center=0.4), NOW + 0.5) is None
@@ -103,7 +105,7 @@ def test_gives_up_when_moving_side_gets_blocked():
 
 
 def test_does_not_start_when_both_sides_blocked():
-    step = Sidestep()
+    step = Sidestep(SLOW)
 
     assert not step.begin(reading(left=0.3, center=0.4, right=0.3), Side.LEFT, NOW)
     assert step.blocked
@@ -111,7 +113,7 @@ def test_does_not_start_when_both_sides_blocked():
 
 
 def test_cancel_stops_movement():
-    step = Sidestep()
+    step = Sidestep(SLOW)
     step.begin(reading(center=0.4), Side.LEFT, NOW)
 
     step.cancel()
@@ -133,3 +135,11 @@ def test_cancel_stops_movement():
 def test_invalid_config_is_rejected(kwargs):
     with pytest.raises(ValueError):
         SidestepConfig(**kwargs)
+
+
+def test_choose_side_skips_side_known_to_be_blocked():
+    # 카메라에는 양쪽이 비어 보여도, 차 옆에 장애물이 있다고 아는 쪽은 고르지 않는다 (#97)
+    blocked = frozenset({Side.RIGHT})
+
+    assert choose_side(reading(), Side.RIGHT, CLEAR_M, blocked) is Side.LEFT
+    assert choose_side(reading(left=0.3), Side.RIGHT, CLEAR_M, blocked) is None

@@ -22,7 +22,8 @@ from car.obstacle_sensor import ObstacleReading
 
 # 집 안 시험용 옆걸음 속도 상한
 MAX_ALLOWED_SIDE_SPEED_MPS = 0.15
-DEFAULT_SIDE_SPEED_MPS = 0.10
+# 2026-11-30 바닥 시험(#97)에서 0.15m/s로 성공
+DEFAULT_SIDE_SPEED_MPS = 0.15
 # 차 바로 옆은 카메라가 못 보므로 한 번에 이만큼만 비킨다.
 DEFAULT_MAX_SHIFT_M = 0.30
 # 앞이 뚫린 뒤 더 비키는 거리.
@@ -70,9 +71,21 @@ def is_side_clear(reading: ObstacleReading, side: Side, clear_m: float) -> bool:
     return distance is None or distance > clear_m
 
 
-def choose_side(reading: ObstacleReading, prefer: Side, clear_m: float) -> Side | None:
-    """비어 있는 쪽을 고른다. 둘 다 비었으면 더 멀리까지 빈 쪽, 같으면 prefer 쪽."""
-    open_sides = [s for s in (prefer, _other(prefer)) if is_side_clear(reading, s, clear_m)]
+def choose_side(
+    reading: ObstacleReading,
+    prefer: Side,
+    clear_m: float,
+    blocked: frozenset[Side] = frozenset(),
+) -> Side | None:
+    """비어 있는 쪽을 고른다. 둘 다 비었으면 더 멀리까지 빈 쪽, 같으면 prefer 쪽.
+
+    blocked: 카메라에는 안 보이지만 막혔다고 아는 쪽 (예: 차 옆으로 지나간 장애물, #97).
+    """
+    open_sides = [
+        s
+        for s in (prefer, _other(prefer))
+        if s not in blocked and is_side_clear(reading, s, clear_m)
+    ]
     if not open_sides:
         return None
     return max(open_sides, key=lambda s: _room(side_distance(reading, s)))
@@ -113,9 +126,15 @@ class Sidestep:
     def is_path_blocked(self, reading: ObstacleReading) -> bool:
         return reading.center_m is not None and reading.center_m <= self._cfg.blocked_distance_m
 
-    def begin(self, reading: ObstacleReading, prefer: Side, now: float) -> bool:
+    def begin(
+        self,
+        reading: ObstacleReading,
+        prefer: Side,
+        now: float,
+        blocked: frozenset[Side] = frozenset(),
+    ) -> bool:
         """비어 있는 쪽이 있으면 시작하고 True. 없으면 blocked가 되고 False."""
-        side = choose_side(reading, prefer, self._cfg.side_clear_m)
+        side = choose_side(reading, prefer, self._cfg.side_clear_m, blocked)
         self._blocked = side is None
         self._side = side
         self._started_at = now

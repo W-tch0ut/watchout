@@ -34,7 +34,9 @@ DEFAULT_MAX_OBSTACLE_HEIGHT_M = 0.50
 # 이보다 먼 점은 주행 판단에 쓰지 않는다. 멀수록 카메라 오차가 커진다.
 DEFAULT_MAX_RANGE_M = 2.0
 # 차 폭의 절반 + 여유. 이 안쪽이 "차가 지나갈 길"이다.
-DEFAULT_PATH_HALF_WIDTH_M = 0.15
+# 차 폭 17.5cm(2026-11-30 실측) → 절반 8.75cm + 여유 약 11cm.
+# 15cm(여유 6cm)일 때 0.3m/s로 꺾으며 가다가 옆 물병에 부딪혔다 (#97).
+DEFAULT_PATH_HALF_WIDTH_M = 0.20
 # 계산을 빠르게 하려고 가로·세로 몇 칸마다 한 점씩 볼지.
 DEFAULT_PIXEL_STEP = 2
 # 한 방향에 장애물 점이 이보다 적으면 잡음으로 보고 무시한다.
