@@ -20,14 +20,16 @@ data class SmsSettings(
 )
 
 /**
- * 응급 문자 본문 만들기. 데모 로봇카(demo/alert.py의 compose_message)와 같은 모양이다.
- * 한쪽을 바꾸면 다른 쪽도 맞춘다.
+ * 응급 문자 본문 만들기. 로봇카가 쓰러짐을 확정하면 폰이 이 문자를 보호자에게 보낸다 (#78).
+ * 데모 로봇카의 119 시뮬레이션 기록(demo/alert.py의 compose_message)과 같은 모양이다.
+ * 한쪽을 바꾸면 다른 쪽도 맞춘다. 사진은 문자로 보내지 않고 보호자 앱에서만 본다.
  */
 object SmsTemplate {
     const val MAX_NAME = 20
     const val MAX_ADDRESS = 100
     const val MAX_NOTE = 100
-    private const val MAX_TEXT = 1000 // 문자 API 본문 제한
+    private const val MAX_TEXT = 1000 // 문자 본문 제한
+    const val PHOTO_LINE = "사진은 WatchOut 앱 보호자 모드에서 확인하세요."
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
     fun compose(
@@ -46,7 +48,7 @@ object SmsTemplate {
         )
         if (moving != null) lines += "- 움직임: ${if (moving) "있음" else "없음"}"
         if (s.note.isNotBlank()) lines += "- 참고: ${s.note}"
-        lines += "현장 사진을 함께 보냅니다."
+        lines += PHOTO_LINE
         return lines.joinToString("\n").take(MAX_TEXT)
     }
 

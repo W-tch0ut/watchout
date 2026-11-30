@@ -92,6 +92,27 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `쓰러짐 확정 결과는 낙상 시각, 충격, 움직임, 사진을 함께 읽는다 (#78)`() {
+        val json = """{"confirmed":true,"msg":"확인","ts":1795000000000,"impact_g":3.2,"moving":false,"photo_b64":"AQID"}"""
+
+        assertEquals(
+            FallResult(true, "확인", ts = 1_795_000_000_000, impactG = 3.2f, moving = false, photoB64 = "AQID"),
+            CarProtocol.parseFallResult(json),
+        )
+        // 워치에는 사진을 빼고 보낸다
+        assertEquals("""{"confirmed":true,"msg":"확인"}""", CarProtocol.fallResultForWatch(CarProtocol.parseFallResult(json)!!))
+    }
+
+    @Test
+    fun `폰이 보낸 낙상 의심을 다시 읽는다`() {
+        val sent = CarProtocol.fallSuspected(1_795_000_000_000, 3.25f, "sensor")
+
+        assertEquals(FallSuspected(1_795_000_000_000, 3.25f), CarProtocol.parseFallSuspected(sent))
+        assertNull(CarProtocol.parseFallSuspected("""{"event":"other","ts":1}"""))
+        assertNull(CarProtocol.parseFallSuspected("""{"event":"fall_suspected"}""")) // 시각이 없으면 맞춰 볼 수 없다
+    }
+
+    @Test
     fun `JSON 문자열의 특수문자를 주고받을 수 있다`() {
         val text = "따옴표\" 역슬래시\\ 줄바꿈\n탭\t"
         val json = Json.obj(mapOf("t" to text))

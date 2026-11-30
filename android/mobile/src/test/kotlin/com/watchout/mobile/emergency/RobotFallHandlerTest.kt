@@ -1,0 +1,165 @@
+package com.watchout.mobile.emergency
+
+import com.watchout.gesture.CarProtocol
+import com.watchout.gesture.FallResult
+import com.watchout.mobile.alert.AlertPhoto
+import com.watchout.mobile.alert.AlertSource
+import com.watchout.mobile.fakes.FakeAlertRepository
+import com.watchout.mobile.fakes.FakeSmsSender
+import com.watchout.mobile.guardian.Guardian
+import com.watchout.mobile.sms.SmsSettings
+import com.watchout.mobile.sms.SmsSettingsStore
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.ZoneId
+import java.util.Base64
+
+class RobotFallHandlerTest {
+
+    private val alerts = FakeAlertRepository()
+    private val sms = FakeSmsSender()
+    private var uid: String? = "patient"
+    private var now = 1_000_000L
+    private val guardians = listOf(
+        Guardian("g1", "김딸", "딸", "01000000001"),
+        Guardian("g2", "김아들", "아들", "01000000002"),
+    )
+    private val settings = object : SmsSettingsStore {
+        override fun load() = SmsSettings(name = "홍길동", address = "서울시 어딘가", note = "")
+        override fun save(settings: SmsSettings) = Unit
+    }
+
+    private val handler = RobotFallHandler(
+        currentUid = { uid },
+        loadGuardians = { guardians },
+        alertRepo = alerts,
+        sms = sms,
+        settings = settings,
+        clock = { now },
+        zone = ZoneId.of("Asia/Seoul"),
+    )
+
+    private val fallTs = 1_795_000_000_000L
+    private val photoB64 = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))
+
+    /** 폰이 로봇카로 낙상 의심을 보냈다 */
+    private fun forward(ts: Long = fallTs) = handler.onFallForwarded(CarProtocol.fallSuspected(ts, 3.2f, "sensor"))
+
+    private fun confirmed(ts: Long? = fallTs, moving: Boolean? = false, photo: String? = photoB64) =
+        FallResult(true, "로봇카 카메라로 쓰러짐 확인", ts = ts, impactG = 3.2f, moving = moving, photoB64 = photo)
+
+    @Test
+    fun `쓰러짐 확정이면 사진 붙은 앱 알림과 보호자 전원 문자를 보낸다`() = runBlocking {
+        forward()
+
+        val outcome = handler.onResult(confirmed())
+
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+        val (savedUid, alert) = alerts.created.single()
+        assertEquals("patient", savedUid)
+        assertEquals(AlertSource.ROBOT, alert.source)
+        assertEquals(false, alert.moving)
+        assertEquals(AlertPhoto(byteArrayOf(1, 2, 3)), alert.photo)
+
+        assertEquals(listOf("01000000001", "01000000002"), sms.sent.map { it.first })
+        val text = sms.sent.first().second
+        assertTrue(text.startsWith("[WatchOut] 낙상사고가 일어났습니다."))
+        assertTrue(text.contains("- 대상: 홍길동"))
+        assertTrue(text.contains("- 장소: 서울시 어딘가"))
+        assertTrue(text.contains("- 움직임: 없음"))
+        assertTrue(text.contains("워치 충격 3.2g"))
+        assertTrue(text.contains("사진은 WatchOut 앱")) // 사진은 문자로 보내지 않는다
+        assertTrue(sms.sent.none { it.first == "119" })
+    }
+
+    @Test
+    fun `로봇카가 쓰러진 모습을 못 봤으면 아무것도 보내지 않는다`() = runBlocking {
+        forward()
+
+        val outcome = handler.onResult(FallResult(false, "쓰러진 모습이 보이지 않았어요", ts = fallTs))
+
+        assertEquals(RobotFallOutcome.NotConfirmed, outcome)
+        assertTrue(alerts.created.isEmpty())
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `폰이 요청하지 않은 결과는 가짜일 수 있어서 무시한다`() = runBlocking {
+        val outcome = handler.onResult(confirmed())
+
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED), outcome)
+        assertTrue(alerts.created.isEmpty())
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `낙상 시각이 다르거나 없으면 무시한다`() = runBlocking {
+        forward()
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH), handler.onResult(confirmed(ts = fallTs + 1)))
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH), handler.onResult(confirmed(ts = null)))
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `5분이 지나 온 결과는 무시한다`() = runBlocking {
+        forward()
+        now += RobotFallHandler.MAX_WAIT_MILLIS + 1
+
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.STALE), handler.onResult(confirmed()))
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `같은 결과가 두 번 와도 한 번만 알린다`() = runBlocking {
+        forward()
+        handler.onResult(confirmed())
+
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED), handler.onResult(confirmed()))
+        assertEquals(1, alerts.created.size)
+        assertEquals(2, sms.sent.size)
+    }
+
+    @Test
+    fun `로그인하지 않았으면 알리지 못했다고 알려준다`() = runBlocking {
+        uid = null
+        forward()
+
+        assertEquals(RobotFallOutcome.NotSignedIn, handler.onResult(confirmed()))
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `알림 저장이 실패해도 문자는 보낸다`() = runBlocking {
+        alerts.failCreate = true
+        forward()
+
+        val outcome = handler.onResult(confirmed())
+
+        assertEquals(RobotFallOutcome.Notified(alertSaved = false, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+    }
+
+    @Test
+    fun `문자 권한이 없으면 앱 알림만 보내고 알려준다`() = runBlocking {
+        sms.permitted = false
+        forward()
+
+        val outcome = handler.onResult(confirmed())
+
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 0, smsFailed = 2, noSmsPermission = true), outcome)
+    }
+
+    @Test
+    fun `사진이 깨졌거나 너무 크면 사진 없이 알린다`() = runBlocking {
+        assertNull(RobotFallHandler.decodePhoto("!!! 깨진 값"))
+        assertNull(RobotFallHandler.decodePhoto(""))
+        val big = Base64.getEncoder().encodeToString(ByteArray(AlertPhoto.MAX_BYTES + 1))
+        assertNull(RobotFallHandler.decodePhoto(big))
+
+        forward()
+        handler.onResult(confirmed(photo = "!!!"))
+        assertNull(alerts.created.single().second.photo)
+    }
+}

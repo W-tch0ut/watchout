@@ -15,6 +15,9 @@ import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.MainActivity
+import com.watchout.mobile.WatchOutApp
+import com.watchout.mobile.emergency.RobotFallHandler
+import com.watchout.mobile.emergency.RobotFallOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,7 @@ import kotlinx.coroutines.launch
  * 폰이 로봇카와 MQTT 연결을 유지하는 서비스 (앱 화면을 닫아도 돈다. 알림이 떠 있다).
  *
  * - 로봇카의 상태·낙상 확인 결과를 받아 [CarHub]와 워치에 알린다.
+ * - 쓰러짐이 확정되면 [RobotFallHandler]가 보호자 앱 알림·문자·119 시뮬레이션을 한다 (#78).
  * - 워치가 보낸 명령·낙상 의심([WatchMessageListener])을 로봇카에 전달한다 ([forward]).
  *
  * 워치는 로봇카와 직접 말하지 않는다. 로봇카와의 통신은 이 서비스 하나가 맡는다.
@@ -35,6 +39,7 @@ class CarConnectionService : Service(), CarLink.Listener {
     private var link: CarLink? = null
     private var car: CarInfo? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,10 +104,30 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
-        val title = if (result.confirmed) "쓰러짐 확인 → 보호자에게 알렸어요" else "쓰러진 모습이 보이지 않았어요"
-        CarHub.log(if (result.confirmed) "📨 $title" else "👀 $title")
-        notifyFall(title, result.message)
-        scope.launch { WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, json) }
+        scope.launch {
+            // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다)
+            val (title, text) = when (val outcome = fallHandler.onResult(result)) {
+                is RobotFallOutcome.Ignored -> {
+                    CarHub.log("⚠ ${outcome.reason.message}")
+                    return@launch // 가짜·지난 결과는 워치에도 알리지 않는다
+                }
+                RobotFallOutcome.NotConfirmed -> "쓰러진 모습이 보이지 않았어요" to "보호자에게 알리지 않았어요"
+                RobotFallOutcome.NotSignedIn -> "쓰러짐 확인 — 로그인이 필요해요" to
+                    "로그인하지 않아 보호자에게 알리지 못했어요. 앱에서 로그인해 주세요"
+                is RobotFallOutcome.Notified -> "쓰러짐 확인 → 보호자에게 알렸어요" to describe(outcome)
+            }
+            CarHub.log("📨 $title")
+            notifyFall(title, text)
+            val forWatch = result.copy(message = title, photoB64 = null)
+            WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, CarProtocol.fallResultForWatch(forWatch))
+        }
+    }
+
+    /** "앱 알림 ✓ · 문자 2명 · 🚑 119 연락(시뮬레이션)" 같은 한 줄 */
+    private fun describe(o: RobotFallOutcome.Notified): String {
+        val app = if (o.alertSaved) "앱 알림 ✓" else "앱 알림 실패"
+        val sms = if (o.noSmsPermission) "문자 권한 없음" else "문자 ${o.smsSent}명"
+        return "$app · $sms · 🚑 119 연락(시뮬레이션, 실제로 연락하지 않음)"
     }
 
     private fun setState(state: LinkState, message: String) {
@@ -143,7 +168,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         .setContentIntent(openApp())
         .build()
 
-    /** 낙상 의심·결과를 폰에도 알린다 (보호자 문자는 로봇카가 보낸다) */
+    /** 낙상 의심·결과를 폰에도 알린다 (보호자 알림·문자는 폰이 보낸다, #78) */
     fun notifyFall(title: String, text: String) {
         getSystemService(NotificationManager::class.java).notify(
             NOTIFY_FALL,
@@ -151,6 +176,7 @@ class CarConnectionService : Service(), CarLink.Listener {
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle(title)
                 .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text)) // 긴 안내도 펼쳐서 보이게
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(openApp())
                 .setAutoCancel(true)
@@ -190,6 +216,8 @@ class CarConnectionService : Service(), CarLink.Listener {
         fun forwardFall(json: String): Boolean {
             val service = instance ?: return false
             service.notifyFall("⚠ 낙상 의심", "워치가 충격을 감지했고 10초간 응답이 없어요. 로봇카가 확인하러 가요")
+            // 보내기 전에 기억해 둔다 → 이 낙상 의심과 맞는 로봇카 결과만 받는다
+            service.fallHandler.onFallForwarded(json)
             return service.send(CarProtocol::fallTopic, json)
         }
     }

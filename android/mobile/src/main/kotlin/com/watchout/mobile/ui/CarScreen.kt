@@ -1,6 +1,7 @@
 package com.watchout.mobile.ui
 
 import android.Manifest
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,6 +68,13 @@ fun CarScreen(vm: CarViewModel, user: AppUser, onChangeMode: () -> Unit, onSignO
         )
 
         if (connected) {
+            if (isDebuggable()) {
+                // 개발용(debug 빌드에서만 보임): 워치 없이 #78 흐름 확인. 실제 사용자 화면에는 나오지 않는다
+                OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
+                    Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
+                }
+                state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
             Text("최근 일", style = MaterialTheme.typography.titleSmall)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 if (state.events.isEmpty()) item { Text("워치로 손짓하면 여기에 기록돼요", style = MaterialTheme.typography.bodySmall) }
@@ -121,3 +131,8 @@ private fun LinkCard(link: CarLinkState, onDisconnect: () -> Unit) {
         }
     }
 }
+
+/** debug 빌드(개발자가 PC에서 설치한 앱)인가. 개발용 버튼은 이때만 보인다 */
+@Composable
+private fun isDebuggable(): Boolean =
+    LocalContext.current.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
