@@ -59,13 +59,22 @@
 - Hiwonder 도커 컨테이너에서는 `/home/ubuntu/ros2_ws/.typerc`의 `export ROS_DOMAIN_ID=`에서 설정한다.
 
 ## 개발 환경
-| 항목 | 버전 |
-|---|---|
-| Android Studio | (예: Ladybug 2024.2) |
-| Kotlin | (예: 2.0) |
-| Python | (예: 3.11) |
-| TensorFlow | (예: 2.16) |
-| OpenCV / MediaPipe | (예: 4.10 / 0.10) |
+아래는 지금 리포·기기에서 실제로 쓰는 버전이다 (2026-11-30). 버전을 올리면 해당 설정 파일과 이 표를 같은 PR에서 바꾼다.
+
+| 항목 | 버전 | 어디서 정하나 |
+|---|---|---|
+| Android Studio (선택) | 2026.2.2 | 앱을 빌드하는 PC만. 없어도 된다: JDK 17 이상 + Android SDK가 있으면 `android/`에서 `.\gradlew :mobile:installDebug`로 빌드·설치한다. SDK 위치는 `android/local.properties`의 `sdk.dir` (커밋 안 함) |
+| Kotlin / AGP / Gradle | 2.4.21 / 9.5.3 / 9.9.2 | `android/gradle/libs.versions.toml`, `gradle-wrapper.properties` |
+| JDK (컴파일 대상) | 17 | 각 모듈 `build.gradle.kts` |
+| Android SDK | compile 37, target 36, min 26(폰) / 30(워치, Wear OS 3+) | 각 모듈 `build.gradle.kts` |
+| Firebase BOM | 35.2.0 | `libs.versions.toml` |
+| Python (PC·CI) | 3.12 | `.python-version` |
+| Python (로봇카 컨테이너 h1-car) | 3.10.12 (ROS2 Humble) | Hiwonder 이미지 `ros:humble-export` |
+| OpenCV / NumPy (PC 데모) | 5.1.0.95 / 2.2.6 | `demo/requirements.txt`, `requirements.txt` |
+| OpenCV / NumPy (로봇카 컨테이너) | 4.5.4 / 1.26.4 | 컨테이너에 설치된 것 (우리 코드는 둘 다에서 돈다) |
+| MQTT | paho-mqtt 2.2.0 (Python), Paho 1.2.5 (Android), mosquitto 2.0.21 (차 본체) | `demo/requirements.txt`, `libs.versions.toml` |
+| Node.js (푸시 함수) | 22 | `firebase/functions/package.json` |
+| TensorFlow Lite / MediaPipe | 아직 안 씀 (#44, #46에서 정해 기록) | |
 
 - Python 버전은 `.python-version` 파일이 기준이다 (CI도 이 파일을 읽는다).
 - Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다.
@@ -100,6 +109,7 @@
 - 장애물 (#80 `StopPolicy`): **0.70m**부터 감속(멈춤 거리 바로 앞 30% 속도), **0.40m**에서 멈춤. 0.30m보다 가까이 보던 장애물이 사라지면 사각지대(카메라는 약 15~20cm 안을 못 잼)로 보고 멈춤. 0.5초보다 오래된 거리 값은 무시
 - 사람 다가가기 (#84 `PersonApproach`, 시험용 노드): 사람 찾기 신뢰도 **0.5** 이상(헤일로 YOLOv8s), 가장 가까운 사람을 고름(주인 구별은 워치로 나중에). 최대 0.15m/s, **1.00m**부터 감속(최소 30%), **0.60m**에서 도착·멈춤. 방향이 **20°**보다 틀어지면 제자리 회전(최대 0.5rad/s), **4°** 안이면 직진. 사람이 안 보이면 0.5초 기다린 뒤 마지막으로 본 쪽으로 0.3rad/s로 돌며 찾고, **10초** 지나면 포기. 최대 30초. 앞 장애물은 `StopPolicy`를 따른다
 - 옆걸음 비켜 가기 (#94 `Sidestep`): 앞 0.40m 안이 막혔고 사람이 장애물보다 **0.20m** 이상 뒤에 있으면, 왼쪽·오른쪽 중 더 빈 쪽(비슷하면 사람 쪽)으로 **0.10m/s** 옆걸음. 앞(0.50m 안)이 뚫리면 **0.10m** 더 가서 다시 다가가기. 한 번에 최대 **0.30m**, 가는 쪽이 0.50m 안에 막히거나 다 가도 안 뚫리면 멈춤(blocked). 한 번 다가가는 동안 최대 **3번**. 카메라는 차 바로 옆을 못 본다
+- 속도 명령 감시 (#90 `CmdVelWatchdog`): 움직이라는 명령이 오다가 **0.5초** 동안 `/controller/cmd_vel`·`/cmd_vel` 명령이 없으면 0 속도를 보낸다. 바퀴 노드는 움직이는 동안 0.5초보다 자주(0.1초마다) 보내야 한다
 - 움직임 상한 (#82 `car/motion.py`): 앞뒤 기본 0.2m/s(최대 0.3), 회전 1.0rad/s(최대 2.0), 다가가기 최대 5초, 앞 ≤100cm, 뒤 ≤30cm, 회전 ≤180°. 막혀서 1초 넘게 서 있으면 도착으로 본다
 - 쓰러짐 판단(카메라): **#46에서 정해 기록한다.** 그 전에는 차 노드의 `--vision ask`로 사람이 y/n을 정한다
 - 응급 사진: 320×240 JPEG, 500KB 이하, 쓰러짐 확정 때만. 차에 저장하지 않는다
@@ -119,6 +129,7 @@
 - **119는 실제로 연락하지 않는다.** 테스트와 데모에서는 시뮬레이션(화면 표시, 팀원 번호로 문자 등)만 쓴다.
 - **응급 문자(보호자 알림)는 환자 폰이 직접 보낸다** (팀 결정, #72의 `SmsSender` 방식). 로봇카나 PC 데모에 문자 발송 경로를 따로 만들지 않는다.
 - 로봇카·로봇팔 코드는 **멈춤 명령을 항상 가장 먼저** 처리하고, 통신이 끊기면 스스로 멈추게 한다.
+- Hiwonder controller는 마지막 속도를 계속 유지한다. 차를 쓰는 동안 `python3 -m car.cmd_vel_watchdog_node`를 켜 두어, 명령 노드가 죽어도 차가 멈추게 한다 (#90).
 - 모터·로봇팔 제어 로직(속도 제한, 각도 범위 등)은 실제 기기 없이도 테스트할 수 있게 하드웨어 접근 부분과 분리해서 작성한다.
 
 ## 설계 문서화 (UML)
