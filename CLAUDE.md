@@ -59,13 +59,22 @@
 - Hiwonder 도커 컨테이너에서는 `/home/ubuntu/ros2_ws/.typerc`의 `export ROS_DOMAIN_ID=`에서 설정한다.
 
 ## 개발 환경
-| 항목 | 버전 |
-|---|---|
-| Android Studio | (예: Ladybug 2024.2) |
-| Kotlin | (예: 2.0) |
-| Python | (예: 3.11) |
-| TensorFlow | (예: 2.16) |
-| OpenCV / MediaPipe | (예: 4.10 / 0.10) |
+아래는 지금 리포·기기에서 실제로 쓰는 버전이다 (2026-11-30). 버전을 올리면 해당 설정 파일과 이 표를 같은 PR에서 바꾼다.
+
+| 항목 | 버전 | 어디서 정하나 |
+|---|---|---|
+| Android Studio (선택) | 2026.2.2 | 앱을 빌드하는 PC만. 없어도 된다: JDK 17 이상 + Android SDK가 있으면 `android/`에서 `.\gradlew :mobile:installDebug`로 빌드·설치한다. SDK 위치는 `android/local.properties`의 `sdk.dir` (커밋 안 함) |
+| Kotlin / AGP / Gradle | 2.4.21 / 9.5.3 / 9.9.2 | `android/gradle/libs.versions.toml`, `gradle-wrapper.properties` |
+| JDK (컴파일 대상) | 17 | 각 모듈 `build.gradle.kts` |
+| Android SDK | compile 37, target 36, min 26(폰) / 30(워치, Wear OS 3+) | 각 모듈 `build.gradle.kts` |
+| Firebase BOM | 35.2.0 | `libs.versions.toml` |
+| Python (PC·CI) | 3.12 | `.python-version` |
+| Python (로봇카 컨테이너 h1-car) | 3.10.12 (ROS2 Humble) | Hiwonder 이미지 `ros:humble-export` |
+| OpenCV / NumPy (PC 데모) | 5.1.0.95 / 2.2.6 | `demo/requirements.txt`, `requirements.txt` |
+| OpenCV / NumPy (로봇카 컨테이너) | 4.5.4 / 1.26.4 | 컨테이너에 설치된 것 (우리 코드는 둘 다에서 돈다) |
+| MQTT | paho-mqtt 2.2.0 (Python), Paho 1.2.5 (Android), mosquitto 2.0.21 (차 본체) | `demo/requirements.txt`, `libs.versions.toml` |
+| Node.js (푸시 함수) | 22 | `firebase/functions/package.json` |
+| TensorFlow Lite / MediaPipe | 아직 안 씀 (#44, #46에서 정해 기록) | |
 
 - Python 버전은 `.python-version` 파일이 기준이다 (CI도 이 파일을 읽는다).
 - Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다.
