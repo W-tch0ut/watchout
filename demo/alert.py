@@ -1,7 +1,9 @@
-"""낙상이 확인되면 보낼 문자를 만들고, 받을 사람을 정한다.
+"""낙상이 확인되면 119 시뮬레이션 기록에 남길 문자를 만든다.
 
-- 보호자에게는 실제 문자를 보낼 수 있다 (--send-sms, 문자 API 키가 있을 때).
+- 보호자 문자는 로봇카가 보내지 않는다. **환자 폰이 직접** 보낸다 (CLAUDE.md 팀 결정, #78).
 - 119·112 같은 긴급 번호에는 **절대 실제로 보내지 않는다** (CLAUDE.md 규칙). 항상 시뮬레이션이다.
+- 문자 본문은 폰 앱 SmsTemplate.compose(android/mobile/.../sms/SmsSettings.kt)와 같은 모양이다.
+  한쪽을 바꾸면 다른 쪽도 맞춘다.
 """
 
 from __future__ import annotations
@@ -13,7 +15,10 @@ from datetime import datetime
 # 실제로 연락하면 안 되는 긴급 번호 (국내·국외)
 BLOCKED_NUMBERS = {"119", "112", "110", "111", "113", "117", "118", "122", "125", "911", "999"}
 
-MAX_TEXT_CHARS = 1000  # 문자 API 본문 제한 (한글 1,000자)
+MAX_TEXT_CHARS = 1000  # 문자 본문 제한 (한글 1,000자)
+
+# 문자로는 사진을 보내지 않는다. 사진은 보호자 앱(응급 알림)에서만 본다.
+PHOTO_LINE = "사진은 WatchOut 앱 보호자 모드에서 확인하세요."
 
 
 @dataclass(frozen=True)
@@ -25,19 +30,6 @@ class Profile:
     note: str = ""
 
 
-@dataclass(frozen=True)
-class Recipient:
-    label: str
-    phone: str
-
-
-@dataclass(frozen=True)
-class Delivery:
-    recipient: Recipient
-    simulate: bool  # True면 실제로 보내지 않고 outbox에만 남긴다
-    reason: str
-
-
 def normalize_phone(phone: str) -> str:
     return re.sub(r"\D", "", phone)
 
@@ -47,23 +39,6 @@ def is_blocked(phone: str) -> bool:
     return normalize_phone(phone) in BLOCKED_NUMBERS
 
 
-def plan_deliveries(
-    guardians: list[Recipient], emergency: Recipient | None, send_real: bool
-) -> list[Delivery]:
-    """누구에게 실제로 보내고 누구에게 시뮬레이션할지 정한다."""
-    out = []
-    for g in guardians:
-        if is_blocked(g.phone):
-            out.append(Delivery(g, True, "긴급 번호는 실제로 보내지 않음"))
-        elif send_real:
-            out.append(Delivery(g, False, "보호자에게 실제 문자"))
-        else:
-            out.append(Delivery(g, True, "시뮬레이션 (--send-sms 없음)"))
-    if emergency is not None:
-        out.append(Delivery(emergency, True, "119는 항상 시뮬레이션"))
-    return out
-
-
 def compose_message(
     profile: Profile,
     when: datetime,
@@ -71,18 +46,18 @@ def compose_message(
     confirmed_by: str,
     moving: bool | None,
 ) -> str:
-    """보호자·119 시뮬레이션에 보낼 문자 본문"""
+    """119 시뮬레이션에 남길 문자 본문 (폰이 보호자에게 보내는 문자와 같은 모양)"""
     lines = [
         "[WatchOut] 낙상사고가 일어났습니다.",
-        f"- 대상: {profile.name}",
+        f"- 대상: {profile.name or '(이름 없음)'}",
         f"- 시각: {when:%Y-%m-%d %H:%M:%S}",
-        f"- 장소: {profile.address}",
+        f"- 장소: {profile.address or '(주소 없음)'}",
         f"- 상황: 워치 충격 {impact_g:.1f}g, 10초간 응답 없음, {confirmed_by}",
     ]
     if moving is not None:
         lines.append(f"- 움직임: {'있음' if moving else '없음'}")
     if profile.note:
         lines.append(f"- 참고: {profile.note}")
-    lines.append("현장 사진을 함께 보냅니다.")
+    lines.append(PHOTO_LINE)
     text = "\n".join(lines)
     return text[:MAX_TEXT_CHARS]
