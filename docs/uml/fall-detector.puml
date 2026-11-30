@@ -1,0 +1,105 @@
+' 카메라 쓰러짐 판단 (#46): car/fall_detector.py, car/pose_estimator.py, car/fall_check.py
+@startuml
+title 쓰러짐 판단 (#46) — 클래스 구조
+
+interface FallJudge <<Protocol>> {
+    + judge(frame: ndarray | None): bool
+}
+
+class DemoJudge {
+    + MODES: tuple
+    + mode: str
+    + judge(frame: ndarray | None): bool
+}
+
+class PoseFallJudge {
+    - _estimator: PoseEstimator
+    - _min_person_score: float
+    + last_posture: str
+    + judge(frame: ndarray | None): bool
+    + moving(first: ndarray | None, second: ndarray | None): bool | None
+}
+
+abstract class PoseEstimator {
+    + estimate(image_bgr: ndarray): list[Pose] {abstract}
+}
+
+class HailoPoseEstimator {
+    - _model_path: str
+    - _pipeline: InferVStreams
+    + open(): None
+    + close(): None
+    + infer_raw(image_bgr: ndarray): tuple[dict, Letterbox]
+    + estimate(image_bgr: ndarray): list[Pose]
+}
+
+class Pose {
+    + keypoints: ndarray  ' (17, 3) 픽셀 x, y, 확신도
+    + score: float
+    + point(index: int): ndarray | None
+    + middle(left: int, right: int): ndarray | None
+    + torso_length(): float | None
+    + area(): float
+}
+
+class Letterbox {
+    + scale: float
+    + model_width: int
+    + model_height: int
+}
+
+note right of PoseFallJudge
+  classify_posture(pose): str
+    몸통 > 60° → lying
+    옆으로 넓고(가로/세로 ≥ 1.4) 몸통 > 40° → lying
+    허벅지 > 50° → sitting, 나머지 standing
+  choose_person(poses): 신뢰도 ≥ 0.5 중 가장 큰 사람
+  pose_moving(a, b): 관절 이동 > 몸통의 8% → 움직임
+end note
+
+note right of HailoPoseEstimator
+  parse_pose_outputs(outputs, letterbox, ...)
+  YOLOv8-Pose 출력(칸 크기 8·16·32)을 풀어
+  원래 사진 픽셀 좌표의 Pose 로 (헤일로 없이 테스트)
+end note
+
+FallJudge <|.. DemoJudge
+FallJudge <|.. PoseFallJudge
+PoseEstimator <|-- HailoPoseEstimator
+PoseFallJudge o-- PoseEstimator
+PoseEstimator --> Pose
+HailoPoseEstimator --> Letterbox
+@enduml
+
+@startuml
+title 쓰러짐 판단 (#46) — 낙상 확인 흐름 (이중 확인: 워치 + 카메라)
+
+actor 사용자
+participant 워치
+participant 폰
+participant "WatchOutCarNode\n(--vision pose)" as Node
+participant "run_fall_check" as Check
+participant PoseFallJudge as Judge
+participant HailoPoseEstimator as Est
+
+사용자 -> 워치 : 넘어짐 (충격)
+워치 -> 워치 : FallDetector 충격 감지\n10초 안에 취소 안 함
+워치 -> 폰 : 낙상 의심
+폰 -> Node : fall {"event":"fall_suspected"}
+Node -> Check : run_fall_check(event, judge, steps)
+Check -> Node : 다가가기 (approach)
+Check -> Node : 사진 1 (capture)
+Check -> Judge : judge(사진 1)
+Judge -> Est : estimate(사진 1)
+Est --> Judge : 자세들
+Judge --> Check : 누움? (True / False)
+alt 누움 (카메라도 쓰러짐)
+    Check -> Node : 1초 뒤 사진 2
+    Check -> Judge : moving(사진 1, 사진 2)
+    Judge --> Check : 움직임 (자세 좌표 비교)
+    Check -> 폰 : fall/result confirmed=true, moving, 작은 사진
+else 누움 아님 · 사람 안 보임 · 사진 없음
+    Check -> 폰 : fall/result confirmed=false (사진 없음)
+end
+note over Node, Est : 영상은 차 안에서만 분석. 사진은 저장하지 않고 확정일 때만 폰으로
+@enduml

@@ -96,7 +96,10 @@ PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야
 
 - 낙상 시험: 폰 로봇카 화면의 🆘 낙상 테스트(debug 빌드) → 탭 3에서 y/n. 결과 줄 `fall result sent: confirmed=True, moving=False, photo=8KB`에서
   `photo=none`이면 컬러 영상을 못 받은 것이다 (위에 `no color frame` 경고가 함께 나온다). 확정(y)이면 폰이 보호자에게 **진짜 문자**를 보내니 보호자 번호를 팀원 번호로 둔다.
-- `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님). 실제 비전 AI는 #46.
+- `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님).
+- `--vision pose`: 헤일로 자세 AI(YOLOv8s-Pose)로 쓰러짐을 판단한다 (#46). 처음 한 번 `python3 -m car.pose_check`로
+  모델 파일·출력 모양·속도를 확인한다 (차는 안 움직임). 모델이 다른 곳에 있으면 `--pose-model 경로.hef`.
+  결과 줄에 `posture=lying`처럼 본 자세가 함께 찍힌다. 헤일로는 한 번에 한 프로그램만 쓰므로 사람 다가가기 노드(#84)와 동시에 켜지 않는다.
 - `--speed 0.2`(m/s, 최대 0.3), `--turn-speed 1.0`(rad/s), `--approach-s 5`(이리 와 최대 초). 바퀴가 안 돌면 배터리(`http://차주소:8081`, 7.4V 근처면 충전)와 속도를 확인한다.
 - `car/obstacle_stop_node.py`(#80 시험용)와 **동시에 켜지 않는다.** 두 노드가 같은 바퀴에 명령하면 서로 덮어쓴다.
 
