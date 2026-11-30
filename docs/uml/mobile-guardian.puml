@@ -195,6 +195,43 @@ package "com.watchout.mobile.family" {
     }
 }
 
+package "com.watchout.mobile.push" {
+    class FallPush <<data>> {
+        + patientUid: String
+        + alertId: String
+        + patientName: String
+        + moving: Boolean?
+        + isTest: Boolean
+        + title: String
+        + body: String
+        + notificationId: Int
+        + {static} parse(data: Map<String, String>): FallPush?
+    }
+    interface PushTokenRepository {
+        + save(uid: String, token: String): Unit
+        + remove(uid: String, token: String): Unit
+    }
+    class FirestorePushTokenRepository {
+        - db: FirebaseFirestore
+    }
+    class PushRegistrar {
+        - tokens: PushTokenRepository
+        - currentToken: suspend () -> String?
+        - saved: Pair<String, String>?
+        + register(uid: String): Boolean
+        + onNewToken(uid: String?, token: String): Boolean
+        + unregister(uid: String): Boolean
+    }
+    class AlertNotifier {
+        - context: Context
+        + show(push: FallPush): Unit
+    }
+    class WatchOutMessagingService <<FirebaseMessagingService>> {
+        + onMessageReceived(message: RemoteMessage): Unit
+        + onNewToken(token: String): Unit
+    }
+}
+
 package "com.watchout.mobile.ui" {
     class GuardianScreen <<Composable>> {
         + GuardianScreen(vm: GuardianViewModel, patientVm: PatientViewModel, user: AppUser, ...): Unit
@@ -240,6 +277,15 @@ RobotFallHandler o-- AlertRepository
 RobotFallHandler o-- SmsSender
 RobotFallHandler --> AlertPhoto
 note right of RobotFallHandler : CarConnectionService(phone-watch-link.puml)가\n로봇카 결과를 넘겨준다 (#78)
+
+PushTokenRepository <|.. FirestorePushTokenRepository
+PushRegistrar o-- PushTokenRepository
+WatchOutMessagingService --> FallPush
+WatchOutMessagingService --> AlertNotifier
+WatchOutMessagingService --> PushRegistrar
+AlertNotifier --> FallPush
+note bottom of PushRegistrar : 로그인하면 register, 로그아웃 직전 unregister
+(MainActivity). 역할과 상관없이 등록한다 (#77)
 @enduml
 
 @startuml mobile-guardian-link-flow
@@ -322,4 +368,42 @@ else 응답 없음
   end
   S -> W : 결과 (사진 빼고)
 end
+@enduml
+
+@startuml mobile-guardian-push-flow
+title 응급 알림 → 보호자 폰 푸시 (#77, 서버는 Blaze 요금제에서 배포)
+
+actor "보호자" as G
+participant "보호자 폰 앱
+(PushRegistrar)" as GApp
+database "Firestore" as DB
+participant "환자 폰 앱
+(RobotFallHandler /
+PatientViewModel)" as PApp
+participant "Cloud Function
+sendFallPush" as Fn
+participant "FCM" as FCM
+participant "보호자 폰
+WatchOutMessagingService" as Svc
+
+== 로그인할 때 ==
+G -> GApp : 로그인
+GApp -> FCM : 내 푸시 주소(토큰)?
+FCM --> GApp : token
+GApp -> DB : users/{보호자}/pushTokens/{token} 저장 (본인만)
+
+== 응급 알림이 생기면 ==
+PApp -> DB : users/{환자}/alerts/{id} 만들기 (쓰러짐 확정 / 테스트)
+DB -> Fn : 새 알림 (onDocumentCreated)
+Fn -> DB : links → 보호자 uid, patients/{환자}.name, pushTokens 읽기
+Fn -> FCM : sendEach(data: type, patientUid, alertId,
+patientName, moving, source) — 사진 없음
+FCM -> Svc : data 메시지 (앱이 꺼져 있어도 깨움)
+Svc -> Svc : FallPush.parse
+Svc -> G : 알림창 "🚨 ○○님 쓰러짐 확인"
+G -> GApp : 알림 누르기 → 보호자 화면 (사진은 여기서만)
+Fn -> DB : 못 쓰는 토큰 지우기
+
+== 로그아웃할 때 ==
+GApp -> DB : 내 token 지우기 (로그아웃 전에)
 @enduml
