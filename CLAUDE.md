@@ -25,7 +25,26 @@
 | 🔧 HW — 로봇팔 | 조성완 | 로봇팔 집기·놓기, 위치 보정, 물건 위치 찾기 |
 | 💻 SW | 구주영, 김은진 | 워치 앱·제스처·충격 감지, 쓰러짐 판단 AI, 워치↔차 통신, 서버·응급 알림, 보호자 앱 |
 
-- HW와 SW는 **명령 메시지**(예: `{"cmd": "approach"}`, `{"cmd": "grab", "target": "phone"}`)로 만난다. 메시지 형식이 정해지면 이 문서에 기록하고, 모든 코드는 이 형식을 따른다.
+- HW와 SW는 **명령 메시지**(예: `{"cmd": "approach"}`, `{"cmd": "grab", "target": "phone"}`)로 만난다. 형식은 아래 "명령 메시지 형식"을 따른다.
+
+## 명령 메시지 형식 (#34)
+- **통신**: Wi-Fi + MQTT (포트 1883). 브로커는 로봇카 본체의 mosquitto, 데모에서는 PC. **폰**이 차에 접속하고, 워치는 폰을 거친다.
+- **차 찾기**: 차가 1초마다 UDP 방송(포트 **47474**)
+  `{"type":"watchout_car","id":"wo-pi","name":"WatchOut 로봇카","host":"<차 IP>","port":1883}`
+- **토픽** (`{id}` = 차 id, 실제 차는 `wo-pi`)
+
+| 토픽 | 방향 | 내용 |
+|---|---|---|
+| `watchout/cars/{id}/cmd` | 폰 → 차 | `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":1796...}` |
+| `watchout/cars/{id}/status` | 차 → 폰 | `{"state":"moving","msg":"사용자에게 가는 중"}` (`state`: `idle`·`moving`·`checking`) |
+| `watchout/cars/{id}/fall` | 폰 → 차 | `{"event":"fall_suspected","ts":1796...,"impact_g":3.1,"source":"sensor"}` |
+| `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"...","ts":(받은 값),"impact_g":(받은 값),"moving":false,"photo_b64":"..."}` |
+
+- **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
+- `source`(`gesture`·`voice`·`button`), `gesture`, `ts`(epoch ms)는 덧붙이는 정보다. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
+- `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
+- 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다.
+- 코드: `demo/protocol.py`(Python)와 `android/gesture/.../CarProtocol.kt`(Kotlin). **한쪽을 바꾸면 다른 쪽과 이 표도 같이 바꾼다.**
 
 ## 기술 스택 (안)
 - 워치: Wear OS, Kotlin / 제스처 인식 TensorFlow Lite
@@ -52,9 +71,36 @@
 - Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다.
 
 ## 데이터 규칙
-- **워치 센서**: 6축 데이터, 가속도(ax, ay, az) + 자이로(gx, gy, gz)
+- **워치 센서**: 6축 데이터, 가속도(ax, ay, az, 단위 m/s²) + 자이로(gx, gy, gz, 단위 rad/s)
 - **카메라**: 로봇카 카메라 영상·사진
-- 저장 형식, 컬럼 순서, 샘플링 주기, 파일 이름 규칙, 충격 감지·쓰러짐 판단 기준값은 팀에서 정한 뒤 이 섹션에 기록하고, 모든 코드는 이 값을 따른다.
+- 아래 값은 지금 코드가 쓰는 값이다. 값을 바꾸면 코드와 이 문서를 **같은 PR에서** 바꾼다.
+
+### 제스처 데이터 (#41)
+- 샘플링: **50Hz** (`SensorStreamer`, 20ms 간격. 더 자주 오면 18ms보다 가까운 샘플은 건너뜀)
+- 한 번 녹화: 3초 카운트다운 → **2.5초** 녹화 (정상이면 약 125개, 50개 미만이면 버림)
+- CSV (`GestureRecording`): 첫 줄은 `#` 정보 줄, 그다음 헤더
+  ```
+  # label=push,hand=LEFT,rate_hz=50,started_at=2026-11-27T10:15:30.120+09:00
+  timestamp_ms,ax,ay,az,gx,gy,gz
+  ```
+  - `timestamp_ms`는 녹화 시작을 0으로 한 상대 시간. 값은 착용 손 보정 **전** 원본(보정은 학습 코드에서 `hand`를 보고 한다)
+  - pandas: `pd.read_csv(path, comment="#")`
+- 파일 이름: `<제스처id>__yyyyMMdd-HHmmss-SSS.csv` (예: `push__20261127-101530-120.csv`)
+- 연속 기록(`ContinuousRecorder`, 삼성 제스처 수집용): 200Hz 요청(실제 약 100Hz), `session__<시각>.csv`, 헤더 `epoch_ms,sensor,values...`(`sensor`: `acc`·`gyr`·`ppg`)
+- 제스처 인식 신뢰도: **0.5 미만이면 무시**(`GestureRecognizer.minConfidence`)
+
+### 충격(낙상 의심) 감지 (#45, `FallDetector`)
+가속도 크기 g = √(ax²+ay²+az²) / 9.81. 세 단계를 **모두** 지나야 낙상 의심이다 (손짓만으로도 3~5g가 나와서 충격만 보면 오알림이 난다).
+1. 자유낙하: g < **0.5** 가 **150ms** 이상
+2. 충격: 그 뒤 **1초** 안에 g > **3.0**
+3. 정지: 충격 뒤 **2.5초** 동안 거의 안 움직임 (자이로 크기 ≤ **0.8 rad/s**, |g − 1| ≤ **0.3**)
+- 그다음 워치가 진동 + "괜찮으세요?" → **10초** 안에 취소하면 알리지 않고, 아니면 폰을 거쳐 로봇카에 `fall`을 보낸다 (`FallAlertTimer`).
+
+### 로봇카 판단 기준값
+- 장애물 (#80 `StopPolicy`): **0.70m**부터 감속(멈춤 거리 바로 앞 30% 속도), **0.40m**에서 멈춤. 0.30m보다 가까이 보던 장애물이 사라지면 사각지대(카메라는 약 15~20cm 안을 못 잼)로 보고 멈춤. 0.5초보다 오래된 거리 값은 무시
+- 움직임 상한 (#82 `car/motion.py`): 앞뒤 기본 0.2m/s(최대 0.3), 회전 1.0rad/s(최대 2.0), 다가가기 최대 5초, 앞 ≤100cm, 뒤 ≤30cm, 회전 ≤180°. 막혀서 1초 넘게 서 있으면 도착으로 본다
+- 쓰러짐 판단(카메라): **#46에서 정해 기록한다.** 그 전에는 차 노드의 `--vision ask`로 사람이 y/n을 정한다
+- 응급 사진: 320×240 JPEG, 500KB 이하, 쓰러짐 확정 때만. 차에 저장하지 않는다
 - 원본 데이터(`data/`), 영상·사진, 대용량 모델 파일은 **Git에 커밋하지 않는다**. 공유 드라이브에 두고, 리포에는 위치와 형식 설명만 남긴다.
 
 ## 보안·개인정보
