@@ -93,7 +93,7 @@ def run_fall_check(event: protocol.FallEvent, judge: FallJudge, steps: FallCheck
         else:
             steps.sleep(MOVE_CHECK_GAP_S)
             second = steps.capture()
-            moving = is_moving(first, second) if first is not None and second is not None else None
+            moving = _moving(judge, first, second)
             photo = second if second is not None else first
             jpeg = steps.encode_photo(photo) if photo is not None else None
             payload = protocol.fall_result(
@@ -103,6 +103,20 @@ def run_fall_check(event: protocol.FallEvent, judge: FallJudge, steps: FallCheck
         return payload
     finally:
         steps.status("idle", "대기 중")
+
+
+def _moving(judge: FallJudge, first: np.ndarray | None, second: np.ndarray | None) -> bool | None:
+    """움직임 판단. 판단기가 자세로 보는 moving()을 가졌으면 그것을(#46),
+    아니면 사진 차이(is_moving)를 쓴다.
+    자세로 모르면(None) 사진 차이로 한 번 더 본다."""
+    if first is None or second is None:
+        return None
+    by_pose = getattr(judge, "moving", None)
+    if callable(by_pose):
+        result = by_pose(first, second)
+        if result is not None:
+            return result
+    return is_moving(first, second)
 
 
 def describe_result(payload: str) -> str:
