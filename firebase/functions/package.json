@@ -1,0 +1,16 @@
+{
+  "name": "watchout-functions",
+  "private": true,
+  "description": "가족 응급 푸시 (#77). Blaze 요금제에서 배포한다.",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "firebase-functions": "7.4.0"
+  }
+}

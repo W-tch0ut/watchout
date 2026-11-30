@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
 import com.watchout.mobile.alert.AlertRepository
 import com.watchout.mobile.alert.FirestoreAlertRepository
 import com.watchout.mobile.auth.AuthRepository
@@ -17,6 +18,9 @@ import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
 import com.watchout.mobile.emergency.RobotFallHandler
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.tasks.await
+import com.watchout.mobile.push.FirestorePushTokenRepository
+import com.watchout.mobile.push.PushRegistrar
 import com.watchout.mobile.sms.PrefsSmsSettingsStore
 import com.watchout.mobile.sms.SmsSettingsStore
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
@@ -51,6 +55,15 @@ class AppContainer(context: Context) {
     val watchRepository: WatchRepository by lazy { DataLayerWatchRepository(context.applicationContext) }
     val carSession: CarSession by lazy { ServiceCarSession(context.applicationContext) }
     val smsSettingsStore: SmsSettingsStore by lazy { PrefsSmsSettingsStore(context.applicationContext) }
+
+    // 가족 응급 푸시(#77): 로그인하면 이 폰의 푸시 주소(FCM 토큰)를 내 계정 아래에 저장한다.
+    // google-services.json이 없는 빌드에서는 토큰을 못 받아서(null) 아무것도 안 한다.
+    val pushRegistrar: PushRegistrar by lazy {
+        PushRegistrar(
+            tokens = FirestorePushTokenRepository(FirebaseFirestore.getInstance()),
+            currentToken = { FirebaseMessaging.getInstance().token.await() },
+        )
+    }
 
     // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
     val robotFallHandler: RobotFallHandler by lazy {

@@ -1,6 +1,10 @@
 package com.watchout.mobile.ui
 
+import android.Manifest
 import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +57,14 @@ import com.watchout.mobile.link.LinkedPatient
 @Composable
 fun GuardianHomeScreen(vm: GuardianHomeViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
+    // 앱이 꺼져 있어도 오는 가족 응급 푸시(#77)를 띄우려면 알림 권한이 필요하다 (안드로이드 13+).
+    // 보호자 화면을 처음 열 때 한 번 묻는다. 거절해도 이 화면의 알림 목록은 그대로 보인다.
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     // 연결 끊기는 되돌릴 수 없어서 한 번 더 묻는다
     var leaving by remember { mutableStateOf<LinkedPatient?>(null) }
 
