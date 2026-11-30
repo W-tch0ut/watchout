@@ -11,19 +11,27 @@
     {"state": "moving", "msg": "사용자에게 가는 중"}
 - watchout/cars/{id}/fall (워치 → 차)
     {"event": "fall_suspected", "ts": ..., "impact_g": 3.1, "source": "sensor"}
-- watchout/cars/{id}/fall/result (차 → 워치)
-    {"confirmed": true, "msg": "보호자에게 알렸습니다"}
+- watchout/cars/{id}/fall/result (차 → 폰)
+    {"confirmed": true, "msg": "...", "ts": ..., "impact_g": 3.1,
+     "moving": false, "photo_b64": "..."}
+    ts·impact_g는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다).
+    moving·photo_b64(작은 JPEG, Base64)는 쓰러짐이 확정됐을 때만 넣는다 (#78).
+    보호자 알림·문자는 폰이 보낸다 (CLAUDE.md 팀 결정). 로봇카는 문자를 보내지 않는다.
 
 로봇카 찾기: 차가 UDP 방송(포트 47474)으로 1초마다 자기를 알린다.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import dataclass, field
 
 DISCOVERY_PORT = 47474
 DISCOVERY_TYPE = "watchout_car"
+
+# 응급 사진 최대 크기. 폰이 Firestore 알림 문서에 넣는 한도(500KB)와 같다.
+MAX_PHOTO_BYTES = 500 * 1024
 
 # 물건 이름(target) → 한국어 (워치 #71 GrabTarget과 같은 id)
 GRAB_TARGETS: dict[str, str] = {
@@ -135,8 +143,33 @@ def status(state: str, msg: str) -> str:
     return json.dumps({"state": state, "msg": msg}, ensure_ascii=False)
 
 
-def fall_result(confirmed: bool, msg: str) -> str:
-    return json.dumps({"confirmed": confirmed, "msg": msg}, ensure_ascii=False)
+def fall_result(
+    confirmed: bool,
+    msg: str,
+    *,
+    event: FallEvent | None = None,
+    moving: bool | None = None,
+    photo_jpeg: bytes | None = None,
+) -> str:
+    """낙상 확인 결과. 사진·움직임은 쓰러짐이 확정됐을 때만 넣는다."""
+    data: dict = {"confirmed": confirmed, "msg": msg}
+    if event is not None:
+        data["ts"] = event.ts
+        data["impact_g"] = event.impact_g
+    if confirmed:
+        if moving is not None:
+            data["moving"] = moving
+        photo = encode_photo(photo_jpeg)
+        if photo is not None:
+            data["photo_b64"] = photo
+    return json.dumps(data, ensure_ascii=False)
+
+
+def encode_photo(jpeg: bytes | None) -> str | None:
+    """사진을 메시지에 넣을 글자(Base64)로 바꾼다. 없거나 너무 크면 None (사진 없이 보낸다)."""
+    if not jpeg or len(jpeg) > MAX_PHOTO_BYTES:
+        return None
+    return base64.b64encode(jpeg).decode("ascii")
 
 
 def discovery(car_id: str, name: str, host: str, port: int) -> str:

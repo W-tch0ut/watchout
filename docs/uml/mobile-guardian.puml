@@ -1,8 +1,8 @@
-' 폰 앱 (:mobile 모듈) — 보호자 연결·응급 알림·문자 (#50)
-' 1) 클래스 구조  2) 초대 코드로 연결하는 흐름  3) 테스트 응급 알림 흐름
-' 로그인·연락처는 mobile-login.puml, 모드 선택은 mobile-app-mode.puml 참고
-
 @startuml mobile-guardian-classes
+' 폰 앱 (:mobile 모듈) — 보호자 연결·응급 알림·문자 (#50, #78)
+' 이 파일에는 그림이 4개: 1) 클래스 구조  2) 초대 코드 연결 흐름  3) 테스트 응급 알림 흐름  4) 로봇카 쓰러짐 확정 흐름
+' VS Code 미리보기(Alt+D)는 커서가 있는 그림 하나만 보여준다. 다른 그림은 그 @startuml 안을 클릭하고 Alt+D
+' 로그인·연락처는 mobile-login.puml, 모드 선택은 mobile-app-mode.puml 참고
 title 보호자 연결·응급 알림 — 클래스 구조
 skinparam classAttributeIconSize 0
 
@@ -135,6 +135,38 @@ package "com.watchout.mobile.patient" {
     }
 }
 
+package "com.watchout.mobile.emergency" {
+    class RobotFallHandler {
+        - currentUid: () -> String?
+        - loadGuardians: suspend (String) -> List<Guardian>
+        - alertRepo: AlertRepository
+        - sms: SmsSender
+        - settings: SmsSettingsStore
+        - pending: FallSuspected?
+        + onFallForwarded(json: String): Unit
+        + onResult(result: FallResult): RobotFallOutcome
+        + {static} MAX_WAIT_MILLIS: Long
+        + {static} decodePhoto(b64: String?): AlertPhoto?
+    }
+    interface RobotFallOutcome
+    class Ignored {
+        + reason: IgnoreReason
+    }
+    class Notified {
+        + alertSaved: Boolean
+        + smsSent: Int
+        + smsFailed: Int
+        + noSmsPermission: Boolean
+    }
+    class NotConfirmed <<object>>
+    class NotSignedIn <<object>>
+    enum IgnoreReason {
+        NOT_REQUESTED
+        TS_MISMATCH
+        STALE
+    }
+}
+
 package "com.watchout.mobile.family" {
     class GuardianHomeViewModel {
         - uid: String
@@ -197,6 +229,17 @@ AndroidSmsSender --> SmsMessages : 휴대폰 번호만
 GuardianScreen --> PatientViewModel
 GuardianScreen --> TestPhoto
 GuardianHomeScreen --> GuardianHomeViewModel
+
+RobotFallOutcome <|.. Ignored
+RobotFallOutcome <|.. Notified
+RobotFallOutcome <|.. NotConfirmed
+RobotFallOutcome <|.. NotSignedIn
+Ignored --> IgnoreReason
+RobotFallHandler --> RobotFallOutcome
+RobotFallHandler o-- AlertRepository
+RobotFallHandler o-- SmsSender
+RobotFallHandler --> AlertPhoto
+note right of RobotFallHandler : CarConnectionService(phone-watch-link.puml)가\n로봇카 결과를 넘겨준다 (#78)
 @enduml
 
 @startuml mobile-guardian-link-flow
@@ -242,4 +285,41 @@ G --> 보호자 : 받은 알림: 시각 · 쓰러짐 · 움직임 · 사진 · [
 보호자 -> G : [확인했어요]
 G -> DB : ackedBy, ackedByName, ackedAt (처음 한 번만)
 DB --> G : (다른 보호자 화면에도) "김딸님이 확인했어요"
+@enduml
+
+@startuml mobile-guardian-robot-flow
+title 로봇카 쓰러짐 확정 → 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
+actor 환자
+participant "워치" as W
+participant "환자 폰\nCarConnectionService" as S
+participant "RobotFallHandler" as H
+participant "로봇카\n(데모 PC)" as CAR
+database "Firestore\nusers/{환자}/alerts" as DB
+actor 보호자
+
+환자 -> W : 넘어짐
+W -> W : 충격 감지 → "괜찮으세요?" 10초
+alt 10초 안에 "괜찮아요"
+  W -> W : 취소 — 아무것도 보내지 않음 (사진도 없음)
+else 응답 없음
+  W -> S : 낙상 의심 {ts, impact_g}
+  S -> H : onFallForwarded (ts 기억)
+  S -> CAR : MQTT fall
+  CAR -> CAR : 다가가기 → 카메라 확인\n(영상은 로봇카 안에서만 분석)
+  CAR -> S : fall/result {confirmed, ts, moving, photo_b64}
+  S -> H : onResult(result)
+  alt 내가 보낸 ts와 다름 / 요청 없음 / 5분 지남
+    H --> S : Ignored — 무시 (가짜 메시지로 문자가 나가지 않게)
+  else confirmed = false
+    H --> S : NotConfirmed — 알리지 않음
+  else confirmed = true
+    H -> DB : 알림 저장 (source=robot, moving, 사진 ≤ 500KB)
+    H -> 보호자 : 등록된 번호마다 문자 (SmsTemplate, 사진은 앱에서)
+    note right of H : 저장이 실패해도 문자는 보낸다\n119 번호로는 보내지 않는다
+    H --> S : Notified(앱 알림, 문자 n명)
+    S -> 환자 : 폰 알림 "보호자에게 알렸어요 · 🚑 119 연락(시뮬레이션)"
+    DB --> 보호자 : 보호자 앱 받은 알림 (사진·움직임·[확인했어요])
+  end
+  S -> W : 결과 (사진 빼고)
+end
 @enduml

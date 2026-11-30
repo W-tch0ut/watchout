@@ -15,6 +15,8 @@ import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.DataLayerWatchRepository
 import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
+import com.watchout.mobile.emergency.RobotFallHandler
+import kotlinx.coroutines.flow.first
 import com.watchout.mobile.sms.PrefsSmsSettingsStore
 import com.watchout.mobile.sms.SmsSettingsStore
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
@@ -49,6 +51,17 @@ class AppContainer(context: Context) {
     val watchRepository: WatchRepository by lazy { DataLayerWatchRepository(context.applicationContext) }
     val carSession: CarSession by lazy { ServiceCarSession(context.applicationContext) }
     val smsSettingsStore: SmsSettingsStore by lazy { PrefsSmsSettingsStore(context.applicationContext) }
+
+    // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
+    val robotFallHandler: RobotFallHandler by lazy {
+        RobotFallHandler(
+            currentUid = { authRepository.currentUser.value?.uid },
+            loadGuardians = { uid -> guardianRepository.observe(uid).first() },
+            alertRepo = alertRepository,
+            sms = smsSender,
+            settings = smsSettingsStore,
+        )
+    }
 }
 
 /** 앱이 켜질 때 가장 먼저 만들어지는 객체. AndroidManifest의 android:name으로 연결한다. */

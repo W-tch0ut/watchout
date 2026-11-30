@@ -10,7 +10,12 @@ package com.watchout.gesture
  * | `watchout/cars/{carId}/cmd` | 워치 → 차 | 명령 `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":...}` |
  * | `watchout/cars/{carId}/status` | 차 → 워치 | 상태 `{"state":"moving","msg":"사용자에게 가는 중"}` |
  * | `watchout/cars/{carId}/fall` | 워치 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1}` |
- * | `watchout/cars/{carId}/fall/result` | 차 → 워치 | 확인 결과 `{"confirmed":true,"msg":"보호자에게 알렸습니다"}` |
+ * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}` |
+ *
+ * 낙상 확인 결과(#78): 로봇카는 확인 결과와 응급 사진만 폰에 보낸다. 보호자 알림·문자는 **폰이** 보낸다(CLAUDE.md 팀 결정).
+ * - `ts`·`impact_g`: 폰이 보낸 낙상 의심 값을 그대로 돌려준다. 폰은 자기가 보낸 낙상 의심과 맞는 결과만 받는다.
+ * - `moving`, `photo_b64`(320×240 JPEG을 Base64로): **쓰러짐이 확정됐을 때만** 넣는다.
+ * - 워치에는 사진을 빼고 [fallResultForWatch]로 보낸다.
  *
  * 로봇카 찾기: 차는 Wi-Fi에 1초마다 UDP 방송(포트 [DISCOVERY_PORT])으로 자기를 알린다.
  * `{"type":"watchout_car","id":"demo-car","name":"데모 로봇카","host":"192.168.0.34","port":1883}`
@@ -77,8 +82,27 @@ object CarProtocol {
     fun parseFallResult(text: String): FallResult? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
         val confirmed = m["confirmed"] as? Boolean ?: return null
-        return FallResult(confirmed, m["msg"] as? String ?: "")
+        return FallResult(
+            confirmed = confirmed,
+            message = m["msg"] as? String ?: "",
+            ts = (m["ts"] as? Number)?.toLong(),
+            impactG = (m["impact_g"] as? Number)?.toFloat(),
+            moving = m["moving"] as? Boolean,
+            photoB64 = (m["photo_b64"] as? String)?.takeIf { it.isNotEmpty() },
+        )
     }
+
+    /** 폰이 로봇카로 보낸 낙상 의심을 다시 읽는다 (폰이 "내가 보낸 것"을 기억하려고). 형식이 틀리면 null */
+    fun parseFallSuspected(text: String): FallSuspected? {
+        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
+        if (m["event"] != "fall_suspected") return null
+        val ts = (m["ts"] as? Number)?.toLong() ?: return null
+        return FallSuspected(ts, (m["impact_g"] as? Number)?.toFloat() ?: 0f)
+    }
+
+    /** 워치에 넘길 결과: 사진은 빼고(워치는 쓰지 않고, 메시지 크기 제한도 있다) 확인 여부·안내만 */
+    fun fallResultForWatch(result: FallResult): String =
+        Json.obj(linkedMapOf("confirmed" to result.confirmed, "msg" to result.message))
 }
 
 data class CarInfo(val id: String, val name: String, val host: String, val port: Int) {
@@ -87,7 +111,23 @@ data class CarInfo(val id: String, val name: String, val host: String, val port:
 
 data class CarStatus(val state: String, val message: String)
 
-data class FallResult(val confirmed: Boolean, val message: String)
+/**
+ * 로봇카의 낙상 확인 결과 (#78).
+ * @property ts 확인을 요청한 낙상 의심의 시각 (폰이 보낸 값을 돌려받는다)
+ * @property moving 사진에서 본 움직임. 쓰러짐이 확정됐을 때만 있다
+ * @property photoB64 응급 사진(JPEG, Base64). 쓰러짐이 확정됐을 때만 있다
+ */
+data class FallResult(
+    val confirmed: Boolean,
+    val message: String,
+    val ts: Long? = null,
+    val impactG: Float? = null,
+    val moving: Boolean? = null,
+    val photoB64: String? = null,
+)
+
+/** 폰이 로봇카로 보낸 낙상 의심 (시각, 충격 세기) */
+data class FallSuspected(val ts: Long, val impactG: Float)
 
 /**
  * 로봇카(와 로봇팔)에 보낼 수 있는 명령. 제스처마다 하나를 연결한다.

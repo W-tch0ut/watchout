@@ -34,6 +34,7 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
     private class CodeTaken : Exception()
 
     override suspend fun createInvite(patientUid: String, patientName: String, guardianId: String): String {
+        deleteExpiredInvites(patientUid)
         val data = mapOf(
             "patientUid" to patientUid,
             "patientName" to patientName,
@@ -57,6 +58,23 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
             }
         }
         throw LinkException(LinkError.INVITE_FAILED)
+    }
+
+    /**
+     * 내가 만든 초대 코드 중 **만료된 것만** 지운다 (#78). 아직 유효한 코드(다른 보호자에게 보낸 것)는 남긴다.
+     * 정리는 덤이라 실패해도 초대는 계속한다.
+     */
+    private suspend fun deleteExpiredInvites(patientUid: String) {
+        try {
+            val now = System.currentTimeMillis()
+            db.collection("invites").whereEqualTo("patientUid", patientUid).get().await().documents
+                .filter { InviteCode.isExpired(it.getTimestamp("createdAt")?.toDate()?.time, now) }
+                .forEach { it.reference.delete().await() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            // 정리 실패는 무시한다 (규칙을 아직 게시하지 않았거나 인터넷이 잠깐 끊긴 경우)
+        }
     }
 
     /** Firestore가 트랜잭션 예외를 한 번 감싸서 던질 수 있어서 원인까지 살펴본다 */

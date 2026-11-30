@@ -6,12 +6,12 @@
 2. 같은 Wi-Fi에 "나 여기 있어요"를 1초마다 방송한다 → 폰 앱의 '로봇카 찾기'에 나타난다.
 3. 폰이 전달한 명령(워치 제스처 → 이리 와 등)을 받아 화면에 차가 할 동작을 보여준다.
 4. 낙상 의심을 받으면: 다가가기 → 웹캠으로 사진 → 쓰러짐 확인(데모: 자동/질문)
-   → 보호자 문자 + 119 시뮬레이션 → 결과를 폰에 돌려준다 (폰이 워치에 전달).
+   → 결과와 작은 사진을 폰에 돌려준다. **보호자 알림·문자는 폰이 보낸다** (#78, CLAUDE.md 팀 결정).
+   119는 이 PC의 outbox 폴더에 시뮬레이션 기록만 남긴다.
 
 실행 (저장소 폴더에서):
     demo\\.venv\\Scripts\\python -m demo.car
     demo\\.venv\\Scripts\\python -m demo.car --vision ask   # 쓰러짐 확인을 직접 y/n
-    demo\\.venv\\Scripts\\python -m demo.car --send-sms     # 보호자에게 실제 문자 (Solapi 키)
 
 처음 실행하면 Windows 방화벽이 Python의 네트워크 허용을 물어본다. '허용'해야 폰이 접속할 수 있다.
 """
@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import socket
 import threading
 import time
@@ -32,8 +31,8 @@ import paho.mqtt.client as mqtt
 from amqtt.broker import Broker
 
 from demo import protocol
-from demo.alert import Profile, Recipient, compose_message, plan_deliveries
-from demo.sms import SolapiSender, save_to_outbox
+from demo.alert import Profile, compose_message, is_blocked
+from demo.outbox import save_to_outbox
 
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
@@ -97,6 +96,21 @@ def capture_photo(path: Path) -> Path | None:
     )
     cv2.imwrite(str(path), frame)
     return path
+
+
+def small_jpeg(path: Path | None) -> bytes | None:
+    """폰에 보낼 작은 사진 (320x240 JPEG). 응급 확정 때만 쓴다. 영상은 보내지 않는다."""
+    if path is None or not path.exists():
+        return None
+    try:
+        import cv2
+    except ImportError:
+        return None
+    frame = cv2.imread(str(path))
+    if frame is None:
+        return None
+    ok, buf = cv2.imencode(".jpg", cv2.resize(frame, (320, 240)), [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return buf.tobytes() if ok else None
 
 
 class DemoCar:
@@ -163,12 +177,13 @@ class DemoCar:
             log(f"📷 사진: {photo if photo else '카메라 없음'}")
             confirmed = self._vision_check()
             if not confirmed:
-                log("👀 쓰러진 모습이 아님 → 알리지 않음")
-                self._result(False, "쓰러진 모습이 보이지 않았어요")
+                log("👀 쓰러진 모습이 아님 → 알리지 않음 (사진도 보내지 않음)")
+                self._result(False, "쓰러진 모습이 보이지 않았어요", event)
                 return
-            log("✅ 쓰러짐 확인 → 보호자·119(시뮬레이션)에 알림")
-            sent = self._notify(event, photo)
-            self._result(True, sent)
+            moving = False  # 데모: 움직임 판단은 비전 AI(#46)가 맡는다
+            log("✅ 쓰러짐 확인 → 폰에 결과·사진 전달 (보호자 알림·문자는 폰이 보냄)")
+            self._simulate_119(event, photo, moving)
+            self._result(True, "로봇카 카메라로 쓰러짐 확인", event, moving, small_jpeg(photo))
         finally:
             self._status("idle", "대기 중")
             self.busy.release()
@@ -184,53 +199,35 @@ class DemoCar:
         answer = input("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ").strip().lower()
         return answer.startswith("y")
 
-    def _notify(self, event: protocol.FallEvent, photo: Path | None) -> str:
+    def _simulate_119(self, event: protocol.FallEvent, photo: Path | None, moving: bool) -> None:
+        """119는 항상 시뮬레이션: outbox 폴더에 기록만 남긴다 (실제로 연락하지 않는다)."""
         cfg = self.config
-        profile = Profile(**cfg["user"])
-        guardians = [Recipient(g["name"], g["phone"]) for g in cfg.get("guardians", [])]
-        emergency = Recipient("119", cfg.get("emergency_number", "119"))
+        number = cfg.get("emergency_number", "119")
+        if not is_blocked(number):
+            log(f"⚠ emergency_number({number})가 긴급 번호가 아니에요. 그래도 기록만 남깁니다")
         text = compose_message(
-            profile,
+            Profile(**cfg["user"]),
             datetime.fromtimestamp(event.ts / 1000) if event.ts else datetime.now(),
             event.impact_g,
             "로봇카 카메라로 쓰러짐 확인",
-            moving=False,
+            moving=moving,
         )
         print("-" * 40 + "\n" + text + "\n" + "-" * 40, flush=True)
+        path = save_to_outbox(OUTBOX, number, "119", text, photo)
+        log(f"🚑 (시뮬레이션) 119 → {path.name}")
 
-        sender = self._sender()
-        results = []
-        for d in plan_deliveries(guardians, emergency, send_real=sender is not None):
-            if d.simulate or sender is None:
-                path = save_to_outbox(OUTBOX, d.recipient.phone, d.recipient.label, text, photo)
-                log(f"📨 (시뮬레이션) {d.recipient.label} → {path.name}  [{d.reason}]")
-                results.append(f"{d.recipient.label}(시뮬레이션)")
-            else:
-                try:
-                    sender.send(d.recipient.phone, text, photo)
-                    log(f"📨 문자 보냄 → {d.recipient.label}")
-                    results.append(d.recipient.label)
-                except Exception as e:  # noqa: BLE001 - 데모: 실패해도 나머지는 계속
-                    log(f"❌ 문자 실패 → {d.recipient.label}: {e}")
-                    results.append(f"{d.recipient.label}(실패)")
-        return "알림: " + ", ".join(results)
-
-    def _sender(self) -> SolapiSender | None:
-        if not self.args.send_sms:
-            return None
-        key, secret = os.environ.get("SOLAPI_API_KEY"), os.environ.get("SOLAPI_API_SECRET")
-        sender = self.config.get("sms_sender", "")
-        if not (key and secret and sender):
-            log(
-                "⚠ --send-sms 인데 SOLAPI_API_KEY/SECRET 또는 sms_sender 가 없어서 시뮬레이션합니다"
-            )
-            return None
-        return SolapiSender(key, secret, sender)
-
-    def _result(self, confirmed: bool, msg: str) -> None:
-        self.client.publish(
-            protocol.fall_result_topic(self.car_id), protocol.fall_result(confirmed, msg), qos=1
+    def _result(
+        self,
+        confirmed: bool,
+        msg: str,
+        event: protocol.FallEvent,
+        moving: bool | None = None,
+        photo_jpeg: bytes | None = None,
+    ) -> None:
+        payload = protocol.fall_result(
+            confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg
         )
+        self.client.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
 
 
 async def run(args: argparse.Namespace) -> None:
@@ -275,7 +272,6 @@ def main() -> None:
         default="auto",
         help="쓰러짐 확인 방식 (데모. 실제 비전 AI는 S2 담당 #46)",
     )
-    parser.add_argument("--send-sms", action="store_true", help="보호자에게 실제 문자 (Solapi)")
     args = parser.parse_args()
     try:
         asyncio.run(run(args))

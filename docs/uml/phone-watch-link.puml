@@ -82,6 +82,7 @@ package "com.watchout.mobile (폰)" {
     class CarConnectionService {
         - link: CarLink?
         - car: CarInfo?
+        - fallHandler: RobotFallHandler
         + {static} connect(context: Context, car: CarInfo): Unit
         + {static} disconnect(context: Context): Unit
         + {static} forwardCommand(json: String): Boolean
@@ -114,6 +115,7 @@ package "com.watchout.mobile (폰)" {
         + events: StateFlow<List<String>>
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
+        + testFall(): Boolean
     }
     class ServiceCarSession
     interface CarFinder {
@@ -126,6 +128,7 @@ package "com.watchout.mobile (폰)" {
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
         + checkWatch(): Unit
+        + testFall(): Unit
     }
     class GestureViewModel {
         + state: StateFlow<GestureUiState>
@@ -145,6 +148,7 @@ package "com.watchout.mobile (폰)" {
     class SmsTemplate <<object>> {
         + compose(s: SmsSettings, time: LocalDateTime, impactG: Float, confirmedBy: String, moving: Boolean?): String
         + preview(s: SmsSettings, now: LocalDateTime): String
+        + PHOTO_LINE: String
     }
     class PatientHome <<Composable>>
 }
@@ -179,6 +183,7 @@ RegState --> RegPhase
 CarConnectionService *-- CarLink
 CarConnectionService --> CarHub
 CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
+note right of CarConnectionService : 쓰러짐 확정 → RobotFallHandler (#78)\n클래스는 mobile-guardian.puml
 WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로
 WatchMessageListener --> CarHub
 WatchRepository <|.. DataLayerWatchRepository

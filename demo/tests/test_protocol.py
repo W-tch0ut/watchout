@@ -87,3 +87,39 @@ def test_discovery_packet_matches_watch_parser():
         "host": "192.168.0.34",
         "port": 1883,
     }
+
+
+def test_confirmed_fall_result_carries_fall_time_moving_and_photo():
+    """#78: 쓰러짐 확정이면 폰이 알림·문자에 쓸 값을 돌려준다.
+    필드 이름은 폰 CarProtocol.parseFallResult와 같다."""
+    event = protocol.FallEvent(1795000000000, 3.2, "sensor")
+
+    data = json.loads(
+        protocol.fall_result(True, "확인", event=event, moving=False, photo_jpeg=b"\x01\x02\x03")
+    )
+
+    assert data == {
+        "confirmed": True,
+        "msg": "확인",
+        "ts": 1795000000000,
+        "impact_g": 3.2,
+        "moving": False,
+        "photo_b64": "AQID",
+    }
+
+
+def test_unconfirmed_fall_result_never_carries_photo():
+    event = protocol.FallEvent(5, 3.0, "sensor")
+
+    data = json.loads(
+        protocol.fall_result(False, "아님", event=event, moving=True, photo_jpeg=b"jpg")
+    )
+
+    assert data == {"confirmed": False, "msg": "아님", "ts": 5, "impact_g": 3.0}
+
+
+def test_too_big_or_missing_photo_is_left_out():
+    assert protocol.encode_photo(None) is None
+    assert protocol.encode_photo(b"") is None
+    assert protocol.encode_photo(b"x" * (protocol.MAX_PHOTO_BYTES + 1)) is None
+    assert protocol.encode_photo(b"x" * protocol.MAX_PHOTO_BYTES) is not None

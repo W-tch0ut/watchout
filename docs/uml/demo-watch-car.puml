@@ -77,6 +77,8 @@ package "com.watchout.gesture (:gesture)" {
         + {static} command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String
         + {static} fallSuspected(ts: Long, impactG: Float, source: String): String
         + {static} parseFallResult(text: String): FallResult?
+        + {static} parseFallSuspected(text: String): FallSuspected?
+        + {static} fallResultForWatch(result: FallResult): String
     }
     enum CarCommand {
         + id: String
@@ -157,9 +159,11 @@ else 응답 없음
     SVC -> PHONE : Data Layer /watchout/msg/fall
     PHONE -> PHONE : 폰에도 "낙상 의심" 알림
     PHONE -> CAR : MQTT fall {"event":"fall_suspected"}
+    PHONE -> PHONE : RobotFallHandler가 보낸 낙상 의심(ts)을 기억
     CAR -> CAR : 다가가기 → 웹캠 사진 → 쓰러짐 확인
-    CAR -> CAR : 보호자 문자 / 119 시뮬레이션 (outbox)
-    CAR -> PHONE : fall/result {"confirmed":true}
-    PHONE -> SVC : /watchout/msg/fall_result → "보호자에게 알렸어요"
+    CAR -> CAR : 119 시뮬레이션 기록만 (outbox)
+    CAR -> PHONE : fall/result {"confirmed":true,"ts","moving","photo_b64"}
+    PHONE -> PHONE : 보호자 앱 알림 + 보호자 문자 + 119 시뮬레이션 (#78)\n자세한 흐름은 mobile-guardian.puml
+    PHONE -> SVC : /watchout/msg/fall_result (사진 빼고) → "보호자에게 알렸어요"
 end
 @enduml

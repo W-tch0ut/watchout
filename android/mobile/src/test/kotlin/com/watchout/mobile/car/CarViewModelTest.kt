@@ -24,6 +24,11 @@ private class FakeSession : CarSession {
         disconnects++
         link.value = CarLinkState()
     }
+    var testFalls = 0
+    override fun testFall(): Boolean {
+        testFalls++
+        return true
+    }
 }
 
 @ExtendWith(MainDispatcherExtension::class)
@@ -84,5 +89,18 @@ class CarViewModelTest {
 
         session.events.value = listOf("✋ 부르기 → 이리 와")
         assertEquals(listOf("✋ 부르기 → 이리 와"), vm.state.value.events)
+    }
+
+    @Test
+    fun `개발용 낙상 테스트는 로봇카에 연결됐을 때만 보낸다 (#78)`() {
+        vm.testFall()
+        assertEquals(0, session.testFalls)
+        assertEquals("로봇카에 연결된 뒤에 눌러 주세요", vm.state.value.testFallMessage)
+
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+        vm.testFall()
+
+        assertEquals(1, session.testFalls)
+        assertTrue(vm.state.value.testFallMessage!!.startsWith("🆘 낙상 의심을 보냈어요"))
     }
 }
