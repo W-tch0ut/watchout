@@ -14,6 +14,10 @@
 8. 그 밖 → 다가가기. 가까울수록 느리게, 앞에 장애물이 있으면 StopPolicy가 줄이거나 멈춤
 9. 앞이 장애물로 막혔고 사람이 그 뒤에 있다 → 옆걸음으로 비켜 간 뒤 다시 다가가기 (#94)
    옆걸음 중에는 사람이 잠깐 안 보여도 옆걸음을 마친다. 비킬 곳이 없으면 멈춤 (blocked)
+10. 가까이 보이던 옆 장애물이 시야 밖(차 옆)으로 사라졌으면, 그것을 지날 때까지 그쪽으로
+    꺾거나 옆걸음하지 않는다. 그쪽으로 많이 돌아야 하면 먼저 곧장 지나간다 (pass_by) (#97)
+11. 사람 바로 앞에서 다리만 보여 사람을 놓쳤어도, 마지막으로 본 사람과 앞 장애물이 모두
+    가까우면 도착으로 본다 (#97)
 
 ROS 규칙: 회전 속도 +는 왼쪽(반시계), 옆 속도 +는 왼쪽.
 사람 방향(bearing) +는 오른쪽이라 부호가 반대다.
@@ -31,6 +35,7 @@ from enum import Enum
 from car.forward_drive import MAX_ALLOWED_SPEED_MPS
 from car.obstacle_sensor import ObstacleReading
 from car.person_target import PersonTarget
+from car.side_memory import SideMemory
 from car.sidestep import Side, Sidestep
 from car.stop_policy import Reason, StopPolicy
 
@@ -39,10 +44,11 @@ DEFAULT_ARRIVE_DISTANCE_M = 0.60
 # 이 거리부터 속도를 줄인다.
 DEFAULT_SLOW_DISTANCE_M = 1.00
 DEFAULT_MIN_APPROACH_RATIO = 0.3
-DEFAULT_MAX_LINEAR_MPS = 0.15
+# 2026-11-30 바닥 시험(#97): 0.30m/s에서 물병 옆걸음·사람 앞 도착 성공. 문제가 생기면 낮춘다.
+DEFAULT_MAX_LINEAR_MPS = 0.30
 # 집 안 시험용 회전 속도 상한 (약 34도/초)
 MAX_ALLOWED_ANGULAR_RADPS = 0.6
-DEFAULT_MAX_ANGULAR_RADPS = 0.5
+DEFAULT_MAX_ANGULAR_RADPS = 0.6
 # 방향 오차 1 rad당 회전 속도
 DEFAULT_TURN_GAIN = 1.5
 # 방향이 이보다 틀어지면 앞으로 가지 않고 제자리에서 돈다.
@@ -62,6 +68,9 @@ DEFAULT_MAX_RUN_S = 30.0
 DEFAULT_BEHIND_MARGIN_M = 0.20
 # 한 번 다가가는 동안 옆걸음 횟수 상한. 같은 곳에서 왔다 갔다 하지 않게 한다.
 DEFAULT_MAX_SIDESTEPS = 3
+# 사람을 놓쳤을 때, 마지막으로 본 사람과 앞 장애물(사람 다리)이 모두 이 거리 안이면 도착으로 본다.
+# 60~65cm에서는 다리만 보여 사람 인식이 들락날락했다 (#97).
+DEFAULT_CLOSE_ARRIVE_M = 0.70
 
 
 class TargetSelector(ABC):
@@ -100,8 +109,11 @@ class ApproachConfig:
     max_run_s: float = DEFAULT_MAX_RUN_S
     behind_margin_m: float = DEFAULT_BEHIND_MARGIN_M
     max_sidesteps: int = DEFAULT_MAX_SIDESTEPS
+    close_arrive_m: float = DEFAULT_CLOSE_ARRIVE_M
 
     def __post_init__(self) -> None:
+        if self.close_arrive_m < self.arrive_distance_m:
+            raise ValueError("close_arrive_m must not be shorter than arrive_distance_m")
         if self.behind_margin_m < 0 or self.max_sidesteps < 0:
             raise ValueError("behind_margin_m and max_sidesteps must not be negative")
         if not 0 < self.arrive_distance_m < self.slow_distance_m:
@@ -163,16 +175,23 @@ class PersonApproach:
         selector: TargetSelector | None = None,
         stop_policy: StopPolicy | None = None,
         sidestep: Sidestep | None = None,
+        side_memory: SideMemory | None = None,
     ) -> None:
         self._cfg = config or ApproachConfig()
         self._selector = selector or NearestPersonSelector()
         self._stop_policy = stop_policy or StopPolicy()
         self._sidestep = sidestep or Sidestep()
+        self._side_memory = side_memory or SideMemory()
         self._state = ApproachState.IDLE
         self._started_at = 0.0
         self._last_seen_at = 0.0
         self._last_bearing = 0.0
+        self._last_distance: float | None = None
         self._sidesteps = 0
+        # 앞으로 간 거리 어림: 보낸 앞 속도 x 시간
+        self._traveled_m = 0.0
+        self._last_update: float | None = None
+        self._last_linear = 0.0
 
     @property
     def state(self) -> ApproachState:
@@ -185,7 +204,12 @@ class PersonApproach:
         self._started_at = now
         self._last_seen_at = now
         self._last_bearing = 0.0
+        self._last_distance = None
         self._sidesteps = 0
+        self._side_memory.reset()
+        self._traveled_m = 0.0
+        self._last_update = None
+        self._last_linear = 0.0
 
     def stop(self) -> None:
         """사람이 누르는 멈춤. 다시 start()할 때까지 움직이지 않는다."""
@@ -193,6 +217,19 @@ class PersonApproach:
         self._state = ApproachState.USER_STOP
 
     def update(
+        self,
+        targets: Sequence[PersonTarget],
+        obstacle: ObstacleReading | None,
+        now: float,
+    ) -> ApproachCommand:
+        if self._last_update is not None:
+            self._traveled_m += self._last_linear * max(0.0, now - self._last_update)
+        self._last_update = now
+        command = self._decide(targets, obstacle, now)
+        self._last_linear = command.linear_mps
+        return command
+
+    def _decide(
         self,
         targets: Sequence[PersonTarget],
         obstacle: ObstacleReading | None,
@@ -207,6 +244,7 @@ class PersonApproach:
         obstacle_decision = self._stop_policy.decide(obstacle, now)
         if obstacle_decision.reason is Reason.NO_DATA or obstacle is None:
             return _stop(Reason.NO_DATA.value)
+        self._side_memory.observe(obstacle, self._traveled_m)
         if self._sidestep.active:
             side_speed = self._sidestep.update(obstacle, now)
             if side_speed is not None:
@@ -220,12 +258,16 @@ class PersonApproach:
         fresh = [t for t in targets if now - t.stamp <= cfg.target_max_age_s]
         target = self._selector.select(fresh)
         if target is None:
-            return self._search(now)
+            return self._search(obstacle, now)
 
         self._last_seen_at = now
         self._last_bearing = target.bearing_rad
-        angular = self._turn_toward(target.bearing_rad)
+        self._last_distance = target.distance_m
+        wanted = self._turn_toward(target.bearing_rad)
+        angular = self._allowed_turn(wanted)
         if abs(target.bearing_rad) > cfg.turn_in_place_rad:
+            if angular == 0.0 and wanted != 0.0:
+                return self._pass_by(obstacle_decision.ratio)
             return ApproachCommand(0.0, angular, "turn")
         if target.distance_m is None:
             return ApproachCommand(0.0, angular, "no_distance")
@@ -255,7 +297,8 @@ class PersonApproach:
             return self._give_up()
         # 비슷하게 비었으면 사람 쪽으로 비킨다. 사람 방향 +는 오른쪽.
         prefer = Side.RIGHT if bearing > 0 else Side.LEFT
-        if not self._sidestep.begin(obstacle, prefer, now):
+        blocked = self._side_memory.blocked_sides(self._traveled_m)
+        if not self._sidestep.begin(obstacle, prefer, now, blocked=blocked):
             return self._give_up()
         self._sidesteps += 1
         side_speed = self._sidestep.update(obstacle, now) or 0.0
@@ -265,8 +308,36 @@ class PersonApproach:
         self._state = ApproachState.BLOCKED
         return _stop(self._state.value)
 
-    def _search(self, now: float) -> ApproachCommand:
+    def _pass_by(self, obstacle_ratio: float) -> ApproachCommand:
+        """돌아야 할 쪽 옆에 장애물이 있다: 돌지 않고 천천히 곧장 가서 먼저 지나간다."""
         cfg = self._cfg
+        linear = cfg.max_linear_mps * min(cfg.min_approach_ratio, obstacle_ratio)
+        return ApproachCommand(linear, 0.0, "pass_by")
+
+    def _allowed_turn(self, angular: float) -> float:
+        """차 옆에 장애물이 있는 쪽으로는 돌지 않는다.
+
+        회전 +는 왼쪽이라 Side.LEFT.value(+1)와 부호가 같다.
+        """
+        for side in self._side_memory.blocked_sides(self._traveled_m):
+            if angular * side.value > 0:
+                return 0.0
+        return angular
+
+    def _is_close_arrival(self, obstacle: ObstacleReading) -> bool:
+        close = self._cfg.close_arrive_m
+        return (
+            self._last_distance is not None
+            and self._last_distance <= close
+            and obstacle.center_m is not None
+            and obstacle.center_m <= close
+        )
+
+    def _search(self, obstacle: ObstacleReading, now: float) -> ApproachCommand:
+        cfg = self._cfg
+        if self._is_close_arrival(obstacle):
+            self._state = ApproachState.ARRIVED
+            return _stop(self._state.value)
         lost_for = now - self._last_seen_at
         if lost_for < cfg.lost_wait_s:
             return _stop("wait")
@@ -275,7 +346,8 @@ class PersonApproach:
             return _stop(self._state.value)
         # 마지막으로 본 쪽으로 돈다. 사람 방향 +(오른쪽) → 회전 -(시계).
         direction = -1.0 if self._last_bearing > 0 else 1.0
-        return ApproachCommand(0.0, direction * cfg.search_angular_radps, "search")
+        angular = self._allowed_turn(direction * cfg.search_angular_radps)
+        return ApproachCommand(0.0, angular, "search")
 
     def _turn_toward(self, bearing: float) -> float:
         cfg = self._cfg

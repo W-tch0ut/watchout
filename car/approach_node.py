@@ -31,7 +31,12 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Empty
 
-from car.approach_policy import ApproachConfig, PersonApproach
+from car.approach_policy import (
+    DEFAULT_MAX_ANGULAR_RADPS,
+    DEFAULT_MAX_LINEAR_MPS,
+    ApproachConfig,
+    PersonApproach,
+)
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
     DepthObstacleConfig,
@@ -45,8 +50,10 @@ from car.depth_obstacle_node import (
     image_to_depth_mm,
     intrinsics_from_info,
 )
+from car.obstacle_sensor import ObstacleReading
 from car.person_detector import DEFAULT_MIN_SCORE, DEFAULT_MODEL_PATH, HailoPersonDetector
 from car.person_target import make_targets
+from car.sidestep import DEFAULT_SIDE_SPEED_MPS, Sidestep, SidestepConfig
 
 RGB_TOPIC = f"{CAMERA_NS}/rgb0/image"
 RGB_ENCODING = "bgr8"
@@ -54,7 +61,8 @@ CMD_VEL_TOPIC = "controller/cmd_vel"
 START_TOPIC = "approach/start"
 STOP_TOPIC = "approach/stop"
 CONTROL_PERIOD_S = 0.1
-LOG_PERIOD_S = 0.5
+# 빠르게 움직일 때도 무슨 일이 있었는지 알 수 있게 자주 남긴다.
+LOG_PERIOD_S = 0.2
 FINAL_STOP_REPEAT = 3
 
 
@@ -74,9 +82,21 @@ class ApproachNode(Node):
         self._approach = PersonApproach(
             ApproachConfig(
                 arrive_distance_m=self.declare_parameter("arrive_distance_m", 0.6).value,
-                max_linear_mps=self.declare_parameter("max_linear_mps", 0.15).value,
+                max_linear_mps=self.declare_parameter(
+                    "max_linear_mps", DEFAULT_MAX_LINEAR_MPS
+                ).value,
+                max_angular_radps=self.declare_parameter(
+                    "max_angular_radps", DEFAULT_MAX_ANGULAR_RADPS
+                ).value,
                 max_run_s=self.declare_parameter("max_run_s", 30.0).value,
-            )
+            ),
+            sidestep=Sidestep(
+                SidestepConfig(
+                    side_speed_mps=self.declare_parameter(
+                        "side_speed_mps", DEFAULT_SIDE_SPEED_MPS
+                    ).value,
+                )
+            ),
         )
         self._intrinsics = None
         self._depth_mm: np.ndarray | None = None
@@ -125,12 +145,14 @@ class ApproachNode(Node):
     def _on_timer(self) -> None:
         now = time.monotonic()
         targets = self._find_people()
-        command = self._approach.update(targets, self._sensor.latest(), now)
+        obstacle = self._sensor.latest()
+        command = self._approach.update(targets, obstacle, now)
         self._send(command.linear_mps, command.angular_radps, command.side_mps)
         if now - self._last_log >= LOG_PERIOD_S:
             self._last_log = now
             self.get_logger().info(
-                f"{_describe(targets)} | linear {command.linear_mps:.2f} m/s "
+                f"{_describe(targets)} | {_describe_obstacle(obstacle)} "
+                f"| linear {command.linear_mps:.2f} m/s "
                 f"side {command.side_mps:+.2f} m/s angular {command.angular_radps:+.2f} rad/s "
                 f"| {command.reason}"
             )
@@ -156,6 +178,14 @@ class ApproachNode(Node):
         self._approach.stop()
         for _ in range(FINAL_STOP_REPEAT):
             self._send(0.0, 0.0)
+
+
+def _describe_obstacle(reading: ObstacleReading | None) -> str:
+    if reading is None:
+        return "obstacle --"
+    sides = (reading.left_m, reading.center_m, reading.right_m)
+    text = "/".join("--" if d is None else f"{d:.2f}" for d in sides)
+    return f"obstacle L/C/R {text}"
 
 
 def _describe(targets) -> str:

@@ -5,6 +5,8 @@ import math
 import pytest
 
 from car.approach_policy import (
+    DEFAULT_MAX_ANGULAR_RADPS,
+    DEFAULT_MAX_LINEAR_MPS,
     ApproachConfig,
     ApproachState,
     NearestPersonSelector,
@@ -13,6 +15,7 @@ from car.approach_policy import (
 from car.obstacle_sensor import ObstacleReading
 from car.person_detector import PersonBox
 from car.person_target import PersonTarget
+from car.sidestep import DEFAULT_SIDE_SPEED_MPS
 
 NOW = 10.0
 BOX = PersonBox(x0=300, y0=0, x1=340, y1=200, score=0.9)
@@ -47,7 +50,7 @@ def test_does_not_move_before_start():
 def test_drives_straight_to_far_person():
     command = started().update([person(2.0)], obstacle(2.0), NOW)
 
-    assert command.linear_mps == pytest.approx(0.15)
+    assert command.linear_mps == pytest.approx(DEFAULT_MAX_LINEAR_MPS)
     assert command.angular_radps == 0.0
     assert command.reason == "approach"
 
@@ -58,7 +61,7 @@ def test_slows_down_near_person():
     far = approach.update([person(0.9)], obstacle(), NOW)
     near = approach.update([person(0.7)], obstacle(), NOW)
 
-    assert 0 < near.linear_mps < far.linear_mps < 0.15
+    assert 0 < near.linear_mps < far.linear_mps < DEFAULT_MAX_LINEAR_MPS
 
 
 def test_arrives_and_stays_stopped():
@@ -91,7 +94,7 @@ def test_turns_in_place_when_person_is_far_to_the_side():
 def test_turning_speed_is_limited():
     command = started().update([person(2.0, bearing_deg=-60)], obstacle(), NOW)
 
-    assert command.angular_radps == pytest.approx(0.5)
+    assert command.angular_radps == pytest.approx(DEFAULT_MAX_ANGULAR_RADPS)
 
 
 def test_small_direction_error_is_ignored():
@@ -193,7 +196,7 @@ def test_sidesteps_when_person_is_behind_obstacle():
     command = started().update([person(2.0)], obstacle(0.35, right_m=0.3), NOW)
 
     assert command.reason == "sidestep"
-    assert command.side_mps == pytest.approx(0.10)  # 오른쪽이 막혀서 왼쪽(+)
+    assert command.side_mps == pytest.approx(DEFAULT_SIDE_SPEED_MPS)  # 오른쪽이 막혀서 왼쪽(+)
     assert command.linear_mps == 0.0
     assert command.angular_radps == 0.0
     assert not command.is_stop
@@ -277,9 +280,91 @@ def test_sidestep_pauses_without_camera_data():
     assert command.reason == "no_data"
 
 
+def passed_on_right(bearing_deg):
+    """오른쪽 45cm에 보이던 장애물이 시야 밖(차 옆)으로 사라진 상태를 만든다."""
+    approach = started()
+    approach.update([person(2.0)], obstacle(right_m=0.45), NOW)
+    t = NOW + 0.5
+    command = approach.update([person(2.0, bearing_deg=bearing_deg, stamp=t)], obstacle(stamp=t), t)
+    return approach, command
+
+
+def test_does_not_turn_toward_obstacle_beside_car():
+    _, command = passed_on_right(bearing_deg=10)
+
+    assert command.angular_radps == 0.0  # 오른쪽으로 꺾지 않는다
+    assert command.linear_mps > 0
+    assert command.reason == "approach"
+
+
+def test_still_turns_away_from_obstacle_beside_car():
+    _, command = passed_on_right(bearing_deg=-10)
+
+    assert command.angular_radps > 0  # 왼쪽으로는 꺾는다
+
+
+def test_passes_by_before_turning_in_place_toward_beside_obstacle():
+    _, command = passed_on_right(bearing_deg=30)
+
+    assert command.reason == "pass_by"
+    assert command.angular_radps == 0.0
+    assert 0 < command.linear_mps < DEFAULT_MAX_LINEAR_MPS
+
+
+def test_turns_again_after_driving_past_obstacle():
+    approach, _ = passed_on_right(bearing_deg=10)
+
+    t = NOW + 6.0  # 0.15m/s로 5.5초 더 감 → 장애물을 지남
+    command = approach.update([person(1.2, bearing_deg=10, stamp=t)], obstacle(stamp=t), t)
+
+    assert command.angular_radps < 0
+
+
+def test_sidestep_avoids_side_with_obstacle_beside_car():
+    approach, _ = passed_on_right(bearing_deg=8)
+
+    t = NOW + 0.6  # 사람은 오른쪽이지만 오른쪽 옆에 장애물
+    command = approach.update([person(2.0, bearing_deg=8, stamp=t)], obstacle(0.35, stamp=t), t)
+
+    assert command.reason == "sidestep"
+    assert command.side_mps > 0  # 왼쪽으로
+
+
+def test_search_does_not_spin_toward_beside_obstacle():
+    approach, _ = passed_on_right(bearing_deg=10)
+
+    t = NOW + 1.5
+    command = approach.update([], obstacle(stamp=t), t)
+
+    assert command.reason == "search"
+    assert command.angular_radps == 0.0
+
+
+def test_arrives_when_person_is_lost_right_in_front():
+    approach = started()
+    approach.update([person(0.65)], obstacle(0.62), NOW)
+
+    t = NOW + 0.2  # 다리만 보여 사람 인식이 끊김
+    command = approach.update([], obstacle(0.60, stamp=t), t)
+
+    assert command.reason == "arrived"
+    assert approach.state is ApproachState.ARRIVED
+
+
+def test_does_not_arrive_when_person_was_far():
+    approach = started()
+    approach.update([person(1.5)], obstacle(), NOW)
+
+    t = NOW + 0.2
+    command = approach.update([], obstacle(0.60, stamp=t), t)
+
+    assert command.reason == "wait"
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"close_arrive_m": 0.5},
         {"behind_margin_m": -0.1},
         {"max_sidesteps": -1},
         {"arrive_distance_m": 1.0, "slow_distance_m": 1.0},

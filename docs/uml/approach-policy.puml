@@ -77,6 +77,7 @@ class ApproachConfig <<data>> {
     + max_run_s: float
     + behind_margin_m: float
     + max_sidesteps: int
+    + close_arrive_m: float
 }
 
 enum ApproachState {
@@ -102,7 +103,10 @@ class PersonApproach {
     - _selector: TargetSelector
     - _stop_policy: StopPolicy
     - _sidestep: Sidestep
+    - _side_memory: SideMemory
     - _sidesteps: int
+    - _traveled_m: float
+    - _last_distance: float | None
     - _state: ApproachState
     + state: ApproachState
     + start(now: float): None
@@ -133,13 +137,28 @@ class Sidestep {
     + blocked: bool
     + side: Side | None
     + is_path_blocked(reading: ObstacleReading): bool
-    + begin(reading: ObstacleReading, prefer: Side, now: float): bool
+    + begin(reading: ObstacleReading, prefer: Side, now: float, blocked: frozenset[Side]): bool
     + cancel(): None
     + update(reading: ObstacleReading, now: float): float | None
 }
 
+class SideMemoryConfig <<data>> {
+    + near_m: float
+    + pass_margin_m: float
+}
+
+class SideMemory {
+    - _cfg: SideMemoryConfig
+    - _near_until: dict[Side, float]
+    - _beside_until: dict[Side, float]
+    + reset(): None
+    + observe(reading: ObstacleReading, traveled_m: float): None
+    + is_beside(side: Side, traveled_m: float): bool
+    + blocked_sides(traveled_m: float): frozenset[Side]
+}
+
 class "sidestep" as sidestep_module <<module>> {
-    + choose_side(reading: ObstacleReading, prefer: Side, clear_m: float): Side | None
+    + choose_side(reading: ObstacleReading, prefer: Side, clear_m: float, blocked: frozenset[Side]): Side | None
     + is_side_clear(reading: ObstacleReading, side: Side, clear_m: float): bool
     + side_distance(reading: ObstacleReading, side: Side): float | None
 }
@@ -172,6 +191,14 @@ PersonApproach *-- Sidestep
 Sidestep *-- SidestepConfig
 Sidestep --> Side
 Sidestep --> sidestep_module : choose_side()
+PersonApproach *-- SideMemory
+SideMemory *-- SideMemoryConfig
+SideMemory --> Side
+note bottom of SideMemory
+  가까이(50cm 안) 보이던 옆 장애물이 시야 밖으로 사라지면
+  "차 옆에 있다"고 보고, 그만큼 + 30cm 더 갈 때까지 그쪽으로
+  꺾기·옆걸음·찾기 회전을 하지 않는다 (#97)
+end note
 PersonApproach --> ApproachState
 PersonApproach --> ApproachCommand : 만듦
 ApproachNode *-- PersonApproach
@@ -206,15 +233,18 @@ if (옆걸음 중?) then (예)
   elseif (앞이 뚫리고 10cm 더 감?) then (예)
     :옆걸음 끝, 아래로 계속;
   else
-    :옆으로 0.1m/s (sidestep);
+    :옆으로 0.15m/s (sidestep);
     stop
   endif
 endif
+:옆 장애물 기억 갱신 (SideMemory);
 if (사람 안 보임?) then (예)
-  if (0.5초 안?) then (예)
+  if (마지막으로 본 사람과 앞 장애물이 모두 70cm 안?) then (예)
+    :도착, 멈춤 (arrived)\n다리만 보여 놓친 것;
+  elseif (0.5초 안?) then (예)
     :기다림 (wait);
   elseif (10초 안?) then (예)
-    :마지막으로 본 쪽으로 천천히 돌기 (search);
+    :마지막으로 본 쪽으로 천천히 돌기 (search)\n차 옆에 장애물이 있는 쪽으로는 안 돎;
   else
     :멈춤 (lost);
   endif
@@ -222,7 +252,11 @@ if (사람 안 보임?) then (예)
 endif
 :가장 가까운 사람 고르기\n(나중에 워치로 주인 고르기);
 if (방향이 20도보다 틀어짐?) then (예)
-  :제자리에서 돌기 (turn);
+  if (돌 쪽 차 옆에 장애물?) then (예)
+    :돌지 않고 천천히 곧장 지나가기 (pass_by);
+  else
+    :제자리에서 돌기 (turn);
+  endif
 elseif (사람 거리 모름?) then (예)
   :방향만 맞추기 (no_distance);
 elseif (60cm 안?) then (예)
@@ -231,10 +265,10 @@ elseif (앞 40cm 안이 막혔고 사람이 장애물보다 20cm 이상 뒤?) th
   if (옆걸음 3번 다 씀 또는 양쪽 다 막힘?) then (예)
     :멈춤 (blocked);
   else
-    :더 빈 쪽으로 옆걸음 시작 (sidestep)\n비슷하면 사람 쪽;
+    :더 빈 쪽으로 옆걸음 시작 (sidestep)\n비슷하면 사람 쪽, 차 옆에 장애물이 있는 쪽은 뺌;
   endif
 else
-  :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤;
+  :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤\n차 옆에 장애물이 있는 쪽으로는 꺾지 않음;
 endif
 stop
 @enduml
