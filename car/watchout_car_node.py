@@ -20,6 +20,7 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 차 컨테이너(h1-car) 안에서, 카메라·controller 런치를 켠 뒤 실행한다 (docs/robot-car-connect.md).
 
     python3 -m car.watchout_car_node --vision ask
+    python3 -m car.watchout_car_node --vision pose     # 헤일로 자세 AI로 쓰러짐 판단 (#46)
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ from car.motion import (
     plan_motion,
     unsupported_message,
 )
+from car.pose_estimator import DEFAULT_POSE_MODEL_PATH
 from car.stop_policy import StopPolicy
 from demo import protocol
 
@@ -150,7 +152,7 @@ class WatchOutCarNode(Node):
             turn_speed_rad_s=args.turn_speed,
             approach_s=args.approach_s,
         )
-        self._judge = DemoJudge(args.vision)
+        self._judge, self._pose = make_judge(args)
         self._fall_busy = threading.Lock()
         self._motion_done = threading.Event()
         self._color_msg: Image | None = None
@@ -238,6 +240,12 @@ class WatchOutCarNode(Node):
         self.mqtt.loop_stop()
         self.mqtt.disconnect()
 
+    def close_vision(self) -> None:
+        """--vision pose 일 때 연 헤일로를 닫는다 (다른 노드가 헤일로를 쓸 수 있게)"""
+        if self._pose is not None:
+            self._pose.close()
+            self._pose = None
+
     def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties) -> None:
         # 명령 토픽을 먼저 구독한다 (멈춤이 들어오는 길)
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
@@ -301,7 +309,9 @@ class WatchOutCarNode(Node):
                 publish_result=self._publish_result,
                 encode_photo=encode_small_jpeg,
             )
-            log(self, f"fall result sent: {describe_result(run_check(event, self._judge, steps))}")
+            result = describe_result(run_check(event, self._judge, steps))
+            posture = getattr(self._judge, "last_posture", None)  # --vision pose 일 때 본 자세
+            log(self, f"fall result sent: {result}" + (f", posture={posture}" if posture else ""))
         except Exception as err:  # 낙상 흐름이 죽어도 차는 멈춰 있어야 한다
             self.stop_now()
             self.get_logger().error(f"fall check failed: {err}")
@@ -338,6 +348,19 @@ class WatchOutCarNode(Node):
         self.mqtt.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
 
 
+def make_judge(args: argparse.Namespace):
+    """--vision 에 맞는 쓰러짐 판단기 → (판단기, 닫아야 할 헤일로 자세 추정기 또는 None).
+    pose: 헤일로 YOLOv8-Pose 로 자세를 보고 판단 (#46). ask·auto·deny: 데모 판단"""
+    if args.vision != "pose":
+        return DemoJudge(args.vision), None
+    from car.fall_detector import PoseFallJudge
+    from car.pose_estimator import HailoPoseEstimator
+
+    estimator = HailoPoseEstimator(args.pose_model)
+    estimator.open()  # 모델이 없거나 헤일로를 못 열면 여기서 바로 오류 (조용히 데모로 바꾸지 않음)
+    return PoseFallJudge(estimator), estimator
+
+
 def _raise_interrupt(_signum: int, _frame: object) -> None:
     raise KeyboardInterrupt
 
@@ -352,7 +375,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--embedded-broker", action="store_true", help="mosquitto 대신 amqtt를 직접 연다"
     )
-    p.add_argument("--vision", choices=DemoJudge.MODES, default="ask", help="쓰러짐 판단 (#46 전)")
+    p.add_argument(
+        "--vision",
+        choices=(*DemoJudge.MODES, "pose"),
+        default="ask",
+        help="쓰러짐 판단: pose = 헤일로 자세 AI (#46), ask·auto·deny = 데모",
+    )
+    p.add_argument("--pose-model", default=DEFAULT_POSE_MODEL_PATH, help="YOLOv8-Pose .hef 경로")
     p.add_argument("--speed", type=float, default=DEFAULT_LINEAR_SPEED_MPS, help="앞뒤 속도 m/s")
     p.add_argument("--turn-speed", type=float, default=DEFAULT_TURN_SPEED_RAD_S, help="rad/s")
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
@@ -389,6 +418,7 @@ def main() -> None:
         stop.set()
         node.stop_now()
         node.close_mqtt()
+        node.close_vision()
         node.destroy_node()
         rclpy.try_shutdown()
 
