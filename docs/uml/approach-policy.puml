@@ -1,0 +1,179 @@
+' 사람 찾아서 다가가기 (car/person_detector.py, car/person_target.py, car/approach_policy.py, car/approach_node.py)
+' 컬러 사진 → 사람 상자 → 사람 후보(방향·거리) → 다가가기 판단 → controller/cmd_vel
+' PersonTarget·PersonApproach는 모터·카메라에 접근하지 않는다. 주인 구별은 TargetSelector를 바꿔 끼워서 한다.
+@startuml
+skinparam classAttributeIconSize 0
+
+class PersonBox <<data>> {
+    + x0: float
+    + y0: float
+    + x1: float
+    + y1: float
+    + score: float
+    + center_x: float
+    + width: float
+    + height: float
+}
+
+class Letterbox <<data>> {
+    + scale: float
+    + model_width: int
+    + model_height: int
+    + {static} fit(image_width: int, image_height: int, model_width: int, model_height: int): Letterbox
+}
+
+interface PersonDetector {
+    + detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class HailoPersonDetector {
+    - _model_path: str
+    - _min_score: float
+    - _pipeline: InferVStreams
+    + open(): None
+    + close(): None
+    + detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class "person_detector" as person_detector <<module>> {
+    + parse_person_boxes(per_class: list[ndarray], letterbox: Letterbox, image_width: int, image_height: int, min_score: float): list[PersonBox]
+}
+
+class PersonTarget <<data>> {
+    + bearing_rad: float
+    + distance_m: float | None
+    + box: PersonBox
+    + stamp: float
+}
+
+class "person_target" as person_target <<module>> {
+    + bearing_rad(box: PersonBox, intrinsics: CameraIntrinsics): float
+    + person_distance_m(depth_mm: ndarray, box: PersonBox): float | None
+    + make_targets(boxes: list[PersonBox], depth_mm: ndarray, intrinsics: CameraIntrinsics, stamp: float): list[PersonTarget]
+}
+
+interface TargetSelector {
+    + select(targets: list[PersonTarget]): PersonTarget | None
+}
+
+class NearestPersonSelector {
+    + select(targets: list[PersonTarget]): PersonTarget | None
+}
+
+class "WatchOwnerSelector\n(5단계, 나중에)" as WatchSelector #EEEEEE
+
+class ApproachConfig <<data>> {
+    + arrive_distance_m: float
+    + slow_distance_m: float
+    + max_linear_mps: float
+    + max_angular_radps: float
+    + turn_gain: float
+    + turn_in_place_rad: float
+    + aligned_rad: float
+    + search_angular_radps: float
+    + lost_wait_s: float
+    + search_timeout_s: float
+    + target_max_age_s: float
+    + max_run_s: float
+}
+
+enum ApproachState {
+    IDLE
+    DRIVING
+    USER_STOP
+    TIME_LIMIT
+    ARRIVED
+    LOST
+}
+
+class ApproachCommand <<data>> {
+    + linear_mps: float
+    + angular_radps: float
+    + reason: str
+    + is_stop: bool
+}
+
+class PersonApproach {
+    - _cfg: ApproachConfig
+    - _selector: TargetSelector
+    - _stop_policy: StopPolicy
+    - _state: ApproachState
+    + state: ApproachState
+    + start(now: float): None
+    + stop(): None
+    + update(targets: list[PersonTarget], obstacle: ObstacleReading | None, now: float): ApproachCommand
+}
+
+class StopPolicy
+class DepthObstacleSensor
+
+class ApproachNode <<ROS2 node>> {
+    - _detector: HailoPersonDetector
+    - _sensor: DepthObstacleSensor
+    - _approach: PersonApproach
+    - _on_stop(msg: Empty): None
+    - _on_start(msg: Empty): None
+    - _on_timer(): None
+    + stop_now(): None
+}
+
+PersonDetector <|.. HailoPersonDetector
+HailoPersonDetector --> person_detector : parse_person_boxes()
+person_detector --> PersonBox
+person_detector --> Letterbox
+person_target --> PersonTarget
+PersonTarget *-- PersonBox
+TargetSelector <|.. NearestPersonSelector
+TargetSelector <|.. WatchSelector
+PersonApproach *-- ApproachConfig
+PersonApproach o-- TargetSelector
+PersonApproach *-- StopPolicy
+PersonApproach --> ApproachState
+PersonApproach --> ApproachCommand : 만듦
+ApproachNode *-- PersonApproach
+ApproachNode *-- DepthObstacleSensor
+ApproachNode o-- HailoPersonDetector
+ApproachNode --> person_target : make_targets()
+note right of ApproachNode
+  구독: /approach/stop (먼저), /approach/start, 컬러·거리 사진
+  발행: controller/cmd_vel (0.1초마다, linear.x + angular.z)
+end note
+@enduml
+
+' 판단 순서
+@startuml
+start
+if (시작 전 / 멈춤 / 도착 / 놓침?) then (예)
+  :멈춤;
+  stop
+endif
+if (최대 주행 시간 지남?) then (예)
+  :멈춤 (time_limit);
+  stop
+endif
+if (장애물 거리 값 없음?) then (예)
+  :멈춤, 회전도 안 함 (no_data);
+  stop
+endif
+if (사람 안 보임?) then (예)
+  if (0.5초 안?) then (예)
+    :기다림 (wait);
+  elseif (10초 안?) then (예)
+    :마지막으로 본 쪽으로 천천히 돌기 (search);
+  else
+    :멈춤 (lost);
+  endif
+  stop
+endif
+:가장 가까운 사람 고르기\n(나중에 워치로 주인 고르기);
+if (방향이 20도보다 틀어짐?) then (예)
+  :제자리에서 돌기 (turn);
+elseif (사람 거리 모름?) then (예)
+  :방향만 맞추기 (no_distance);
+elseif (60cm 안?) then (예)
+  :도착, 멈춤 (arrived);
+else
+  :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤;
+endif
+stop
+@enduml
