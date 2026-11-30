@@ -7,6 +7,8 @@ skinparam classAttributeIconSize 0
 class StopPolicy {
     - _config: StopPolicyConfig
     - _near_seen: bool
+    - _held_m: float | None
+    - _held_at: float
     + decide(reading: ObstacleReading | None, now: float): SpeedDecision
     + reset(): None
 }
@@ -17,6 +19,7 @@ class StopPolicyConfig <<data>> {
     + min_speed_ratio: float
     + blind_distance_m: float
     + max_age_s: float
+    + hold_s: float
 }
 
 class SpeedDecision <<data>> {
@@ -98,6 +101,9 @@ start
 if (값이 없거나 0.5초보다 오래됨?) then (예)
   :멈춤 (NO_DATA);
   stop
+endif
+if (30~70cm에서 본 가운데 장애물이\n0.3초 안에 안 보이거나 멀어짐?) then (예)
+  :직전 거리를 그대로 씀\n(길 가장자리 깜빡임, #97);
 endif
 if (가운데 장애물 안 보임?) then (예)
   if (직전에 30cm 안에서 봤음?) then (예)

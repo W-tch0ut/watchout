@@ -124,8 +124,56 @@ def test_stale_reading_does_not_clear_blind_spot_memory():
         {"min_speed_ratio": 1.5},
         {"blind_distance_m": 0.0},
         {"max_age_s": 0.0},
+        {"hold_s": -0.1},
     ],
 )
 def test_invalid_config_is_rejected(kwargs):
     with pytest.raises(ValueError):
         StopPolicyConfig(**kwargs)
+
+
+def test_obstacle_flickering_out_of_path_is_held_briefly():
+    # 길 가장자리에 걸친 물병이 사진 한 장에서만 길 밖으로 계산됨 (#97)
+    policy = StopPolicy()
+    policy.decide(reading(0.42), NOW)
+
+    gone = policy.decide(reading(None, stamp=NOW + 0.2), NOW + 0.2)
+    far = policy.decide(reading(1.8, stamp=NOW + 0.25), NOW + 0.25)
+
+    assert gone.reason is Reason.SLOW
+    assert far.reason is Reason.SLOW
+    assert far.ratio < 0.5
+
+
+def test_held_obstacle_is_released_after_hold_time():
+    policy = StopPolicy()
+    policy.decide(reading(0.5), NOW)
+
+    later = policy.decide(reading(None, stamp=NOW + 0.4), NOW + 0.4)
+
+    assert later.reason is Reason.CLEAR
+
+
+def test_closer_reading_is_never_replaced_by_held_one():
+    policy = StopPolicy()
+    policy.decide(reading(0.5), NOW)
+
+    closer = policy.decide(reading(0.35, stamp=NOW + 0.1), NOW + 0.1)
+
+    assert closer.reason is Reason.OBSTACLE
+
+
+def test_far_obstacle_is_not_held():
+    policy = StopPolicy()
+    policy.decide(reading(0.9), NOW)
+
+    assert policy.decide(reading(None, stamp=NOW + 0.1), NOW + 0.1).reason is Reason.CLEAR
+
+
+def test_reset_releases_held_obstacle():
+    policy = StopPolicy()
+    policy.decide(reading(0.45), NOW)
+
+    policy.reset()
+
+    assert policy.decide(reading(None, stamp=NOW + 0.1), NOW + 0.1).reason is Reason.CLEAR
