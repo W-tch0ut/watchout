@@ -42,3 +42,87 @@ Host wo-pi
 - 관리자 명령(`sudo`)은 같은 비밀번호를 쓴다.
 - 도커는 `sudo` 없이 쓸 수 있다. 이미지: `ros:humble-export`
 - 차를 쓸 때는 팀 채팅에 미리 알린다.
+
+## 폰 앱에 실제 차 연결하기 (#82)
+
+PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야기한다. 메시지 형식은 `docs/demo.md`의 MQTT 규약과 같다.
+코드: `car/watchout_car_node.py`, 그림: `docs/uml/real-car-link.puml`
+
+### 처음 한 번 준비
+
+1. **MQTT 브로커 (차 본체, 컨테이너 밖)**: 폰이 접속하는 우체국이다. 차를 켜면 자동으로 뜬다.
+
+   ```
+   sudo apt install -y mosquitto
+   printf 'listener 1883 0.0.0.0\nallow_anonymous true\n' | sudo tee /etc/mosquitto/conf.d/watchout.conf
+   sudo systemctl restart mosquitto
+   ```
+
+   mosquitto를 설치할 수 없으면 노드를 `--embedded-broker`로 실행한다 (컨테이너에 `amqtt` 설치 필요).
+2. **MQTT 라이브러리 (컨테이너 안)**: `docker exec h1-car python3 -m pip install paho-mqtt==2.2.0`
+3. **코드 (PC PowerShell, 리포 폴더에서)**: 차 본체 `~/shared`는 컨테이너의 `/home/ubuntu/shared`와 같은 폴더다.
+   `car/`와 `demo/protocol.py`만 쓴다 (`demo/.venv`는 올리지 않는다). 코드를 고치면 `scp`만 다시 하고 노드를 다시 켠다.
+
+   ```
+   ssh wo@<차 IP> "mkdir -p ~/shared/watchout/demo"
+   scp -r car wo@<차 IP>:~/shared/watchout/
+   scp demo/__init__.py demo/protocol.py wo@<차 IP>:~/shared/watchout/demo/
+   ```
+
+   PC에서 `wo-pi.local`을 못 찾으면(`Could not resolve hostname`) 차에서 `hostname -I`로 IP(`192.168.0.…`)를 보고 IP로 접속한다.
+   `172.17.…`은 도커 내부 주소라 쓰지 않는다. IP는 차를 다시 켜면 바뀔 수 있다.
+
+### 실행 (터미널 5개)
+
+| 탭 | 들어가기 | 명령 | 확인 |
+|---|---|---|---|
+| 0 차 본체 | `ssh wo@<차 IP>` | `systemctl is-active mosquitto` | `active` |
+| 1 카메라 | + `docker exec -it h1-car zsh` | `ros2 launch peripherals depth_camera.launch.py` | `ERROR` 없음 |
+| 2 바퀴 | 〃 | `ros2 launch controller controller.launch.py` | `[ros_robot_controller] ... start` |
+| 4 확인 | 〃 | `ros2 topic hz /ascamera/camera_publisher/depth0/image_raw` (`rgb0/image`도) | 15 Hz 근처 |
+| 3 이 노드 | 〃 | `cd /home/ubuntu/shared/watchout` 후 `python3 -m car.watchout_car_node --vision ask --host <차 IP>` | `ready: ...`, `MQTT connected (Success)` |
+
+- 컨테이너는 **`zsh`로** 들어간다. `bash`로 들어가면 `.typerc`를 안 읽어 `ROS_DOMAIN_ID`가 비고, 노드가 `⚠ ROS_DOMAIN_ID=None`을 띄운다.
+- 카메라가 `uvc_open:Busy` / `ret: -82`로 안 열리면 카메라 USB를 뽑았다 다시 꽂는다 (앞서 비정상 종료돼 잠긴 상태).
+- `--host`: 폰에 알려 줄 차 주소. 안 주면 자동으로 찾지만, 도커 주소를 잘못 고르지 않게 적어 준다.
+- **끌 때는 탭 3(노드) → 2(바퀴) → 1(카메라) 순서**로 `Ctrl+C`. 노드가 먼저 0 속도를 보내고 꺼진다. `h1-car` 컨테이너 자체는 끄지 않는다.
+- 폰 앱 → 🚗 로봇카 → 로봇카 찾기 → **"WatchOut 로봇카"**. 폰과 차는 같은 와이파이여야 한다.
+- 워치 없이 명령 시험 (탭 0, 처음 한 번 `sudo apt install -y mosquitto-clients`):
+
+  ```
+  mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach","target":"user"}'
+  mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"stop"}'
+  ```
+
+- 낙상 시험: 폰 로봇카 화면의 🆘 낙상 테스트(debug 빌드) → 탭 3에서 y/n. 결과 줄 `fall result sent: confirmed=True, moving=False, photo=8KB`에서
+  `photo=none`이면 컬러 영상을 못 받은 것이다 (위에 `no color frame` 경고가 함께 나온다). 확정(y)이면 폰이 보호자에게 **진짜 문자**를 보내니 보호자 번호를 팀원 번호로 둔다.
+- `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님). 실제 비전 AI는 #46.
+- `--speed 0.2`(m/s, 최대 0.3), `--turn-speed 1.0`(rad/s), `--approach-s 5`(이리 와 최대 초). 바퀴가 안 돌면 배터리(`http://차주소:8081`, 7.4V 근처면 충전)와 속도를 확인한다.
+- `car/obstacle_stop_node.py`(#80 시험용)와 **동시에 켜지 않는다.** 두 노드가 같은 바퀴에 명령하면 서로 덮어쓴다.
+
+### 차가 하는 일
+
+| 명령 | 차 |
+|---|---|
+| `stop` | 받는 즉시 0 속도 (언제나 가장 먼저) |
+| `approach`, `follow` | 앞으로 천천히 최대 `--approach-s`초. 70cm부터 느려지고 40cm 앞에서 멈춘다(#80). 1초 넘게 막혀 있으면 "사용자 앞에 왔어요" |
+| `move` | 앞 최대 100cm(장애물 판단), 뒤 최대 30cm(뒤에는 카메라 없음) |
+| `turn` | 제자리 회전 최대 180° (왼쪽 +) |
+| `grab`, `go_home` | 아직 못 함 → 폰에 안내 |
+| 낙상 의심 | 다가가기 → 컬러 사진 → 쓰러짐 판단 → `fall/result`. 확정일 때만 움직임·사진(320×240) |
+
+안전: 모든 움직임은 몇 초 안에 끝나고, 브로커와 연결이 끊기면 바로 멈춘다. 노드를 끌 때 0 속도를 여러 번 보낸다.
+노드가 전원 차단 등으로 갑자기 죽으면 controller가 마지막 속도를 유지할 수 있으니, 처음 시험은 바퀴를 띄우고 한다.
+사진은 차에 저장하지 않는다. 문자는 차가 아니라 폰이 보낸다.
+
+### 실제 차 시험 결과 (2026-11-30, 바퀴 띄움)
+
+| 시험 | 결과 |
+|---|---|
+| 이리 와 (`mosquitto_pub`) | 바퀴가 돌고 5.0초 뒤 `time_up`으로 멈춤 |
+| 움직이는 도중 멈춤 | 출발 0.8초 뒤 `STOP` → 바로 멈춤 |
+| 폰에서 찾기·연결 | "WatchOut 로봇카" 발견, 연결됨 |
+| 낙상 n | 다가가기 → `confirmed=False`, 문자 없음 |
+| 낙상 y (앞에 물건) | 1.1초 뒤 `blocked (obstacle)` = 도착으로 보고 확인 → `confirmed=True` |
+| 낙상 y (앞이 빔) | 5초 다가가기 → `confirmed=True, moving=False, photo=8KB`, 보호자 문자·보호자 앱 사진 확인 |
+| 노드 종료 | `MQTT disconnected → stopped` |
