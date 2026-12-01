@@ -53,14 +53,22 @@ package "기기 (스피커)" {
 
     class audio <<module>> {
         + MAX_VOLUME: float
+        + OUTPUT_RATE: int
+        + OUTPUT_CHANNELS: int
         + clamp_volume(volume: float): float
         + scale_pcm16(data: bytes, volume: float): bytes
+        + convert_pcm16(data: bytes, rate: int, channels: int, out_rate: int, out_channels: int): bytes
         + read_wav(data: bytes): tuple[bytes, int, int]
     }
 }
 
 class make_clips <<module>> {
+    + WINDOWS_VOICE: str
+    + WINDOWS_TTS_SCRIPT: str
     + clip_list(): list[tuple[str, str]]
+    + make_with_espeak(out: Path): int
+    + windows_jobs(out: Path): list[dict[str, str]]
+    + make_with_windows(out: Path, voice: str): int
     + main(argv: list[str] | None): int
 }
 

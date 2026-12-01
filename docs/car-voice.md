@@ -22,6 +22,28 @@
 - 119는 실제로 연락하지 않으므로 안내도 "가족에게 알렸습니다"까지만 한다.
 - 상태 이름은 #34 상태 메시지와 맞춘다. 문장은 `voice/announcer.py`가 기준이다.
 
+## 스피커에서 나는 소리: 펫 소리 (팀 결정, 2026-12-01)
+로봇카는 위 문장을 **말로 하지 않고, 기분이 느껴지는 펫 소리**("삐요!", "뾰로로롱!")로 낸다.
+위급 안내도 펫 소리로 한다. 실물로 들어 보니 사람 말투가 오히려 불쾌하게 들렸기 때문이다.
+문장은 그대로 남아서 화면·로그(`[안내] 갈게요`)와 파일 이름표(`<id>.wav`)로 쓰인다.
+
+코드는 `voice/clips/<id>.wav`를 틀 뿐이라, 펫 소리 파일을 같은 이름으로 넣으면 된다.
+원본은 `펫소리_샘플.zip`(12개 소리, 44100Hz)이고, 공유 드라이브에 둔다(Git에 올리지 않음).
+
+| 안내 파일 | 펫 소리 |
+|---|---|
+| `cmd_stop`, `state_alert_sent` | 10 깜짝 "삣!!" |
+| `cmd_approach`, `cmd_move` | 01 부르면 대답 "삐요!" |
+| `cmd_follow`, `cmd_grab`, `state_following` | 04 신나요 "뾰로로롱!" |
+| `cmd_turn`, `state_moving`, `state_approaching` | 12 기분 좋은 옹알이 "삐뽀뽀삐~" |
+| `state_searching` | 07 어디 갔지? "삐…우?" |
+| `state_grabbing` | 05 찾았다! "삐삣!" |
+| `state_delivering` | 06 가져왔어요 "뽀요요~♪" |
+| `state_arrived` | 02 도착·반가워요 "삐삐뽀요~!" |
+| `state_not_found` | 08 슬퍼요 "삐이우우…" |
+| `state_stopped` | 09 졸려요 "후아암…" |
+| `state_checking` | 03 궁금해요 "삐?" |
+
 ## 노트북에서 먼저 해 보기 (부품 없이)
 ```
 pip install -r requirements.txt
@@ -59,21 +81,49 @@ announcer.on_state("grabbing")  # 상태가 바뀐 곳에서
 | GAIN | **Vin에 연결** (증폭 6dB로 낮춤, 스피커 보호) |
 | SD | 연결 안 함 |
 
+빵판 없이 암-암 점퍼선으로 바로 연결해도 된다. 이때는 Vin 핀에 선을 두 개 꽂을 수 없으므로
+**GAIN을 라즈베리파이 4번 핀(5V)**에 연결한다. 2번과 4번은 같은 5V라서 "GAIN을 Vin에 연결"한 것과 같다.
+스피커의 수 핀 끝은 앰프 초록 나사 단자에 바로 꽂고 조인다(빨강 `+`, 검정 `-`).
+
 스피커 보호: 앰프는 8Ω에서 최대 약 1.4W를 낼 수 있는데 스피커는 0.5W다.
 GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0.8배 이하(`MAX_VOLUME`)로 묶는다
 (0.8² ≈ 0.64배 → 약 0.45W).
 
-## 라즈베리파이 설정 (실물에서 확인 필요)
+## 라즈베리파이 설정 (2026-12-01 실물에서 확인)
 1. `/boot/firmware/config.txt` 맨 아래에 추가하고 재부팅:
    ```
-   dtoverlay=max98357a,no-sdmode
+   echo 'dtoverlay=max98357a,no-sdmode' | sudo tee -a /boot/firmware/config.txt
+   sudo reboot
    ```
-   소리가 안 나면 대신 `dtoverlay=hifiberry-dac`를 써 본다.
-2. 장치 확인: `aplay -l`, 장치 번호 보기: `python -m sounddevice`
-3. 안내 음성 파일 만들기: `sudo apt install espeak-ng` 후 `python -m voice.make_clips --out voice/clips`
-   - espeak-ng 목소리는 로봇 같다. 팀원이 녹음한 파일을 같은 이름(`python -m voice.make_clips --list`)으로 넣어도 된다.
+   `aplay -l`에 `card 2: MAX98357A`처럼 보이면 된다. 안 보이면 대신 `dtoverlay=hifiberry-dac`를 써 본다.
+2. 소리 시험(삐 소리, 한 번만): `speaker-test -D plughw:MAX98357A -c 2 -t sine -f 440 -l 1`
+3. 프로그램 설치: `sudo apt install -y espeak-ng libportaudio2 python3-venv`
+4. 코드 복사(노트북 PowerShell): `scp -r voice wo@<로봇카 IP>:~/watchout/`
+   - 노트북에서 `wo-pi.local` 이름을 못 찾으면 IP를 쓴다. IP는 로봇카에서 `hostname -I`로 본다.
+5. 로봇카에서 Python 작업 공간(venv) 만들기 (시스템 Python에는 pip 설치가 막혀 있다):
+   ```
+   cd ~/watchout && python3 -m venv .venv && source .venv/bin/activate && pip install sounddevice==0.5.6
+   ```
+6. 안내 소리 파일 넣기: 팀 기본은 **펫 소리**(위 표). 노트북의 `voice/clips`에 넣고 로봇카로 복사한다.
+   ```
+   scp -r voice/clips wo@<로봇카 IP>:~/watchout/voice/
+   ```
+   말로 하는 음성 파일이 필요하면(시험용) 둘 중 하나로 만든다.
+   - 윈도우 노트북, Heami 목소리: 노트북에서 만들고 로봇카로 복사한다.
+     ```
+     python -m voice.make_clips --engine windows --out voice/clips
+     scp -r voice/clips wo@<로봇카 IP>:~/watchout/voice/
+     ```
+   - 로봇카에서 바로 (espeak-ng, 로봇 같은 목소리): `python -m voice.make_clips --out voice/clips`
+   - 둘 다 기기 안에서 글자를 읽어 만들고, 인터넷으로 보내지 않는다.
+   - 팀원이 녹음한 파일을 같은 이름(`python -m voice.make_clips --list`)으로 넣어도 된다.
    - 음성 파일은 Git에 올리지 않는다. 공유 드라이브에 둔다.
-4. 시험: `python -m voice.run --clips voice/clips --speaker-device <번호>`
+7. 장치 번호 보기: `python -m sounddevice` (`MAX98357A` 줄의 맨 앞 숫자)
+8. 시험: `python -m voice.run --clips voice/clips --speaker-device <번호>` → `cmd:approach` 입력 → "갈게요"
+
+앰프 장치를 직접 열면 정해진 형식만 받아서, espeak-ng 음성(22050Hz, 1채널)을 그대로 보내면
+`Invalid sample rate` 오류가 난다. 그래서 `ClipSpeaker`는 소리를 **48000Hz, 2채널**
+(`OUTPUT_RATE`, `OUTPUT_CHANNELS`)로 바꿔서 튼다(`convert_pcm16`). 녹음 파일도 16비트 wav면 형식은 상관없다.
 
 도커 컨테이너(`ros:humble-export`) 안에서 돌릴 때는 소리 장치를 넘겨 줘야 한다:
 `docker run ... --device /dev/snd ...`
