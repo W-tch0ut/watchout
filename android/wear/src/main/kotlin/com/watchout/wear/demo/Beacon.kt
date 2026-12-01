@@ -11,8 +11,8 @@ import com.watchout.gesture.BeaconBlinker
  * 언제 깜빡일지(밝음/어두움, 20초 끝)는 [BeaconBlinker]가 계산하고, 여기서는
  * 그 시각마다 [DemoState.beacon]을 바꾼다. 화면([com.watchout.wear.ui.BeaconOverlay])은 그 값을 그리기만 한다.
  *
- * - 꺼지는 때: 20초 지남(테스트는 60초), 화면을 누름, "이리 와"가 아닌 다른 명령(멈춰 등)을 보냄.
- *   (로봇카가 도착하면 끄기는 폰이 로봇카 상태를 넘겨줘야 해서 다음 단계에서 붙인다)
+ * - 꺼지는 때: 로봇카가 도착함(움직였다가 멈춤, [onCarState], #105), 20초 지남(테스트는 60초),
+ *   화면을 누름, "이리 와"가 아닌 다른 명령(멈춰 등)을 보냄.
  * - 앱 화면이 꺼져 있으면 알림(전체 화면)으로 앱을 띄운다. 빛은 앱 화면 위에서만 보이기 때문이다.
  *   알림은 20초 뒤 저절로 사라지거나, 화면을 눌러 끌 때 지운다.
  * - 모든 상태 변경은 화면 스레드에서 한다 ([DemoState] 규칙). 그래서 공개 함수는 [main]으로 넘겨서 처리한다.
@@ -52,6 +52,21 @@ object Beacon {
                 )
             }
             tick.run()
+        }
+    }
+
+    /**
+     * 폰이 알려준 로봇카 상태(`car_state`)를 받았다 (#105). 로봇카가 움직였다가 멈추면(도착) 빛을 끈다.
+     * 개발자 모드 테스트는 로봇카와 상관없으니 무시한다.
+     */
+    fun onCarState(context: Context, carState: String?) {
+        val app = context.applicationContext
+        main.post {
+            if (!test && blinker.onCarState(carState)) {
+                PhoneLink.cancelNotification(app, NOTIFY_BEACON)
+                Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
+                finish("🚗 로봇카가 와서 빛 신호 끔")
+            }
         }
     }
 

@@ -14,7 +14,7 @@ package com.watchout.gesture
  *
  * | 경로 | 종류 | 방향 | 내용 |
  * |---|---|---|---|
- * | [PATH_STATUS] | 데이터 | 폰 → 워치 | 로봇카 연결 상태 `{"state":"connected","car":"데모 로봇카","msg":"사용자 쪽으로 다가갑니다","ts":..}` |
+ * | [PATH_STATUS] | 데이터 | 폰 → 워치 | 로봇카 연결 상태 `{"state":"connected","car":"데모 로봇카","msg":"사용자 쪽으로 다가갑니다","car_state":"moving","ts":..}` |
  * | [PATH_GESTURES] | 데이터 | 워치 → 폰 | 내 제스처 목록 ([gestureList]) |
  * | [MSG_CMD] | 메시지 | 워치 → 폰 | 명령 ([CarProtocol.command] 그대로) → 폰이 로봇카에 전달 |
  * | [MSG_FALL] | 메시지 | 워치 → 폰 | 낙상 의심 ([CarProtocol.fallSuspected] 그대로) → 폰이 로봇카에 전달 |
@@ -37,14 +37,22 @@ object WatchLink {
 
     // ---------- 로봇카 연결 상태 (폰 → 워치) ----------
 
-    fun status(state: LinkState, carName: String?, message: String, ts: Long): String = Json.obj(
-        linkedMapOf("state" to state.id, "car" to carName, "msg" to message, "ts" to ts),
+    /**
+     * [carState]는 로봇카가 `status`로 보낸 `state`(idle·moving·checking 등) 그대로다 (#105).
+     * 워치는 이걸 보고 "이리 와" 빛 신호를 로봇카가 도착하면 끈다. 모르면 null → JSON에 넣지 않는다.
+     * (`state`는 폰 ↔ 로봇카 **연결** 상태라서 로봇카가 하는 일과 다르다. 그래서 이름을 나눴다)
+     */
+    fun status(state: LinkState, carName: String?, message: String, ts: Long, carState: String? = null): String = Json.obj(
+        linkedMapOf<String, Any?>("state" to state.id, "car" to carName, "msg" to message).apply {
+            if (carState != null) put("car_state", carState)
+            put("ts", ts)
+        },
     )
 
     fun parseStatus(text: String): WatchStatus? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
         val state = LinkState.fromId(m["state"] as? String ?: return null) ?: return null
-        return WatchStatus(state, m["car"] as? String, m["msg"] as? String ?: "")
+        return WatchStatus(state, m["car"] as? String, m["msg"] as? String ?: "", m["car_state"] as? String)
     }
 
     // ---------- 내 제스처 목록 (워치 → 폰) ----------
@@ -132,7 +140,8 @@ enum class LinkState(val id: String, val label: String) {
 }
 
 /** 폰이 워치에 알려준 로봇카 상태. [message]는 로봇카가 보낸 지금 하는 일 */
-data class WatchStatus(val state: LinkState, val carName: String?, val message: String)
+/** @property carState 로봇카가 하는 일 상태(idle·moving 등). 옛 폰 앱이 보냈거나 모르면 null */
+data class WatchStatus(val state: LinkState, val carName: String?, val message: String, val carState: String? = null)
 
 /** 폰 화면에 보여줄 제스처 요약 (동작 모양 데이터는 워치에만 있다) */
 data class GestureSummary(val id: String, val name: String, val command: CarCommand, val samples: Int)

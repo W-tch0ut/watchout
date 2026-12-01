@@ -10,11 +10,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 폰 ↔ 로봇카 연결 상태. [message]는 로봇카가 보낸 지금 하는 일(또는 끊긴 이유) */
+/**
+ * 폰 ↔ 로봇카 연결 상태. [message]는 로봇카가 보낸 지금 하는 일(또는 끊긴 이유).
+ * [carState]는 로봇카 `status`의 `state`(idle·moving·checking 등) 그대로. 로봇카가 아직 안 보냈으면 null.
+ * 워치에 같이 넘겨서, 로봇카가 도착하면 "이리 와" 빛 신호를 끈다 (#105).
+ */
 data class CarLinkState(
     val state: LinkState = LinkState.OFF,
     val car: CarInfo? = null,
     val message: String = "",
+    val carState: String? = null,
 )
 
 /**

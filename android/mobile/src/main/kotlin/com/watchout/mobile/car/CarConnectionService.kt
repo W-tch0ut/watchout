@@ -99,7 +99,7 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
-        setState(LinkState.CONNECTED, status.message.ifEmpty { status.state })
+        setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
     }
 
     override fun onFallResult(json: String) {
@@ -130,8 +130,9 @@ class CarConnectionService : Service(), CarLink.Listener {
         return "$app · $sms · 🚑 119 연락(시뮬레이션, 실제로 연락하지 않음)"
     }
 
-    private fun setState(state: LinkState, message: String) {
-        CarHub.link.update { CarLinkState(state, car, message) }
+    /** [carState]: 로봇카가 보낸 status의 state. 로봇카 메시지가 아닌 연결·끊김 때는 null */
+    private fun setState(state: LinkState, message: String, carState: String? = null) {
+        CarHub.link.update { CarLinkState(state, car, message, carState) }
         WatchBridge.publishStatus(this, CarHub.link.value)
         val text = when (state) {
             LinkState.CONNECTED -> "${car?.name} 연결됨 · $message"

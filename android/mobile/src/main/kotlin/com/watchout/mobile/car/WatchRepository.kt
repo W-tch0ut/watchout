@@ -81,7 +81,7 @@ object WatchBridge {
 
     /** 로봇카 연결 상태를 워치에 알린다. 워치가 꺼져 있어도 다음에 켜면 마지막 값을 받는다 */
     fun publishStatus(context: Context, state: CarLinkState) {
-        val json = WatchLink.status(state.state, state.car?.name, state.message, System.currentTimeMillis())
+        val json = WatchLink.status(state.state, state.car?.name, state.message, System.currentTimeMillis(), state.carState)
         val request = PutDataMapRequest.create(WatchLink.PATH_STATUS).apply {
             dataMap.putString(WatchLink.KEY_JSON, json)
         }.asPutDataRequest().setUrgent()

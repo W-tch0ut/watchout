@@ -14,6 +14,7 @@ package com.watchout.gesture
  *   그래서 이보다 빠른 값은 만들 때 막는다.
  *
  * 쓰는 법: [start] → 화면이 [tick]을 불러 지금 밝기를 받고, [msUntilChange] 뒤에 다시 부른다 → [stop] 또는 시간 끝.
+ * 로봇카 상태가 바뀔 때마다 [onCarState]를 부르면, 로봇카가 도착(멈춤)했을 때 저절로 꺼진다 (#105).
  */
 class BeaconBlinker(
     val halfPeriodMs: Long = HALF_PERIOD_MS,
@@ -34,10 +35,33 @@ class BeaconBlinker(
         private set
     private var startedMs = 0L
 
+    /** 깜빡이기 시작한 뒤 로봇카가 한 번이라도 움직였나 ([onCarState]) */
+    private var carMoved = false
+
     /** 깜빡임을 (다시) 시작한다. 깜빡이는 중에 다시 부르면 처음부터 다시 센다 ("이리 와"를 또 보냈을 때) */
     fun start(nowMs: Long) {
         active = true
         startedMs = nowMs
+        carMoved = false
+    }
+
+    /**
+     * 로봇카 상태(`status`의 `state`: idle·moving·checking 등)를 받았다. 이걸로 빛을 껐으면 true (#105).
+     *
+     * 규칙: 깜빡이기 시작한 뒤 로봇카가 **움직이는 상태(idle이 아닌 값)를 한 번이라도 보였다가 idle로 돌아오면**
+     * 도착한 것(또는 장애물·시간 끝으로 멈춘 것)으로 보고 끈다. 어느 쪽이든 차가 섰으니 더 찾을 빛이 필요 없다.
+     * - 시작 직후의 idle은 무시한다. "이리 와"가 아직 로봇카에 닿기 전이라 출발 전 상태이기 때문이다.
+     * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 지금처럼 20초 뒤 꺼진다.
+     */
+    fun onCarState(state: String?): Boolean {
+        if (!active || state == null) return false
+        if (state != CAR_IDLE) {
+            carMoved = true
+            return false
+        }
+        if (!carMoved) return false
+        active = false
+        return true
     }
 
     /** 멈춘다. 깜빡이고 있었으면 true */
@@ -84,6 +108,9 @@ class BeaconBlinker(
 
         /** 개발자 모드 "빛 신호 테스트"(팔 카메라 실험용)는 거리를 바꿔 가며 찍을 수 있게 더 오래 켠다 */
         const val TEST_DURATION_MS = 60_000L
+
+        /** 로봇카가 서 있는 상태 (CLAUDE.md 명령 메시지 형식의 status `state`) */
+        const val CAR_IDLE = "idle"
 
         /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
         fun startsFor(wireCmd: String?): Boolean = wireCmd == "approach"

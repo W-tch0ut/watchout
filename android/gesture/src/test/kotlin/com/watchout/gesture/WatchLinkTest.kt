@@ -24,6 +24,28 @@ class WatchLinkTest {
     }
 
     @Test
+    fun `로봇카가 하는 일 상태(car_state)도 함께 보낸다 (#105)`() {
+        val text = WatchLink.status(LinkState.CONNECTED, "WatchOut 로봇카", "사용자 앞에 왔어요", ts = 7, carState = "idle")
+
+        assertEquals(
+            """{"state":"connected","car":"WatchOut 로봇카","msg":"사용자 앞에 왔어요","car_state":"idle","ts":7}""",
+            text,
+        )
+        assertEquals(
+            WatchStatus(LinkState.CONNECTED, "WatchOut 로봇카", "사용자 앞에 왔어요", carState = "idle"),
+            WatchLink.parseStatus(text),
+        )
+    }
+
+    @Test
+    fun `car_state가 없으면 넣지 않고, 옛 폰 앱 메시지는 null로 읽는다`() {
+        val text = WatchLink.status(LinkState.CONNECTED, "로봇카", "연결됨", ts = 1)
+
+        assertEquals("""{"state":"connected","car":"로봇카","msg":"연결됨","ts":1}""", text)
+        assertNull(WatchLink.parseStatus(text)?.carState)
+    }
+
+    @Test
     fun `제스처 목록을 줄로 주고받는다`() {
         val list = listOf(
             GestureSummary("g1", "부르기 (이리 와 손짓)", CarCommand.APPROACH, 5),
