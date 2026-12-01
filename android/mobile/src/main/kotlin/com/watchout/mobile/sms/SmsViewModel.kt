@@ -38,6 +38,12 @@ class SmsViewModel(
 
     fun onNote(v: String) = edit { it.copy(note = v.take(SmsTemplate.MAX_NOTE)) }
 
+    /** 저장소에서 다시 읽는다. 백업을 불러오거나 초기화한 뒤 화면에 새 내용을 보이려고 (#110) */
+    fun reload() {
+        savedSettings = store.load()
+        _state.value = stateFor(savedSettings, saved = false)
+    }
+
     /** 앞뒤 공백을 정리해서 저장한다 */
     fun save() {
         val s = _state.value.settings

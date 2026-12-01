@@ -1,5 +1,10 @@
 package com.watchout.mobile
 
+import com.watchout.mobile.backup.BackupManager
+import com.watchout.mobile.backup.WatchGestureTransfer
+import com.watchout.mobile.onboarding.OnboardingStore
+import com.watchout.mobile.onboarding.PrefsOnboardingStore
+
 import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
@@ -63,6 +68,12 @@ class AppContainer(context: Context) {
             tokens = FirestorePushTokenRepository(FirebaseFirestore.getInstance()),
             currentToken = { FirebaseMessaging.getInstance().token.await() },
         )
+    }
+
+    // 첫 실행 튜토리얼·백업·계정 초기화 (#110)
+    val onboardingStore: OnboardingStore by lazy { PrefsOnboardingStore(context.applicationContext) }
+    val backupManager: BackupManager by lazy {
+        BackupManager(guardianRepository, smsSettingsStore, WatchGestureTransfer(context.applicationContext))
     }
 
     // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)

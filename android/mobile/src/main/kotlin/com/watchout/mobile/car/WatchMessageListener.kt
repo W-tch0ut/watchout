@@ -41,6 +41,7 @@ class WatchMessageListener : WearableListenerService() {
                 )
             }
             WatchLink.MSG_REG_STATE -> WatchLink.parseRegState(text)?.let { CarHub.reg.value = it }
+            WatchLink.MSG_GESTURES_DATA -> CarHub.gestureExport.value = text
         }
     }
 

@@ -20,6 +20,7 @@ enum class PatientTab(val icon: String, val label: String) {
     GESTURES("✋", "제스처"),
     GUARDIANS("👪", "보호자"),
     SMS("✉️", "문자"),
+    SETTINGS("⚙️", "설정"),
 }
 
 /**

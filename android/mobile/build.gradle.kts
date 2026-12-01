@@ -95,5 +95,7 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)
+    // 백업(#110)이 쓰는 org.json은 안드로이드에만 있어서, PC 테스트에는 같은 라이브러리를 넣는다
+    testImplementation(libs.org.json)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

@@ -35,6 +35,9 @@ object CarHub {
     /** 워치가 알려준 제스처 등록 진행 상황 */
     val reg = MutableStateFlow<RegState?>(null)
 
+    /** 백업하려고 워치에 달라고 한 제스처 전체(JSON). 받기 전에는 null (#110) */
+    val gestureExport = MutableStateFlow<String?>(null)
+
     fun log(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
         events.update { (listOf("$time $message") + it).take(MAX_EVENTS) }

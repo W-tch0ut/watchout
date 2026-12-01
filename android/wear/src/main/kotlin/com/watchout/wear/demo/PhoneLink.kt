@@ -53,6 +53,23 @@ object PhoneLink {
     }
 
     /** 내 제스처 목록을 폰에 올린다 (폰 화면의 목록) */
+    /** 폰이 백업하려고 제스처 전체를 달라고 했다 (#110) */
+    fun exportGestures(context: Context) {
+        val json = CustomGestureStore(context).exportJson()
+        val body = if (json.toByteArray().size > WatchLink.MAX_GESTURES_BYTES) WatchLink.GESTURES_TOO_BIG else json
+        sendToPhone(context, WatchLink.MSG_GESTURES_DATA, body)
+    }
+
+    /** 폰이 백업에서 불러온 제스처(또는 초기화 "[]")를 보냈다 (#110) */
+    fun importGestures(context: Context, json: String) {
+        val count = CustomGestureStore(context).importJson(json) ?: return
+        DemoState.gesturesVersion++
+        publishGestures(context)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            DemoState.log(if (count == 0) "🗑 제스처 모두 지움 (폰 초기화)" else "📥 제스처 ${count}개 불러옴 (폰 백업)")
+        }
+    }
+
     fun publishGestures(context: Context) {
         val list = CustomGestureStore(context).load().map { GestureSummary(it.id, it.name, it.command, it.templates.size) }
         val request = PutDataMapRequest.create(WatchLink.PATH_GESTURES).apply {
@@ -158,6 +175,8 @@ class PhoneLinkListener : WearableListenerService() {
         when (event.path) {
             WatchLink.MSG_FALL_RESULT -> WatchOutService.fallResult(applicationContext, text)
             WatchLink.MSG_REG -> WatchLink.parseRegRequest(text)?.let { RemoteRegistrar.handle(applicationContext, it) }
+            WatchLink.MSG_GESTURES_EXPORT -> PhoneLink.exportGestures(applicationContext)
+            WatchLink.MSG_GESTURES_IMPORT -> PhoneLink.importGestures(applicationContext, text)
         }
     }
 }

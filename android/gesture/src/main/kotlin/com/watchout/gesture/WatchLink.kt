@@ -33,6 +33,20 @@ object WatchLink {
     const val MSG_FALL_RESULT = "/watchout/msg/fall_result"
     const val MSG_REG = "/watchout/msg/reg"
     const val MSG_REG_STATE = "/watchout/msg/reg_state"
+
+    // 제스처 백업·옮기기 (#110). 내용은 워치 제스처 파일(JSON) 그대로라 폰은 열어 보지 않는다
+    /** 폰 → 워치: 제스처 전체를 보내 줘 (내용 없음) */
+    const val MSG_GESTURES_EXPORT = "/watchout/msg/gestures_export"
+
+    /** 워치 → 폰: 제스처 전체 (JSON). 너무 크면 [GESTURES_TOO_BIG] */
+    const val MSG_GESTURES_DATA = "/watchout/msg/gestures_data"
+
+    /** 폰 → 워치: 제스처를 이것으로 바꿔 (JSON). "[]"이면 모두 지운다 */
+    const val MSG_GESTURES_IMPORT = "/watchout/msg/gestures_import"
+
+    /** 메시지 하나의 크기 한도(약 100KB)보다 조금 작게. 제스처 6~8개쯤 */
+    const val MAX_GESTURES_BYTES = 90_000
+    const val GESTURES_TOO_BIG = "too_big"
     const val KEY_JSON = "json"
 
     // ---------- 로봇카 연결 상태 (폰 → 워치) ----------

@@ -1,0 +1,122 @@
+' 폰 앱 첫 실행 튜토리얼 · 설정 탭(백업·초기화) (#110)
+' 코드: android/mobile/.../onboarding/*, backup/*, ui/OnboardingScreen.kt, ui/SettingsScreen.kt, MainActivity.PatientMode
+'       android/wear/.../demo/CustomGestureStore.kt, PhoneLink.kt (제스처 내보내기·넣기)
+@startuml mobile-onboarding-backup
+title 폰 앱 튜토리얼과 백업 (#110)
+
+package "onboarding" {
+    enum OnboardingStep {
+        WELCOME
+        GUARDIANS (필수)
+        SMS (필수)
+        CAR
+        GESTURES
+        + title: String
+        + guide: String
+        + required: Boolean
+    }
+    class OnboardingFacts <<data>> {
+        + guardianCount: Int
+        + savedSms: SmsSettings
+    }
+    class OnboardingRules <<object>> {
+        + blocker(step: OnboardingStep, facts: OnboardingFacts): String?
+        + next(step: OnboardingStep): OnboardingStep?
+        + previous(step: OnboardingStep): OnboardingStep?
+        + canSkip(step: OnboardingStep): Boolean
+    }
+    interface OnboardingStore {
+        + isDone(uid: String): Boolean
+        + setDone(uid: String, done: Boolean): Unit
+    }
+    class PrefsOnboardingStore
+    OnboardingStore <|.. PrefsOnboardingStore
+}
+
+package "backup" {
+    class BackupData <<data>> {
+        + createdAtMs: Long
+        + sms: SmsSettings
+        + guardians: List<Guardian>
+        + gesturesJson: String?
+    }
+    class BackupCodec <<object>> {
+        + encode(d: BackupData): String
+        + decode(text: String): BackupData
+    }
+    class BackupCrypto <<object>> {
+        + MIN_PASSWORD: Int = 4
+        + encrypt(plain: String, password: CharArray): String
+        + decrypt(file: String, password: CharArray): String
+    }
+    note right of BackupCrypto
+      PBKDF2-HMAC-SHA256 (12만 번) → AES-256-GCM
+      파일: {"format":"watchout-backup","v":1,"salt","iv","data"}
+    end note
+    interface GestureTransfer {
+        + exportFromWatch(): String?
+        + importToWatch(json: String): Boolean
+    }
+    class WatchGestureTransfer
+    class BackupManager {
+        - guardians: GuardianRepository
+        - sms: SmsSettingsStore
+        - gestures: GestureTransfer
+        + export(uid: String, password: CharArray): String
+        + open(file: String, password: CharArray): BackupData
+        + restore(uid: String, data: BackupData): RestoreResult
+        + reset(uid: String): ResetResult
+    }
+    class SettingsViewModel {
+        + state: StateFlow<SettingsUiState>
+        + export(password: CharArray, write: suspend (String) -> Unit): Unit
+        + open(file: String, password: CharArray): Unit
+        + restoreOpened(onDone: () -> Unit): Unit
+        + reset(onDone: () -> Unit): Unit
+    }
+    GestureTransfer <|.. WatchGestureTransfer
+    BackupManager --> BackupCrypto
+    BackupManager --> BackupCodec
+    BackupManager o-- GestureTransfer
+    SettingsViewModel --> BackupManager
+}
+
+package "ui" {
+    class "PatientMode()" as PM
+    class "OnboardingScreen()" as OS
+    class "SettingsScreen()" as SS
+    class "BackupButtons()" as BB
+    class "PatientHome()" as PH
+}
+
+PM --> OS : 튜토리얼 안 마침
+PM --> PH : 마침 (탭 5개: 로봇카·제스처·보호자·문자·⚙️설정)
+PM --> OnboardingStore
+OS --> OnboardingRules
+OS --> BB : 첫 화면: 백업 불러오기
+SS --> BB
+BB --> SettingsViewModel
+
+newpage 제스처 백업: 폰 ↔ 워치 (#110)
+participant "SettingsViewModel" as VM
+participant "BackupManager" as BM
+participant "WatchGestureTransfer\n(폰)" as T
+participant "PhoneLink\n(워치)" as W
+participant "CustomGestureStore\n(워치)" as S
+
+== 내보내기 ==
+VM -> BM : export(uid, 비밀번호)
+BM -> T : exportFromWatch()
+T -> W : /watchout/msg/gestures_export
+W -> S : exportJson() (소수점 4자리)
+W -> T : /watchout/msg/gestures_data (JSON, 90KB 넘으면 "too_big")
+T --> BM : JSON (8초 안에 답 없으면 null)
+BM --> VM : 암호화한 파일 내용 → 사용자가 고른 곳에 저장
+
+== 불러오기 · 초기화 ==
+VM -> BM : restore(uid, data) / reset(uid)
+BM -> T : importToWatch(JSON 또는 "[]")
+T -> W : /watchout/msg/gestures_import
+W -> S : importJson() → 모양이 틀리면 그대로 둠
+W -> W : publishGestures() → 폰 제스처 목록 갱신
+@enduml
