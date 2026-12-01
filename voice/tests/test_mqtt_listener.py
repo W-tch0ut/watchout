@@ -1,0 +1,90 @@
+"""mqtt_listener 테스트: MQTT 메시지 → 사건 해석 → 소리. 실제 방송국은 쓰지 않는다."""
+
+import json
+
+import pytest
+
+from demo import protocol
+from voice.announcer import Announcer
+from voice.mqtt_listener import parse_message, topics
+from voice.run import dispatch
+
+CAR = "wo-pi"
+
+
+def msg(obj):
+    return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+def test_command_message():
+    event = parse_message(protocol.cmd_topic(CAR), msg({"cmd": "approach", "target": "user"}), CAR)
+    assert event == ("command", {"cmd": "approach", "target": "user"})
+
+
+def test_status_message_uses_state_only():
+    body = msg({"state": "moving", "msg": "가는 중"})
+    event = parse_message(protocol.status_topic(CAR), body, CAR)
+    assert event == ("state", "moving")
+
+
+def test_same_format_as_car_node():
+    # 차 노드가 보내는 상태 메시지(protocol.status)를 그대로 읽을 수 있어야 한다
+    payload = protocol.status("checking", "낙상 확인 중").encode("utf-8")
+    assert parse_message(protocol.status_topic(CAR), payload, CAR) == ("state", "checking")
+
+
+@pytest.mark.parametrize(
+    "topic, payload",
+    [
+        (protocol.cmd_topic("other-car"), msg({"cmd": "approach"})),  # 다른 차
+        (protocol.fall_topic(CAR), msg({"event": "fall_suspected"})),  # 듣지 않는 토픽
+        (protocol.cmd_topic(CAR), b"{not json"),  # 깨진 JSON
+        (protocol.cmd_topic(CAR), b"\xff\xfe"),  # 깨진 글자
+        (protocol.cmd_topic(CAR), msg(["approach"])),  # dict가 아님
+        (protocol.cmd_topic(CAR), msg({"target": "user"})),  # cmd 없음
+        (protocol.status_topic(CAR), msg({"state": 3})),  # state가 글자가 아님
+    ],
+)
+def test_ignored_messages(topic, payload):
+    assert parse_message(topic, payload, CAR) is None
+
+
+def test_subscribes_to_cmd_and_status_only():
+    assert topics(CAR) == [(protocol.cmd_topic(CAR), 1), (protocol.status_topic(CAR), 1)]
+
+
+class FakeSpeaker:
+    def __init__(self):
+        self.said = []
+
+    def say(self, phrase):
+        self.said.append((phrase.id, phrase.urgent))
+
+
+def test_stop_from_mqtt_is_urgent():
+    speaker = FakeSpeaker()
+    announcer = Announcer(speaker, lambda: 0.0)
+    dispatch(announcer, parse_message(protocol.cmd_topic(CAR), msg({"cmd": "stop"}), CAR))
+    assert speaker.said == [("cmd_stop", True)]
+
+
+def test_real_car_sequence_announces_every_start():
+    # 실제 차 순서: 명령 → moving → (도착) idle → 다시 명령 → moving
+    speaker = FakeSpeaker()
+    now = [0.0]
+    announcer = Announcer(speaker, lambda: now[0])
+    for topic, body in [
+        (protocol.cmd_topic(CAR), {"cmd": "approach"}),
+        (protocol.status_topic(CAR), {"state": "moving"}),
+        (protocol.status_topic(CAR), {"state": "idle"}),
+        (protocol.cmd_topic(CAR), {"cmd": "approach"}),
+        (protocol.status_topic(CAR), {"state": "moving"}),
+    ]:
+        now[0] += 5.0
+        dispatch(announcer, parse_message(topic, msg(body), CAR))
+    assert [pid for pid, _ in speaker.said] == [
+        "cmd_approach",
+        "state_moving",
+        "cmd_approach",
+        "state_moving",
+    ]

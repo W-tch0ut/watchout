@@ -44,6 +44,17 @@ def parse_line(line: str) -> Event | None:
     return None
 
 
+def dispatch(announcer: Announcer, event: Event | None) -> None:
+    """해석한 사건을 Announcer에 넘긴다. 키보드 시험과 MQTT 듣기(mqtt_listener)가 같이 쓴다."""
+    if event is None:
+        return
+    kind, value = event
+    if kind == "state":
+        announcer.on_state(str(value))
+    else:
+        announcer.on_command(value)  # type: ignore[arg-type]
+
+
 def parse_device(value: str | None) -> str | int | None:
     """장치 번호("2")는 숫자로, 이름("MAX98357A")은 글자 그대로."""
     if value is None:
@@ -70,10 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         event = parse_line(line)
         if event is None:
             print("  (알 수 없는 입력)")
-        elif event[0] == "state":
-            announcer.on_state(str(event[1]))
-        else:
-            announcer.on_command(event[1])  # type: ignore[arg-type]
+        dispatch(announcer, event)
         while speaker.busy:  # 안내가 끝날 때까지 기다린다
             time.sleep(0.05)
     return 0

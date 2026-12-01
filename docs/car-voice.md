@@ -52,16 +52,21 @@ python -m voice.run
 `{"cmd":"approach","target":"user"}`, `cmd:grab`, `state:moving` 등을 입력하면 안내가 나온다.
 음성 파일이 없고 espeak-ng도 없으면 `[안내] 갈게요`처럼 글자로만 보인다.
 
-## 로봇카 코드에 붙이기 (#42 통신이 정해지면)
-```python
-from voice.announcer import Announcer
-from voice.audio import ClipSpeaker
+## 로봇카에 붙이기: MQTT를 따로 듣기 (도커 밖)
+로봇카 주행 노드(`car/watchout_car_node.py`)는 도커 상자 안에서 돌고, MQTT 방송국(mosquitto)은
+라즈베리파이 **본체**에 있다. 소리 안내는 본체에서 `voice/mqtt_listener.py`로 따로 돌린다.
+같은 방송의 명령(`watchout/cars/{id}/cmd`)과 상태(`watchout/cars/{id}/status`)를 듣고 소리만 낸다.
 
-announcer = Announcer(ClipSpeaker(Path("voice/clips")), time.monotonic)
-announcer.on_command(command)  # 명령을 받은 곳에서 (멈춤 처리를 먼저 한 뒤)
-announcer.on_state("grabbing")  # 상태가 바뀐 곳에서
 ```
-말하기는 따로 도는 스레드에서 해서, 안내하는 동안에도 주행 코드는 멈추지 않는다.
+워치 → 폰 → [MQTT 방송국 (본체)] → 차 노드 (도커 안) → 주행
+                     └→ mqtt_listener (본체, 도커 밖) → 🔊 스피커
+```
+
+- 주행 코드를 고치지 않고, 도커에 소리 장치(`--device /dev/snd`)를 넘기지 않아도 된다.
+- 멈춤은 차 노드가 먼저 처리하고, 소리는 같은 명령을 따로 듣고 낸다. 소리 쪽이 멈춰도 주행에는 영향이 없다.
+- 소리를 내는 동안에도 (따로 도는 스레드라) 메시지를 계속 받는다. 받은 메시지 내용은 로그에 쓰지 않는다.
+- 차 노드는 지금 상태로 `moving`·`checking`·`idle`만 보낸다. 그래서 상태 소리는 "움직이는 중", "확인 중"만 난다.
+  `arrived`·`stopped`·`grabbing` 등은 차 노드가 그 이름으로 보내면 저절로 소리가 난다(#34 상태 메시지).
 
 ## 부품과 배선 (라즈베리파이 5)
 | 부품 | 연결 |
@@ -98,11 +103,12 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
    `aplay -l`에 `card 2: MAX98357A`처럼 보이면 된다. 안 보이면 대신 `dtoverlay=hifiberry-dac`를 써 본다.
 2. 소리 시험(삐 소리, 한 번만): `speaker-test -D plughw:MAX98357A -c 2 -t sine -f 440 -l 1`
 3. 프로그램 설치: `sudo apt install -y espeak-ng libportaudio2 python3-venv`
-4. 코드 복사(노트북 PowerShell): `scp -r voice wo@<로봇카 IP>:~/watchout/`
+4. 코드 복사(노트북 PowerShell, 리포 폴더에서): `scp -r voice demo wo@<로봇카 IP>:~/watchout/`
+   (`demo/protocol.py`의 MQTT 토픽 이름을 같이 쓴다)
    - 노트북에서 `wo-pi.local` 이름을 못 찾으면 IP를 쓴다. IP는 로봇카에서 `hostname -I`로 본다.
 5. 로봇카에서 Python 작업 공간(venv) 만들기 (시스템 Python에는 pip 설치가 막혀 있다):
    ```
-   cd ~/watchout && python3 -m venv .venv && source .venv/bin/activate && pip install sounddevice==0.5.6
+   cd ~/watchout && python3 -m venv .venv && source .venv/bin/activate && pip install sounddevice==0.5.6 paho-mqtt==2.2.0
    ```
 6. 안내 소리 파일 넣기: 팀 기본은 **펫 소리**(위 표). 노트북의 `voice/clips`에 넣고 로봇카로 복사한다.
    ```
@@ -125,5 +131,13 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
 `Invalid sample rate` 오류가 난다. 그래서 `ClipSpeaker`는 소리를 **48000Hz, 2채널**
 (`OUTPUT_RATE`, `OUTPUT_CHANNELS`)로 바꿔서 튼다(`convert_pcm16`). 녹음 파일도 16비트 wav면 형식은 상관없다.
 
-도커 컨테이너(`ros:humble-export`) 안에서 돌릴 때는 소리 장치를 넘겨 줘야 한다:
-`docker run ... --device /dev/snd ...`
+9. 실제로 켜기 (본체, 도커 밖. 차 노드와 mosquitto가 켜져 있을 때):
+   ```
+   cd ~/watchout && source .venv/bin/activate
+   python -m voice.mqtt_listener --speaker-device <번호>
+   ```
+   `[소리 안내] 연결됨`이 보이면 된다. 차 노드의 `--id`를 바꿨으면 `--id`도 같게 준다.
+   시험: 다른 창에서 `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'`
+
+소리 안내를 도커 안에서 돌려야 한다면 컨테이너에 소리 장치를 넘겨 줘야 한다(`--device /dev/snd`).
+지금 방식(본체에서 따로 듣기)에서는 필요 없다.

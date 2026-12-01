@@ -1,6 +1,6 @@
-' 로봇카 음성 안내 (#68) — 로봇카가 명령·상태를 스피커로 말한다.
+' 로봇카 소리 안내 (#68) — 로봇카가 명령·상태를 스피커에서 펫 소리로 알려 준다.
 ' 음성 명령(말 알아듣기)은 워치 앱이 맡는다 (#69).
-' 코드: voice/announcer.py, voice/audio.py, voice/run.py, voice/make_clips.py
+' 코드: voice/announcer.py, voice/audio.py, voice/run.py, voice/mqtt_listener.py, voice/make_clips.py
 @startuml
 title voice 패키지 구조
 skinparam classAttributeIconSize 0
@@ -34,9 +34,21 @@ package "로직 (기기 없이 pytest)" {
 
     class run <<module>> {
         + parse_line(line: str): Event | None
+        + dispatch(announcer: Announcer, event: Event | None): None
         + parse_device(value: str | None): str | int | None
         + main(argv: list[str] | None): int
     }
+
+    class mqtt_listener <<module>> {
+        + parse_message(topic: str, payload: bytes, car_id: str): Event | None
+        + topics(car_id: str): list[tuple[str, int]]
+        + main(argv: list[str] | None): int
+    }
+}
+
+class "demo.protocol" as protocol <<module>> {
+    + cmd_topic(car_id: str): str
+    + status_topic(car_id: str): str
 }
 
 package "기기 (스피커)" {
@@ -80,33 +92,58 @@ ClipSpeaker --> audio
 run --> Announcer
 run --> ClipSpeaker
 make_clips --> announcer
+mqtt_listener --> run : dispatch()
+mqtt_listener --> protocol
+mqtt_listener --> Announcer
+mqtt_listener --> ClipSpeaker
 @enduml
 
 @startuml
-title 음성 명령·안내 흐름 (워치가 듣고, 로봇카가 말한다)
+title 음성 명령·소리 안내 흐름 (워치가 듣고, 로봇카가 펫 소리로 알린다)
 actor 사용자
-participant "워치 앱\n(음성 인식, 기기 안)" as W
-participant "로봇카 통신\n(#42)" as COMM
-participant "로봇카 주행\n(최소리)" as CAR
+participant "워치 앱
+(음성 인식, 기기 안)" as W
+participant "폰 앱
+(명령 전달)" as PH
+participant "MQTT 방송국
+(mosquitto, 차 본체)" as MQ
+participant "차 노드
+(도커 안, car/)" as CAR
+participant "mqtt_listener
+(차 본체, 도커 밖)" as L
 participant Announcer as A
-participant "ClipSpeaker\n(MAX98357A + 스피커)" as SPK
+participant "ClipSpeaker
+(MAX98357A + 스피커)" as SPK
 
-사용자 -> W : 버튼 누르고 "휴대폰 가져다줘"
-note right of W : 녹음 원본은 워치 밖으로\n보내지 않는다
-W -> COMM : {"cmd":"grab","target":"phone"}\n(제스처와 같은 명령 메시지)
-COMM -> CAR : 명령 전달
-COMM -> A : on_command(command)
-A -> SPK : say("가져올게요")
-CAR -> A : on_state("grabbing")
-A -> SPK : say("물건 집는 중입니다")
-CAR -> A : on_state("delivering")
-note right of A : 3초 안에 다른 상태가 오면\n건너뛴다 (urgent 제외)
-A -> SPK : say("물건을 가져가는 중입니다")
+사용자 -> W : 버튼 누르고 "이리 와"
+note right of W : 녹음 원본은 워치 밖으로
+보내지 않는다
+W -> PH : {"cmd":"approach"}
+(제스처와 같은 명령 메시지)
+PH -> MQ : watchout/cars/{id}/cmd
+MQ -> CAR : 명령
+MQ -> L : 같은 명령을 따로 듣는다
+L -> A : on_command(command)
+A -> SPK : say(cmd_approach) → "삐요!"
+CAR -> MQ : watchout/cars/{id}/status
+{"state":"moving"}
+MQ -> L : 상태
+L -> A : on_state("moving")
+A -> SPK : say(state_moving) → "삐뽀뽀삐~"
+note right of A : 같은 상태는 한 번, 3초 간격 (urgent 제외).
+idle처럼 소리 없는 상태도 기억해서
+다시 출발하면 또 알린다
+CAR -> MQ : {"state":"idle"} (도착)
 
 == 멈춤 ==
 사용자 -> W : "멈춰"
-W -> COMM : {"cmd":"stop"}
-COMM -> CAR : 정지 (가장 먼저)
-COMM -> A : on_command(stop)
-A -> SPK : say("멈출게요")  (urgent: 기다리던 안내를 건너뜀)
+W -> PH : {"cmd":"stop"}
+PH -> MQ : cmd
+MQ -> CAR : 정지 (차 노드가 가장 먼저 처리)
+MQ -> L : 같은 명령
+L -> A : on_command(stop)
+A -> SPK : say(cmd_stop) → "삣!!"
+(urgent: 기다리던 소리를 건너뜀)
+note over L, SPK : 소리 쪽이 멈추거나 고장 나도
+주행에는 영향이 없다
 @enduml
