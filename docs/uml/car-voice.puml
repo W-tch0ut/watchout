@@ -130,10 +130,14 @@ CAR -> MQ : watchout/cars/{id}/status
 MQ -> L : 상태
 L -> A : on_state("moving")
 A -> SPK : say(state_moving) → "삐뽀뽀삐~"
-note right of A : 같은 상태는 한 번, 3초 간격 (urgent 제외).
+note right of A : 같은 상태는 한 번, 3초 간격 (urgent·결과 제외).
 idle처럼 소리 없는 상태도 기억해서
 다시 출발하면 또 알린다
-CAR -> MQ : {"state":"idle"} (도착)
+CAR -> MQ : {"state":"arrived","msg":"사용자 앞에 왔어요"}
+MQ -> L : 상태
+L -> A : on_state("arrived")
+A -> SPK : say(state_arrived) → "삐삐뽀요~!"
+(결과 안내: 3초 간격 없이 바로)
 
 == 멈춤 ==
 사용자 -> W : "멈춰"

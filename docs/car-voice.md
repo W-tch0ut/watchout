@@ -14,11 +14,13 @@
 | 명령 `stop` | 멈출게요 (급함) |
 | 명령 `approach` / `follow` / `turn` / `move` / `grab` | 갈게요 / 따라갈게요 / 돌게요 / 움직일게요 / 가져올게요 |
 | 상태 `moving` / `approaching` / `searching` / `following` | 움직이는 중입니다 / 가까이 가는 중입니다 / 사람을 찾는 중입니다 / 따라가는 중입니다 |
-| 상태 `grabbing` / `delivering` / `arrived` / `not_found` | 물건 집는 중입니다 / 물건을 가져가는 중입니다 / 도착했습니다 / 물건을 찾지 못했습니다 |
-| 상태 `stopped` / `checking` / `alert_sent` | 멈췄습니다 / 괜찮으세요? 상태를 확인하고 있어요 / 가족에게 알렸습니다 (급함) |
+| 상태 `grabbing` / `delivering` | 물건 집는 중입니다 / 물건을 가져가는 중입니다 |
+| 상태 `arrived` / `not_found` / `stopped` | 도착했습니다 / 물건을 찾지 못했습니다 / 멈췄습니다 (결과라서 바로) |
+| 상태 `checking` / `alert_sent` | 괜찮으세요? 상태를 확인하고 있어요 / 가족에게 알렸습니다 (급함) |
 
-- 같은 상태는 한 번만 말하고, 상태 안내 사이에는 3초 간격을 둔다. **급한 안내**는 간격과 상관없이 바로,
-  기다리던 안내를 건너뛰고 말한다.
+- 같은 상태는 한 번만 말하고, 상태 안내 사이에는 3초 간격을 둔다. **급한 안내**와 도착·멈춤 같은 **결과 안내**는
+  간격과 상관없이 바로, 기다리던 안내를 건너뛰고 말한다(출발 1초 만에 도착해도 도착 소리가 난다).
+- `idle`처럼 소리 없는 상태도 기억한다. 그래서 `moving → idle → moving`이면 두 번째 출발도 알린다.
 - 119는 실제로 연락하지 않으므로 안내도 "가족에게 알렸습니다"까지만 한다.
 - 상태 이름은 #34 상태 메시지와 맞춘다. 문장은 `voice/announcer.py`가 기준이다.
 
@@ -65,8 +67,26 @@ python -m voice.run
 - 주행 코드를 고치지 않고, 도커에 소리 장치(`--device /dev/snd`)를 넘기지 않아도 된다.
 - 멈춤은 차 노드가 먼저 처리하고, 소리는 같은 명령을 따로 듣고 낸다. 소리 쪽이 멈춰도 주행에는 영향이 없다.
 - 소리를 내는 동안에도 (따로 도는 스레드라) 메시지를 계속 받는다. 받은 메시지 내용은 로그에 쓰지 않는다.
-- 차 노드는 지금 상태로 `moving`·`checking`·`idle`만 보낸다. 그래서 상태 소리는 "움직이는 중", "확인 중"만 난다.
-  `arrived`·`stopped`·`grabbing` 등은 차 노드가 그 이름으로 보내면 저절로 소리가 난다(#34 상태 메시지).
+- 차 노드가 보내는 상태: `moving`(출발), `arrived`(사용자 앞 도착), `stopped`(장애물에 막혀 멈춤),
+  `checking`(낙상 확인), `idle`(대기, 멈춤 명령 뒤 — 멈춤 명령 소리 "삣!!"이 이미 나서 따로 소리 없음).
+  폰 앱은 상태 이름이 아니라 `msg`를 보여 주므로 이름을 나눠도 화면은 그대로다.
+- `grabbing`·`delivering` 등은 로봇팔 코드가 그 이름으로 보내면 저절로 소리가 난다(#34 상태 메시지).
+
+### 자동으로 켜기 (차 본체, 처음 한 번)
+차가 켜질 때 `voice/scripts/autostart_voice.sh`가 스피커(앰프)가 보일 때까지 기다렸다가
+`mqtt_listener`를 켠다. `voice/`·`demo/`·`.venv`·`voice/clips`가 있는 폴더(예: `~/watchout`)를 기준으로 한다.
+```
+(crontab -l 2>/dev/null; echo "@reboot sh $HOME/watchout/voice/scripts/autostart_voice.sh") | crontab -
+crontab -l
+```
+확인: 차를 다시 켜고 1분쯤 뒤
+```
+cat ~/watchout/voice/scripts/autostart_voice.log   # "started", "[소리 안내] 연결됨"
+pgrep -af voice.mqtt_listener
+```
+- 이미 켜져 있으면 또 켜지 않는다. 손으로 켤 때도 먼저 `pgrep -af voice.mqtt_listener`로 확인한다.
+- 스피커는 이름(`MAX98357A`)으로 찾는다. 안 되면 crontab 줄 앞에 `WATCHOUT_SPEAKER=0`을 붙인다.
+- 끄려면 `pkill -f voice.mqtt_listener`, 자동 켜기를 없애려면 `crontab -e`에서 그 줄을 지운다.
 
 ## 부품과 배선 (라즈베리파이 5)
 | 부품 | 연결 |
