@@ -27,23 +27,71 @@ from voice.announcer import Phrase
 MAX_VOLUME = 0.8
 _INT16_MIN, _INT16_MAX = -32768, 32767
 
+# MAX98357A(I2S)는 장치를 직접 열면 정해진 형식만 받는다. espeak-ng 음성(22050Hz, 1채널)을
+# 그대로 보내면 "Invalid sample rate"로 거절되므로, speaker-test로 소리가 난 형식에 맞춘다.
+OUTPUT_RATE = 48000
+OUTPUT_CHANNELS = 2
+
 
 def clamp_volume(volume: float) -> float:
     return max(0.0, min(volume, MAX_VOLUME))
 
 
-def scale_pcm16(data: bytes, volume: float) -> bytes:
-    """16비트 소리 데이터의 크기를 volume배로 줄인다 (MAX_VOLUME을 넘지 않음)."""
-    v = clamp_volume(volume)
+def _clip16(value: float) -> int:
+    return max(_INT16_MIN, min(_INT16_MAX, int(round(value))))
+
+
+def _to_samples(data: bytes) -> array.array:
     samples = array.array("h")
     samples.frombytes(data)
     if sys.byteorder == "big":  # wav는 little-endian
         samples.byteswap()
-    for i, s in enumerate(samples):
-        samples[i] = max(_INT16_MIN, min(_INT16_MAX, int(s * v)))
+    return samples
+
+
+def _to_bytes(samples: array.array) -> bytes:
     if sys.byteorder == "big":
         samples.byteswap()
     return samples.tobytes()
+
+
+def scale_pcm16(data: bytes, volume: float) -> bytes:
+    """16비트 소리 데이터의 크기를 volume배로 줄인다 (MAX_VOLUME을 넘지 않음)."""
+    v = clamp_volume(volume)
+    samples = _to_samples(data)
+    for i, s in enumerate(samples):
+        samples[i] = max(_INT16_MIN, min(_INT16_MAX, int(s * v)))
+    return _to_bytes(samples)
+
+
+def convert_pcm16(
+    data: bytes,
+    rate: int,
+    channels: int,
+    out_rate: int = OUTPUT_RATE,
+    out_channels: int = OUTPUT_CHANNELS,
+) -> bytes:
+    """16비트 소리를 앰프가 받는 형식(기본 48000Hz, 2채널)으로 바꾼다.
+
+    채널은 평균을 내 하나로 합친 뒤 out_channels개로 똑같이 복사하고(안내 음성은 한 목소리라
+    좌우가 같아도 된다), 샘플레이트는 이웃한 두 점 사이를 직선으로 이어서(선형 보간) 바꾼다.
+    """
+    samples = _to_samples(data)
+    frames = len(samples) // channels
+    if frames == 0:
+        return b""
+    mono = [sum(samples[i * channels : (i + 1) * channels]) / channels for i in range(frames)]
+    out_frames = max(1, round(frames * out_rate / rate))
+    step = rate / out_rate
+    out = array.array("h")
+    for j in range(out_frames):
+        pos = j * step
+        i = min(int(pos), frames - 1)
+        frac = pos - i
+        nxt = mono[i + 1] if i + 1 < frames else mono[i]
+        value = _clip16(mono[i] + (nxt - mono[i]) * frac)
+        out.extend([value] * out_channels)
+    return _to_bytes(out)
 
 
 def read_wav(data: bytes) -> tuple[bytes, int, int]:
@@ -119,9 +167,10 @@ class ClipSpeaker:
         if wav is None:
             return  # 음성 파일도 espeak-ng도 없으면 글자로만 보여 준다
         pcm, rate, channels = read_wav(wav)
+        data = convert_pcm16(scale_pcm16(pcm, self._volume), rate, channels)
         import sounddevice as sd
 
         with sd.RawOutputStream(
-            samplerate=rate, channels=channels, dtype="int16", device=self._device
+            samplerate=OUTPUT_RATE, channels=OUTPUT_CHANNELS, dtype="int16", device=self._device
         ) as out:
-            out.write(scale_pcm16(pcm, self._volume))
+            out.write(data)
