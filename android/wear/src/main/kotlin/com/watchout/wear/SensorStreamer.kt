@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import com.watchout.gesture.Ppg
 import com.watchout.gesture.SampleRateLimiter
 import com.watchout.gesture.SensorSample
 
@@ -14,38 +15,60 @@ import com.watchout.gesture.SensorSample
  * 가속도와 자이로는 따로따로 도착한다. 그래서 가장 최근 자이로 값을 기억해 두었다가
  * 가속도가 들어올 때 같이 묶는다. 가속도 이벤트가 50Hz보다 자주 오면(기기마다 다름)
  * 18ms보다 가까운 샘플은 건너뛰어 대략 50Hz로 맞춘다.
+ *
+ * 기압계가 있으면 기압(hPa)도 따로 넘겨준다 (손목 높이 보기, [com.watchout.gesture.HeightTracker]).
+ *
+ * 삼성 심박 광센서(PPG)가 있고 심박 권한이 있으면, 가장 최근 PPG 값을 샘플에 같이 붙인다 (제스처 인식용).
+ * 권한이 없으면 등록이 조용히 실패하고 [SensorSample.ppg]는 NaN이 된다. 이때 제스처는 6축만으로 비교된다.
  */
 class SensorStreamer(context: Context) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(SensorManager::class.java)
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroscope: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val barometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE)
+    private val ppgSensor: Sensor? = sensorManager.getSensorList(Sensor.TYPE_ALL).firstOrNull { it.stringType == Ppg.STRING_TYPE }
 
     private val latestGyro = FloatArray(3)
+    private var latestPpg = Float.NaN
     private val rateLimiter = SampleRateLimiter(MIN_INTERVAL_MS)
     private var listener: ((SensorSample) -> Unit)? = null
+    private var pressureListener: ((Long, Float) -> Unit)? = null
 
     val isAvailable: Boolean get() = accelerometer != null && gyroscope != null
 
-    /** @return 센서가 없으면 false */
-    fun start(onSample: (SensorSample) -> Unit): Boolean {
+    /**
+     * @param onPressure (시각 ms, 기압 hPa). 기압계가 없으면 불리지 않는다
+     * @return 센서가 없으면 false
+     */
+    fun start(onPressure: ((Long, Float) -> Unit)? = null, onSample: (SensorSample) -> Unit): Boolean {
         if (!isAvailable) return false
         stop()
         listener = onSample
+        pressureListener = onPressure
         rateLimiter.reset()
+        latestPpg = Float.NaN
         sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US)
         sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US)
+        if (onPressure != null && barometer != null) {
+            sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME)
+        }
+        // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
+        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST) }
         return true
     }
 
     fun stop() {
         sensorManager.unregisterListener(this)
         listener = null
+        pressureListener = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> event.values.copyInto(latestGyro, endIndex = 3)
+            Sensor.TYPE_PRESSURE -> pressureListener?.invoke(event.timestamp / 1_000_000, event.values[0])
+            ppgSensor?.type -> Ppg.decode(event.values)?.let { latestPpg = it }
             Sensor.TYPE_ACCELEROMETER -> {
                 val timestampMs = event.timestamp / 1_000_000 // ns → ms
                 if (!rateLimiter.accept(timestampMs)) return
@@ -54,6 +77,7 @@ class SensorStreamer(context: Context) : SensorEventListener {
                         timestampMs = timestampMs,
                         ax = event.values[0], ay = event.values[1], az = event.values[2],
                         gx = latestGyro[0], gy = latestGyro[1], gz = latestGyro[2],
+                        ppg = latestPpg,
                     ),
                 )
             }

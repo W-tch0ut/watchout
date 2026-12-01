@@ -16,6 +16,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 
 /**
@@ -49,6 +50,23 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
     /** [acc, gyr, ppg] 받은 개수. 화면에서 기록이 잘 되는지 보여주는 용도 */
     val counts = AtomicIntegerArray(3)
 
+    /** 화면에 보여줄 심박 광센서 값: 가장 최근 값과, 마지막으로 [takePpgRange]한 뒤의 최소·최대 */
+    private val ppgLatest = AtomicInteger(NO_PPG)
+    private val ppgMin = AtomicInteger(Int.MAX_VALUE)
+    private val ppgMax = AtomicInteger(Int.MIN_VALUE)
+
+    /**
+     * 최근 심박 광센서 값(풀어낸 정수)과, 지난번 부른 뒤 얼마나 변했는지(최대-최소). 값이 없으면 null.
+     * 부를 때마다 변화폭을 새로 센다. 손가락을 움직이면 변화폭이 확 커지는지 화면에서 보려고 쓴다.
+     */
+    fun takePpgRange(): Pair<Int, Int>? {
+        val latest = ppgLatest.get()
+        val lo = ppgMin.getAndSet(Int.MAX_VALUE)
+        val hi = ppgMax.getAndSet(Int.MIN_VALUE)
+        if (latest == NO_PPG) return null
+        return latest to if (hi >= lo) hi - lo else 0
+    }
+
     private var thread: HandlerThread? = null
 
     // 화면 스레드(start/stop)와 기록 스레드(onSensorChanged)가 같이 보므로 @Volatile
@@ -71,6 +89,7 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
         if (accelerometer == null || gyroscope == null) return null
         stop()
         for (i in 0 until counts.length()) counts.set(i, 0)
+        ppgLatest.set(NO_PPG)
 
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
         val file = File(directory, "session__$stamp.csv")
@@ -130,6 +149,13 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
         SessionCsv.appendLine(lineBuffer, c.toEpochMs(event.timestamp), name, event.values).append('\n')
         out.append(lineBuffer)
         counts.incrementAndGet(index)
+        if (index == 2) {
+            com.watchout.gesture.Ppg.decode(event.values)?.toInt()?.let { v ->
+                ppgLatest.set(v)
+                ppgMin.accumulateAndGet(v, ::minOf)
+                ppgMax.accumulateAndGet(v, ::maxOf)
+            }
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -137,7 +163,8 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
     companion object {
         const val DIR_NAME = "sessions"
         const val IMU_PERIOD_US = 5_000 // 200Hz
-        const val PPG_STRING_TYPE = "com.samsung.sensor.hr_raw"
+        const val PPG_STRING_TYPE = com.watchout.gesture.Ppg.STRING_TYPE
         private const val WRITE_BUFFER_CHARS = 64 * 1024
+        private const val NO_PPG = Int.MIN_VALUE
     }
 }

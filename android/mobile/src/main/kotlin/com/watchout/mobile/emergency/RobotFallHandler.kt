@@ -3,6 +3,7 @@ package com.watchout.mobile.emergency
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.FallResult
 import com.watchout.gesture.FallSuspected
+import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.mobile.alert.AlertPhoto
 import com.watchout.mobile.alert.AlertRepository
 import com.watchout.mobile.alert.AlertSource
@@ -57,7 +58,8 @@ sealed interface RobotFallOutcome {
 /**
  * 로봇카의 낙상 확인 결과를 받아 보호자에게 알리는 "두뇌" (#78).
  *
- * 흐름: 워치 충격 + 10초 무응답(워치에서 취소 가능) → 폰이 로봇카에 낙상 의심 전달([onFallForwarded])
+ * 흐름: 워치 충격 + 10초 무응답(워치에서 취소 가능) 또는 갤럭시 워치 낙상 감지 + 30초 무응답(#45)
+ *      → 폰이 로봇카에 낙상 의심 전달([onFallForwarded])
  *      → 로봇카가 다가가 카메라로 확인 → 결과 수신([onResult])
  *      → 확정이면 ① 보호자 앱 알림(사진·움직임) ② 보호자 번호로 문자 ③ 119 시뮬레이션(화면만)
  *
@@ -92,6 +94,9 @@ class RobotFallHandler(
             pendingAt = clock()
         }
     }
+
+    /** 지금 결과를 기다리는 낙상 의심이 어디서 왔나 ("sensor", "samsung", "check"…). 없으면 null */
+    fun pendingSource(): String? = synchronized(lock) { pending?.source }
 
     /** 로봇카 결과를 처리한다. 확정이면 알림·문자를 보낸다. */
     suspend fun onResult(result: FallResult): RobotFallOutcome {
@@ -133,6 +138,12 @@ class RobotFallHandler(
             impactG = suspected.impactG,
             confirmedBy = "로봇카 카메라로 쓰러짐 확인",
             moving = result.moving,
+            // 갤럭시 워치 기본 낙상 감지로 시작됐으면 충격값 대신 그렇게 적는다 (#45)
+            trigger = when (suspected.source) {
+                SamsungFallWatcher.SOURCE -> SmsTemplate.SAMSUNG_TRIGGER
+                CarProtocol.SOURCE_CHECK -> SmsTemplate.CHECK_TRIGGER // "쿵!" 보러 와서 확인 (#45)
+                else -> null
+            },
         )
         val noPermission = !sms.canSend()
         var sent = 0

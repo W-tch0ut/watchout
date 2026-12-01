@@ -1,7 +1,7 @@
 package com.watchout.gesture
 
 /**
- * 워치 센서 한 번 측정값 (6축).
+ * 워치 센서 한 번 측정값 (6축 + 심박 광센서).
  *
  * 좌표축은 Android 기기 좌표계를 따른다. 워치 화면을 기준으로:
  * - X: 화면 오른쪽 (3시 방향, 용두 쪽)
@@ -11,6 +11,8 @@ package com.watchout.gesture
  * @property timestampMs 측정 시각 (ms). 기기 부팅 후 경과 시간이라 시각 비교에만 쓴다.
  * @property ax 가속도 X (m/s², 중력 포함)
  * @property gx 자이로 X (rad/s), 오른손 법칙 기준 회전 속도
+ * @property ppg 심박 광센서(PPG) 원시 값. 손가락·손목 힘줄이 움직이면 혈관이 눌려 값이 크게 바뀐다.
+ *   센서가 없거나 권한이 없으면 NaN. 가장 최근 값을 가속도 샘플에 붙인다 (PPG는 약 25Hz).
  */
 data class SensorSample(
     val timestampMs: Long,
@@ -20,6 +22,7 @@ data class SensorSample(
     val gx: Float,
     val gy: Float,
     val gz: Float,
+    val ppg: Float = Float.NaN,
 ) {
     /**
      * 착용한 손에 맞춰 축을 맞춘 값을 돌려준다.

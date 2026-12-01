@@ -113,6 +113,8 @@ fun GuardianScreen(
                     onDelete = { deleting = g },
                 )
             }
+            // 갤럭시 워치 기본 낙상 감지(SOS) 소개와 켜는 방법 (#45)
+            item { SamsungFallGuideCard() }
         }
 
         Button(onClick = vm::startAdd, modifier = Modifier.fillMaxWidth()) { Text("보호자 추가") }

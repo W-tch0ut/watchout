@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.watchout.gesture.CarCommand
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
 import com.watchout.gesture.WatchLink
 
@@ -21,12 +22,23 @@ class WatchMessageListener : WearableListenerService() {
         val text = String(event.data, Charsets.UTF_8)
         when (event.path) {
             WatchLink.MSG_CMD -> {
-                val sent = CarConnectionService.forwardCommand(text)
-                CarHub.log(describeCommand(text) + if (sent) "" else " (로봇카 연결 안 됨)")
+                val note = when (CarConnectionService.forwardCommand(text)) {
+                    ForwardResult.SENT -> ""
+                    ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
+                    ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+                }
+                CarHub.log(describeCommand(text) + note)
             }
             WatchLink.MSG_FALL -> {
-                val sent = CarConnectionService.forwardFall(text)
-                CarHub.log("🆘 낙상 의심" + if (sent) " → 로봇카 확인 요청" else " (로봇카 연결 안 됨)")
+                val result = CarConnectionService.forwardFall(text)
+                val head = if (CarProtocol.isCheckIn(text)) "🐶 쿵! 무슨 일 있나 보러 가요" else "🆘 낙상 의심"
+                CarHub.log(
+                    head + when (result) {
+                        ForwardResult.SENT -> " → 로봇카 확인 요청"
+                        ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
+                        ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+                    },
+                )
             }
             WatchLink.MSG_REG_STATE -> WatchLink.parseRegState(text)?.let { CarHub.reg.value = it }
         }

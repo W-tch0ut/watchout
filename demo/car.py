@@ -36,6 +36,7 @@ from demo.outbox import save_to_outbox
 
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
+MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
 
 
 def log(msg: str) -> None:
@@ -160,6 +161,15 @@ class DemoCar:
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
         state = "idle" if cmd.cmd == "stop" else "moving"
         self._status(state, cmd.description)
+        if state == "moving":
+            # 데모: 몇 초 뒤 일을 마쳤다고 알린다. 상태가 계속 moving이면
+            # 폰이 로봇카를 늘 "바쁨"으로 보고 "쿵!" 보러 오기(#45)를 보내지 않는다.
+            # 낙상 확인 중(busy)이면 그 상태를 덮어쓰지 않는다.
+            threading.Timer(MOVE_DEMO_S, self._done_moving).start()
+
+    def _done_moving(self) -> None:
+        if not self.busy.locked():
+            self._status("idle", "대기 중")
 
     # ---------- 낙상 ----------
 
