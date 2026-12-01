@@ -1,0 +1,354 @@
+"""팔 기술 모음 — 정해진 자리가 아니라 '그때그때 주어진 좌표' 로 움직인다.
+
+    skills = ArmSkills(bot, is_unsafe=..., should_quit=...)
+    skills.pick_at((0.22, 0.03, 0.02))     # 카메라가 찾은 물체 위치 (m, 팔 받침 기준) → 집기
+    skills.carry()                         # 물건을 든 채 몸 쪽으로 (차가 움직일 수 있는 자세)
+    skills.handover()                      # 사람 쪽으로 뻗고 → 사람이 당기면 놓기
+    skills.fold()                          # 기본 자세: 팔은 작게 접고 그리퍼(카메라)는 앞을 봄
+
+가르치는 고정 자세는 3개 (04_teach_poses.py): carry · look · handover. 기본 자세(접기)는 계산.
+안전: 움직이는 '도중에도' 계속 is_unsafe() 확인 → 위험하면 그 자리 정지, 안전해지면 이어서.
+"""
+
+import math
+import time
+
+import numpy as np
+
+import config
+from arm_ik import check_reach, plan_reach
+from soarm import RobotError
+
+OPEN, CLOSE = 70, 0  # 그리퍼 % (0 = 닫힘). CLOSE 는 '끝까지 닫으려 함' → 물체에 막혀 멈춤
+GRASP_MIN = 4.0  # 닫은 뒤 이 % 보다 더 닫혔으면 = 아무것도 안 잡힘
+FAST, SLOW = 200, 70  # 서보 속도 (틱/초). 물체 · 사람 가까이에서는 SLOW
+ABOVE = 0.06  # 물체 위 6cm 에서 내려감
+ARRIVE_DEG = 2.0  # 목표와 이만큼 안이면 도착
+ALIGN_TRIES = 4  # 손목 카메라 위치 맞춤: 최대 몇 번 고치나
+ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉뚱한 것을 보고 있음 → 그만
+ALIGN_SETTLE = 0.3  # 움직인 뒤 이 초 기다렸다 보기 (흔들린 사진은 위치가 틀림)
+PULL_LOAD = 120  # 건네기: 부하가 기준보다 이만큼 바뀌면 '사람이 당긴다' (실물로 조정!)
+PULL_HOLD = 0.3  # 그 상태가 이 초 동안 이어져야 인정 (흔들림에 속지 않게)
+FIXED_POSES = ["carry", "look", "handover"]  # drive_fold(접기)는 가르치지 않아도 됨: 잰 범위로 계산
+
+
+FOLD_MARGIN = 40  # 접힌 자세: 잰 범위 끝에서 이만큼(틱, 약 3.5°) 안쪽 — 끝을 누르지 않게
+
+
+def _view_pitch(q_deg):
+    """그리퍼(손목 카메라)가 보는 방향의 위아래 각도 (도). 0 = 정면(앞), + = 위, - = 아래"""
+    from soarm.kinematics import frames
+
+    a = frames(q_deg)[-1][1][:3, 2]
+    return float(np.degrees(np.arctan2(a[2], math.hypot(a[0], a[1]))))
+
+
+def _lowest_cm(q_deg):
+    """팔(어깨 위쪽 부분들) 가운데 가장 낮은 곳의 높이 (cm, 받침 바닥 = 0)"""
+    from soarm.kinematics import frames
+
+    return min(f[1][2, 3] for f in frames(q_deg)[3:]) * 100
+
+
+def fold_goals(bot):
+    """기본(접힌) 자세의 서보 목표. 가르친 drive_fold 가 있으면 그것, 없으면 계산:
+    어깨 = 범위 아래 끝(뒤로 눕힘), 팔꿈치 = 위 끝(접음) → 팔을 작게.
+    손목 = 그리퍼가 config.FOLD_VIEW_PITCH_DEG 방향(기본: 정면 살짝 아래)을 보게 계산 → 주변 살피기"""
+    entry = bot.poses().get("drive_fold")
+    if entry is not None:
+        from soarm.robot import POSE_FORMAT, _decode
+
+        raw = _decode(entry.get("positions"), entry.get("format") == POSE_FORMAT)
+        return {sid: raw[sid] for sid in range(1, 6)}
+    from arm_ik import TICKS_PER_DEG, urdf_deg_to_raw
+    from soarm.driver_sdk import JOINT_LIMITS as lim
+
+    deg = lambda raw: (raw - 2048) / TICKS_PER_DEG  # noqa: E731
+    sh, el = deg(lim[2]["min"] + FOLD_MARGIN), deg(lim[3]["max"] - FOLD_MARGIN)
+    w_lo, w_hi = deg(lim[4]["min"] + FOLD_MARGIN), deg(lim[4]["max"] - FOLD_MARGIN)
+    # 손목을 바꾸면 보는 방향이 같은 양만큼 반대로 바뀐다 → 두 번 맞춰 보면 정확
+    w = 0.0
+    for _ in range(3):
+        w += _view_pitch([0, sh, el, w, 0]) - config.FOLD_VIEW_PITCH_DEG
+    w = max(w_lo, min(w_hi, w))
+    return {
+        1: 2048,  # 베이스: 정면
+        2: urdf_deg_to_raw(2, sh),  # 어깨: 뒤로 눕힘
+        3: urdf_deg_to_raw(3, el),  # 팔꿈치: 끝까지 접음
+        4: urdf_deg_to_raw(4, w),  # 손목: 그리퍼가 앞을 보게
+        5: 2048,
+    }  # 손목 비틀기: 가운데 (카메라 똑바로, 케이블 꼬임 방지)
+
+
+FOLD_ORDERS = [  # 접는 순서 후보 (관절 번호 묶음)
+    [[4], [3], [1, 2, 5]],  # 손목 → 팔꿈치 → 어깨
+    [[3], [4], [1, 2, 5]],  # 팔꿈치 → 손목 → 어깨
+    [[1, 2, 5], [3], [4]],  # 어깨 → 팔꿈치 → 손목
+    [[3, 4], [1, 2, 5]],  # 팔꿈치·손목 → 어깨
+    [[1, 2, 5], [3, 4]],  # 어깨 → 팔꿈치·손목
+]
+
+
+def safest_fold_order(start_raw, goal_raw):
+    """여러 순서를 계산으로 미리 움직여 보고, 팔이 가장 덜 내려가는 순서를 고른다"""
+    from arm_ik import TICKS_PER_DEG
+
+    to_q = lambda raw: np.array([(raw[s] - 2048) / TICKS_PER_DEG for s in range(1, 6)])  # noqa: E731
+    best = None
+    for order in FOLD_ORDERS:
+        q, worst = to_q(start_raw), 99.0
+        for group in order:
+            tgt = q.copy()
+            for s in group:
+                tgt[s - 1] = (goal_raw[s] - 2048) / TICKS_PER_DEG
+            for t in np.linspace(0, 1, 20):
+                worst = min(worst, _lowest_cm(q + (tgt - q) * t))
+            q = tgt
+        if best is None or worst > best[1] + 0.3:  # 0.3cm 넘게 나을 때만 바꿈 (앞 후보 우선)
+            best = (order, worst)
+    return best
+
+
+class Stopped(Exception):
+    """비상정지 등으로 그만둠"""
+
+
+class ArmSkills:
+    def __init__(
+        self,
+        bot,
+        is_unsafe=lambda: False,
+        should_quit=lambda: False,
+        log=print,
+        sim=None,
+        aligner=None,
+    ):
+        self.bot = bot
+        self.sim = sim  # 시험용 가상 세계 (가짜 팔일 때만): sim.grasp(xyz) · sim.pulled()
+        self.aligner = aligner  # 손목 카메라 위치 맞추기 (vision.grip_align). 없으면 안 맞춤
+        self.is_unsafe = is_unsafe  # True = 잠깐 멈춤 (사람이 가까움, 차가 움직임 등)
+        self.should_quit = should_quit  # True = 완전히 그만 (비상정지)
+        self.log = log
+        self.holding = False  # 지금 물건을 들고 있나
+
+    # ── 기본: 목표까지 안전하게 이동 ───────────────────────────────────────
+    def _move(self, goals, label, speed=FAST, timeout=None):
+        """서보 목표 {id: 값} 로 이동. 도중에 위험하면 멈췄다가 안전해지면 다시 출발"""
+
+        def send():
+            self.bot._move_positions(dict(goals), speed)
+
+        if timeout is None:  # 움직일 양 ÷ 속도 + 여유 (먼 길도 끝까지 기다림)
+            pos = self.bot.positions()
+            far = max(
+                (abs(g - pos[s]) for s, g in goals.items() if pos.get(s) is not None), default=0
+            )
+            timeout = 8.0 + (far / speed * 1.5 if speed else 0)
+        self._wait_until_safe(label)
+        send()
+        goals = dict(self.bot._goals)  # 범위 안으로 잘린 실제 목표
+        deadline, still_since, prev = time.time() + timeout, None, None
+        while True:
+            self._check_quit()
+            if self.is_unsafe():
+                self.bot.stop()
+                self._wait_until_safe(label)
+                send()
+                deadline, still_since, prev = time.time() + timeout, None, None
+                continue
+            pos = self.bot.positions()
+            err = (
+                max(abs(pos[s] - g) for s, g in goals.items() if pos.get(s) is not None)
+                * 360
+                / 4095
+            )
+            if err <= ARRIVE_DEG:
+                break
+            if prev and all(
+                pos.get(s) is not None and prev.get(s) is not None and abs(pos[s] - prev[s]) <= 2
+                for s in goals
+            ):
+                still_since = still_since or time.time()
+                if time.time() - still_since > 0.7:  # 막혀서 안 움직임 (물체 · 바닥 등)
+                    break
+            else:
+                still_since = None
+            prev = pos
+            if time.time() > deadline:
+                self.log(f"  ⚠ {label}: 시간 초과 (남은 차이 {err:.1f}°)")
+                break
+            time.sleep(0.05)
+        self.log(f"  → {label}")
+
+    def pose(self, name, speed=FAST):
+        """가르쳐 둔 고정 자세로 (그리퍼는 그대로)"""
+        entry = self.bot.poses().get(name)
+        if entry is None:
+            raise RobotError(f"자세 '{name}' 이 없습니다 → scripts/04_teach_poses.py 로 가르치기")
+        goals = {sid: self.bot.driver.get_position(sid) for sid in range(1, 6)}  # 기본 = 지금 자리
+        from soarm.robot import POSE_FORMAT, _decode
+
+        raw = _decode(entry.get("positions"), entry.get("format") == POSE_FORMAT)
+        goals.update({sid: v for sid, v in raw.items() if sid != 6})
+        self._move(goals, name, speed)
+
+    def reach(self, xyz, speed=FAST, label=None):
+        """손끝을 좌표 xyz (m) 로. 닿지 않으면 RobotError"""
+        goals = plan_reach(self.bot, xyz)
+        if goals is None:
+            raise RobotError(
+                f"닿을 수 없는 곳 {tuple(round(v, 3) for v in xyz)}: {check_reach(xyz)[1]}"
+            )
+        self._move(
+            goals, label or f"({xyz[0] * 100:.0f}, {xyz[1] * 100:.0f}, {xyz[2] * 100:.0f})cm", speed
+        )
+
+    def grip(self, percent, speed=300):
+        self._check_quit()
+        self._wait_until_safe("그리퍼")
+        self.bot.gripper(percent, speed=speed)
+        self.bot.wait_until_settled(timeout=4)
+        time.sleep(0.2)
+
+    # ── 기술 ─────────────────────────────────────────────────────────────
+    def align(self, x, y, z, names):
+        """손목 카메라로 물체가 집게 정중앙 아래에 오게 고친다 (물체 위 ABOVE 높이에서).
+        반환: 고친 (x, y) / None = 손목 카메라에 물체가 안 보임 (위치가 크게 틀림 → 집지 않음)"""
+        x0, y0 = x, y
+        for i in range(1, ALIGN_TRIES + 1):
+            time.sleep(ALIGN_SETTLE)  # 팔 흔들림이 멎은 뒤의 새 사진으로
+            move = self.aligner.step(names, math.atan2(y, x))
+            if move is None:
+                self.log("  ✗ 손목 카메라에 물체가 안 보임")
+                return None
+            if move == (0.0, 0.0):
+                self.log(
+                    f"  ✓ 위치 맞춤 끝 (처음 위치에서 {math.hypot(x - x0, y - y0) * 100:.1f}cm 고침)"
+                )
+                return x, y
+            x, y = x + move[0], y + move[1]
+            if math.hypot(x - x0, y - y0) > ALIGN_MAX:  # 너무 많이 고쳐야 함 = 다른 것을 보고 있음
+                self.log(f"  ✗ 위치 차이가 {ALIGN_MAX * 100:.0f}cm 넘음 → 집지 않음")
+                return None
+            self.reach(
+                (x, y, z + ABOVE),
+                SLOW,
+                f"위치 맞춤 {i} ({move[0] * 100:+.1f}, {move[1] * 100:+.1f})cm",
+            )
+        self.log("  ~ 위치 맞춤 횟수 끝 (마지막 위치로 집기)")
+        return x, y
+
+    def pick_at(self, xyz, names=None):
+        """물체 위치 xyz 에서 집기. 성공하면 True (실제로 무언가 잡혔는지 그리퍼로 확인).
+        names 를 주고 손목 카메라 보정이 되어 있으면, 내려가기 전에 손목 카메라로 위치를 맞춘다"""
+        x, y, z = xyz
+        ok, why = check_reach((x, y, z + ABOVE))
+        if not ok:
+            self.log(f"  ✗ 집기 불가: {why}")
+            return False
+        self.grip(OPEN)
+        self.reach((x, y, z + ABOVE), FAST, "물체 위")
+        if names and self.aligner is not None and self.aligner.ready:
+            fixed = self.align(x, y, z, names)
+            if fixed is None:
+                return False
+            x, y = fixed
+            xyz = (x, y, z)
+        self.reach((x, y, z), SLOW, "물체 높이")
+        self.grip(CLOSE)
+        pct = self.bot.gripper_percent() or 0.0
+        self.holding = pct > GRASP_MIN  # 끝까지 닫혔으면 = 빈손
+        if self.sim:  # 가짜 팔: 가상 세계가 잡혔는지 정함
+            self.holding = self.sim.grasp(xyz)
+            pct = 30.0 if self.holding else 0.0
+        self.reach((x, y, z + ABOVE), SLOW, "들어 올림")
+        if self.holding and not self.sim:  # 들어 올린 뒤에도 쥐고 있나 다시 확인
+            self.holding = (self.bot.gripper_percent() or 0.0) > GRASP_MIN
+        self.log(f"  {'✓ 잡았음' if self.holding else '✗ 못 잡음'} (그리퍼 {pct:.0f}%)")
+        if not self.holding:
+            self.grip(OPEN)
+        return self.holding
+
+    def carry(self):
+        """물건을 든 채 몸 쪽으로 붙인 자세 (차가 움직여도 되는 자세)"""
+        self.pose("carry")
+
+    def fold(self, speed=SLOW):
+        """기본 자세: 팔은 작게 접고 그리퍼(손목 카메라)는 앞을 본다.
+        접는 순서는 지금 자세에서 여러 순서를 미리 계산해 보고 팔이 가장 덜 내려가는 것으로
+        (예: 어깨가 앞으로 기운 채 팔꿈치부터 접으면 손끝이 5cm 더 내려감 — 2026-11-30 계산)"""
+        goals = fold_goals(self.bot)
+        start = self.bot.positions()
+        order, lowest = safest_fold_order(start, goals)
+        names = {1: "베이스", 2: "어깨", 3: "팔꿈치", 4: "손목", 5: "비틀기"}
+        self.log(
+            f"  접는 순서: {' → '.join('·'.join(names[s] for s in g) for g in order)}"
+            f"  (가장 낮은 곳 {lowest:.0f}cm)"
+        )
+        for i, group in enumerate(order, 1):
+            self._move({sid: goals[sid] for sid in group}, f"접기 {i}/{len(order)}", speed)
+
+    def is_folded(self, tol_deg=6.0):
+        """지금 접힌 자세인가 (차가 출발해도 되는가)"""
+        goals, pos = fold_goals(self.bot), self.bot.positions()
+        return all(
+            abs(pos[s] - g) * 360 / 4096 <= tol_deg for s, g in goals.items() if s in (2, 3, 4)
+        )
+
+    def look(self):
+        """손목 카메라로 앞 바닥을 보는 자세"""
+        self.pose("look")
+
+    def handover(self, wait_s=20.0):
+        """사람에게 건네기: 천천히 뻗고 → 사람이 당기면(부하 변화) 놓기 → 몸 쪽으로.
+        반환: True = 건넴, False = 시간 안에 안 가져감 (물건은 계속 들고 있음)"""
+        self.pose("handover", SLOW)  # 사람 쪽으로 천천히
+        time.sleep(0.5)  # 흔들림이 멎을 때까지
+        base = {sid: self._load(sid) for sid in (4, 6)}  # 기준 부하 (손목 · 그리퍼)
+        self.log("  🤝 받아 주세요 (물건을 살짝 당기면 놓습니다)")
+        t0, pulled_since = time.time(), None
+        while time.time() - t0 < wait_s:
+            self._check_quit()
+            pulled = (
+                self.sim.pulled()
+                if self.sim
+                else any(abs(self._load(sid) - base[sid]) >= PULL_LOAD for sid in base)
+            )
+            if pulled:
+                pulled_since = pulled_since or time.time()
+                if time.time() - pulled_since >= PULL_HOLD:
+                    self.bot.gripper(OPEN, speed=300)  # 놓기 (팔은 움직이지 않음)
+                    time.sleep(0.8)
+                    self.holding = False
+                    self.log("  ✓ 건넸습니다")
+                    self.pose("carry", SLOW)  # 사람 손에서 천천히 물러남
+                    return True
+            else:
+                pulled_since = None
+            time.sleep(0.05)
+        self.log("  … 시간 안에 안 가져갔습니다 (계속 들고 있음)")
+        self.pose("carry", SLOW)
+        return False
+
+    def missing_poses(self):
+        have = self.bot.poses()
+        return [n for n in FIXED_POSES if n not in have]
+
+    # ── 내부 ──────────────────────────────────────────────────────────────
+    def _load(self, sid):
+        v = self.bot.driver.get_load(sid)
+        return v or 0
+
+    def _wait_until_safe(self, label):
+        if not self.is_unsafe():
+            return
+        self.log(f"  ⏸ 멈춤 ({label}) — 안전해질 때까지 대기")
+        while self.is_unsafe():
+            self._check_quit()
+            time.sleep(0.1)
+        self.log("  ▶ 다시 출발")
+
+    def _check_quit(self):
+        if self.should_quit():
+            self.bot.stop()
+            raise Stopped("비상정지")

@@ -1,0 +1,23 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+dist/
+dataset/
+runs/
+data/poses_fake.json
+*.key
+*.pem
+models/hailo_export/
+.pytest_cache/
+# 예전 Pi 백업 사본 (같은 파일이 여러 벌)
+backup/
+# 공개 모델은 다시 받으면 됨 (내가 학습한 my_best.pt 는 올림)
+models/*.pt
+!models/my_best.pt
+# 내 Pi 주소 기록 (컴퓨터마다 다름)
+data/pi_hosts.json
+
+# 팀 저장소 .gitignore 가 모든 data/ 를 빼므로, 팔 설정(자세·보정값)은 다시 넣는다
+!data/

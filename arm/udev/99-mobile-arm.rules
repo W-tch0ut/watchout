@@ -1,0 +1,21 @@
+# 로봇팔 서보 보드에 고정 이름 /dev/so_arm 을 붙이는 규칙 (자동차 Pi 용)
+#
+# 왜: 자동차 확장보드(/dev/rrc)와 팔 보드가 같은 칩(1a86)을 쓸 수 있어서
+#     ttyACM0 / ttyACM1 번호가 켤 때마다 바뀌면 팔 명령이 자동차 보드로 갈 수 있다.
+#
+# 채우는 법: Pi 에서 python3 scripts/01_find_usb.py 를 돌려
+#   팔 보드의 "칩" 과 "일련번호" 를 아래 <...> 자리에 적는다.
+#   (괄호 < > 는 지우고 값만 적기. 예: ATTRS{serial}=="5A7C012345")
+#
+# 넣는 법 (Pi 에서):
+#   sudo cp udev/99-mobile-arm.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   ls -l /dev/so_arm        ← 화살표가 ttyACM? 을 가리키면 성공
+
+# [방법 1] 일련번호로 구분 (추천 — USB 구멍을 바꿔 꽂아도 됨)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="<VID 예: 1a86>", ATTRS{idProduct}=="<PID 예: 55d3>", ATTRS{serial}=="<일련번호>", SYMLINK+="so_arm", MODE="0660", GROUP="dialout"
+
+# [방법 2] 일련번호가 '없음' 이면: 꽂힌 USB 구멍 위치로 구분 (항상 같은 구멍에 꽂아야 함)
+# SUBSYSTEM=="tty", KERNELS=="<꽂힌 자리 예: 1-1.2:1.0>", SYMLINK+="so_arm", MODE="0660", GROUP="dialout"
+
+# 주의: MODE="0777"(누구나 읽고 쓰기)은 쓰지 않는다. dialout 그룹 사용자만 팔을 움직일 수 있게 한다.

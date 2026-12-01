@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- 워치 대신 쓰는 '깜빡이는 비컨' 시험 페이지 (폰에서 열기). 인터넷 연결 없이 이 파일만으로 돈다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>깜빡임 비컨 시험</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font-family: sans-serif; }
+  #box { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); background: #fff; }
+  #panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; text-align: center; }
+  button { font-size: 16px; margin: 3px; padding: 8px 12px; background: #222; color: #ddd;
+           border: 1px solid #555; border-radius: 6px; }
+  button.on { background: #0a5; color: #fff; }
+  #hide { position: absolute; top: 8px; right: 8px; }
+</style>
+</head>
+<body>
+<div id="box"></div>
+<button id="hide">메뉴 숨기기</button>
+<div id="panel">
+  <div>빠르기:
+    <button data-hz="2" class="on">2Hz (진짜)</button>
+    <button data-hz="3">3Hz (가짜)</button>
+    <button data-hz="0">계속 켜짐 (전등 흉내)</button>
+  </div>
+  <div>크기:
+    <button data-cm="3" class="on">3cm (워치)</button>
+    <button data-cm="5">5cm</button>
+  </div>
+  <div style="font-size:13px;margin-top:6px">
+    밝은 사각형만 깜빡이고 나머지는 검정입니다. 크기는 화면 밀도 추정값이라 자로 한 번 재 보세요.<br>
+    눈이 불편하면 바로 끄세요 (깜빡이는 빛은 오래 보지 않기).
+  </div>
+</div>
+<script>
+  // 1cm 가 몇 CSS 픽셀인지: 브라우저 기준 96px = 1inch = 2.54cm (폰마다 조금 다름 → 자로 확인)
+  const PX_PER_CM = 96 / 2.54;
+  let hz = 2, cm = 3;
+  const box = document.getElementById('box');
+  function setSize() { box.style.width = box.style.height = (cm * PX_PER_CM) + 'px'; }
+  function pick(attr, val) {          // 버튼 색 바꾸기
+    document.querySelectorAll('[data-' + attr + ']').forEach(b =>
+      b.classList.toggle('on', b.dataset[attr] == val));
+  }
+  document.querySelectorAll('[data-hz]').forEach(b => b.onclick = () => { hz = +b.dataset.hz; pick('hz', hz); });
+  document.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { cm = +b.dataset.cm; setSize(); pick('cm', cm); });
+  document.getElementById('hide').onclick = () => {
+    const p = document.getElementById('panel');
+    p.style.display = p.style.display === 'none' ? '' : 'none';
+  };
+  function tick(now) {                // 화면이 새로 그려질 때마다: 지금 켜질 차례인지 계산 (반은 켜짐, 반은 꺼짐)
+    const on = hz === 0 || ((now / 1000) * hz) % 1 < 0.5;
+    box.style.visibility = on ? 'visible' : 'hidden';
+    requestAnimationFrame(tick);
+  }
+  setSize();
+  requestAnimationFrame(tick);
+  // 화면 꺼짐 막기 (지원하는 폰만)
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
+</script>
+</body>
+</html>
