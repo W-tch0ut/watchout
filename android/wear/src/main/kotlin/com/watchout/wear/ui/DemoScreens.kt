@@ -1,6 +1,7 @@
 package com.watchout.wear.ui
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,26 +35,37 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.RegPhase
+import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.RegState
 import com.watchout.gesture.WatchLink
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
 import com.watchout.wear.demo.DemoViewModel.RegPhase as LocalRegPhase
 import com.watchout.wear.demo.FallUi
+import com.watchout.wear.demo.SamsungFallListener
 import com.watchout.wear.demo.connectionSummary
 
 private val Blue = Color(0xFF8AB4F8)
 private val Red = Color(0xFFFF5252)
 private val Orange = Color(0xFFFFB74D)
 
+/** Android 16(API 36)부터의 심박 센서 권한 이름 */
+private const val HEART_RATE_PERMISSION = "android.permission.health.READ_HEART_RATE"
+
 // ===================== 로봇카 연결 =====================
 
 @Composable
 fun CarScreen(vm: DemoViewModel) {
-    // 감지 중 알림·낙상 알림을 띄우려면 알림 권한이 필요하다 (안드로이드 13+). 처음 들어올 때 한 번 묻는다
-    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // 처음 들어올 때 한 번 묻는다
+    // - 알림: 감지 중 알림·낙상 알림 (안드로이드 13+)
+    // - 심박: 제스처 인식에 심박 광센서(PPG)를 쓴다. 거절하면 가속도·자이로만으로 인식한다
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val asks = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+            add(if (Build.VERSION.SDK_INT >= 36) HEART_RATE_PERMISSION else Manifest.permission.BODY_SENSORS)
+        }
+        permissions.launch(asks.toTypedArray())
     }
     val connected = DemoState.connection != DemoState.Connection.OFF
 
@@ -251,6 +265,33 @@ fun FallScreen(vm: DemoViewModel) {
                 label = { Text("낙상 감지") },
                 secondaryLabel = { Text(if (vm.fallDetectionOn) "켜짐" else "꺼짐") },
                 toggleControl = { androidx.wear.compose.material.Icon(ToggleChipDefaults.switchIcon(vm.fallDetectionOn), null) },
+            )
+        }
+        item {
+            // 갤럭시 워치 기본 낙상 감지와 연동 (#45): 알림 접근을 허용해야 삼성 "넘어지셨나요?"를 받을 수 있다
+            val context = LocalContext.current
+            val allowed = remember { SamsungFallListener.isAllowed(context) }
+            Text(
+                if (allowed) "✅ 갤럭시 낙상 감지 연동 켜짐" else "⚠ 갤럭시 낙상 감지 연동: 알림 접근 허용 필요",
+                style = MaterialTheme.typography.caption2,
+                color = if (allowed) Blue else Orange,
+                textAlign = TextAlign.Center,
+            )
+        }
+        item {
+            // 삼성 안전 앱의 낙상 감지 설정 화면을 바로 연다 (켜기·긴급 연락처 확인)
+            val context = LocalContext.current
+            CompactChip(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent("com.samsung.android.watch.safety_assistance.action.OPEN_FD")
+                                .setPackage(SamsungFallWatcher.SAFETY_PKG)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                },
+                label = { Text("갤럭시 낙상 감지 설정 열기") },
             )
         }
         item {

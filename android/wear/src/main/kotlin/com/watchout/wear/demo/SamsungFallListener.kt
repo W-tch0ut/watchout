@@ -1,0 +1,83 @@
+package com.watchout.wear.demo
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+import com.watchout.gesture.SamsungFallWatcher
+import com.watchout.gesture.SamsungFallWatcher.Decision
+
+/**
+ * 갤럭시 워치 기본 낙상 감지(삼성 안전 앱)의 "넘어지셨나요?" 알림을 엿보는 서비스 (#45).
+ *
+ * 삼성은 낙상 결과를 다른 앱에 알려 주지 않아서, 사용자가 허용한 **알림 접근** 권한으로 알림만 본다.
+ * 무엇을 할지는 [SamsungFallWatcher]가 정한다 (감지 즉시 → 로봇카가 보러 옴, 30초 안에 "괜찮아요" → 취소, 응답 없음 → 보내기).
+ * 보내기로 정하면 [WatchOutService.samsungFall]로 넘긴다 → 폰 → 로봇카 카메라 확인 → 보호자 알림(사진).
+ *
+ * 다른 앱 알림의 **내용(글자)은 읽지 않는다.** 삼성 안전 앱의 알림 id·그룹만 본다 (개인정보).
+ */
+class SamsungFallListener : NotificationListenerService() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val watcher = SamsungFallWatcher()
+    private val check = Runnable { decide(watcher.tick(System.currentTimeMillis())) }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName != SamsungFallWatcher.SAFETY_PKG) return
+        val now = System.currentTimeMillis()
+        decide(watcher.onPosted(notice(sbn), now))
+        watcher.msUntilDecision(now)?.let { wait ->
+            main.removeCallbacks(check)
+            main.postDelayed(check, wait)
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        if (sbn.packageName != SamsungFallWatcher.SAFETY_PKG) return
+        val decision = watcher.onRemoved(notice(sbn), System.currentTimeMillis(), byClick = reason == REASON_CLICK)
+        if (decision == Decision.CANCELLED) main.removeCallbacks(check)
+        decide(decision)
+    }
+
+    private fun decide(d: Decision) {
+        when (d) {
+            Decision.SEND -> {
+                Log.i(TAG, "삼성 낙상 감지: 30초간 응답 없음 → 로봇카 확인 요청")
+                WatchOutService.samsungFall(applicationContext)
+            }
+            Decision.CHECK -> {
+                Log.i(TAG, "삼성 낙상 감지 → 로봇카가 바로 보러 옴")
+                WatchOutService.samsungCheck(applicationContext)
+            }
+            Decision.CANCELLED -> main.post { DemoState.log("🙆 삼성 낙상 감지: 괜찮아요 (취소)") }
+            Decision.NONE -> Unit
+        }
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun notice(sbn: StatusBarNotification) = SamsungFallWatcher.Notice(
+        pkg = sbn.packageName,
+        id = sbn.id,
+        group = sbn.notification.group,
+        ongoing = sbn.isOngoing,
+    )
+
+    companion object {
+        private const val TAG = "SamsungFall"
+
+        /** 사용자가 이 앱에 알림 접근을 허용했나 (허용하지 않으면 삼성 낙상 감지와 연동되지 않는다) */
+        fun isAllowed(context: Context): Boolean {
+            val me = ComponentName(context, SamsungFallListener::class.java).flattenToString()
+            val allowed = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+            return allowed.split(':').any { it == me }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+# 자동차 Pi 의 '도커 컨테이너 안' (h1-car: 파이썬 3.10.12, OpenCV 4.5.4, NumPy 1.26.4) 용
+# ⚠ 이 컨테이너는 팀원들이 같이 쓴다 → 이미 있는 OpenCV · NumPy 를 다른 버전으로 덮어쓰지 않는다
+#   (덮어쓰면 팀원 노드 · ROS2 가 깨질 수 있음). 우리 코드가 쓰는 OpenCV 기능은 4.5.4 에 다 있음 (2026-11-30 확인)
+# 순서: ① sh /home/ubuntu/shared/hailo/install_in_container.sh  (HailoRT 4.23.0 = hailo_platform, 팀원이 설치)
+#       ② pip install -r requirements-hailo.txt   (아래 것만 새로 깔림)
+# paho-mqtt 2.2.0 은 팀 문서대로 이미 설치됨. ultralytics(CPU 용 YOLO)는 무겁고 OpenCV 를 바꿔서 넣지 않는다.
+pyserial==3.5

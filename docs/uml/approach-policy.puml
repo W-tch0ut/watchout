@@ -105,7 +105,9 @@ class PersonApproach {
     - _sidestep: Sidestep
     - _side_memory: SideMemory
     - _sidesteps: int
-    - _traveled_m: float
+    - _overhead: OverheadMemory
+    - _odom: DeadReckoning
+    - _last_command: ApproachCommand
     - _last_distance: float | None
     - _state: ApproachState
     + state: ApproachState
@@ -141,6 +143,41 @@ class Sidestep {
     + cancel(): None
     + update(reading: ObstacleReading, now: float): float | None
 }
+
+class Pose <<data>> {
+    + x: float
+    + y: float
+    + theta: float
+    + to_world(forward: float, left: float): tuple[float, float]
+    + to_car(wx: float, wy: float): tuple[float, float]
+}
+
+class DeadReckoning {
+    - _pose: Pose
+    - _traveled_m: float
+    + pose: Pose
+    + traveled_m: float
+    + reset(): None
+    + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float): None
+}
+
+class OverheadMemoryConfig <<data>> {
+    + path_half_width_m: float
+    + pass_margin_m: float
+    + visible_margin_m: float
+    + forget_distance_m: float
+}
+
+class OverheadMemory {
+    - _cfg: OverheadMemoryConfig
+    - _memory: _Remembered | None
+    + remembering: bool
+    + reset(): None
+    + observe(sighting: OverheadSighting | None, pose: Pose): None
+    + distance_ahead(pose: Pose): float | None
+}
+
+class OverheadSighting <<data>>
 
 class SideMemoryConfig <<data>> {
     + near_m: float
@@ -192,6 +229,17 @@ Sidestep *-- SidestepConfig
 Sidestep --> Side
 Sidestep --> sidestep_module : choose_side()
 PersonApproach *-- SideMemory
+PersonApproach *-- OverheadMemory
+PersonApproach *-- DeadReckoning
+DeadReckoning --> Pose
+OverheadMemory *-- OverheadMemoryConfig
+OverheadMemory --> OverheadSighting : 기억
+OverheadMemory --> Pose
+note bottom of OverheadMemory
+  팔 높이(25~40cm)에 걸린 장애물을 본 위치를 출발 자리 기준으로 저장하고,
+  차가 움직인 만큼(DeadReckoning) 옮겨 "지금 앞 몇 m"를 계산한다 (#104).
+  다 지나가거나, 보여야 할 거리인데 안 보이거나, 멀어지면 잊는다.
+end note
 SideMemory *-- SideMemoryConfig
 SideMemory --> Side
 note bottom of SideMemory
@@ -214,6 +262,8 @@ end note
 ' 판단 순서
 @startuml
 start
+:지난 명령으로 움직인 만큼 어림 (DeadReckoning);
+:머리 위 장애물 기억 갱신, 길 위에 있으면\n그 거리를 앞 장애물로 넣음 (OverheadMemory, #104);
 if (시작 전 / 멈춤 / 도착 / 놓침 / 막힘?) then (예)
   :멈춤;
   stop

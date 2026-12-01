@@ -199,6 +199,7 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         val startedAt = System.currentTimeMillis()
         val ppgOn = withPpg && ppgSensorName != null
         session = SessionState(file.name, 0, 0, 0, 0, ppgOn)
+        recorder.takePpgRange() // 변화폭을 지금부터 센다
         sessionJob = viewModelScope.launch {
             while (true) {
                 // 1초마다 갱신. 화면 글자가 바뀔 때마다 유니버설 제스처(접근성 서비스)도 화면을 다시 읽어서
@@ -211,6 +212,7 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
                     gyro = recorder.counts.get(1),
                     ppg = recorder.counts.get(2),
                     ppgOn = ppgOn,
+                    ppgValue = recorder.takePpgRange(),
                 )
             }
         }
@@ -258,4 +260,6 @@ data class SessionState(
     val gyro: Int,
     val ppg: Int,
     val ppgOn: Boolean,
+    /** (최근 심박 광센서 값, 지난 1초 변화폭). 아직 값이 없으면 null */
+    val ppgValue: Pair<Int, Int>? = null,
 )

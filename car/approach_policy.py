@@ -18,6 +18,8 @@
     꺾거나 옆걸음하지 않는다. 그쪽으로 많이 돌아야 하면 먼저 곧장 지나간다 (pass_by) (#97)
 11. 사람 바로 앞에서 다리만 보여 사람을 놓쳤어도, 마지막으로 본 사람과 앞 장애물이 모두
     가까우면 도착으로 본다 (#97)
+12. 팔 높이에 걸린 머리 위 장애물은 시야 위로 사라져도 기억해서 앞 장애물로 본다.
+    그래서 멈추고 옆걸음으로 비켜 간다 (#104)
 
 ROS 규칙: 회전 속도 +는 왼쪽(반시계), 옆 속도 +는 왼쪽.
 사람 방향(bearing) +는 오른쪽이라 부호가 반대다.
@@ -29,11 +31,12 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from car.forward_drive import MAX_ALLOWED_SPEED_MPS
 from car.obstacle_sensor import ObstacleReading
+from car.overhead_memory import DeadReckoning, OverheadMemory
 from car.person_target import PersonTarget
 from car.side_memory import SideMemory
 from car.sidestep import Side, Sidestep
@@ -176,22 +179,24 @@ class PersonApproach:
         stop_policy: StopPolicy | None = None,
         sidestep: Sidestep | None = None,
         side_memory: SideMemory | None = None,
+        overhead_memory: OverheadMemory | None = None,
     ) -> None:
         self._cfg = config or ApproachConfig()
         self._selector = selector or NearestPersonSelector()
         self._stop_policy = stop_policy or StopPolicy()
         self._sidestep = sidestep or Sidestep()
         self._side_memory = side_memory or SideMemory()
+        self._overhead = overhead_memory or OverheadMemory()
         self._state = ApproachState.IDLE
         self._started_at = 0.0
         self._last_seen_at = 0.0
         self._last_bearing = 0.0
         self._last_distance: float | None = None
         self._sidesteps = 0
-        # 앞으로 간 거리 어림: 보낸 앞 속도 x 시간
-        self._traveled_m = 0.0
+        # 움직인 만큼 어림: 보낸 속도 x 시간 (앞·옆·회전)
+        self._odom = DeadReckoning()
         self._last_update: float | None = None
-        self._last_linear = 0.0
+        self._last_command = _stop("idle")
 
     @property
     def state(self) -> ApproachState:
@@ -207,9 +212,10 @@ class PersonApproach:
         self._last_distance = None
         self._sidesteps = 0
         self._side_memory.reset()
-        self._traveled_m = 0.0
+        self._overhead.reset()
+        self._odom.reset()
         self._last_update = None
-        self._last_linear = 0.0
+        self._last_command = _stop("idle")
 
     def stop(self) -> None:
         """사람이 누르는 멈춤. 다시 start()할 때까지 움직이지 않는다."""
@@ -223,11 +229,25 @@ class PersonApproach:
         now: float,
     ) -> ApproachCommand:
         if self._last_update is not None:
-            self._traveled_m += self._last_linear * max(0.0, now - self._last_update)
+            last = self._last_command
+            self._odom.advance(
+                last.linear_mps, last.side_mps, last.angular_radps, now - self._last_update
+            )
         self._last_update = now
-        command = self._decide(targets, obstacle, now)
-        self._last_linear = command.linear_mps
+        command = self._decide(targets, self._with_overhead(obstacle), now)
+        self._last_command = command
         return command
+
+    def _with_overhead(self, obstacle: ObstacleReading | None) -> ObstacleReading | None:
+        """기억한 머리 위 장애물이 길 위에 있으면, 그 거리를 앞(가운데) 장애물로 넣는다."""
+        if obstacle is None:
+            return None
+        pose = self._odom.pose
+        self._overhead.observe(obstacle.overhead, pose)
+        ahead = self._overhead.distance_ahead(pose)
+        if ahead is None or (obstacle.center_m is not None and obstacle.center_m <= ahead):
+            return obstacle
+        return replace(obstacle, center_m=ahead)
 
     def _decide(
         self,
@@ -244,7 +264,7 @@ class PersonApproach:
         obstacle_decision = self._stop_policy.decide(obstacle, now)
         if obstacle_decision.reason is Reason.NO_DATA or obstacle is None:
             return _stop(Reason.NO_DATA.value)
-        self._side_memory.observe(obstacle, self._traveled_m)
+        self._side_memory.observe(obstacle, self._odom.traveled_m)
         if self._sidestep.active:
             side_speed = self._sidestep.update(obstacle, now)
             if side_speed is not None:
@@ -297,7 +317,7 @@ class PersonApproach:
             return self._give_up()
         # 비슷하게 비었으면 사람 쪽으로 비킨다. 사람 방향 +는 오른쪽.
         prefer = Side.RIGHT if bearing > 0 else Side.LEFT
-        blocked = self._side_memory.blocked_sides(self._traveled_m)
+        blocked = self._side_memory.blocked_sides(self._odom.traveled_m)
         if not self._sidestep.begin(obstacle, prefer, now, blocked=blocked):
             return self._give_up()
         self._sidesteps += 1
@@ -319,7 +339,7 @@ class PersonApproach:
 
         회전 +는 왼쪽이라 Side.LEFT.value(+1)와 부호가 같다.
         """
-        for side in self._side_memory.blocked_sides(self._traveled_m):
+        for side in self._side_memory.blocked_sides(self._odom.traveled_m):
             if angular * side.value > 0:
                 return 0.0
         return angular

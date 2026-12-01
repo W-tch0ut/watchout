@@ -76,6 +76,40 @@ class RobotFallHandlerTest {
     }
 
     @Test
+    fun `갤럭시 워치 낙상 감지로 시작됐으면 문자에 충격값 대신 그렇게 적는다 (#45)`() = runBlocking {
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 0f, "samsung"))
+
+        handler.onResult(confirmed())
+
+        val text = sms.sent.first().second
+        assertTrue(text.contains("- 상황: 갤럭시 워치 낙상 감지, 30초간 응답 없음, 로봇카 카메라로 쓰러짐 확인"))
+        assertTrue(!text.contains("워치 충격"))
+    }
+
+    @Test
+    fun `쿵 보러 오기는 어디서 왔는지 알고, 쓰러져 있으면 그렇게 적어 알린다 (#45)`() = runBlocking {
+        assertEquals(null, handler.pendingSource())
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 2.6f, CarProtocol.SOURCE_CHECK))
+        assertEquals(CarProtocol.SOURCE_CHECK, handler.pendingSource())
+
+        handler.onResult(confirmed())
+
+        assertEquals(null, handler.pendingSource()) // 한 번 처리하면 잊는다
+        assertTrue(sms.sent.first().second.contains("- 상황: 워치에 큰 충격(쿵)이 있어 로봇카가 보러 감"))
+    }
+
+    @Test
+    fun `쿵 보러 왔는데 괜찮으면 아무것도 보내지 않는다 (#45)`() = runBlocking {
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 2.6f, CarProtocol.SOURCE_CHECK))
+
+        val outcome = handler.onResult(confirmed().copy(confirmed = false, photoB64 = null))
+
+        assertEquals(RobotFallOutcome.NotConfirmed, outcome)
+        assertTrue(sms.sent.isEmpty())
+        assertTrue(alerts.created.isEmpty())
+    }
+
+    @Test
     fun `로봇카가 쓰러진 모습을 못 봤으면 아무것도 보내지 않는다`() = runBlocking {
         forward()
 

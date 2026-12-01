@@ -32,19 +32,29 @@ object SmsTemplate {
     const val PHOTO_LINE = "사진은 WatchOut 앱 보호자 모드에서 확인하세요."
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
+    /** 갤럭시 워치 기본 낙상 감지로 시작됐을 때 "상황" 줄 앞부분 (#45. 충격값이 없다) */
+    const val SAMSUNG_TRIGGER = "갤럭시 워치 낙상 감지, 30초간 응답 없음"
+
+    /** 워치 "쿵!" 뒤 로봇카가 보러 가서 쓰러짐을 확인했을 때 (#45) */
+    const val CHECK_TRIGGER = "워치에 큰 충격(쿵)이 있어 로봇카가 보러 감"
+
+    /**
+     * @param trigger "상황" 줄 앞부분. null이면 "워치 충격 Xg, 10초간 응답 없음"
+     */
     fun compose(
         s: SmsSettings,
         time: LocalDateTime,
         impactG: Float,
         confirmedBy: String,
         moving: Boolean?,
+        trigger: String? = null,
     ): String {
         val lines = mutableListOf(
             "[WatchOut] 낙상사고가 일어났습니다.",
             "- 대상: ${s.name.ifBlank { "(이름 없음)" }}",
             "- 시각: ${time.format(TIME)}",
             "- 장소: ${s.address.ifBlank { "(주소 없음)" }}",
-            "- 상황: 워치 충격 ${String.format(Locale.ROOT, "%.1f", impactG)}g, 10초간 응답 없음, $confirmedBy",
+            "- 상황: ${trigger ?: "워치 충격 ${String.format(Locale.ROOT, "%.1f", impactG)}g, 10초간 응답 없음"}, $confirmedBy",
         )
         if (moving != null) lines += "- 움직임: ${if (moving) "있음" else "없음"}"
         if (s.note.isNotBlank()) lines += "- 참고: ${s.note}"

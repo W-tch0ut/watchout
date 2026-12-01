@@ -46,16 +46,19 @@ class BeaconBlinker(
     }
 
     /**
-     * 로봇카 상태(`status`의 `state`: idle·moving·checking 등)를 받았다. 이걸로 빛을 껐으면 true (#105).
+     * 로봇카 상태(`status`의 `state`: idle·moving·arrived·stopped·checking 등)를 받았다. 이걸로 빛을 껐으면 true (#105).
      *
-     * 규칙: 깜빡이기 시작한 뒤 로봇카가 **움직이는 상태(idle이 아닌 값)를 한 번이라도 보였다가 idle로 돌아오면**
-     * 도착한 것(또는 장애물·시간 끝으로 멈춘 것)으로 보고 끈다. 어느 쪽이든 차가 섰으니 더 찾을 빛이 필요 없다.
-     * - 시작 직후의 idle은 무시한다. "이리 와"가 아직 로봇카에 닿기 전이라 출발 전 상태이기 때문이다.
+     * 규칙: 깜빡이기 시작한 뒤 로봇카가 **일하는 상태(moving 등)를 한 번이라도 보였다가 서 있는 상태로 돌아오면**
+     * 도착(arrived)한 것, 또는 장애물(stopped)·시간 끝(idle)으로 멈춘 것으로 보고 끈다.
+     * 어느 쪽이든 차가 섰으니 더 찾을 빛이 필요 없다.
+     * - "서 있는 상태"는 [CarProtocol.isCarFree]와 같은 목록을 쓴다 (idle·arrived·stopped·not_found 등).
+     *   목록을 따로 두면 로봇카에 새 상태가 생길 때 한쪽만 고치게 되기 때문이다.
+     * - 시작 직후의 서 있는 상태는 무시한다. "이리 와"가 아직 로봇카에 닿기 전이라 출발 전(또는 지난번 도착) 상태이기 때문이다.
      * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 지금처럼 20초 뒤 꺼진다.
      */
     fun onCarState(state: String?): Boolean {
         if (!active || state == null) return false
-        if (state != CAR_IDLE) {
+        if (!CarProtocol.isCarFree(state)) {
             carMoved = true
             return false
         }
@@ -108,9 +111,6 @@ class BeaconBlinker(
 
         /** 개발자 모드 "빛 신호 테스트"(팔 카메라 실험용)는 거리를 바꿔 가며 찍을 수 있게 더 오래 켠다 */
         const val TEST_DURATION_MS = 60_000L
-
-        /** 로봇카가 서 있는 상태 (CLAUDE.md 명령 메시지 형식의 status `state`) */
-        const val CAR_IDLE = "idle"
 
         /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
         fun startsFor(wireCmd: String?): Boolean = wireCmd == "approach"

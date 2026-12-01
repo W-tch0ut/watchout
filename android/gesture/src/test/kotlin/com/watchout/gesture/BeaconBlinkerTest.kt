@@ -127,6 +127,24 @@ class BeaconBlinkerTest {
     }
 
     @Test
+    fun `로봇카가 도착(arrived)이나 장애물 멈춤(stopped)을 알려도 끈다 (#68 상태 이름)`() {
+        for (end in listOf("arrived", "stopped", "not_found")) {
+            val b = BeaconBlinker()
+            b.start(t0)
+            assertFalse(b.onCarState("moving"))
+            assertTrue(b.onCarState(end), end)
+        }
+    }
+
+    @Test
+    fun `시작 직후의 arrived는 지난번 도착이라 무시한다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState("arrived"))
+        assertTrue(b.active)
+    }
+
+    @Test
     fun `시작 직후의 idle은 출발 전이라 무시한다`() {
         val b = BeaconBlinker()
         b.start(t0)

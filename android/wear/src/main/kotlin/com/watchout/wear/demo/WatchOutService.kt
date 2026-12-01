@@ -19,7 +19,11 @@ import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallAlertTimer
 import com.watchout.gesture.FallDetector
+import com.watchout.gesture.HeightTracker
+import com.watchout.gesture.ImpactProbe
+import com.watchout.gesture.JoltDetector
 import com.watchout.gesture.MotionSegmenter
+import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WatchLink
 import com.watchout.gesture.WearingHand
@@ -47,7 +51,15 @@ class WatchOutService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val segmenter = MotionSegmenter()
-    private val fallDetector = FallDetector()
+    // 기압계로 손목 높이를 보면, 손목에 자유낙하가 없는 실제 넘어짐도 잡을 수 있다 (#45)
+    private val height = HeightTracker()
+    private val fallDetector = FallDetector(height = height)
+    private val joltDetector = JoltDetector(height = height)
+    private val impactProbe = ImpactProbe()
+    private val devMode get() = prefs().getBoolean(KEY_DEV_MODE, false)
+
+    /** "쿵!" 보러 오기를 보낸 시각 (결과를 기다리는 중). 없으면 null */
+    private var checkInAt: Long? = null
     private val fallTimer = FallAlertTimer()
     private var fallImpactG = 0f
     private var fallSource = ""
@@ -73,6 +85,8 @@ class WatchOutService : Service() {
             ACTION_TEST_FALL -> triggerFall(3.0f, "test_button")
             ACTION_CANCEL_FALL -> cancelFall()
             ACTION_FALL_RESULT -> intent.getStringExtra(EXTRA_JSON)?.let(::showFallResult)
+            ACTION_SAMSUNG_FALL -> sendSamsungFall()
+            ACTION_SAMSUNG_CHECK -> samsungCheckIn()
         }
         return START_NOT_STICKY
     }
@@ -93,7 +107,8 @@ class WatchOutService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "watchout:service")
             .apply { acquire(4 * 60 * 60 * 1000L) }
-        streamer.start(::onSample)
+        height.reset()
+        streamer.start(onPressure = { t, hPa -> height.onPressure(t, hPa) }, onSample = ::onSample)
         DemoState.log("👂 제스처·낙상 감지 시작")
     }
 
@@ -102,6 +117,26 @@ class WatchOutService : Service() {
     private fun onSample(s: SensorSample) {
         if (prefs().getBoolean(KEY_FALL_ON, true)) {
             fallDetector.onSample(s)?.let { triggerFall(it, "sensor") }
+            // "쿵!" → 로봇카가 하던 일이 없으면 강아지처럼 보러 온다 (#45). 낙상 처리 중이면 그쪽이 맡는다
+            // 넘어져서 가만히 있으면 2.5초 뒤 낙상("괜찮으세요?")이 시작되므로, 3초 기다렸다가 그때도 낙상이 아니면 보낸다
+            // (같은 넘어짐으로 로봇카에 두 번 요청하지 않게)
+            joltDetector.onSample(s)?.let { g ->
+                main.postDelayed({ if (DemoState.fall == null) checkIn(g) }, CHECK_IN_DELAY_MS)
+            }
+        }
+        // 큰 충격마다 요약(크기·가벼움·높이)을 logcat에 남긴다 (기준값 맞추기용, 원본 값은 남기지 않음)
+        // 화면 로그(🚗 화면)에는 개발자 모드일 때만 보여준다
+        run {
+            impactProbe.onSample(s)?.let { sum ->
+                // 2.5초 뒤 손목이 얼마나 내려가 있는지도 같이 남긴다 (기압계가 없으면 "높이 ?")
+                val at = s.timestampMs
+                main.postDelayed({
+                    val drop = height.lastMs?.let { height.dropSince(at, it) }
+                    val line = "$sum 높이↓=" + (drop?.let { "%.2fm".format(it) } ?: "?")
+                    android.util.Log.i("WatchOutImpact", line)
+                    if (devMode) DemoState.log("· 충격 $line")
+                }, PROBE_HEIGHT_DELAY_MS)
+            }
         }
         if (DemoState.registering || DemoState.fall != null) return
         val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
@@ -114,13 +149,35 @@ class WatchOutService : Service() {
         if (s.timestampMs - lastHitMs < HIT_COOLDOWN_MS) return
         val shape = DtwMatcher.shape(frames)
         // 개발자 모드: 동작마다 가장 가까운 제스처와 거리/기준을 기록해서 기준을 맞출 수 있게 한다
+        // 심박 광센서(PPG)가 동작 중 얼마나 변했는지도 같이 남긴다 (배율 맞추기용. "광 -"이면 PPG 값이 안 들어옴)
         if (prefs().getBoolean(KEY_DEV_MODE, false)) {
-            DtwMatcher.explain(shape, gestures)?.let { DemoState.log("· $it") }
+            val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f".format(DtwMatcher.peakPpg(shape))
+            DtwMatcher.explain(shape, gestures)?.let {
+                android.util.Log.i("WatchOutGesture", "$it $ppg")
+                DemoState.log("· $it $ppg")
+            }
         }
         val hit = DtwMatcher.match(shape, gestures) ?: return
         lastHitMs = s.timestampMs
         Haptics.pulse(this, longArrayOf(0, 60, 80, 60))
         sendCommand(hit.gesture.command, "gesture", hit.gesture.name)
+    }
+
+    /**
+     * "쿵!" 감지 → 로봇카가 강아지처럼 무슨 일 있나 보러 와서 **카메라로 확인**한다 (#45).
+     * 낙상 확인과 같은 길(source "check")로 보낸다. 로봇카가 다른 일을 하고 있으면 폰이 보내지 않는다.
+     * - 쓰러져 있으면: 낙상과 똑같이 보호자 앱 알림(사진)·문자
+     * - 괜찮으면: 알림 없이 "무슨 소리가 들려서 와봤는데, 괜찮았어요" 기록만
+     */
+    private fun checkIn(impactG: Float) {
+        val now = System.currentTimeMillis()
+        checkInAt = now
+        PhoneLink.sendToPhone(
+            this,
+            WatchLink.MSG_FALL,
+            CarProtocol.fallSuspected(now, impactG, CarProtocol.SOURCE_CHECK),
+        )
+        DemoState.log("🐶 쿵! (${"%.1f".format(impactG)}g) 로봇카가 보러 와요")
     }
 
     /** 명령을 폰에 보낸다. 폰이 로봇카에 전달한다 */
@@ -170,6 +227,45 @@ class WatchOutService : Service() {
         }
     }
 
+    /**
+     * 갤럭시 워치 기본 낙상 감지가 넘어짐을 알렸고, 삼성 화면에서 30초간 응답이 없었다 (#45, [SamsungFallListener]).
+     * "괜찮아요"는 삼성 화면이 이미 물었으므로 우리 10초 카운트다운 없이 바로 로봇카 확인을 요청한다.
+     * 우리 감지가 이미 같은 넘어짐을 처리 중이면 겹치지 않게 무시한다.
+     */
+    /**
+     * 갤럭시 워치가 넘어짐을 감지했다 → 사용자가 답하기 전에 로봇카가 **바로 보러 온다** ("쿵!"과 같은 길).
+     * 방금 "쿵!"으로 이미 부른 경우(같은 넘어짐)나 낙상 처리 중이면 다시 부르지 않는다.
+     * 30초 동안 삼성 화면에 답이 없으면 [sendSamsungFall]이 따로 진짜 낙상 의심을 보낸다.
+     */
+    private fun samsungCheckIn() {
+        if (DemoState.fall != null) return
+        if (checkInAt?.let { System.currentTimeMillis() - it < SAMSUNG_SAME_FALL_MS } == true) {
+            DemoState.log("· 갤럭시 낙상 감지: 로봇카가 이미 보러 오는 중")
+            return
+        }
+        val now = System.currentTimeMillis()
+        checkInAt = now
+        PhoneLink.sendToPhone(this, WatchLink.MSG_FALL, CarProtocol.fallSuspected(now, 0f, CarProtocol.SOURCE_CHECK))
+        DemoState.log("🐶 갤럭시가 넘어짐을 감지했어요 → 로봇카가 보러 와요")
+    }
+
+    private fun sendSamsungFall() {
+        val phase = DemoState.fall?.phase
+        // CONFIRMED: 바로 보러 온 로봇카가 이미 쓰러짐을 확인해 보호자에게 알렸다 → 또 보내지 않는다
+        if (phase == FallUi.Phase.ASKING || phase == FallUi.Phase.SENT || phase == FallUi.Phase.CONFIRMED) {
+            DemoState.log("· 삼성 낙상 감지: 이미 처리 중이라 건너뜀")
+            return
+        }
+        PhoneLink.sendToPhone(
+            this,
+            WatchLink.MSG_FALL,
+            CarProtocol.fallSuspected(System.currentTimeMillis(), 0f, SamsungFallWatcher.SOURCE),
+        )
+        DemoState.fall = FallUi(FallUi.Phase.SENT, 0, "갤럭시 낙상 감지 → 로봇카가 확인하러 가는 중…")
+        DemoState.log("🆘 갤럭시 워치 낙상 감지 → 폰 → 로봇카에 확인 요청")
+        notifyFall("로봇카가 확인하러 가는 중", "갤럭시 워치 낙상 감지에 응답이 없어 카메라로 확인합니다", withCancel = false)
+    }
+
     private fun cancelFall() {
         if (fallTimer.cancel()) {
             main.removeCallbacks(fallTick)
@@ -186,6 +282,13 @@ class WatchOutService : Service() {
     /** 로봇카의 낙상 확인 결과 (폰이 전달) */
     private fun showFallResult(json: String) {
         val r = CarProtocol.parseFallResult(json) ?: return
+        // "쿵!" 보러 온 결과가 괜찮음이면 팝업 없이 기록만 (#45)
+        val wasCheckIn = checkInAt?.let { System.currentTimeMillis() - it < CHECK_IN_WAIT_MS } == true
+        checkInAt = null
+        if (wasCheckIn && !r.confirmed && DemoState.fall == null) {
+            DemoState.log(r.message.ifEmpty { "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요" })
+            return
+        }
         DemoState.fall = FallUi(
             if (r.confirmed) FallUi.Phase.CONFIRMED else FallUi.Phase.NOT_CONFIRMED,
             0,
@@ -256,6 +359,9 @@ class WatchOutService : Service() {
         const val KEY_FALL_ON = "fall_on"
         const val KEY_DEV_MODE = "dev_mode"
         private const val HIT_COOLDOWN_MS = 2000L
+        private const val CHECK_IN_WAIT_MS = 5 * 60 * 1000L
+        private const val CHECK_IN_DELAY_MS = 3000L
+        private const val PROBE_HEIGHT_DELAY_MS = 2500L
 
         private const val ACTION_START = "watchout.START"
         private const val ACTION_STOP = "watchout.STOP"
@@ -263,6 +369,10 @@ class WatchOutService : Service() {
         private const val ACTION_TEST_FALL = "watchout.TEST_FALL"
         private const val ACTION_CANCEL_FALL = "watchout.CANCEL_FALL"
         private const val ACTION_FALL_RESULT = "watchout.FALL_RESULT"
+        private const val ACTION_SAMSUNG_FALL = "watchout.SAMSUNG_FALL"
+        private const val ACTION_SAMSUNG_CHECK = "watchout.SAMSUNG_CHECK"
+        /** "쿵!" 보러 오기 뒤 이 시간 안에 갤럭시 낙상 감지가 오면 같은 넘어짐으로 본다 */
+        private const val SAMSUNG_SAME_FALL_MS = 60_000L
         private const val EXTRA_CMD = "cmd"
         private const val EXTRA_JSON = "json"
         private const val CH_ONGOING = "ongoing"
@@ -294,5 +404,29 @@ class WatchOutService : Service() {
         fun testFall(context: Context) = request(context, ACTION_TEST_FALL)
         fun cancelFall(context: Context) = request(context, ACTION_CANCEL_FALL)
         fun fallResult(context: Context, json: String) = request(context, ACTION_FALL_RESULT, EXTRA_JSON to json)
+
+        /**
+         * 갤럭시 워치 낙상 감지 → 로봇카 확인 요청 (#45). 감지 서비스가 돌고 있으면 서비스가 보내고,
+         * 로봇카에 연결돼 있지 않으면 그래도 폰에 보낸다 (폰이 "로봇카 연결 안 됨"을 기록하고 알린다).
+         */
+        /** 갤럭시 낙상 감지 즉시: 로봇카가 보러 온다. 서비스가 꺼져 있으면(로봇카 연결 안 됨) 할 일이 없다 */
+        fun samsungCheck(context: Context) {
+            if (DemoState.connection != DemoState.Connection.OFF) request(context, ACTION_SAMSUNG_CHECK)
+        }
+
+        fun samsungFall(context: Context) {
+            if (DemoState.connection != DemoState.Connection.OFF) {
+                request(context, ACTION_SAMSUNG_FALL)
+                return
+            }
+            PhoneLink.sendToPhone(
+                context,
+                WatchLink.MSG_FALL,
+                CarProtocol.fallSuspected(System.currentTimeMillis(), 0f, SamsungFallWatcher.SOURCE),
+            )
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                DemoState.log("🆘 갤럭시 워치 낙상 감지 → 폰에 알림 (로봇카 연결 안 됨)")
+            }
+        }
     }
 }

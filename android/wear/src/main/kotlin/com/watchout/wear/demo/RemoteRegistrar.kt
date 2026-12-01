@@ -3,6 +3,7 @@ package com.watchout.wear.demo
 import android.content.Context
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.DtwMatcher
+import com.watchout.gesture.RecentSamples
 import com.watchout.gesture.RegAction
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegRequest
@@ -36,6 +37,7 @@ object RemoteRegistrar {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var streamer: SensorStreamer? = null
     private var buffer: MutableList<SensorSample>? = null
+    private val recent = RecentSamples()
     private val shapes = mutableListOf<FloatArray>()
     private var name = ""
     private var command = CarCommand.APPROACH
@@ -65,7 +67,13 @@ object RemoteRegistrar {
         this.command = command
         shapes.clear()
         DemoState.registering = true // 등록하는 동안 백그라운드 제스처 인식은 쉰다
-        streamer = SensorStreamer(app).also { it.start { s -> buffer?.add(s) } }
+        recent.clear()
+        streamer = SensorStreamer(app).also {
+            it.start { s ->
+                recent.add(s)
+                buffer?.add(s)
+            }
+        }
         report(app, RegState(RegPhase.READY, name, 0, message = "폰에서 '시연'을 누르세요"))
         Haptics.pulse(app, longArrayOf(0, 120))
         // 앱이 꺼져 있으면 등록 화면을 띄운다 (화면이 꺼져 있어도 켜지게)
@@ -82,12 +90,16 @@ object RemoteRegistrar {
             }
             report(app, RegState(RegPhase.RECORDING, name, shapes.size, message = "지금!"))
             Haptics.pulse(app, longArrayOf(0, 250)) // "지금!" — 손목으로 느낄 수 있게 길게
+            val warmup = recent.snapshot() // 카운트다운 동안 값: 맥박 크기를 미리 잰다
             val samples = mutableListOf<SensorSample>().also { buffer = it }
             delay(RECORD_MS)
             buffer = null
-            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand(app)) }
+            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand(app), warmup) }
             if (segment == null) {
-                report(app, RegState(RegPhase.FAILED, name, shapes.size, message = "동작이 안 잡혔어요. 조금 더 크게 해 보세요"))
+                // 왜 안 잡혔는지 숫자로 보여준다 (예: "회전 0.9/1.5 · 가속 1.2/3.0 · 광 900/2400" = 측정/기준)
+                val why = withContext(Dispatchers.Default) { DtwMatcher.whyNoSegment(samples.toList(), hand(app), warmup) }
+                android.util.Log.i("WatchOutGesture", "등록 실패: $why")
+                report(app, RegState(RegPhase.FAILED, name, shapes.size, message = "동작이 안 잡혔어요\n$why"))
                 Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
             } else {
                 shapes += DtwMatcher.shape(segment)

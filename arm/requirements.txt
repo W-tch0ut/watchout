@@ -1,0 +1,5 @@
+# 윈도우 PC 용 (버전 고정: 같은 코드가 PC·Pi 에서 똑같이 돌게)
+pyserial==3.5
+ultralytics==8.4.222
+onnx==1.23.2              # 내 모델 → Hailo 변환 준비 (scripts/14_export_for_hailo.py)
+paramiko>=3.4          # 25_pi_power.py: Pi 끄기·다시 시작 (SSH)

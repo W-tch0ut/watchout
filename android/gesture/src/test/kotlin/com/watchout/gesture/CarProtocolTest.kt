@@ -37,6 +37,29 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `쿵 보러 오기는 로봇카가 한가할 때만 (#45)`() {
+        val check = CarProtocol.command(CarCommand.APPROACH, CarProtocol.SOURCE_CHECK, null, 1)
+        assertEquals(true, CarProtocol.isCheckIn(check))
+        assertEquals(false, CarProtocol.isCheckIn(CarProtocol.command(CarCommand.APPROACH, "gesture", "부르기", 1)))
+        assertEquals(false, CarProtocol.isCheckIn("not json"))
+
+        assertEquals(true, CarProtocol.isCarFree(null)) // 아직 상태를 모르면 한가하다고 본다
+        assertEquals(true, CarProtocol.isCarFree("idle"))
+        assertEquals(true, CarProtocol.isCarFree("arrived"))
+        assertEquals(false, CarProtocol.isCarFree("moving"))
+        assertEquals(false, CarProtocol.isCarFree("grabbing"))
+        assertEquals(false, CarProtocol.isCarFree("checking")) // 낙상 확인 중
+    }
+
+    @Test
+    fun `낙상 의심을 다시 읽으면 어디서 감지했는지도 안다 (#45)`() {
+        val s = CarProtocol.parseFallSuspected(CarProtocol.fallSuspected(7, 0f, "samsung"))!!
+
+        assertEquals(FallSuspected(7, 0f, "samsung"), s)
+        assertEquals("", CarProtocol.parseFallSuspected("""{"event":"fall_suspected","ts":1}""")!!.source)
+    }
+
+    @Test
     fun `음성 명령(#71)에 source와 시각을 덧붙인다`() {
         assertEquals(
             """{"cmd":"grab","target":"phone","source":"voice","ts":7}""",
@@ -107,7 +130,7 @@ class CarProtocolTest {
     fun `폰이 보낸 낙상 의심을 다시 읽는다`() {
         val sent = CarProtocol.fallSuspected(1_795_000_000_000, 3.25f, "sensor")
 
-        assertEquals(FallSuspected(1_795_000_000_000, 3.25f), CarProtocol.parseFallSuspected(sent))
+        assertEquals(FallSuspected(1_795_000_000_000, 3.25f, "sensor"), CarProtocol.parseFallSuspected(sent))
         assertNull(CarProtocol.parseFallSuspected("""{"event":"other","ts":1}"""))
         assertNull(CarProtocol.parseFallSuspected("""{"event":"fall_suspected"}""")) // 시각이 없으면 맞춰 볼 수 없다
     }

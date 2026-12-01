@@ -20,7 +20,6 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         .. companion ..
         + MAX_FLASHES_PER_SECOND: Int = 3
         + TEST_DURATION_MS: Long = 60_000
-        + CAR_IDLE: String = "idle"
         + startsFor(wireCmd: String?): Boolean
         + stopsFor(wireCmd: String?): Boolean
         + wireCmdOf(commandJson: String): String?
@@ -31,6 +30,10 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         DARK
     }
     BeaconBlinker +-- Light
+    class CarProtocol <<object>> {
+        + isCarFree(state: String?): Boolean
+    }
+    BeaconBlinker --> CarProtocol : 서 있는 상태인가
 }
 
 package "com.watchout.wear (:wear)" {
@@ -129,9 +132,10 @@ car -> phone : status {"state":"moving"}
 phone -> svc : 연결 상태 {..., "car_state":"moving"}
 svc -> beacon : onCarState("moving") → 움직였다고 기억
 alt 로봇카 도착 (#105)
-    car -> phone : status {"state":"idle","msg":"사용자 앞에 왔어요"}
-    phone -> svc : 연결 상태 {..., "car_state":"idle"}
-    svc -> beacon : onCarState("idle") → 움직였다가 멈춤 = 도착
+    car -> phone : status {"state":"arrived","msg":"사용자 앞에 왔어요"}
+(장애물이면 "stopped", 시간 끝이면 "idle")
+    phone -> svc : 연결 상태 {..., "car_state":"arrived"}
+    svc -> beacon : onCarState("arrived") → 움직였다가 섬 = 도착
     beacon -> ui : 끔 (짧은 진동)
 else 20초 지남 (로봇카가 안 움직였거나 상태를 못 받음)
     beacon -> ui : 끔
@@ -142,7 +146,7 @@ else 다른 명령(멈춰, 돌기 등)을 보냄
     svc -> beacon : onCommandSent("stop") → 끔
 end
 note over svc, beacon
-  "이리 와" 직후의 idle(출발 전)은 무시한다.
+  "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
   워치 쪽 받는 곳은 PhoneLink.applyStatus
 end note
 @enduml

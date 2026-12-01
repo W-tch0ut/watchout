@@ -177,6 +177,8 @@ def test_wrong_shape_is_rejected():
         {"max_range_m": -1.0},
         {"pixel_step": 0},
         {"min_points": 0},
+        {"overhead_min_height_m": 0.05},  # 카메라보다 낮음
+        {"overhead_min_height_m": 0.45},  # 장애물 높이 상한보다 높음
     ],
 )
 def test_invalid_config_is_rejected(kwargs):
@@ -230,3 +232,57 @@ def test_reading_nearest_without_obstacles_is_none():
     )
 
     assert reading.nearest_m() is None
+
+
+def test_shelf_at_arm_height_is_reported_as_overhead():
+    # 바닥은 뚫리고 30~38cm 높이에 판이 걸린 선반 (#104)
+    depth = add_box(
+        floor(), distance_m=1.0, center_x_m=0.0, half_width_m=0.2, bottom_m=0.30, top_m=0.38
+    )
+
+    reading = analyze_depth(depth, CAM, CONFIG, stamp=0.0)
+
+    assert reading.overhead is not None
+    assert reading.overhead.distance_m == pytest.approx(1.0, abs=0.01)
+    assert reading.overhead.left_m == pytest.approx(0.2, abs=0.03)  # 왼쪽 +
+    assert reading.overhead.right_m == pytest.approx(-0.2, abs=0.03)
+    # 판 아래쪽(약 0.3m)이 화면 위쪽 끝에 걸리는 거리: (0.3 - 0.1) / (23.5 / 50)
+    assert reading.overhead.visible_beyond_m == pytest.approx(0.2 / 0.47, abs=0.05)
+
+
+def test_overhead_reaching_edge_of_view_is_treated_as_continuing():
+    depth = add_box(
+        floor(), distance_m=1.0, center_x_m=0.0, half_width_m=2.0, bottom_m=0.30, top_m=0.38
+    )
+
+    reading = analyze_depth(depth, CAM, CONFIG, stamp=0.0)
+
+    assert reading.overhead is not None
+    assert reading.overhead.left_m > 1.0
+    assert reading.overhead.right_m < -1.0
+
+
+def test_low_box_is_not_overhead():
+    depth = add_box(floor(), distance_m=1.0, center_x_m=0.0, half_width_m=0.08, top_m=0.20)
+
+    assert analyze_depth(depth, CAM, CONFIG, stamp=0.0).overhead is None
+
+
+def test_overhead_beside_path_is_not_reported():
+    depth = add_box(
+        floor(), distance_m=1.0, center_x_m=0.5, half_width_m=0.1, bottom_m=0.30, top_m=0.38
+    )
+
+    assert analyze_depth(depth, CAM, CONFIG, stamp=0.0).overhead is None
+
+
+def test_things_above_arm_height_are_ignored():
+    # 팔(35cm) + 여유 5cm보다 높으면 차와 팔이 밑으로 지나갈 수 있다 (#104)
+    depth = add_box(
+        floor(), distance_m=1.0, center_x_m=0.0, half_width_m=0.2, bottom_m=0.43, top_m=0.48
+    )
+
+    reading = analyze_depth(depth, CAM, CONFIG, stamp=0.0)
+
+    assert reading.center_m is None
+    assert reading.overhead is None
