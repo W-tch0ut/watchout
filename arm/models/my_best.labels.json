@@ -1,0 +1,10 @@
+{
+ "names": [
+  "cup",
+  "glasses",
+  "phone",
+  "remote"
+ ],
+ "arch": "yolo11s",
+ "imgsz": 640
+}

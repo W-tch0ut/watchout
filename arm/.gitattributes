@@ -1,0 +1,3 @@
+# Pi 에서 쓰는 파일은 줄바꿈을 리눅스 방식(LF)으로 고정
+*.sh text eol=lf
+*.rules text eol=lf

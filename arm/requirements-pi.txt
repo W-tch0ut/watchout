@@ -1,0 +1,4 @@
+# 라즈베리파이 5 (64비트 Raspberry Pi OS) 용
+pyserial==3.5
+ultralytics==8.4.222
+ncnn                      # Pi 에서 빠른 AI 형식 (scripts/09_export_for_pi.py)

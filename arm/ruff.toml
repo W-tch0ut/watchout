@@ -1,0 +1,6 @@
+# 로봇팔(arm/) 전용 검사 설정: 팀 규칙(../pyproject.toml)을 그대로 따르고,
+# 한 줄 길이(E501)만 뺀다. 팔 코드는 줄 끝에 한국어 설명을 길게 다는 방식이라서.
+extend = "../pyproject.toml"
+
+[lint]
+extend-ignore = ["E501"]
