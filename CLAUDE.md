@@ -37,7 +37,7 @@
 | 토픽 | 방향 | 내용 |
 |---|---|---|
 | `watchout/cars/{id}/cmd` | 폰 → 차 | `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":1796...}` |
-| `watchout/cars/{id}/status` | 차 → 폰 | `{"state":"moving","msg":"사용자에게 가는 중"}` (`state`: `idle`·`moving`·`checking`) |
+| `watchout/cars/{id}/status` | 차 → 폰 | `{"state":"moving","msg":"사용자에게 가는 중"}` (`state`: `idle`·`moving`·`arrived`(사용자 앞 도착)·`stopped`(장애물에 막힘)·`checking`. 폰은 `msg`를 보여 주고, 로봇카 소리 안내는 `state`로 소리를 고른다) |
 | `watchout/cars/{id}/fall` | 폰 → 차 | `{"event":"fall_suspected","ts":1796...,"impact_g":3.1,"source":"sensor"}` |
 | `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"...","ts":(받은 값),"impact_g":(받은 값),"moving":false,"photo_b64":"..."}` |
 

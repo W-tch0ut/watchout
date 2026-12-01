@@ -209,9 +209,9 @@ class WatchOutCarNode(Node):
             and tick.motion
             and tick.motion.label.startswith("사용자")
         ):
-            self._status("idle", "사용자 앞에 왔어요")
+            self._status("arrived", "사용자 앞에 왔어요")
         elif tick.finished is Finish.BLOCKED:
-            self._status("idle", "앞에 장애물이 있어 멈췄어요")
+            self._status("stopped", "앞에 장애물이 있어 멈췄어요")
         else:
             self._status("idle", "대기 중")
 
