@@ -74,16 +74,19 @@ python -m voice.run
 
 ### 자동으로 켜기 (차 본체, 처음 한 번)
 차가 켜질 때 `voice/scripts/autostart_voice.sh`가 스피커(앰프)가 보일 때까지 기다렸다가
-`mqtt_listener`를 켠다. `voice/`·`demo/`·`.venv`·`voice/clips`가 있는 폴더(예: `~/watchout`)를 기준으로 한다.
+`mqtt_listener`를 켠다. 차 노드와 같은 폴더 `~/shared/watchout`(`voice/`·`demo/`·`.venv`·`voice/clips`가 있는 곳)을 기준으로 한다.
+먼저 아래 "라즈베리파이 설정"의 코드 올리기·소리 준비를 끝낸다.
 ```
-(crontab -l 2>/dev/null; echo "@reboot sh $HOME/watchout/voice/scripts/autostart_voice.sh") | crontab -
+(crontab -l 2>/dev/null; echo "@reboot sh $HOME/shared/watchout/voice/scripts/autostart_voice.sh") | crontab -
 crontab -l
 ```
 확인: 차를 다시 켜고 1분쯤 뒤
 ```
-cat ~/watchout/voice/scripts/autostart_voice.log   # "started", "[소리 안내] 연결됨"
+cat ~/shared/watchout/voice/scripts/autostart_voice.log   # "started", "[소리 안내] 연결됨"
 pgrep -af voice.mqtt_listener
 ```
+- `crontab -l`에 감시 노드(#100) 줄과 이 줄이 함께 보이면 된다. 이 줄이 두 번 있으면 `crontab -e`에서 하나를 지운다.
+- 등록 전에 손으로 시험해 볼 수 있다: `pkill -f voice.mqtt_listener; sh ~/shared/watchout/voice/scripts/autostart_voice.sh` 뒤 로그 확인.
 - 이미 켜져 있으면 또 켜지 않는다. 손으로 켤 때도 먼저 `pgrep -af voice.mqtt_listener`로 확인한다.
 - 스피커는 이름(`MAX98357A`)으로 찾는다. 안 되면 crontab 줄 앞에 `WATCHOUT_SPEAKER=0`을 붙인다.
 - 끄려면 `pkill -f voice.mqtt_listener`, 자동 켜기를 없애려면 `crontab -e`에서 그 줄을 지운다.
@@ -115,6 +118,8 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
 (0.8² ≈ 0.64배 → 약 0.45W).
 
 ## 라즈베리파이 설정 (2026-12-01 실물에서 확인)
+
+### 1. 앰프 켜기 (차 본체, 처음 한 번)
 1. `/boot/firmware/config.txt` 맨 아래에 추가하고 재부팅:
    ```
    echo 'dtoverlay=max98357a,no-sdmode' | sudo tee -a /boot/firmware/config.txt
@@ -122,42 +127,54 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
    ```
    `aplay -l`에 `card 2: MAX98357A`처럼 보이면 된다. 안 보이면 대신 `dtoverlay=hifiberry-dac`를 써 본다.
 2. 소리 시험(삐 소리, 한 번만): `speaker-test -D plughw:MAX98357A -c 2 -t sine -f 440 -l 1`
-3. 프로그램 설치: `sudo apt install -y espeak-ng libportaudio2 python3-venv`
-4. 코드 복사(노트북 PowerShell, 리포 폴더에서): `scp -r voice demo wo@<로봇카 IP>:~/watchout/`
-   (`demo/protocol.py`의 MQTT 토픽 이름을 같이 쓴다)
-   - 노트북에서 `wo-pi.local` 이름을 못 찾으면 IP를 쓴다. IP는 로봇카에서 `hostname -I`로 본다.
-5. 로봇카에서 Python 작업 공간(venv) 만들기 (시스템 Python에는 pip 설치가 막혀 있다):
+3. 프로그램 설치: `sudo apt install -y libportaudio2 python3-venv mosquitto-clients`
+   (`espeak-ng`는 차에서 말 음성 파일을 만들 때만 필요하다)
+
+### 2. 코드 올리기 (PC → 차)
+차 본체의 `~/shared/watchout`은 **Git 폴더가 아니다.** 차 노드와 같은 이 폴더에 PC에서 `scp`로 올린다
+([robot-car-connect.md](robot-car-connect.md) "코드" 단계와 같은 곳. 컨테이너에서는 `/home/ubuntu/shared/watchout`).
+1. **차 주소 확인** (차에서): `hostname -I`의 첫 번째 값. `172.17.…`은 도커 내부 주소라 쓰지 않는다.
+   - 주소는 차를 다시 켜면 바뀔 수 있다. 노트북 PowerShell에서는 `wo-pi.local` 이름을 못 찾을 때가 있다.
+   - `scp`가 `REMOTE HOST IDENTIFICATION HAS CHANGED`로 멈추면 **무시하지 않는다.** 그 주소가 다른 기기
+     (같은 와이파이의 다른 팀 로봇)로 넘어갔을 수 있다. 차에서 `hostname -I`와
+     `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 주소와 지문을 확인하고 맞는 주소로 다시 한다.
+     처음 가는 주소에서 나오는 지문(`SHA256:…`)도 이 값과 같을 때만 `yes`를 입력한다.
+2. **백업** (차에서, 덮어쓰기 전): `cp -r ~/shared/watchout/car ~/car-backup-<날짜>`
+   (팀원이 시험용으로 올린 코드가 있을 수 있다)
+3. **올리기** (PC PowerShell, `dev` 최신 코드가 있는 리포 폴더에서. 작업 브랜치 코드를 올리지 않는다):
    ```
-   cd ~/watchout && python3 -m venv .venv && source .venv/bin/activate && pip install sounddevice==0.5.6 paho-mqtt==2.2.0
+   scp -r car voice wo@<차 IP>:~/shared/watchout/
+   scp demo/__init__.py demo/protocol.py wo@<차 IP>:~/shared/watchout/demo/
    ```
-6. 안내 소리 파일 넣기: 팀 기본은 **펫 소리**(위 표). 노트북의 `voice/clips`에 넣고 로봇카로 복사한다.
+   다시 올려도 차에만 있는 `.venv`와 `voice/clips`는 지워지지 않는다.
+
+### 3. 소리 준비 (차 본체, 처음 한 번)
+1. Python 작업 공간(venv). 시스템 Python에는 pip 설치가 막혀 있다:
    ```
-   scp -r voice/clips wo@<로봇카 IP>:~/watchout/voice/
+   cd ~/shared/watchout && python3 -m venv .venv && .venv/bin/pip install sounddevice==0.5.6 paho-mqtt==2.2.0
+   ```
+2. **펫 소리 파일**(위 표, 공유 드라이브의 `펫소리_샘플.zip`을 안내 이름 17개로 맞춘 것)을 넣는다:
+   ```
+   scp -r voice/clips wo@<차 IP>:~/shared/watchout/voice/     # PC에서
+   ls ~/shared/watchout/voice/clips | wc -l                   # 차에서, 17이면 된다
    ```
    말로 하는 음성 파일이 필요하면(시험용) 둘 중 하나로 만든다.
-   - 윈도우 노트북, Heami 목소리: 노트북에서 만들고 로봇카로 복사한다.
-     ```
-     python -m voice.make_clips --engine windows --out voice/clips
-     scp -r voice/clips wo@<로봇카 IP>:~/watchout/voice/
-     ```
-   - 로봇카에서 바로 (espeak-ng, 로봇 같은 목소리): `python -m voice.make_clips --out voice/clips`
+   - 윈도우 노트북, Heami 목소리: `python -m voice.make_clips --engine windows --out voice/clips` 후 위처럼 복사
+   - 차에서 바로 (espeak-ng, 로봇 같은 목소리): `.venv/bin/python -m voice.make_clips --out voice/clips`
    - 둘 다 기기 안에서 글자를 읽어 만들고, 인터넷으로 보내지 않는다.
    - 팀원이 녹음한 파일을 같은 이름(`python -m voice.make_clips --list`)으로 넣어도 된다.
-   - 음성 파일은 Git에 올리지 않는다. 공유 드라이브에 둔다.
-7. 장치 번호 보기: `python -m sounddevice` (`MAX98357A` 줄의 맨 앞 숫자)
-8. 시험: `python -m voice.run --clips voice/clips --speaker-device <번호>` → `cmd:approach` 입력 → "갈게요"
+   - 소리 파일은 Git에 올리지 않는다. 공유 드라이브에 둔다.
+
+### 4. 시험 (차 본체, `cd ~/shared/watchout`)
+- 키보드로: `.venv/bin/python -m voice.run --speaker-device MAX98357A` → `cmd:approach` 입력 → "삐요!"
+  (장치 이름이 안 맞으면 `.venv/bin/python -m sounddevice`에서 `MAX98357A` 줄의 맨 앞 번호를 쓴다)
+- MQTT로: `pkill -f voice.mqtt_listener; sh voice/scripts/autostart_voice.sh` 뒤
+  `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'` → "삐요!"
+- 잘 되면 위 "자동으로 켜기"를 등록한다. 소리가 이상하면 `tail -20 voice/scripts/autostart_voice.log`를 본다.
 
 앰프 장치를 직접 열면 정해진 형식만 받아서, espeak-ng 음성(22050Hz, 1채널)을 그대로 보내면
 `Invalid sample rate` 오류가 난다. 그래서 `ClipSpeaker`는 소리를 **48000Hz, 2채널**
 (`OUTPUT_RATE`, `OUTPUT_CHANNELS`)로 바꿔서 튼다(`convert_pcm16`). 녹음 파일도 16비트 wav면 형식은 상관없다.
-
-9. 실제로 켜기 (본체, 도커 밖. 차 노드와 mosquitto가 켜져 있을 때):
-   ```
-   cd ~/watchout && source .venv/bin/activate
-   python -m voice.mqtt_listener --speaker-device <번호>
-   ```
-   `[소리 안내] 연결됨`이 보이면 된다. 차 노드의 `--id`를 바꿨으면 `--id`도 같게 준다.
-   시험: 다른 창에서 `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'`
 
 소리 안내를 도커 안에서 돌려야 한다면 컨테이너에 소리 장치를 넘겨 줘야 한다(`--device /dev/snd`).
 지금 방식(본체에서 따로 듣기)에서는 필요 없다.
