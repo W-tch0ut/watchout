@@ -93,6 +93,17 @@ def test_unknown_state_is_silent():
     assert speaker.said == []
 
 
+def test_silent_state_in_between_lets_same_state_be_said_again():
+    # 실제 차: moving → idle(도착) → moving(다시 출발). 두 번째 출발도 알려야 한다.
+    announcer, speaker, clock = make()
+    announcer.on_state("moving")
+    clock.now = 10
+    announcer.on_state("idle")
+    clock.now = 20
+    announcer.on_state("moving")
+    assert speaker.said == ["움직이는 중입니다", "움직이는 중입니다"]
+
+
 def test_phrase_ids_are_unique():
     ids = [p.id for p in all_phrases()]
     assert len(ids) == len(set(ids))

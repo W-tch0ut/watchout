@@ -92,7 +92,10 @@ class Announcer:
         """로봇카 상태를 받는다. 말한 문장을, 말하지 않았으면 None을 돌려준다."""
         phrase = STATE_PHRASES.get(state)
         if phrase is None:
-            return None  # 안내할 필요 없는 상태 (예: idle)
+            # 안내할 필요 없는 상태 (예: idle). 소리는 내지 않지만 상태가 바뀐 것은 기억한다.
+            # 실제 차는 moving → idle → moving 으로 보내므로, 기억하지 않으면 두 번째 출발이 묻힌다.
+            self._last_state = state
+            return None
         now = self._clock()
         if not phrase.urgent:
             if state == self._last_state:
