@@ -1,0 +1,104 @@
+' 워치 빛 신호 (#102) — "이리 와"를 보내면 워치 화면을 깜빡여 로봇카(팔 카메라)가 사용자를 찾게 한다
+' 1) 클래스 구조  2) 흐름
+@startuml
+skinparam classAttributeIconSize 0
+title 워치 빛 신호 — 클래스 구조
+
+package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
+    class BeaconBlinker {
+        + halfPeriodMs: Long = 250
+        + maxDurationMs: Long = 20_000
+        + active: Boolean
+        - startedMs: Long
+        + start(nowMs: Long)
+        + stop(): Boolean
+        + tick(nowMs: Long): Light
+        + msUntilChange(nowMs: Long): Long?
+        + secondsLeft(nowMs: Long): Int
+        .. companion ..
+        + MAX_FLASHES_PER_SECOND: Int = 3
+        + TEST_DURATION_MS: Long = 60_000
+        + startsFor(wireCmd: String?): Boolean
+        + stopsFor(wireCmd: String?): Boolean
+        + wireCmdOf(commandJson: String): String?
+    }
+    enum Light {
+        OFF
+        BRIGHT
+        DARK
+    }
+    BeaconBlinker +-- Light
+}
+
+package "com.watchout.wear (:wear)" {
+    class Beacon <<object>> {
+        - blinker: BeaconBlinker
+        - test: Boolean
+        + onCommandSent(context: Context, wireCmd: String?)
+        + start(context: Context, test: Boolean)
+        + stop(context: Context)
+        - tick: Runnable
+        - finish(message: String)
+    }
+    class BeaconUi <<data>> {
+        + bright: Boolean
+        + secondsLeft: Int
+        + test: Boolean
+    }
+    class DemoState <<object>> {
+        + beacon: BeaconUi?
+    }
+    class BeaconOverlay <<Composable>> {
+        + BeaconOverlay(beacon: BeaconUi, onTap: () -> Unit)
+        - KeepScreenBright()
+    }
+    class WatchOutService {
+        - sendCommand(cmd: CarCommand, source: String, gesture: String?)
+    }
+    class PhoneCommandSender {
+        + send(command: RobotCommand)
+    }
+    class MainActivity
+    class PhoneLink <<object>> {
+        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean, timeoutMs: Long?)
+    }
+}
+
+Beacon *-- BeaconBlinker
+Beacon --> DemoState : beacon 값을 바꾼다
+Beacon --> PhoneLink : 앱 띄우는 알림
+DemoState --> BeaconUi
+WatchOutService --> Beacon : 제스처·버튼 명령
+PhoneCommandSender --> Beacon : 음성 명령
+MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
+MainActivity --> Beacon : 빛 신호 테스트 / 눌러서 끄기
+@enduml
+
+@startuml
+title 워치 빛 신호 — 흐름 (이번 범위: 워치)
+actor 사용자
+participant "워치\nWatchOutService" as svc
+participant "Beacon\n+ BeaconBlinker" as beacon
+participant "워치 화면\nBeaconOverlay" as ui
+participant "폰" as phone
+participant "로봇카\n(팔 카메라)" as car
+
+사용자 -> svc : 부르기 제스처 (또는 음성 "이리 와")
+svc -> phone : {"cmd":"approach",...}
+phone -> car : watchout/cars/{id}/cmd
+svc -> beacon : onCommandSent("approach")
+beacon -> ui : 흰 화면 250ms ↔ 검은 화면 250ms\n(화면 켜짐 유지, 최대 밝기)
+car -> car : 조금 돌고 1초 멈춤 반복,\n팔 카메라로 1초에 2번 깜빡이는 빛 찾기\n(로봇팔·로봇카 담당, 다음 이슈)
+alt 20초 지남
+    beacon -> ui : 끔
+else 사용자가 화면을 누름
+    ui -> beacon : stop()
+    ui -> svc : send(STOP) → 폰 → 로봇카 멈춤
+else 다른 명령(멈춰, 돌기 등)을 보냄
+    svc -> beacon : onCommandSent("stop") → 끔
+end
+note over phone, car
+  다음 단계: 폰이 로봇카 상태(searching/idle)를 워치로 넘겨
+  도착하면 자동으로 끄기 (메시지 형식 변경 필요)
+end note
+@enduml
