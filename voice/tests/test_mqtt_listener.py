@@ -88,3 +88,15 @@ def test_real_car_sequence_announces_every_start():
         "cmd_approach",
         "state_moving",
     ]
+
+
+def test_car_node_arrival_and_block_make_sounds():
+    # 차 노드(car/watchout_car_node.py)가 보내는 그대로: 도착은 arrived, 장애물에 막힘은 stopped
+    speaker = FakeSpeaker()
+    announcer = Announcer(speaker, lambda: 0.0)
+    for state, text in [("moving", "가는 중"), ("arrived", "사용자 앞에 왔어요")]:
+        payload = protocol.status(state, text).encode("utf-8")
+        dispatch(announcer, parse_message(protocol.status_topic(CAR), payload, CAR))
+    payload = protocol.status("stopped", "앞에 장애물이 있어 멈췄어요").encode("utf-8")
+    dispatch(announcer, parse_message(protocol.status_topic(CAR), payload, CAR))
+    assert [pid for pid, _ in speaker.said] == ["state_moving", "state_arrived", "state_stopped"]

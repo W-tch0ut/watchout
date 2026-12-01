@@ -63,6 +63,15 @@ def test_urgent_state_is_always_said():
     assert speaker.said == ["움직이는 중입니다", "멈췄습니다", "멈췄습니다"]
 
 
+def test_arrival_right_after_start_is_said():
+    # 실제 차는 막힌 지 1초면 도착으로 본다. 출발 소리 3초 안에 와도 도착은 알린다.
+    announcer, speaker, clock = make()
+    announcer.on_state("moving")
+    clock.now = 1.5
+    announcer.on_state("arrived")
+    assert speaker.said == ["움직이는 중입니다", "도착했습니다"]
+
+
 def test_command_reply():
     announcer, speaker, _ = make()
     announcer.on_command({"cmd": "grab", "target": "phone"})
