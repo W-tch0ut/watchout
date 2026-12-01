@@ -12,6 +12,24 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class OverheadSighting:
+    """길 위쪽(차는 밑으로 지나가도 차에 단 팔이 걸리는 높이)에 걸린 장애물의 앞쪽 끝 (#104).
+
+    카메라가 낮아서 이런 장애물은 가까이 가면 시야 위로 사라진다. 그래서 멀리서 본 위치를
+    기억해 두는 데 쓴다. 좌우 위치는 ROS 규칙대로 왼쪽이 +다.
+    """
+
+    distance_m: float
+    """차 앞쪽으로 잰 거리."""
+    left_m: float
+    """장애물 왼쪽 끝의 좌우 위치. 시야 끝에 닿아 더 이어질 수 있으면 아주 큰 값."""
+    right_m: float
+    """장애물 오른쪽 끝의 좌우 위치(오른쪽이면 음수). 시야 끝에 닿았으면 아주 작은 값."""
+    visible_beyond_m: float
+    """이 거리보다 멀리 있을 때만 카메라에 보인다. 더 가까우면 시야 위로 사라진다."""
+
+
+@dataclass(frozen=True)
 class ObstacleReading:
     """한 번 잰 장애물 거리.
 
@@ -29,6 +47,8 @@ class ObstacleReading:
     """차가 지나갈 길보다 오른쪽에서 가장 가까운 장애물까지의 거리."""
     unknown_ratio: float
     """차 가까운 영역에서 거리를 못 잰 비율(0~1). 반짝이는 바닥, 너무 가까운 물체, 검은 물체."""
+    overhead: OverheadSighting | None = None
+    """길 위쪽에 걸린 장애물 (#104). 못 찾았거나 그런 센서가 아니면 None."""
 
     def nearest_m(self) -> float | None:
         """세 방향 중 가장 가까운 장애물까지의 거리."""
