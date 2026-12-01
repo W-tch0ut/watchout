@@ -77,8 +77,12 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // key = uid + 로그아웃 횟수: 다른 계정이든 같은 계정이든 다시 로그인하면 새 ViewModel
                     val sessionKey = "${current.uid}#$signOutCount"
+                    // 가족 응급 푸시(#77): 로그인한 계정 아래에 이 폰의 푸시 주소를 저장한다
+                    LaunchedEffect(current.uid) { container.pushRegistrar.register(current.uid) }
                     val onSignOut: () -> Unit = {
                         scope.launch {
+                            // 로그아웃 전에 푸시 주소를 지운다 (로그아웃한 폰으로 가족 알림이 가지 않게)
+                            container.pushRegistrar.unregister(current.uid)
                             container.googleSignIn.clearState(this@MainActivity)
                             container.authRepository.signOut()
                         }

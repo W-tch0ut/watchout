@@ -117,8 +117,11 @@ object PhoneLink {
         }
     }
 
-    /** 앱을 여는 알림. [fullScreen]이면 화면이 꺼져 있어도 앱 화면을 바로 띄운다 (권한이 없으면 알림으로) */
-    fun notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean = false) {
+    /**
+     * 앱을 여는 알림. [fullScreen]이면 화면이 꺼져 있어도 앱 화면을 바로 띄운다 (권한이 없으면 알림으로).
+     * [timeoutMs]를 주면 그 시간 뒤에 알림이 저절로 사라진다.
+     */
+    fun notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean = false, timeoutMs: Long? = null) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_PHONE, "폰에서 온 알림", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(
@@ -132,6 +135,7 @@ object PhoneLink {
             .setContentIntent(open)
             .setAutoCancel(true)
         if (fullScreen) b.setFullScreenIntent(open, true)
+        timeoutMs?.let { b.setTimeoutAfter(it) }
         nm.notify(id, b.build())
     }
 

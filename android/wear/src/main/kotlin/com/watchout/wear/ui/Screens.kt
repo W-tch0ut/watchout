@@ -164,6 +164,7 @@ fun MenuScreen(
     onGestures: () -> Unit,
     onVoice: () -> Unit,
     onFall: () -> Unit,
+    onBeaconTest: () -> Unit,
     gestureCount: Int,
     devMode: Boolean,
     onTitleTap: () -> String?,
@@ -224,6 +225,16 @@ fun MenuScreen(
                 label = { Text("🆘 낙상 감지 데모") },
                 secondaryLabel = { Text("켜고 끄기 · 낙상 테스트") },
                 onClick = onFall,
+                colors = ChipDefaults.secondaryChipColors(),
+            )
+        }
+        item {
+            // 팔 카메라가 몇 m까지 워치 깜빡임을 찾는지 실험할 때 쓴다 (#102). 로봇카 연결 없이 된다
+            Chip(
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("💡 빛 신호 테스트") },
+                secondaryLabel = { Text("화면 깜빡임만 60초 · 팔 카메라 실험") },
+                onClick = onBeaconTest,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }

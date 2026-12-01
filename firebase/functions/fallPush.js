@@ -1,0 +1,64 @@
+// 가족 응급 푸시에 들어갈 내용 만들기 (#77). Firebase 없이 돌아가는 순수 함수만 둔다 (테스트하기 쉽게).
+//
+// 폰 쪽 android/mobile/.../push/FallPush.kt 의 parse()와 짝이다. 한쪽을 바꾸면 다른 쪽도 바꾼다.
+// 푸시에는 사진·진단을 넣지 않는다. 사진은 앱(보호자 모드)에서만 본다 (CLAUDE.md 영상 보호).
+
+const TYPE = "fall_alert";
+const UNKNOWN_NAME = "가족";
+const MAX_NAME = 20;
+
+// 토큰이 더 이상 쓸 수 없다는 뜻의 FCM 오류. 이런 토큰은 지운다 (앱을 지웠거나 로그아웃 없이 폰을 바꿈).
+const DEAD_TOKEN_ERRORS = new Set([
+  "messaging/registration-token-not-registered",
+  "messaging/invalid-registration-token",
+]);
+
+/**
+ * 알림 문서 → FCM data (값은 모두 문자열이어야 한다).
+ * @param {{patientUid: string, alertId: string, alert: object, patientName?: string}} p
+ */
+function buildFallData({ patientUid, alertId, alert, patientName }) {
+  const name = String(patientName || "").trim().slice(0, MAX_NAME) || UNKNOWN_NAME;
+  const data = {
+    type: TYPE,
+    patientUid: String(patientUid),
+    alertId: String(alertId),
+    patientName: name,
+    source: alert && alert.source === "test" ? "test" : "robot",
+  };
+  if (alert && typeof alert.moving === "boolean") data.moving = String(alert.moving);
+  return data;
+}
+
+/**
+ * 보호자들에게 보낼 FCM 메시지 목록.
+ * 보호자마다 연결할 때 저장한 가족 이름이 다를 수 있어서(예: "엄마") 보호자별로 만든다.
+ * @param {{patientUid: string, alertId: string, alert: object,
+ *          guardians: {name?: string, tokens: string[]}[]}} p
+ */
+function buildMessages({ patientUid, alertId, alert, guardians }) {
+  const messages = [];
+  for (const g of guardians) {
+    const data = buildFallData({ patientUid, alertId, alert, patientName: g.name });
+    for (const token of g.tokens) {
+      // android.priority high: 잠든 폰도 바로 깨운다. data만 보내서 앱이 직접 알림을 띄운다.
+      messages.push({ token, data, android: { priority: "high", ttl: 60 * 60 * 1000 } });
+    }
+  }
+  return messages;
+}
+
+/**
+ * sendEach 결과에서 지워야 할 토큰 고르기.
+ * @param {{token: string}[]} messages 보낸 순서대로
+ * @param {{success: boolean, error?: {code?: string}}[]} responses
+ */
+function deadTokens(messages, responses) {
+  const dead = [];
+  responses.forEach((r, i) => {
+    if (!r.success && r.error && DEAD_TOKEN_ERRORS.has(r.error.code)) dead.push(messages[i].token);
+  });
+  return dead;
+}
+
+module.exports = { TYPE, UNKNOWN_NAME, buildFallData, buildMessages, deadTokens };

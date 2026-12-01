@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from car.obstacle_sensor import ObstacleReading, ObstacleSensor
+from car.obstacle_sensor import ObstacleReading, ObstacleSensor, OverheadSighting
 
 MM_PER_M = 1000.0
 
@@ -30,17 +30,30 @@ DEFAULT_CAMERA_PITCH_DEG = 0.0
 # 이보다 낮은 점은 바닥으로 본다. 바닥 측정 오차(약 1~2cm)보다 크게 잡는다.
 DEFAULT_MIN_OBSTACLE_HEIGHT_M = 0.03
 # 이보다 높은 점은 차(로봇팔 포함)에 부딪히지 않는다고 본다(예: 식탁 윗판).
-DEFAULT_MAX_OBSTACLE_HEIGHT_M = 0.50
+# 로봇팔은 달리는 동안 기본 자세에서 바닥부터 35cm(2026-12-01 H2 확인) + 여유 5cm (#104).
+DEFAULT_MAX_OBSTACLE_HEIGHT_M = 0.40
+# 이보다 높은 곳에 걸린 장애물은 "머리 위 장애물"로 따로 알린다 (#104).
+# 멈춤 거리(40cm)에서 카메라가 볼 수 있는 가장 높은 곳(약 26cm)보다 조금 낮게 잡는다.
+# 그보다 높은 것은 멈추기 전에 시야 위로 사라지므로 기억해 두어야 한다.
+DEFAULT_OVERHEAD_MIN_HEIGHT_M = 0.25
 # 이보다 먼 점은 주행 판단에 쓰지 않는다. 멀수록 카메라 오차가 커진다.
 DEFAULT_MAX_RANGE_M = 2.0
 # 차 폭의 절반 + 여유. 이 안쪽이 "차가 지나갈 길"이다.
-DEFAULT_PATH_HALF_WIDTH_M = 0.15
+# 차 폭 17.5cm(2026-11-30 실측) → 절반 8.75cm + 여유 약 11cm.
+# 15cm(여유 6cm)일 때 0.3m/s로 꺾으며 가다가 옆 물병에 부딪혔다 (#97).
+DEFAULT_PATH_HALF_WIDTH_M = 0.20
 # 계산을 빠르게 하려고 가로·세로 몇 칸마다 한 점씩 볼지.
 DEFAULT_PIXEL_STEP = 2
 # 한 방향에 장애물 점이 이보다 적으면 잡음으로 보고 무시한다.
 DEFAULT_MIN_POINTS = 20
 # 가장 가까운 거리로 최솟값 대신 하위 몇 %를 쓴다. 튀는 점 몇 개에 속지 않으려고.
 NEAREST_PERCENTILE = 5.0
+# 머리 위 장애물의 좌우 폭은 가장 가까운 곳에서 이만큼 안쪽까지의 점으로 잰다(앞쪽 끝).
+OVERHEAD_EDGE_DEPTH_M = 0.10
+# 머리 위 장애물이 화면 끝에서 이만큼 안에 닿으면, 화면 밖으로 더 이어진다고 본다.
+FOV_EDGE_MARGIN_M = 0.03
+# "화면 밖으로 더 이어짐"을 나타내는 좌우 위치 (집 안에서 충분히 큰 값)
+UNBOUNDED_SIDE_M = 5.0
 
 
 @dataclass(frozen=True)
@@ -65,12 +78,15 @@ class DepthObstacleConfig:
     path_half_width_m: float = DEFAULT_PATH_HALF_WIDTH_M
     pixel_step: int = DEFAULT_PIXEL_STEP
     min_points: int = DEFAULT_MIN_POINTS
+    overhead_min_height_m: float = DEFAULT_OVERHEAD_MIN_HEIGHT_M
 
     def __post_init__(self) -> None:
         if self.camera_height_m <= 0:
             raise ValueError("camera_height_m must be positive")
         if not 0 <= self.min_obstacle_height_m < self.max_obstacle_height_m:
             raise ValueError("need 0 <= min_obstacle_height_m < max_obstacle_height_m")
+        if not self.camera_height_m < self.overhead_min_height_m < self.max_obstacle_height_m:
+            raise ValueError("need camera_height_m < overhead_min_height_m < max_obstacle_height_m")
         if self.max_range_m <= 0 or self.path_half_width_m <= 0:
             raise ValueError("max_range_m and path_half_width_m must be positive")
         if self.pixel_step < 1 or self.min_points < 1:
@@ -134,6 +150,15 @@ def analyze_depth(
     left = _nearest(forward[obstacle & (x < -half)], config.min_points)
     center = _nearest(forward[obstacle & (np.abs(x) <= half)], config.min_points)
     right = _nearest(forward[obstacle & (x > half)], config.min_points)
+    overhead = _overhead_sighting(
+        forward,
+        x,
+        height,
+        obstacle & (height >= config.overhead_min_height_m),
+        cols,
+        intrinsics,
+        config,
+    )
 
     return ObstacleReading(
         stamp=stamp,
@@ -141,7 +166,49 @@ def analyze_depth(
         center_m=center,
         right_m=right,
         unknown_ratio=_near_unknown_ratio(valid, rows, intrinsics.cy),
+        overhead=overhead,
     )
+
+
+def _overhead_sighting(
+    forward: np.ndarray,
+    x: np.ndarray,
+    height: np.ndarray,
+    overhead: np.ndarray,
+    cols: np.ndarray,
+    intrinsics: CameraIntrinsics,
+    config: DepthObstacleConfig,
+) -> OverheadSighting | None:
+    """길 위쪽에 걸린 장애물의 앞쪽 끝: 거리, 좌우 폭, 어디까지 다가가면 안 보이게 되는지."""
+    half = config.path_half_width_m
+    distance = _nearest(forward[overhead & (np.abs(x) <= half)], config.min_points)
+    if distance is None:
+        return None
+    edge = overhead & (forward <= distance + OVERHEAD_EDGE_DEPTH_M)
+    x_min = float(x[edge].min())
+    x_max = float(x[edge].max())
+    # 그 거리에서 화면 왼쪽·오른쪽 끝의 좌우 위치 (카메라 기준 오른쪽 +)
+    view_left = (float(cols[0]) - intrinsics.cx) * distance / intrinsics.fx
+    view_right = (float(cols[-1]) - intrinsics.cx) * distance / intrinsics.fx
+    # ROS 규칙(왼쪽 +)으로 바꾼다. 화면 끝에 닿았으면 더 이어진다고 본다.
+    left = UNBOUNDED_SIDE_M if x_min <= view_left + FOV_EDGE_MARGIN_M else -x_min
+    right = -UNBOUNDED_SIDE_M if x_max >= view_right - FOV_EDGE_MARGIN_M else -x_max
+    return OverheadSighting(
+        distance_m=distance,
+        left_m=left,
+        right_m=right,
+        visible_beyond_m=_visible_beyond(float(height[edge].min()), intrinsics, config),
+    )
+
+
+def _visible_beyond(
+    bottom_m: float, intrinsics: CameraIntrinsics, config: DepthObstacleConfig
+) -> float:
+    """바닥에서 bottom_m 높이인 것이 화면 위쪽 끝에 걸리는 거리. 더 가까우면 안 보인다."""
+    up = math.atan(intrinsics.cy / intrinsics.fy) - math.radians(config.camera_pitch_deg)
+    if up <= 0:
+        return math.inf
+    return max(0.0, (bottom_m - config.camera_height_m) / math.tan(up))
 
 
 def _nearest(distances: np.ndarray, min_points: int) -> float | None:

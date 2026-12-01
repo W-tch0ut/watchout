@@ -1,0 +1,324 @@
+' 사람 찾아서 다가가기 (car/person_detector.py, car/person_target.py, car/approach_policy.py, car/sidestep.py, car/approach_node.py)
+' 컬러 사진 → 사람 상자 → 사람 후보(방향·거리) → 다가가기 판단(막히면 옆걸음, #94) → controller/cmd_vel
+' PersonTarget·PersonApproach는 모터·카메라에 접근하지 않는다. 주인 구별은 TargetSelector를 바꿔 끼워서 한다.
+@startuml
+skinparam classAttributeIconSize 0
+
+class PersonBox <<data>> {
+    + x0: float
+    + y0: float
+    + x1: float
+    + y1: float
+    + score: float
+    + center_x: float
+    + width: float
+    + height: float
+}
+
+class Letterbox <<data>> {
+    + scale: float
+    + model_width: int
+    + model_height: int
+    + {static} fit(image_width: int, image_height: int, model_width: int, model_height: int): Letterbox
+}
+
+interface PersonDetector {
+    + detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class HailoPersonDetector {
+    - _model_path: str
+    - _min_score: float
+    - _pipeline: InferVStreams
+    + open(): None
+    + close(): None
+    + detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class "person_detector" as person_detector <<module>> {
+    + parse_person_boxes(per_class: list[ndarray], letterbox: Letterbox, image_width: int, image_height: int, min_score: float): list[PersonBox]
+}
+
+class PersonTarget <<data>> {
+    + bearing_rad: float
+    + distance_m: float | None
+    + box: PersonBox
+    + stamp: float
+}
+
+class "person_target" as person_target <<module>> {
+    + bearing_rad(box: PersonBox, intrinsics: CameraIntrinsics): float
+    + person_distance_m(depth_mm: ndarray, box: PersonBox): float | None
+    + make_targets(boxes: list[PersonBox], depth_mm: ndarray, intrinsics: CameraIntrinsics, stamp: float): list[PersonTarget]
+}
+
+interface TargetSelector {
+    + select(targets: list[PersonTarget]): PersonTarget | None
+}
+
+class NearestPersonSelector {
+    + select(targets: list[PersonTarget]): PersonTarget | None
+}
+
+class "WatchOwnerSelector\n(5단계, 나중에)" as WatchSelector #EEEEEE
+
+class ApproachConfig <<data>> {
+    + arrive_distance_m: float
+    + slow_distance_m: float
+    + max_linear_mps: float
+    + max_angular_radps: float
+    + turn_gain: float
+    + turn_in_place_rad: float
+    + aligned_rad: float
+    + search_angular_radps: float
+    + lost_wait_s: float
+    + search_timeout_s: float
+    + target_max_age_s: float
+    + max_run_s: float
+    + behind_margin_m: float
+    + max_sidesteps: int
+    + close_arrive_m: float
+}
+
+enum ApproachState {
+    IDLE
+    DRIVING
+    USER_STOP
+    TIME_LIMIT
+    ARRIVED
+    LOST
+    BLOCKED
+}
+
+class ApproachCommand <<data>> {
+    + linear_mps: float
+    + angular_radps: float
+    + reason: str
+    + side_mps: float
+    + is_stop: bool
+}
+
+class PersonApproach {
+    - _cfg: ApproachConfig
+    - _selector: TargetSelector
+    - _stop_policy: StopPolicy
+    - _sidestep: Sidestep
+    - _side_memory: SideMemory
+    - _sidesteps: int
+    - _overhead: OverheadMemory
+    - _odom: DeadReckoning
+    - _last_command: ApproachCommand
+    - _last_distance: float | None
+    - _state: ApproachState
+    + state: ApproachState
+    + start(now: float): None
+    + stop(): None
+    + update(targets: list[PersonTarget], obstacle: ObstacleReading | None, now: float): ApproachCommand
+}
+
+enum Side {
+    LEFT = 1
+    RIGHT = -1
+}
+
+class SidestepConfig <<data>> {
+    + side_speed_mps: float
+    + max_shift_m: float
+    + extra_shift_m: float
+    + blocked_distance_m: float
+    + side_clear_m: float
+}
+
+class Sidestep {
+    - _cfg: SidestepConfig
+    - _side: Side | None
+    - _started_at: float
+    - _cleared_at_m: float | None
+    - _blocked: bool
+    + active: bool
+    + blocked: bool
+    + side: Side | None
+    + is_path_blocked(reading: ObstacleReading): bool
+    + begin(reading: ObstacleReading, prefer: Side, now: float, blocked: frozenset[Side]): bool
+    + cancel(): None
+    + update(reading: ObstacleReading, now: float): float | None
+}
+
+class Pose <<data>> {
+    + x: float
+    + y: float
+    + theta: float
+    + to_world(forward: float, left: float): tuple[float, float]
+    + to_car(wx: float, wy: float): tuple[float, float]
+}
+
+class DeadReckoning {
+    - _pose: Pose
+    - _traveled_m: float
+    + pose: Pose
+    + traveled_m: float
+    + reset(): None
+    + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float): None
+}
+
+class OverheadMemoryConfig <<data>> {
+    + path_half_width_m: float
+    + pass_margin_m: float
+    + visible_margin_m: float
+    + forget_distance_m: float
+}
+
+class OverheadMemory {
+    - _cfg: OverheadMemoryConfig
+    - _memory: _Remembered | None
+    + remembering: bool
+    + reset(): None
+    + observe(sighting: OverheadSighting | None, pose: Pose): None
+    + distance_ahead(pose: Pose): float | None
+}
+
+class OverheadSighting <<data>>
+
+class SideMemoryConfig <<data>> {
+    + near_m: float
+    + pass_margin_m: float
+}
+
+class SideMemory {
+    - _cfg: SideMemoryConfig
+    - _near_until: dict[Side, float]
+    - _beside_until: dict[Side, float]
+    + reset(): None
+    + observe(reading: ObstacleReading, traveled_m: float): None
+    + is_beside(side: Side, traveled_m: float): bool
+    + blocked_sides(traveled_m: float): frozenset[Side]
+}
+
+class "sidestep" as sidestep_module <<module>> {
+    + choose_side(reading: ObstacleReading, prefer: Side, clear_m: float, blocked: frozenset[Side]): Side | None
+    + is_side_clear(reading: ObstacleReading, side: Side, clear_m: float): bool
+    + side_distance(reading: ObstacleReading, side: Side): float | None
+}
+
+class StopPolicy
+class DepthObstacleSensor
+
+class ApproachNode <<ROS2 node>> {
+    - _detector: HailoPersonDetector
+    - _sensor: DepthObstacleSensor
+    - _approach: PersonApproach
+    - _on_stop(msg: Empty): None
+    - _on_start(msg: Empty): None
+    - _on_timer(): None
+    + stop_now(): None
+}
+
+PersonDetector <|.. HailoPersonDetector
+HailoPersonDetector --> person_detector : parse_person_boxes()
+person_detector --> PersonBox
+person_detector --> Letterbox
+person_target --> PersonTarget
+PersonTarget *-- PersonBox
+TargetSelector <|.. NearestPersonSelector
+TargetSelector <|.. WatchSelector
+PersonApproach *-- ApproachConfig
+PersonApproach o-- TargetSelector
+PersonApproach *-- StopPolicy
+PersonApproach *-- Sidestep
+Sidestep *-- SidestepConfig
+Sidestep --> Side
+Sidestep --> sidestep_module : choose_side()
+PersonApproach *-- SideMemory
+PersonApproach *-- OverheadMemory
+PersonApproach *-- DeadReckoning
+DeadReckoning --> Pose
+OverheadMemory *-- OverheadMemoryConfig
+OverheadMemory --> OverheadSighting : 기억
+OverheadMemory --> Pose
+note bottom of OverheadMemory
+  팔 높이(25~40cm)에 걸린 장애물을 본 위치를 출발 자리 기준으로 저장하고,
+  차가 움직인 만큼(DeadReckoning) 옮겨 "지금 앞 몇 m"를 계산한다 (#104).
+  다 지나가거나, 보여야 할 거리인데 안 보이거나, 멀어지면 잊는다.
+end note
+SideMemory *-- SideMemoryConfig
+SideMemory --> Side
+note bottom of SideMemory
+  가까이(50cm 안) 보이던 옆 장애물이 시야 밖으로 사라지면
+  "차 옆에 있다"고 보고, 그만큼 + 30cm 더 갈 때까지 그쪽으로
+  꺾기·옆걸음·찾기 회전을 하지 않는다 (#97)
+end note
+PersonApproach --> ApproachState
+PersonApproach --> ApproachCommand : 만듦
+ApproachNode *-- PersonApproach
+ApproachNode *-- DepthObstacleSensor
+ApproachNode o-- HailoPersonDetector
+ApproachNode --> person_target : make_targets()
+note right of ApproachNode
+  구독: /approach/stop (먼저), /approach/start, 컬러·거리 사진
+  발행: controller/cmd_vel (0.1초마다, linear.x + linear.y + angular.z)
+end note
+@enduml
+
+' 판단 순서
+@startuml
+start
+:지난 명령으로 움직인 만큼 어림 (DeadReckoning);
+:머리 위 장애물 기억 갱신, 길 위에 있으면\n그 거리를 앞 장애물로 넣음 (OverheadMemory, #104);
+if (시작 전 / 멈춤 / 도착 / 놓침 / 막힘?) then (예)
+  :멈춤;
+  stop
+endif
+if (최대 주행 시간 지남?) then (예)
+  :멈춤 (time_limit);
+  stop
+endif
+if (장애물 거리 값 없음?) then (예)
+  :멈춤, 회전도 안 함 (no_data);
+  stop
+endif
+if (옆걸음 중?) then (예)
+  if (가는 쪽이 막힘 또는 30cm 가도 앞이 막힘?) then (예)
+    :멈춤 (blocked);
+    stop
+  elseif (앞이 뚫리고 10cm 더 감?) then (예)
+    :옆걸음 끝, 아래로 계속;
+  else
+    :옆으로 0.15m/s (sidestep);
+    stop
+  endif
+endif
+:옆 장애물 기억 갱신 (SideMemory);
+if (사람 안 보임?) then (예)
+  if (마지막으로 본 사람과 앞 장애물이 모두 70cm 안?) then (예)
+    :도착, 멈춤 (arrived)\n다리만 보여 놓친 것;
+  elseif (0.5초 안?) then (예)
+    :기다림 (wait);
+  elseif (10초 안?) then (예)
+    :마지막으로 본 쪽으로 천천히 돌기 (search)\n차 옆에 장애물이 있는 쪽으로는 안 돎;
+  else
+    :멈춤 (lost);
+  endif
+  stop
+endif
+:가장 가까운 사람 고르기\n(나중에 워치로 주인 고르기);
+if (방향이 20도보다 틀어짐?) then (예)
+  if (돌 쪽 차 옆에 장애물?) then (예)
+    :돌지 않고 천천히 곧장 지나가기 (pass_by);
+  else
+    :제자리에서 돌기 (turn);
+  endif
+elseif (사람 거리 모름?) then (예)
+  :방향만 맞추기 (no_distance);
+elseif (60cm 안?) then (예)
+  :도착, 멈춤 (arrived);
+elseif (앞 40cm 안이 막혔고 사람이 장애물보다 20cm 이상 뒤?) then (예)
+  if (옆걸음 3번 다 씀 또는 양쪽 다 막힘?) then (예)
+    :멈춤 (blocked);
+  else
+    :더 빈 쪽으로 옆걸음 시작 (sidestep)\n비슷하면 사람 쪽, 차 옆에 장애물이 있는 쪽은 뺌;
+  endif
+else
+  :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤\n차 옆에 장애물이 있는 쪽으로는 꺾지 않음;
+endif
+stop
+@enduml

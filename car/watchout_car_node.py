@@ -1,0 +1,397 @@
+"""실제 로봇카(wo-pi)를 폰 앱에 연결하는 ROS2 노드 (#82).
+
+PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주고받는 메시지는 demo/protocol.py와 같다.
+
+    폰 ──MQTT(cmd, fall)──▶ 이 노드 ──/controller/cmd_vel──▶ 바퀴
+    폰 ◀─MQTT(status, fall/result)── 이 노드 ◀── 뎁스·컬러 카메라 토픽
+
+- UDP 47474로 1초마다 "나 여기 있어요"를 방송한다 → 폰 앱 🚗 로봇카 찾기에 나타난다.
+- MQTT 브로커는 차 본체의 mosquitto(포트 1883)를 쓴다.
+  없으면 --embedded-broker로 이 노드 안에서 연다.
+- 명령: car/motion.py → car/car_driver.py(+ #80 StopPolicy) → 0.1초마다 cmd_vel
+- 낙상 의심: car/fall_check.py (다가가기 → 컬러 사진 → 판단 → 결과·사진은 확정일 때만)
+
+안전
+- 멈춤 명령은 MQTT 메시지를 받은 그 자리에서 바로 0 속도를 보낸다 (0.1초 타이머를 기다리지 않는다).
+- 모든 움직임은 몇 초 안에 끝난다. 브로커와 연결이 끊기면 바로 멈춘다.
+- Hiwonder controller는 마지막 속도를 유지하므로 0.1초마다 계속 보내고, 끝날 때 0을 여러 번 보낸다.
+- 사진은 디스크에 저장하지 않는다. 로봇카는 문자를 보내지 않는다(폰이 보냄).
+
+차 컨테이너(h1-car) 안에서, 카메라·controller 런치를 켠 뒤 실행한다 (docs/robot-car-connect.md).
+
+    python3 -m car.watchout_car_node --vision ask
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import signal
+import socket
+import threading
+import time
+
+import paho.mqtt.client as mqtt
+import rclpy
+from geometry_msgs.msg import Twist
+from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
+from sensor_msgs.msg import CameraInfo, Image
+
+from car.car_driver import CarDriver, Finish, Tick
+from car.depth_obstacle import (
+    DEFAULT_CAMERA_HEIGHT_M,
+    DEFAULT_CAMERA_PITCH_DEG,
+    DepthObstacleConfig,
+    DepthObstacleSensor,
+)
+from car.depth_obstacle_node import (
+    CAMERA_NS,
+    DEPTH_TOPIC,
+    INFO_TOPIC,
+    QUEUE_DEPTH,
+    image_to_depth_mm,
+    intrinsics_from_info,
+)
+from car.fall_check import (
+    DemoJudge,
+    FallCheckSteps,
+    bgr_from_buffer,
+    describe_result,
+    encode_small_jpeg,
+)
+from car.fall_check import run_fall_check as run_check
+from car.motion import (
+    DEFAULT_APPROACH_S,
+    DEFAULT_LINEAR_SPEED_MPS,
+    DEFAULT_TURN_SPEED_RAD_S,
+    MotionLimits,
+    plan_motion,
+    unsupported_message,
+)
+from car.stop_policy import StopPolicy
+from demo import protocol
+
+CMD_VEL_TOPIC = "/controller/cmd_vel"
+COLOR_TOPIC = f"{CAMERA_NS}/rgb0/image"
+CONTROL_PERIOD_S = 0.1
+FINAL_STOP_REPEAT = 3
+MAX_FRAME_AGE_S = 1.0  # 이보다 오래된 컬러 사진은 쓰지 않는다
+TEAM_DOMAIN_ID = "2"  # CLAUDE.md ROS2 설정
+
+
+def log(node: Node, msg: str) -> None:
+    node.get_logger().info(msg)
+
+
+def local_ip() -> str:
+    """같은 Wi-Fi에서 보이는 차 주소. (실제로 패킷을 보내지는 않는다)"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+
+
+def announce_forever(car_id: str, name: str, host: str, port: int, stop: threading.Event) -> None:
+    """폰 앱이 찾을 수 있게 1초마다 방송한다 (demo/car.py와 같은 방식)."""
+    packet = protocol.discovery(car_id, name, host, port).encode("utf-8")
+    subnet = ".".join(host.split(".")[:3]) + ".255"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        while not stop.is_set():
+            for target in ("255.255.255.255", subnet):
+                try:
+                    s.sendto(packet, (target, protocol.DISCOVERY_PORT))
+                except OSError:
+                    pass
+            stop.wait(1.0)
+
+
+def start_embedded_broker(port: int) -> None:
+    """차 본체에 mosquitto가 없을 때: 이 노드 안에서 amqtt 브로커를 연다 (별도 스레드)."""
+    from amqtt.broker import Broker
+
+    ready = threading.Event()
+
+    def run() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        broker = Broker(
+            {
+                "listeners": {"default": {"type": "tcp", "bind": f"0.0.0.0:{port}"}},
+                "plugins": {
+                    "amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}
+                },
+            }
+        )
+        loop.run_until_complete(broker.start())
+        ready.set()
+        loop.run_forever()
+
+    threading.Thread(target=run, daemon=True, name="mqtt-broker").start()
+    if not ready.wait(10):
+        raise RuntimeError("embedded MQTT broker did not start")
+
+
+class WatchOutCarNode(Node):
+    def __init__(self, args: argparse.Namespace) -> None:
+        super().__init__("watchout_car")
+        self.args = args
+        self.car_id = args.id
+        self._lock = threading.Lock()  # driver·sensor는 MQTT 스레드와 ROS 스레드가 함께 쓴다
+        self._sensor = DepthObstacleSensor(
+            DepthObstacleConfig(
+                camera_height_m=args.camera_height_m, camera_pitch_deg=args.camera_pitch_deg
+            )
+        )
+        self._driver = CarDriver(StopPolicy())
+        self._limits = MotionLimits(
+            linear_speed_mps=args.speed,
+            turn_speed_rad_s=args.turn_speed,
+            approach_s=args.approach_s,
+        )
+        self._judge = DemoJudge(args.vision)
+        self._fall_busy = threading.Lock()
+        self._motion_done = threading.Event()
+        self._color_msg: Image | None = None
+        self._color_at = 0.0
+
+        self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
+        self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
+        self.create_subscription(Image, DEPTH_TOPIC, self._on_depth, QUEUE_DEPTH)
+        self.create_subscription(Image, COLOR_TOPIC, self._on_color, QUEUE_DEPTH)
+        self.create_timer(CONTROL_PERIOD_S, self._on_timer)
+
+        self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{self.car_id}")
+        self.mqtt.on_connect = self._on_mqtt_connect
+        self.mqtt.on_disconnect = self._on_mqtt_disconnect
+        self.mqtt.on_message = self._on_mqtt_message
+
+    # ---------- ROS ----------
+
+    def _on_info(self, msg: CameraInfo) -> None:
+        with self._lock:
+            if not self._sensor.has_intrinsics:
+                self._sensor.set_intrinsics(intrinsics_from_info(msg))
+
+    def _on_depth(self, msg: Image) -> None:
+        try:
+            depth = image_to_depth_mm(msg)
+        except ValueError as err:
+            self.get_logger().error(f"depth frame skipped: {err}")
+            return
+        with self._lock:
+            if self._sensor.has_intrinsics:
+                self._sensor.update(depth, time.monotonic())
+
+    def _on_color(self, msg: Image) -> None:
+        # 변환은 사진이 필요할 때(낙상 확인)만 한다. 평소에는 마지막 메시지만 들고 있다.
+        self._color_msg = msg
+        self._color_at = time.monotonic()
+
+    def _on_timer(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            tick = self._driver.tick(self._sensor.latest(), now)
+        self._send(tick.linear_x, tick.angular_z)
+        if tick.finished is not None:
+            self._on_motion_finished(tick)
+
+    def _on_motion_finished(self, tick: Tick) -> None:
+        # 로그를 먼저 남긴다: set()하면 낙상 흐름이 바로 깨어나 y/n 질문을 띄우므로,
+        # 순서가 바뀌면 질문 뒤에 이 줄이 끼어들어 터미널이 헷갈린다.
+        log(self, f"motion finished: {tick.finished.value} ({tick.reason})")
+        self._motion_done.set()
+        if self._fall_busy.locked():
+            return  # 낙상 확인 중에는 상태를 낙상 흐름이 보낸다
+        if (
+            tick.finished is Finish.BLOCKED
+            and tick.motion
+            and tick.motion.label.startswith("사용자")
+        ):
+            self._status("idle", "사용자 앞에 왔어요")
+        elif tick.finished is Finish.BLOCKED:
+            self._status("idle", "앞에 장애물이 있어 멈췄어요")
+        else:
+            self._status("idle", "대기 중")
+
+    def _send(self, linear_x: float, angular_z: float) -> None:
+        twist = Twist()
+        twist.linear.x = float(linear_x)
+        twist.angular.z = float(angular_z)
+        self._cmd_pub.publish(twist)
+
+    def stop_now(self) -> None:
+        with self._lock:
+            self._driver.stop()
+        self._motion_done.set()
+        for _ in range(FINAL_STOP_REPEAT):
+            self._send(0.0, 0.0)
+
+    # ---------- MQTT ----------
+
+    def start_mqtt(self) -> None:
+        self.mqtt.connect(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
+        self.mqtt.loop_start()
+
+    def close_mqtt(self) -> None:
+        self.mqtt.loop_stop()
+        self.mqtt.disconnect()
+
+    def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties) -> None:
+        # 명령 토픽을 먼저 구독한다 (멈춤이 들어오는 길)
+        client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
+        client.subscribe(protocol.fall_topic(self.car_id), qos=1)
+        log(self, f"MQTT connected ({reason_code})")
+        self._status("idle", "대기 중")
+
+    def _on_mqtt_disconnect(self, client, userdata, flags, reason_code, properties) -> None:
+        # 통신이 끊기면 스스로 멈춘다. (paho가 알아서 다시 접속한다)
+        self.stop_now()
+        self.get_logger().warn(f"MQTT disconnected ({reason_code}) → stopped")
+
+    def _on_mqtt_message(self, client, userdata, message) -> None:
+        if message.topic == protocol.cmd_topic(self.car_id):
+            cmd = protocol.parse_command(message.payload)
+            if cmd is not None:
+                self._handle_command(cmd)
+        elif message.topic == protocol.fall_topic(self.car_id):
+            event = protocol.parse_fall(message.payload)
+            if event is not None:
+                # 낙상 확인은 오래 걸리므로 따로 돌린다 (그동안에도 '멈춰'를 받을 수 있게)
+                threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+
+    def _status(self, state: str, msg: str) -> None:
+        self.mqtt.publish(protocol.status_topic(self.car_id), protocol.status(state, msg), qos=1)
+
+    # ---------- 명령 ----------
+
+    def _handle_command(self, cmd: protocol.Command) -> None:
+        if cmd.cmd == "stop":
+            # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
+            self.stop_now()
+            log(self, f"STOP ({cmd.source or 'app'})")
+            self._status("idle", "멈췄어요")
+            return
+        if self._fall_busy.locked():
+            self._status("checking", "낙상 확인 중이라 멈춤만 받아요")
+            return
+        motion = plan_motion(cmd, self._limits)
+        if motion is None:
+            self._status("idle", unsupported_message(cmd))
+            return
+        with self._lock:
+            self._driver.start(motion, time.monotonic())
+        log(self, f"{cmd.cmd} ({cmd.source or 'app'}) → {motion.label}")
+        self._status("moving", motion.label)
+
+    # ---------- 낙상 ----------
+
+    def _handle_fall(self, event: protocol.FallEvent) -> None:
+        if not self._fall_busy.acquire(blocking=False):
+            self.get_logger().warn("fall check already running, skipped")
+            return
+        try:
+            log(self, f"fall suspected ({event.impact_g:.1f}g, {event.source})")
+            steps = FallCheckSteps(
+                status=self._status,
+                approach=self._approach_and_wait,
+                capture=self._capture,
+                sleep=time.sleep,
+                publish_result=self._publish_result,
+                encode_photo=encode_small_jpeg,
+            )
+            log(self, f"fall result sent: {describe_result(run_check(event, self._judge, steps))}")
+        except Exception as err:  # 낙상 흐름이 죽어도 차는 멈춰 있어야 한다
+            self.stop_now()
+            self.get_logger().error(f"fall check failed: {err}")
+        finally:
+            self._fall_busy.release()
+
+    def _approach_and_wait(self) -> None:
+        motion = plan_motion(
+            protocol.Command(cmd="approach", source="fall", gesture=None, ts=0), self._limits
+        )
+        self._motion_done.clear()
+        with self._lock:
+            self._driver.start(motion, time.monotonic())
+        # 도착·시간 끝·멈춤 명령 중 하나가 오면 깬다. 혹시 몰라 시간 제한도 둔다.
+        if not self._motion_done.wait(motion.duration_s + 2.0):
+            self.stop_now()
+
+    def _capture(self):
+        msg = self._color_msg
+        if msg is None:
+            self.get_logger().warn(f"no color frame yet on {COLOR_TOPIC} → no photo")
+            return None
+        age = time.monotonic() - self._color_at
+        if age > MAX_FRAME_AGE_S:
+            self.get_logger().warn(f"color frame too old ({age:.1f}s) → no photo")
+            return None
+        try:
+            return bgr_from_buffer(bytes(msg.data), msg.width, msg.height, msg.step, msg.encoding)
+        except ValueError as err:
+            self.get_logger().error(f"color frame skipped: {err}")
+            return None
+
+    def _publish_result(self, payload: str) -> None:
+        self.mqtt.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
+
+
+def _raise_interrupt(_signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="WatchOut 실제 로봇카 노드 (#82)")
+    p.add_argument("--id", default="wo-pi", help="MQTT 토픽에 쓰는 차 id")
+    p.add_argument("--name", default="WatchOut 로봇카", help="폰 목록에 보일 이름")
+    p.add_argument("--host", help="폰에 알려줄 차 주소 (기본: 자동)")
+    p.add_argument("--mqtt-host", default="127.0.0.1")
+    p.add_argument("--mqtt-port", type=int, default=1883)
+    p.add_argument(
+        "--embedded-broker", action="store_true", help="mosquitto 대신 amqtt를 직접 연다"
+    )
+    p.add_argument("--vision", choices=DemoJudge.MODES, default="ask", help="쓰러짐 판단 (#46 전)")
+    p.add_argument("--speed", type=float, default=DEFAULT_LINEAR_SPEED_MPS, help="앞뒤 속도 m/s")
+    p.add_argument("--turn-speed", type=float, default=DEFAULT_TURN_SPEED_RAD_S, help="rad/s")
+    p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
+    p.add_argument("--camera-height-m", type=float, default=DEFAULT_CAMERA_HEIGHT_M)
+    p.add_argument("--camera-pitch-deg", type=float, default=DEFAULT_CAMERA_PITCH_DEG)
+    return p.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_args()
+    if os.environ.get("ROS_DOMAIN_ID") != TEAM_DOMAIN_ID:
+        print(f"⚠ ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID')} (팀 값은 {TEAM_DOMAIN_ID})")
+    if args.embedded_broker:
+        start_embedded_broker(args.mqtt_port)
+    # ROS 기본 종료 처리를 끄고 직접 처리한다: 종료 직전에 0 속도를 보내야 한다 (#80과 같은 방식).
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGINT, _raise_interrupt)
+    signal.signal(signal.SIGTERM, _raise_interrupt)
+    node = WatchOutCarNode(args)
+    stop = threading.Event()
+    host = args.host or local_ip()
+    threading.Thread(
+        target=announce_forever,
+        args=(args.id, args.name, host, args.mqtt_port, stop),
+        daemon=True,
+    ).start()
+    node.start_mqtt()
+    log(node, f"ready: '{args.name}' {host}:{args.mqtt_port}, UDP {protocol.DISCOVERY_PORT}")
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        node.stop_now()
+        node.close_mqtt()
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

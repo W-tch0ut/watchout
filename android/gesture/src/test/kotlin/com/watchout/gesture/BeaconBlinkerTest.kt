@@ -1,0 +1,115 @@
+package com.watchout.gesture
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class BeaconBlinkerTest {
+    private val t0 = 1_000_000L
+
+    @Test
+    fun `처음엔 꺼져 있다`() {
+        val b = BeaconBlinker()
+        assertFalse(b.active)
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0))
+        assertNull(b.msUntilChange(t0))
+        assertEquals(0, b.secondsLeft(t0))
+    }
+
+    @Test
+    fun `250ms마다 밝음과 어두움이 바뀐다 (1초에 2번)`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertEquals(BeaconBlinker.Light.BRIGHT, b.tick(t0))
+        assertEquals(BeaconBlinker.Light.BRIGHT, b.tick(t0 + 249))
+        assertEquals(BeaconBlinker.Light.DARK, b.tick(t0 + 250))
+        assertEquals(BeaconBlinker.Light.DARK, b.tick(t0 + 499))
+        assertEquals(BeaconBlinker.Light.BRIGHT, b.tick(t0 + 500))
+        assertEquals(BeaconBlinker.Light.DARK, b.tick(t0 + 750))
+    }
+
+    @Test
+    fun `다음에 바뀔 때까지 남은 시간을 알려준다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertEquals(250L, b.msUntilChange(t0))
+        assertEquals(150L, b.msUntilChange(t0 + 100))
+        assertEquals(250L, b.msUntilChange(t0 + 250))
+    }
+
+    @Test
+    fun `20초가 지나면 저절로 꺼진다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertEquals(20, b.secondsLeft(t0))
+        assertEquals(1, b.secondsLeft(t0 + 19_001))
+        assertNotEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 19_999))
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 20_000))
+        assertFalse(b.active)
+        assertEquals(0, b.secondsLeft(t0 + 20_000))
+    }
+
+    @Test
+    fun `마지막 깜빡임은 20초에 딱 맞춰 끝난다`() {
+        // 반주기(250ms)로 나누어떨어지지 않는 길이라도 끝나는 시각을 넘겨서 기다리지 않는다
+        val b = BeaconBlinker(maxDurationMs = 1_100)
+        b.start(t0)
+        assertEquals(100L, b.msUntilChange(t0 + 1_000))
+        assertEquals(0L, b.msUntilChange(t0 + 1_100))
+    }
+
+    @Test
+    fun `멈추면 바로 꺼지고, 이미 꺼져 있으면 false`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertTrue(b.stop())
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 10))
+        assertFalse(b.stop())
+    }
+
+    @Test
+    fun `깜빡이는 중에 다시 시작하면 처음부터 다시 센다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        b.start(t0 + 15_000)
+        assertEquals(20, b.secondsLeft(t0 + 15_000))
+        assertEquals(BeaconBlinker.Light.BRIGHT, b.tick(t0 + 15_000))
+        assertNotEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 30_000))
+    }
+
+    @Test
+    fun `1초에 3번보다 빠른 깜빡임은 만들 수 없다 (광과민성)`() {
+        assertThrows(IllegalArgumentException::class.java) { BeaconBlinker(halfPeriodMs = 100) }
+        assertThrows(IllegalArgumentException::class.java) { BeaconBlinker(halfPeriodMs = 166) }
+        BeaconBlinker(halfPeriodMs = 167) // 1초에 약 2.99번: 허용
+    }
+
+    @Test
+    fun `최대 시간은 0보다 커야 한다`() {
+        assertThrows(IllegalArgumentException::class.java) { BeaconBlinker(maxDurationMs = 0) }
+    }
+
+    @Test
+    fun `이리 와만 빛을 켜고, 다른 명령은 빛을 끈다`() {
+        assertTrue(BeaconBlinker.startsFor(CarCommand.APPROACH.wireCmd))
+        assertFalse(BeaconBlinker.startsFor(CarCommand.FOLLOW.wireCmd))
+        assertFalse(BeaconBlinker.startsFor(null))
+
+        assertTrue(BeaconBlinker.stopsFor(CarCommand.STOP.wireCmd))
+        assertTrue(BeaconBlinker.stopsFor(CarCommand.TURN_LEFT.wireCmd))
+        assertFalse(BeaconBlinker.stopsFor(CarCommand.APPROACH.wireCmd))
+        assertFalse(BeaconBlinker.stopsFor(null))
+    }
+
+    @Test
+    fun `명령 JSON에서 명령 이름을 꺼낸다 (음성 명령용)`() {
+        assertEquals("approach", BeaconBlinker.wireCmdOf("""{"cmd":"approach","target":"user","source":"voice","ts":1}"""))
+        assertEquals("stop", BeaconBlinker.wireCmdOf("""{"cmd":"stop"}"""))
+        assertNull(BeaconBlinker.wireCmdOf("""{"target":"user"}"""))
+        assertNull(BeaconBlinker.wireCmdOf("이상한 글자"))
+    }
+}
