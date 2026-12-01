@@ -43,6 +43,32 @@ Host wo-pi
 - 도커는 `sudo` 없이 쓸 수 있다. 이미지: `ros:humble-export`
 - 차를 쓸 때는 팀 채팅에 미리 알린다.
 
+## 감시 노드 자동 실행 (#100)
+
+Hiwonder controller는 마지막 속도를 계속 유지한다. 그래서 바퀴 명령을 보내던 노드가 죽으면 차가 계속 굴러간다.
+감시 노드(`car/cmd_vel_watchdog_node.py`, #90)가 이를 막는다. 차가 켜질 때 저절로 켜지게 해 둔다.
+
+- 하는 일: 움직이라는 명령이 오다가 **0.5초** 동안 끊기면 0 속도를 보낸다. 바퀴 노드는 움직이는 동안 0.1초마다 명령을 보내야 한다.
+- 켜는 것은 감시 노드뿐이다. 카메라·바퀴 런치는 아래 "실행"대로 손으로 켠다(자동으로 켜면 손으로 켤 때 겹친다).
+
+처음 한 번 설치 (차 본체, `sudo` 필요 없음). 코드는 아래 "코드" 단계대로 `~/shared/watchout/car`에 올려 둔다.
+
+```
+(crontab -l 2>/dev/null; echo "@reboot sh /home/wo/shared/watchout/car/scripts/autostart_watchdog.sh") | crontab -
+crontab -l
+```
+
+확인: 차를 다시 켜고 1분쯤 뒤
+
+```
+cat ~/shared/watchout/car/scripts/autostart_watchdog.log    # "started" 한 줄
+docker exec h1-car pgrep -af cmd_vel_watchdog               # python3 -m car.cmd_vel_watchdog_node
+```
+
+- 스크립트는 컨테이너가 준비될 때까지 최대 5분 기다리고, 이미 켜져 있으면 또 켜지 않는다.
+- 2026-12-01 확인: 라즈베리파이가 켜지고 17초 뒤 자동으로 켜짐.
+- 끄려면 `crontab -e`에서 그 줄을 지운다.
+
 ## 폰 앱에 실제 차 연결하기 (#82)
 
 PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야기한다. 메시지 형식은 `docs/demo.md`의 MQTT 규약과 같다.
