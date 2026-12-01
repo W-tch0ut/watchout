@@ -36,6 +36,9 @@ object DemoState {
 
     var fall by mutableStateOf<FallUi?>(null)
 
+    /** 빛 신호(#102) 깜빡임 상태. null이면 꺼짐. [Beacon]이 바꾼다 */
+    var beacon by mutableStateOf<BeaconUi?>(null)
+
     /** 내 제스처를 등록하는 동안에는 백그라운드 인식을 잠시 멈춘다 */
     var registering by mutableStateOf(false)
 
@@ -58,6 +61,14 @@ fun DemoState.connectionSummary(): String = when (connection) {
     DemoState.Connection.CONNECTED -> "${carName ?: "로봇카"} 연결됨"
     DemoState.Connection.ERROR -> "끊김: $connectionMessage"
 }
+
+/**
+ * 빛 신호 화면에 보여줄 상태.
+ * @property bright 지금 흰 화면인가 (false면 검은 화면)
+ * @property secondsLeft 저절로 꺼질 때까지 남은 초
+ * @property test 개발자 모드 "빛 신호 테스트"인가 (로봇카에 명령을 보내지 않는다)
+ */
+data class BeaconUi(val bright: Boolean, val secondsLeft: Int, val test: Boolean)
 
 /** 낙상 알림 화면에 보여줄 상태 */
 data class FallUi(val phase: Phase, val secondsLeft: Int, val message: String) {

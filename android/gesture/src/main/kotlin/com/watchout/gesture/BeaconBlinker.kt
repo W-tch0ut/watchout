@@ -1,0 +1,104 @@
+package com.watchout.gesture
+
+/**
+ * 워치 빛 신호 (#102): "이리 와"를 보내면 워치 화면을 정해진 빠르기로 깜빡여서,
+ * 로봇카가 제자리에서 돌며 팔 카메라로 그 빛을 찾게 한다.
+ *
+ * 이 클래스는 **시간 계산만** 한다 (지금 화면이 밝아야 하나 어두워야 하나, 언제 끝나나).
+ * 화면을 그리는 일은 워치 앱이 한다. 그래서 안드로이드 없이 PC에서 테스트할 수 있다.
+ *
+ * 빛 신호 규격 (CLAUDE.md "워치 빛 신호"와 같아야 한다. 팔 카메라가 이 빠르기를 찾는다)
+ * - 흰 화면 [HALF_PERIOD_MS] 켜짐 → 검은 화면 [HALF_PERIOD_MS] 꺼짐 → 반복 (1초에 2번)
+ * - 최대 [MAX_DURATION_MS] 뒤에 저절로 꺼진다 (배터리, 그리고 차가 못 찾을 때 끝없이 깜빡이지 않게)
+ * - 깜빡임은 **1초에 3번을 넘지 않는다** ([MAX_FLASHES_PER_SECOND]). 빠른 깜빡임은 광과민성 발작을 일으킬 수 있다.
+ *   그래서 이보다 빠른 값은 만들 때 막는다.
+ *
+ * 쓰는 법: [start] → 화면이 [tick]을 불러 지금 밝기를 받고, [msUntilChange] 뒤에 다시 부른다 → [stop] 또는 시간 끝.
+ */
+class BeaconBlinker(
+    val halfPeriodMs: Long = HALF_PERIOD_MS,
+    val maxDurationMs: Long = MAX_DURATION_MS,
+) {
+    init {
+        // 켜짐+꺼짐 한 번이 1초에 3번을 넘으면 안 된다 → 한 번(2 × halfPeriod)이 1000/3ms 이상
+        require(2 * halfPeriodMs * MAX_FLASHES_PER_SECOND >= 1000) {
+            "깜빡임이 너무 빨라요 (1초에 ${MAX_FLASHES_PER_SECOND}번 이하로)"
+        }
+        require(maxDurationMs > 0) { "maxDurationMs must be positive" }
+    }
+
+    enum class Light { OFF, BRIGHT, DARK }
+
+    /** 깜빡이는 중인가 (시간이 끝났거나 멈췄으면 false) */
+    var active = false
+        private set
+    private var startedMs = 0L
+
+    /** 깜빡임을 (다시) 시작한다. 깜빡이는 중에 다시 부르면 처음부터 다시 센다 ("이리 와"를 또 보냈을 때) */
+    fun start(nowMs: Long) {
+        active = true
+        startedMs = nowMs
+    }
+
+    /** 멈춘다. 깜빡이고 있었으면 true */
+    fun stop(): Boolean {
+        val was = active
+        active = false
+        return was
+    }
+
+    /**
+     * 지금 화면 밝기. 최대 시간이 지났으면 여기서 멈추고 [Light.OFF]를 준다.
+     * 시작 순간은 밝게 시작한다 (0 ~ halfPeriod: 밝음, halfPeriod ~ 2×halfPeriod: 어두움, …).
+     */
+    fun tick(nowMs: Long): Light {
+        if (!active) return Light.OFF
+        val elapsed = (nowMs - startedMs).coerceAtLeast(0)
+        if (elapsed >= maxDurationMs) {
+            active = false
+            return Light.OFF
+        }
+        return if ((elapsed / halfPeriodMs) % 2 == 0L) Light.BRIGHT else Light.DARK
+    }
+
+    /** 다음에 밝기가 바뀌는(또는 시간이 끝나는) 때까지 남은 시간(ms). 깜빡이지 않으면 null */
+    fun msUntilChange(nowMs: Long): Long? {
+        if (!active) return null
+        val elapsed = (nowMs - startedMs).coerceAtLeast(0)
+        if (elapsed >= maxDurationMs) return 0
+        val nextFlip = (elapsed / halfPeriodMs + 1) * halfPeriodMs
+        return minOf(nextFlip, maxDurationMs) - elapsed
+    }
+
+    /** 남은 시간(초, 올림). 깜빡이지 않으면 0 */
+    fun secondsLeft(nowMs: Long): Int {
+        if (!active) return 0
+        val left = maxDurationMs - (nowMs - startedMs).coerceAtLeast(0)
+        return ((left + 999) / 1000).toInt().coerceAtLeast(0)
+    }
+
+    companion object {
+        const val HALF_PERIOD_MS = 250L
+        const val MAX_DURATION_MS = 20_000L
+        const val MAX_FLASHES_PER_SECOND = 3
+
+        /** 개발자 모드 "빛 신호 테스트"(팔 카메라 실험용)는 거리를 바꿔 가며 찍을 수 있게 더 오래 켠다 */
+        const val TEST_DURATION_MS = 60_000L
+
+        /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
+        fun startsFor(wireCmd: String?): Boolean = wireCmd == "approach"
+
+        /**
+         * 깜빡이는 중에 이 명령을 보내면 빛을 끄나? "이리 와"가 아닌 다른 명령(멈춰, 돌기 등)을 보냈다는 건
+         * 사용자가 차를 직접 움직이겠다는 뜻이라 찾기를 그만둔다.
+         */
+        fun stopsFor(wireCmd: String?): Boolean = wireCmd != null && !startsFor(wireCmd)
+
+        /**
+         * 명령 JSON(`{"cmd":"approach",...}`)에서 명령 이름만 꺼낸다. 형식이 틀리면 null.
+         * 음성 명령처럼 [CarCommand]가 아니라 JSON으로만 있는 명령에 쓴다.
+         */
+        fun wireCmdOf(commandJson: String): String? =
+            runCatching { Json.parseFlat(commandJson)["cmd"] as? String }.getOrNull()
+    }
+}

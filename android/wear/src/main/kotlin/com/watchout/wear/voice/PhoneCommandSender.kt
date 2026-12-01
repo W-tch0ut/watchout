@@ -6,8 +6,10 @@ import android.os.Looper
 import android.util.Log
 import com.watchout.command.CommandSender
 import com.watchout.command.RobotCommand
+import com.watchout.gesture.BeaconBlinker
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.WatchLink
+import com.watchout.wear.demo.Beacon
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.PhoneLink
 
@@ -27,5 +29,7 @@ class PhoneCommandSender(context: Context) : CommandSender {
         Log.i(LogCommandSender.TAG, json) // adb logcat -s WatchOutCmd 로 계속 볼 수 있게
         PhoneLink.sendToPhone(app, WatchLink.MSG_CMD, json)
         main.post { DemoState.log("🎤 ${command.toJson()}") }
+        // 음성으로 "이리 와"를 해도 제스처와 똑같이 빛 신호를 켠다 (#102)
+        Beacon.onCommandSent(app, BeaconBlinker.wireCmdOf(json))
     }
 }

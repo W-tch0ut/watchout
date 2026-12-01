@@ -127,6 +127,8 @@ class WatchOutService : Service() {
     private fun sendCommand(cmd: CarCommand, source: String, gesture: String?) {
         PhoneLink.sendToPhone(this, WatchLink.MSG_CMD, CarProtocol.command(cmd, source, gesture, System.currentTimeMillis()))
         DemoState.log(if (gesture != null) "✋ $gesture → ${cmd.label}" else "▶ ${cmd.label}")
+        // "이리 와"면 화면을 깜빡여 로봇카가 나를 찾게 하고, 다른 명령이면 깜빡임을 끈다 (#102)
+        Beacon.onCommandSent(this, cmd.wireCmd)
     }
 
     // ---------- 낙상 ----------

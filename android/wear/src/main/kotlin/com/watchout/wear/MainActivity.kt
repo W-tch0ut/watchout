@@ -10,10 +10,14 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.watchout.gesture.CarCommand
 import com.watchout.gesture.Gesture
+import com.watchout.wear.demo.Beacon
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
 import com.watchout.wear.demo.PhoneLink
+import com.watchout.wear.demo.WatchOutService
+import com.watchout.wear.ui.BeaconOverlay
 import com.watchout.wear.ui.CarScreen
 import com.watchout.wear.ui.CollectScreen
 import com.watchout.wear.ui.FallOverlay
@@ -36,11 +40,12 @@ import com.watchout.wear.voice.VoiceViewModel
  *       ├─ gestures ─ gesture_new ─ gesture_register/{i}   내 제스처 목록 (등록은 폰 앱, 워치 등록은 개발자 모드)
  *       ├─ voice               음성 명령 (누른 채로 말하기, #69)       (사용자)
  *       ├─ fall                낙상 감지 켜기·테스트                    (개발자 모드)
+ *       ├─ (빛 신호 테스트)     워치 화면 깜빡임만 켜기 (팔 카메라 실험용, #102) (개발자 모드)
  *       ├─ recognize           실시간 인식                            (개발자 모드)
  *       ├─ collect ─ record/{id}   라벨 고르기 → 녹화                 (개발자 모드)
  *       └─ samsung            삼성 유니버설 제스처 수집               (개발자 모드)
  *
- * 낙상 의심·결과([FallOverlay])와 폰에서 시작한 제스처 등록([RemoteRegOverlay])은 어느 화면에 있든 위에 덮어서 보여준다.
+ * "이리 와"를 보낸 뒤의 빛 신호([BeaconOverlay], #102), 낙상 의심·결과([FallOverlay])와 폰에서 시작한 제스처 등록([RemoteRegOverlay])은 어느 화면에 있든 위에 덮어서 보여준다.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +77,7 @@ class MainActivity : ComponentActivity() {
                                 onGestures = { nav.navigate("gestures") },
                                 onFall = { nav.navigate("fall") },
                                 onVoice = { nav.navigate("voice") },
+                                onBeaconTest = { Beacon.start(this@MainActivity, test = true) },
                                 gestureCount = demo.gestures.size,
                                 devMode = demo.devMode,
                                 onTitleTap = demo::onTitleTap,
@@ -105,6 +111,13 @@ class MainActivity : ComponentActivity() {
                     }
                     // 폰에서 시작한 제스처 등록 (워치를 보라는 화면)
                     DemoState.remoteReg?.let { RemoteRegOverlay(it) }
+                    // 빛 신호: 누르면 끈다. 진짜 "이리 와"였으면 로봇카에도 멈춤을 보낸다 (찾기 그만)
+                    DemoState.beacon?.let { beacon ->
+                        BeaconOverlay(beacon, onTap = {
+                            Beacon.stop(this@MainActivity)
+                            if (!beacon.test) WatchOutService.send(this@MainActivity, CarCommand.STOP)
+                        })
+                    }
                     DemoState.fall?.let { FallOverlay(it, onOk = demo::cancelFall) }
                 }
             }
