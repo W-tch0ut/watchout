@@ -12,7 +12,7 @@ from car.approach_policy import (
     NearestPersonSelector,
     PersonApproach,
 )
-from car.obstacle_sensor import ObstacleReading
+from car.obstacle_sensor import ObstacleReading, OverheadSighting
 from car.person_detector import PersonBox
 from car.person_target import PersonTarget
 from car.sidestep import DEFAULT_SIDE_SPEED_MPS
@@ -379,3 +379,33 @@ def test_does_not_arrive_when_person_was_far():
 def test_invalid_config_is_rejected(kwargs):
     with pytest.raises(ValueError):
         ApproachConfig(**kwargs)
+
+
+def test_remembers_shelf_at_arm_height_and_sidesteps_before_it():
+    # 1m 앞, 30cm 높이에 판이 걸린 선반: 0.5m보다 가까우면 시야 위로 사라진다 (#104)
+    approach = started()
+    traveled, t = 0.0, NOW
+    for _ in range(100):
+        remaining = 1.0 - traveled
+        if remaining > 0.5:  # 보이는 동안만 카메라가 알려 준다
+            sighting = OverheadSighting(
+                distance_m=remaining, left_m=0.3, right_m=-0.3, visible_beyond_m=0.5
+            )
+            reading = ObstacleReading(
+                stamp=t,
+                left_m=None,
+                center_m=remaining,
+                right_m=None,
+                unknown_ratio=0.9,
+                overhead=sighting,
+            )
+        else:
+            reading = obstacle(stamp=t)  # 사라져서 길이 비어 보임
+        command = approach.update([person(3.0 - traveled, stamp=t)], reading, t)
+        if command.reason == "sidestep":
+            break
+        traveled += command.linear_mps * 0.1
+        t += 0.1
+
+    assert command.reason == "sidestep"
+    assert 1.0 - traveled >= 0.35  # 멈춤 거리(0.40m) 근처에서 멈추고 비킨다

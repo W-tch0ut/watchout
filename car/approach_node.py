@@ -13,6 +13,10 @@
     ros2 topic pub --once /approach/stop std_msgs/msg/Empty    # 멈춤
 
 영상은 이 노드 안에서만 쓰고 저장하거나 보내지 않는다.
+
+시험용 가상의 사람: `-p virtual_person_m:=3.0`이면 사람을 찾지 않고 정면 3m에 사람이 있다고 친다.
+가구 너머 사람이 잘 안 보일 때 장애물 판단(멈춤·옆걸음·머리 위 장애물)만 시험하려고 쓴다 (#104).
+이때 차 앞길에 사람이 서 있으면 다리가 장애물로 잡힌다.
 주의: Hiwonder controller는 마지막 속도 명령을 유지한다.
 시험할 때는 바퀴를 띄우거나 손으로 잡을 수 있게 한다.
 """
@@ -51,8 +55,13 @@ from car.depth_obstacle_node import (
     intrinsics_from_info,
 )
 from car.obstacle_sensor import ObstacleReading
-from car.person_detector import DEFAULT_MIN_SCORE, DEFAULT_MODEL_PATH, HailoPersonDetector
-from car.person_target import make_targets
+from car.person_detector import (
+    DEFAULT_MIN_SCORE,
+    DEFAULT_MODEL_PATH,
+    HailoPersonDetector,
+    PersonBox,
+)
+from car.person_target import PersonTarget, make_targets
 from car.sidestep import DEFAULT_SIDE_SPEED_MPS, Sidestep, SidestepConfig
 
 RGB_TOPIC = f"{CAMERA_NS}/rgb0/image"
@@ -102,6 +111,12 @@ class ApproachNode(Node):
         self._depth_mm: np.ndarray | None = None
         self._rgb: Image | None = None
         self._rgb_stamp = 0.0
+        # 0이면 꺼짐. 시험할 때만 켠다.
+        self._virtual_person_m = float(self.declare_parameter("virtual_person_m", 0.0).value)
+        if self._virtual_person_m > 0:
+            self.get_logger().warn(
+                f"TEST MODE: virtual person {self._virtual_person_m:.1f} m straight ahead"
+            )
         self._last_log = 0.0
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
         # 멈춤 구독을 먼저 만든다: 멈춤 명령이 가장 먼저 처리되어야 한다.
@@ -158,6 +173,8 @@ class ApproachNode(Node):
             )
 
     def _find_people(self):
+        if self._virtual_person_m > 0:
+            return [_virtual_person(self._virtual_person_m)]
         if self._rgb is None or self._depth_mm is None or self._intrinsics is None:
             return []
         try:
@@ -180,12 +197,19 @@ class ApproachNode(Node):
             self._send(0.0, 0.0)
 
 
+def _virtual_person(distance_m: float) -> PersonTarget:
+    """시험용: 정면 distance_m에 늘 서 있는 사람. 상자는 기록용 자리 채움."""
+    box = PersonBox(x0=0.0, y0=0.0, x1=0.0, y1=0.0, score=1.0)
+    return PersonTarget(bearing_rad=0.0, distance_m=distance_m, box=box, stamp=time.monotonic())
+
+
 def _describe_obstacle(reading: ObstacleReading | None) -> str:
     if reading is None:
         return "obstacle --"
     sides = (reading.left_m, reading.center_m, reading.right_m)
     text = "/".join("--" if d is None else f"{d:.2f}" for d in sides)
-    return f"obstacle L/C/R {text}"
+    overhead = "--" if reading.overhead is None else f"{reading.overhead.distance_m:.2f}"
+    return f"obstacle L/C/R {text} overhead {overhead}"
 
 
 def _describe(targets) -> str:

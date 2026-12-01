@@ -14,9 +14,22 @@ class ObstacleReading <<data>> {
     + center_m: float | None
     + right_m: float | None
     + unknown_ratio: float
+    + overhead: OverheadSighting | None
     + nearest_m(): float | None
     + age(now: float): float
 }
+
+class OverheadSighting <<data>> {
+    + distance_m: float
+    + left_m: float
+    + right_m: float
+    + visible_beyond_m: float
+}
+note right of OverheadSighting
+  길 위쪽(25~40cm)에 걸린 장애물의 앞쪽 끝 (#104).
+  팔(35cm)은 걸리고 차는 지나가는 높이.
+  visible_beyond_m보다 가까우면 시야 위로 사라진다.
+end note
 
 class DepthObstacleSensor {
     - _config: DepthObstacleConfig
@@ -37,6 +50,7 @@ class DepthObstacleConfig <<data>> {
     + path_half_width_m: float
     + pixel_step: int
     + min_points: int
+    + overhead_min_height_m: float
 }
 
 class CameraIntrinsics <<data>> {
@@ -65,6 +79,7 @@ class "LidarObstacleSensor\n(나중에)" as Lidar #EEEEEE
 ObstacleSensor <|-- DepthObstacleSensor
 ObstacleSensor <|-- Lidar
 ObstacleSensor --> ObstacleReading
+ObstacleReading *-- OverheadSighting
 DepthObstacleSensor *-- DepthObstacleConfig
 DepthObstacleSensor o-- CameraIntrinsics
 DepthObstacleSensor --> depth_obstacle : analyze_depth()
