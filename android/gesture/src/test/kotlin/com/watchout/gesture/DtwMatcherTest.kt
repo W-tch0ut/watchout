@@ -34,8 +34,8 @@ class DtwMatcherTest {
 
     @Test
     fun `모양은 항상 같은 길이다`() {
-        assertEquals(DtwMatcher.LENGTH * 6, shapeOf(push()).size)
-        assertEquals(DtwMatcher.LENGTH * 6, shapeOf(beckon(3)).size)
+        assertEquals(DtwMatcher.LENGTH * DtwMatcher.CHANNELS, shapeOf(push()).size)
+        assertEquals(DtwMatcher.LENGTH * DtwMatcher.CHANNELS, shapeOf(beckon(3)).size)
     }
 
     @Test
@@ -100,7 +100,7 @@ class DtwMatcherTest {
         assertTrue(g.threshold <= DtwMatcher.STILL_RATIO * minStill + 1e-4f)
         assertTrue(DtwMatcher.effectiveThreshold(loose) <= DtwMatcher.STILL_RATIO * minStill + 1e-4f)
         // "전혀 안 움직임"은 어떤 경우에도 기준 밖
-        assertTrue(DtwMatcher.distance(FloatArray(DtwMatcher.LENGTH * 6), templates[0]) > DtwMatcher.effectiveThreshold(loose))
+        assertTrue(DtwMatcher.distance(FloatArray(DtwMatcher.LENGTH * DtwMatcher.CHANNELS), templates[0]) > DtwMatcher.effectiveThreshold(loose))
     }
 
     @Test

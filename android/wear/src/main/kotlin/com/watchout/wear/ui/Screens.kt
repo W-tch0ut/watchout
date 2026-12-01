@@ -88,10 +88,11 @@ internal fun KeepScreenOn() {
 
 /** 제목. 7번 연달아 누르면 개발자 모드를 켜고 끈다 (안드로이드 '빌드 번호 7번 누르기'와 같은 방식) */
 @Composable
-private fun DevTitle(onTitleTap: () -> Unit) {
+private fun DevTitle(onTitleTap: () -> Unit, small: Boolean = false) {
     Text(
         "WatchOut",
-        style = MaterialTheme.typography.title3,
+        style = if (small) MaterialTheme.typography.caption1 else MaterialTheme.typography.title3,
+        color = if (small) Color.Gray else Color.Unspecified,
         modifier = Modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -101,8 +102,14 @@ private fun DevTitle(onTitleTap: () -> Unit) {
 }
 
 /**
- * 사용자 첫 화면: 스크롤 없이 한 화면에 로봇카 상태 · 내 제스처 · 음성 명령 세 개만 보여준다.
+ * 사용자 첫 화면: 스크롤 없이 한 화면에 로봇카 · 내 제스처 · 음성 명령 세 버튼만 보여준다.
  * 낙상 감지는 로봇카에 연결되면 뒤에서 돌고, 감지되면 팝업만 뜬다.
+ *
+ * 둥근 화면에 딱 맞추려고
+ * - 시계(TimeText)는 이 화면에서만 빼서 제목과 겹치지 않게 하고 (제목은 개발자 모드 7번 누르기에 쓴다)
+ * - 버튼 설명(두 번째 줄)을 없애 버튼 높이를 줄이고 ([HOME_CHIP_HEIGHT])
+ * - 위·아래 버튼은 가운데보다 좁게 해서 둥근 가장자리에 잘리지 않게 한다 (아래가 가장 좁다).
+ * 로봇카 연결 여부는 버튼 글자 끝의 ✓로 보여준다.
  */
 @Composable
 private fun HomeScreen(
@@ -113,40 +120,39 @@ private fun HomeScreen(
     onVoice: () -> Unit,
     onTitleTap: () -> Unit,
 ) {
-    Scaffold(timeText = { TimeText() }) {
+    val connected = DemoState.connection == DemoState.Connection.CONNECTED
+    Scaffold {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            DevTitle(onTitleTap = onTitleTap)
-            if (!sensorsAvailable) {
-                Text("⚠ 센서가 없어요", color = Color(0xFFFF8A80), style = MaterialTheme.typography.caption2)
-            }
-            Chip(
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("🚗 로봇카") },
-                secondaryLabel = { Text(DemoState.connectionSummary(), maxLines = 1) },
-                onClick = onCar,
-            )
-            Chip(
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("✋ 내 제스처") },
-                secondaryLabel = { Text("${gestureCount}개 등록됨") },
+            DevTitle(onTitleTap = onTitleTap, small = true)
+            HomeChip("🚗 로봇카" + if (connected) " ✓" else "", widthFraction = 0.80f, onClick = onCar)
+            HomeChip(
+                "✋ 내 제스처" + if (gestureCount > 0) " ($gestureCount)" else "",
+                widthFraction = 0.88f,
                 onClick = onGestures,
                 enabled = sensorsAvailable,
             )
-            Chip(
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("🎤 음성 명령") },
-                secondaryLabel = { Text("누른 채로 \"이리 와\"") },
-                onClick = onVoice,
-            )
+            HomeChip("🎤 음성 명령", widthFraction = 0.72f, onClick = onVoice)
         }
     }
 }
+
+/** 첫 화면 버튼: 한 줄짜리, 높이를 줄인 버튼 */
+@Composable
+private fun HomeChip(label: String, widthFraction: Float, onClick: () -> Unit, enabled: Boolean = true) {
+    Chip(
+        modifier = Modifier.fillMaxWidth(widthFraction).height(HOME_CHIP_HEIGHT),
+        label = { Text(label, maxLines = 1) },
+        onClick = onClick,
+        enabled = enabled,
+    )
+}
+
+/** 첫 화면 버튼 높이 (기본 52dp → 3개가 둥근 화면 안에 들어가게 줄임. 46dp는 아래 버튼이 잘렸다) */
+private val HOME_CHIP_HEIGHT = 40.dp
 
 @Composable
 fun MenuScreen(

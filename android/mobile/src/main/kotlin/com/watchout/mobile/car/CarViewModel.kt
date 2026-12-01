@@ -43,7 +43,7 @@ class ServiceCarSession(context: Context) : CarSession {
     override fun testFall(): Boolean {
         val sent = CarConnectionService.forwardFall(
             CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
-        )
+        ) == ForwardResult.SENT
         if (sent) CarHub.log("🆘 낙상 테스트(폰) → 로봇카 확인 요청")
         return sent
     }

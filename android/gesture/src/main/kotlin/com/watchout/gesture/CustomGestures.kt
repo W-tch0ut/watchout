@@ -8,7 +8,8 @@ import kotlin.math.sqrt
 /**
  * 사용자가 직접 등록한 제스처 하나.
  *
- * @property templates 시연한 동작들. 각각 [DtwMatcher.LENGTH]개 프레임 × 6채널을 한 줄로 편 값
+ * @property templates 시연한 동작들. 각각 [DtwMatcher.LENGTH]개 프레임 × 7채널(가속도3·자이로3·심박광1)을 한 줄로 편 값.
+ *   심박 광센서를 넣기 전에 등록한 제스처는 6채널이다.
  * @property threshold 이 거리 안에 들어와야 이 제스처로 인정한다 (등록할 때 자동으로 정함)
  */
 data class CustomGesture(
@@ -28,18 +29,27 @@ data class CustomMatch(val gesture: CustomGesture, val distance: Float)
  * - DTW는 빠르게 하든 천천히 하든 시간 축을 늘였다 줄였다 맞춰서 비교한다.
  * - 데이터가 많이 모이면 TFLite 모델(#44)로 바꾼다.
  *
- * 동작 구간은 [MotionSegmenter]가 자른 프레임(중력을 뺀 가속도 + 자이로)을 쓴다.
+ * 동작 구간은 [MotionSegmenter]가 자른 프레임(중력을 뺀 가속도 + 자이로 + 심박 광센서 변화)을 쓴다.
+ *
+ * 심박 광센서(PPG): 손가락을 까딱하거나 주먹을 쥐면 손목 힘줄이 움직여 광센서 값이 크게 바뀐다
+ * (실측: 주먹 쥐기 변화폭 약 12000, 핀치 약 2500 — docs/samsung-gesture-collect.md).
+ * 손목은 비슷하게 움직여도 손가락 모양이 다른 동작을 가를 수 있게 7번째 채널로 넣었다.
+ * 6채널(예전) 모양과 비교할 때는 앞 6채널만 비교한다.
  */
 object DtwMatcher {
     /** 동작 하나를 이 길이로 늘이거나 줄여서 비교한다 (약 0.8초 × 50Hz 정도) */
     const val LENGTH = 40
-    private const val CHANNELS = 6
+    const val CHANNELS = 7
+    private const val MOTION_CHANNELS = 6
 
     /** DTW에서 시간 어긋남을 허용하는 폭 (프레임) */
     private const val BAND = 8
 
     /** 가속도(m/s²)와 자이로(rad/s)의 크기 차이를 맞추는 배율 */
     private const val LINEAR_SCALE = 0.3f
+
+    /** 심박 광센서 변화를 자이로(rad/s)와 비슷한 크기로 맞추는 배율. 주먹 쥐기(약 12000) → 4 */
+    const val PPG_SCALE = 1f / 3000f
 
     /** 등록할 때 정하는 기준 거리의 배율과 최솟값 */
     private const val THRESHOLD_FACTOR = 1.5f
@@ -55,13 +65,16 @@ object DtwMatcher {
     /** 새 동작의 세기(최대 회전 속도, 평균 움직임)가 시연 중 가장 약한 것의 이 비율은 넘어야 비교한다 */
     const val MIN_ENERGY_RATIO = 0.4f
 
-    /** 동작 구간을 비교용 모양(길이 [LENGTH] × 6채널)으로 바꾼다 */
+    private const val WARMUP_GAP_MS = 500L
+
+    /** 동작 구간을 비교용 모양(길이 [LENGTH] × 7채널)으로 바꾼다 */
     fun shape(frames: List<MotionFrame>): FloatArray {
         require(frames.size >= 2) { "프레임이 너무 적어요" }
         val raw = frames.map {
             floatArrayOf(
                 it.lx * LINEAR_SCALE, it.ly * LINEAR_SCALE, it.lz * LINEAR_SCALE,
                 it.gx, it.gy, it.gz,
+                it.ppg * PPG_SCALE,
             )
         }
         val out = FloatArray(LENGTH * CHANNELS)
@@ -96,10 +109,16 @@ object DtwMatcher {
         return prev[n] / n
     }
 
+    /** 모양 하나의 채널 수 (예전 6, 지금 7) */
+    fun channelsOf(shape: FloatArray): Int = shape.size / LENGTH
+
     private fun frameDistance(a: FloatArray, i: Int, b: FloatArray, j: Int): Float {
+        val ca = channelsOf(a)
+        val cb = channelsOf(b)
         var sum = 0f
-        for (c in 0 until CHANNELS) {
-            val d = a[i * CHANNELS + c] - b[j * CHANNELS + c]
+        // 예전(6채널) 모양과 비교하면 공통인 앞 6채널만 본다
+        for (c in 0 until minOf(ca, cb)) {
+            val d = a[i * ca + c] - b[j * cb + c]
             sum += d * d
         }
         return sqrt(sum)
@@ -156,7 +175,14 @@ object DtwMatcher {
     }
 
     /** 가장 빠르게 돌린 순간의 회전 속도 (rad/s) */
-    fun peakGyro(shape: FloatArray): Float = (0 until LENGTH).maxOf { frameNorm(shape, it, 3) }
+    fun peakGyro(shape: FloatArray): Float = (0 until LENGTH).maxOf { frameNorm(shape, it, 3, MOTION_CHANNELS) }
+
+    /** 심박 광센서가 가장 크게 변한 정도 (배율 적용 뒤). 6채널 모양이면 0. 개발자 모드 로그용 */
+    fun peakPpg(shape: FloatArray): Float {
+        val c = channelsOf(shape)
+        if (c <= MOTION_CHANNELS) return 0f
+        return (0 until LENGTH).maxOf { kotlin.math.abs(shape[it * c + MOTION_CHANNELS]) }
+    }
 
     private fun stillCap(templates: List<FloatArray>): Float = STILL_RATIO * templates.minOf { stillDistance(it) }
 
@@ -164,11 +190,12 @@ object DtwMatcher {
         peakGyro(shape) >= MIN_ENERGY_RATIO * g.templates.minOf { peakGyro(it) } &&
             stillDistance(shape) >= MIN_ENERGY_RATIO * g.templates.minOf { stillDistance(it) }
 
-    /** 프레임 [k]의 크기. from=0이면 6채널 전부, from=3이면 자이로 3채널만 */
-    private fun frameNorm(shape: FloatArray, k: Int, from: Int): Float {
+    /** 프레임 [k]의 [from]~[until] 채널 크기. 기본은 모든 채널, (3, 6)이면 자이로만 */
+    private fun frameNorm(shape: FloatArray, k: Int, from: Int, until: Int = channelsOf(shape)): Float {
+        val c = channelsOf(shape)
         var sum = 0f
-        for (c in from until CHANNELS) {
-            val v = shape[k * CHANNELS + c]
+        for (ch in from until until) {
+            val v = shape[k * c + ch]
             sum += v * v
         }
         return sqrt(sum)
@@ -177,14 +204,61 @@ object DtwMatcher {
     /**
      * 녹화 한 번(약 2.5초)에서 동작 구간을 찾는다. 여러 개면 가장 크게 움직인 구간.
      * 녹화가 동작 중에 끝났을 수 있어서, 마지막 값을 0.5초 더 넣어 마무리한다.
+     *
+     * @param warmup 녹화 직전(카운트다운 동안) 값. 중력·심박 광센서 기준선과 맥박 크기를 미리 재는 데만 쓰고,
+     *   여기서 잡힌 동작은 버린다. 손가락만 까딱하는 동작은 맥박 크기를 알아야 잡을 수 있기 때문이다.
      */
-    fun extractSegment(samples: List<SensorSample>, hand: WearingHand): List<MotionFrame>? {
+    fun extractSegment(
+        samples: List<SensorSample>,
+        hand: WearingHand,
+        warmup: List<SensorSample> = emptyList(),
+        config: SegmenterConfig = SegmenterConfig(),
+    ): List<MotionFrame>? {
         if (samples.isEmpty()) return null
-        val segmenter = MotionSegmenter()
+        return extract(samples, hand, warmup, config).first
+    }
+
+    /**
+     * 동작이 안 잡혔을 때 이유를 사람이 읽을 수 있게 알려준다 (등록 화면용).
+     * 예) "회전 0.9/1.5 · 광 900/2400", "2초 넘게 움직였어요"
+     */
+    fun whyNoSegment(
+        samples: List<SensorSample>,
+        hand: WearingHand,
+        warmup: List<SensorSample> = emptyList(),
+        config: SegmenterConfig = SegmenterConfig(),
+    ): String {
+        if (samples.isEmpty()) return "센서 값이 없어요"
+        val st = extract(samples, hand, warmup, config).second
+        val c = config
+        return when {
+            st.tooLong > 0 -> "2초 넘게 움직였어요. 한 번만 짧게 해 주세요"
+            st.tooShort > 0 -> "너무 짧아요(0.15초 미만)"
+            else -> buildString {
+                append("회전 %.1f/%.1f".format(st.maxGyro, c.startGyro))
+                append(" · 가속 %.1f/%.1f".format(st.maxLinear, c.startLinear))
+                append(if (st.ppgStart > 0f) " · 광 %.0f/%.0f".format(st.maxPpgChange, st.ppgStart) else " · 광 없음")
+            }
+        }
+    }
+
+    private fun extract(
+        samples: List<SensorSample>,
+        hand: WearingHand,
+        warmup: List<SensorSample>,
+        config: SegmenterConfig,
+    ): Pair<List<MotionFrame>?, SegmentStats> {
+        val segmenter = MotionSegmenter(config)
+        // 녹화 시작에 걸친 동작이 warmup 쪽에서 끝나 버리지 않게, 녹화 바로 앞 0.5초는 넣지 않는다
+        val start = samples.first().timestampMs
+        warmup.filter { it.timestampMs < start - WARMUP_GAP_MS }.forEach { segmenter.onSample(it.normalizedFor(hand)) }
+        segmenter.resetStats(keepPpgStart = segmenter.stats.ppgStart) // 요약은 녹화 부분만
         val last = samples.last()
         val padded = samples + (1..25).map { last.copy(timestampMs = last.timestampMs + it * 20L) }
-        return padded
+        val seg = padded
             .mapNotNull { segmenter.onSample(it.normalizedFor(hand)) }
-            .maxByOrNull { seg -> seg.sumOf { (abs(it.gx) + abs(it.gy) + abs(it.gz)).toDouble() } }
+            // 손가락만 까딱한 동작은 회전이 거의 없으므로 심박 광센서 변화도 같이 센다
+            .maxByOrNull { seg -> seg.sumOf { (abs(it.gx) + abs(it.gy) + abs(it.gz) + abs(it.ppg) * PPG_SCALE).toDouble() } }
+        return seg to segmenter.stats
     }
 }

@@ -11,7 +11,9 @@
     <!-- 인식·녹화 결과를 진동으로 알려준다 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 삼성 제스처 수집: 심박 원시 신호(PPG)를 읽는다. 처음 쓸 때 사용자에게 허용을 묻는다 -->
-    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <uses-permission android:name="android.permission.BODY_SENSORS" android:maxSdkVersion="35" />
+    <!-- Android 16(API 36)부터는 심박 센서 권한이 이것으로 바뀌었다. 제스처 인식에도 PPG를 쓴다 -->
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
     <!-- 음성 명령(#69): 버튼을 누르는 동안만 마이크를 쓴다. 처음 쓸 때 사용자에게 허용을 묻는다.
          인식은 기기 안에서만 하고, 녹음은 저장하거나 밖으로 보내지 않는다. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -67,6 +69,18 @@
             android:name=".demo.WatchOutService"
             android:exported="false"
             android:foregroundServiceType="health" />
+
+        <!-- 갤럭시 워치 기본 낙상 감지(삼성 안전 앱)의 "넘어지셨나요?" 알림을 엿본다 (#45).
+             사용자가 이 앱에 "알림 접근"을 허용해야 동작한다. 삼성 안전 앱 알림의 id·그룹만 보고 내용은 읽지 않는다. -->
+        <service
+            android:name=".demo.SamsungFallListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- 데모: 폰이 보낸 로봇카 연결 상태·낙상 확인 결과·제스처 등록 조작을 받는다 (Wear OS Data Layer) -->
         <service

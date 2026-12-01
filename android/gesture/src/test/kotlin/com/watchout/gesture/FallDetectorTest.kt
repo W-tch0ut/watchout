@@ -44,6 +44,13 @@ class FallDetectorTest {
     }
 
     @Test
+    fun `실제 측정값 - 매트리스에 넘어져(0_24초 가벼움, 1_9g) 가만히 있으면 낙상이다`() {
+        val tl = Timeline().apply { hold(1000, 1f); hold(240, 0.27f); hold(40, 1.9f); hold(3500, 1f) }
+
+        assertNotNull(detect(tl))
+    }
+
+    @Test
     fun `손짓처럼 세게 휘두른 뒤 팔을 멈춰도 낙상이 아니다`() {
         // 실제 워치에서 "이리 와" 손짓이 낙상으로 잡힌 경우: 자유낙하 없이 5g 충격 → 가만히
         val tl = Timeline().apply {
@@ -90,6 +97,62 @@ class FallDetectorTest {
         val tl = Timeline().apply { hold(1000, 1f); hold(100, 0.2f); hold(60, 3.5f); hold(4000, 1f) }
 
         assertNull(detect(tl))
+    }
+
+    // ---------- 기압계(높이) 경로 ----------
+
+    private fun detectWithHeight(tl: BaroTimeline): Float? {
+        val h = HeightTracker()
+        val d = FallDetector(height = h)
+        return tl.run(h) { d.onSample(it) }.firstOrNull()
+    }
+
+    @Test
+    fun `실제 측정값 - 자유낙하 없이 넘어져도(2_4g) 바닥 높이로 내려가 가만히 있으면 낙상이다`() {
+        val tl = BaroTimeline(0.8f).apply {
+            hold(4000, 1f) // 서 있음
+            hold(400, 1.2f, toHeightM = 0.15f) // 팔로 짚으며 쓰러짐 (가벼워지지 않음)
+            hold(60, 2.4f) // 바닥에 닿음
+            hold(4000, 1f) // 가만히 누워 있음
+        }
+
+        assertEquals(2.4f, detectWithHeight(tl)!!, 0.01f)
+    }
+
+    @Test
+    fun `손을 들고 세게 손짓한 뒤 팔을 내리고 멈춰도 낙상이 아니다`() {
+        val tl = BaroTimeline(0.8f).apply {
+            hold(3000, 1f)
+            hold(500, 1.1f, toHeightM = 1.3f) // 손 들기
+            hold(60, 3.3f) // "이리 와" 손짓
+            hold(500, 1.1f, toHeightM = 0.8f) // 손 내리기
+            hold(4000, 1f) // 가만히
+        }
+
+        assertNull(detectWithHeight(tl))
+    }
+
+    @Test
+    fun `넘어져도 바로 움직이면(일어남) 낙상이 아니다`() {
+        val tl = BaroTimeline(0.8f).apply {
+            hold(4000, 1f); hold(400, 1.2f, toHeightM = 0.15f); hold(60, 2.4f)
+            hold(8000, 1f, gyro = 2f) // 계속 움직임
+        }
+
+        assertNull(detectWithHeight(tl))
+    }
+
+    @Test
+    fun `손짓 뒤 기다리는 중에 진짜로 넘어져도 잡는다`() {
+        val tl = BaroTimeline(0.8f).apply {
+            hold(4000, 1f)
+            hold(60, 3f) // 손짓
+            hold(1000, 1f, gyro = 2f)
+            hold(400, 1.2f, toHeightM = 0.15f); hold(60, 2.5f) // 넘어짐
+            hold(4000, 1f)
+        }
+
+        assertEquals(2.5f, detectWithHeight(tl)!!, 0.01f)
     }
 
     @Test

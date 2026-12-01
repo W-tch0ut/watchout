@@ -121,13 +121,18 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     val regShapes = mutableStateListOf<FloatArray>()
     private val streamer = SensorStreamer(app)
     private var buffer: MutableList<SensorSample>? = null
+    private val recent = com.watchout.gesture.RecentSamples()
     private var regJob: Job? = null
 
     fun beginRegistration() {
         DemoState.registering = true
         regShapes.clear()
         regPhase = RegPhase.Ready
-        streamer.start { buffer?.add(it) }
+        recent.clear()
+        streamer.start {
+            recent.add(it)
+            buffer?.add(it)
+        }
     }
 
     fun endRegistration() {
@@ -146,12 +151,14 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
                 delay(1000)
             }
             regPhase = RegPhase.Recording
+            val warmup = recent.snapshot() // 카운트다운 동안 값: 맥박 크기를 미리 잰다
             val samples = mutableListOf<SensorSample>().also { buffer = it }
             delay(RECORD_MS)
             buffer = null
-            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand()) }
+            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand(), warmup) }
             if (segment == null) {
-                regPhase = RegPhase.Failed("동작이 안 잡혔어요. 조금 더 크게 해 보세요")
+                val why = withContext(Dispatchers.Default) { DtwMatcher.whyNoSegment(samples.toList(), hand(), warmup) }
+                regPhase = RegPhase.Failed("동작이 안 잡혔어요\n$why")
             } else {
                 regShapes.add(DtwMatcher.shape(segment))
                 regPhase = RegPhase.Added(regShapes.size)

@@ -46,7 +46,7 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
     var permissionAsked by remember { mutableStateOf(false) }
     var ppgGranted by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BODY_SENSORS) ==
+            ContextCompat.checkSelfPermission(context, heartRatePermission()) ==
                 PackageManager.PERMISSION_GRANTED,
         )
     }
@@ -58,7 +58,7 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
     // 권한이 없고 심박 센서가 있으면 한 번 묻고, 답을 받은 뒤(또는 필요 없으면 바로) 기록을 시작한다.
     LaunchedEffect(Unit) {
         if (!ppgGranted && vm.ppgSensorName != null) {
-            launcher.launch(Manifest.permission.BODY_SENSORS)
+            launcher.launch(heartRatePermission())
         } else {
             permissionAsked = true
         }
@@ -92,10 +92,19 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
         Text("● 기록 중 ${s.elapsedSec}초", color = Color(0xFFFF5252), style = MaterialTheme.typography.title3)
         Text(
             "가속 ${s.acc} · 자이로 ${s.gyro}\n" +
-                if (s.ppgOn) "심박 ${s.ppg}" else "심박 기록 안 함 (${if (vm.ppgSensorName == null) "센서 없음" else "권한 없음"})",
+                if (s.ppgOn) "심박 ${s.ppg}개" else "심박 기록 안 함 (${if (vm.ppgSensorName == null) "센서 없음" else "권한 없음"})",
             style = MaterialTheme.typography.caption2,
             textAlign = TextAlign.Center,
         )
+        // 심박 광센서 값: 손가락을 까딱하거나 주먹을 쥐면 "1초 변화"가 확 커진다
+        s.ppgValue?.let { (value, range) ->
+            Text(
+                "💚 광 $value\n1초 변화 $range",
+                color = if (range > PPG_BIG_CHANGE) Color(0xFF69F0AE) else Color.White,
+                style = MaterialTheme.typography.body2,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (blockedBacks > 0) {
             Text("뒤로 가기 무시함 ${blockedBacks}번", style = MaterialTheme.typography.caption3, color = Color(0xFFFFB74D))
         }
@@ -108,3 +117,10 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
         Text(s.fileName, style = MaterialTheme.typography.caption3, color = Color.DarkGray)
     }
 }
+
+/** 1초 변화폭이 이보다 크면 초록색으로 보여준다 (핀치 약 2500, 주먹 약 12000 — docs/samsung-gesture-collect.md) */
+private const val PPG_BIG_CHANGE = 2000
+
+/** 심박 센서 권한. Android 16(API 36)부터 이름이 바뀌었다 */
+private fun heartRatePermission(): String =
+    if (android.os.Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS

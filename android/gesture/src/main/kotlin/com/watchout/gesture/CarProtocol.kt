@@ -54,6 +54,19 @@ object CarProtocol {
         return Json.obj(LinkedHashMap(m).apply { put("source", source); put("ts", ts) })
     }
 
+    /** "쿵!" 뒤 로봇카가 보러 오는 명령의 source (#45, [JoltDetector]) */
+    const val SOURCE_CHECK = "check"
+
+    /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
+    private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")
+
+    /** 로봇카가 지금 한가한가 (status의 state 값으로) */
+    fun isCarFree(state: String?): Boolean = (state ?: "") in FREE_STATES
+
+    /** "쿵!" 뒤 보러 오기 명령인가 */
+    fun isCheckIn(json: String): Boolean =
+        runCatching { Json.parseFlat(json)["source"] == SOURCE_CHECK }.getOrDefault(false)
+
     fun fallSuspected(ts: Long, impactG: Float, source: String): String =
         Json.obj(
             linkedMapOf(
@@ -97,7 +110,7 @@ object CarProtocol {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
         if (m["event"] != "fall_suspected") return null
         val ts = (m["ts"] as? Number)?.toLong() ?: return null
-        return FallSuspected(ts, (m["impact_g"] as? Number)?.toFloat() ?: 0f)
+        return FallSuspected(ts, (m["impact_g"] as? Number)?.toFloat() ?: 0f, m["source"] as? String ?: "")
     }
 
     /** 워치에 넘길 결과: 사진은 빼고(워치는 쓰지 않고, 메시지 크기 제한도 있다) 확인 여부·안내만 */
@@ -127,7 +140,11 @@ data class FallResult(
 )
 
 /** 폰이 로봇카로 보낸 낙상 의심 (시각, 충격 세기) */
-data class FallSuspected(val ts: Long, val impactG: Float)
+/**
+ * 폰이 로봇카로 보낸 낙상 의심.
+ * @property source 어디서 감지했나: "sensor"(우리 워치 감지), "test_button", "samsung"(갤럭시 워치 기본 낙상 감지, #45)
+ */
+data class FallSuspected(val ts: Long, val impactG: Float, val source: String = "")
 
 /**
  * 로봇카(와 로봇팔)에 보낼 수 있는 명령. 제스처마다 하나를 연결한다.

@@ -13,6 +13,7 @@ import android.os.IBinder
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
+import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.MainActivity
 import com.watchout.mobile.WatchOutApp
@@ -38,6 +39,10 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     private var link: CarLink? = null
     private var car: CarInfo? = null
+
+    /** 로봇카가 마지막으로 알려준 상태(state). "쿵!" 보러 오기를 보낼지 정할 때 쓴다 (#45) */
+    @Volatile
+    private var carState: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
 
@@ -99,14 +104,24 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
+        carState = status.state
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state })
     }
 
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
         scope.launch {
+            val checkIn = fallHandler.pendingSource() == CarProtocol.SOURCE_CHECK
             // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다)
-            val (title, text) = when (val outcome = fallHandler.onResult(result)) {
+            val outcome = fallHandler.onResult(result)
+            if (checkIn && outcome == RobotFallOutcome.NotConfirmed) {
+                // "쿵!" 보러 왔는데 괜찮았다 → 알림 없이 기록만 (#45)
+                CarHub.log(CHECK_OK)
+                val forWatch = result.copy(message = CHECK_OK, photoB64 = null)
+                WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, CarProtocol.fallResultForWatch(forWatch))
+                return@launch
+            }
+            val (title, text) = when (outcome) {
                 is RobotFallOutcome.Ignored -> {
                     CarHub.log("⚠ ${outcome.reason.message}")
                     return@launch // 가짜·지난 결과는 워치에도 알리지 않는다
@@ -209,16 +224,47 @@ class CarConnectionService : Service(), CarLink.Listener {
             context.stopService(Intent(context, CarConnectionService::class.java))
         }
 
-        /** 워치가 보낸 명령을 로봇카로. 로봇카에 연결돼 있지 않으면 false */
-        fun forwardCommand(json: String): Boolean = instance?.send(CarProtocol::cmdTopic, json) ?: false
+        /** 워치가 보낸 명령을 로봇카로 */
+        fun forwardCommand(json: String): ForwardResult {
+            val service = instance ?: return ForwardResult.NOT_CONNECTED
+            return if (service.send(CarProtocol::cmdTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
+        }
 
-        /** 워치가 보낸 낙상 의심을 로봇카로. 폰에도 알린다. 연결돼 있지 않으면 false */
-        fun forwardFall(json: String): Boolean {
-            val service = instance ?: return false
-            service.notifyFall("⚠ 낙상 의심", "워치가 충격을 감지했고 10초간 응답이 없어요. 로봇카가 확인하러 가요")
+        /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
+        const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"
+
+        /**
+         * 워치가 보낸 낙상 의심을 로봇카로. 폰에도 알린다.
+         * "쿵!" 보러 오기(source "check", #45)는 로봇카가 한가할 때만 보내고, 폰 알림은 띄우지 않는다.
+         */
+        fun forwardFall(json: String): ForwardResult {
+            val service = instance ?: return ForwardResult.NOT_CONNECTED
+            if (CarProtocol.isCheckIn(json)) {
+                if (!CarProtocol.isCarFree(service.carState)) return ForwardResult.BUSY
+                service.fallHandler.onFallForwarded(json)
+                return if (service.send(CarProtocol::fallTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
+            }
+            val samsung = CarProtocol.parseFallSuspected(json)?.source == SamsungFallWatcher.SOURCE
+            service.notifyFall(
+                "⚠ 낙상 의심",
+                if (samsung) {
+                    "갤럭시 워치 낙상 감지에 30초간 응답이 없어요. 로봇카가 확인하러 가요"
+                } else {
+                    "워치가 충격을 감지했고 10초간 응답이 없어요. 로봇카가 확인하러 가요"
+                },
+            )
             // 보내기 전에 기억해 둔다 → 이 낙상 의심과 맞는 로봇카 결과만 받는다
             service.fallHandler.onFallForwarded(json)
-            return service.send(CarProtocol::fallTopic, json)
+            return if (service.send(CarProtocol::fallTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
         }
     }
+}
+
+/** 워치 명령을 로봇카로 보낸 결과 */
+enum class ForwardResult {
+    SENT,
+    NOT_CONNECTED,
+
+    /** "쿵!" 보러 오기인데 로봇카가 하던 일이 있어서 보내지 않았다 */
+    BUSY,
 }
