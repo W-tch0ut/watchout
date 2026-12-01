@@ -1,5 +1,6 @@
 // 폰 앱 (#49): Firebase 로그인(구글, 이메일·비밀번호) + 보호자 연락처 등록·수정.
-// 다음 단계(#50): 응급 알림(FCM) 받기, 상태 보기.
+// #50: 환자↔보호자 초대 코드 연결, 응급 알림 목록(사진·움직임·확인), 보호자 번호로 문자, 119 시뮬레이션.
+// #77: 앱이 꺼져 있어도 오는 보호자 푸시(FCM). 보내는 쪽은 firebase/functions (Blaze 요금제에서 배포).
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -75,6 +76,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    // 앱이 꺼져 있어도 오는 보호자 푸시 알림 (#77)
+    implementation(libs.firebase.messaging)
     // Firebase의 Task를 코루틴(await)으로 기다리기
     implementation(libs.kotlinx.coroutines.play.services)
 
@@ -82,6 +85,13 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)
+
+    // 워치와 같은 메시지 규약(WatchLink)·로봇카 찾기(CarScanner) (#42 데모)
+    implementation(project(":gesture"))
+    // 워치와 로봇카 선택·상태를 주고받는다 (Wear OS Data Layer)
+    implementation(libs.play.services.wearable)
+    // 로봇카와 MQTT로 통신한다 (폰이 로봇카와 직접 연결하고, 워치 명령은 폰을 거쳐 간다)
+    implementation(libs.paho.mqtt)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -1,0 +1,61 @@
+' 속도 명령 감시 (car/cmd_vel_watchdog.py, car/cmd_vel_watchdog_node.py)
+' 바퀴로 가는 속도 명령이 끊기면 0 속도를 보내 차를 멈춘다 (#90).
+' CmdVelWatchdog는 ROS에 접근하지 않는다. 명령 시각과 움직임 여부만 받는다.
+@startuml
+skinparam classAttributeIconSize 0
+
+class WatchdogConfig <<data>> {
+    + timeout_s: float
+}
+
+class CmdVelWatchdog {
+    - _cfg: WatchdogConfig
+    - _moving: bool
+    - _last_command: float
+    - _trips: int
+    + moving: bool
+    + trips: int
+    + on_command(moving: bool, now: float): None
+    + check(now: float): bool
+}
+
+class "cmd_vel_watchdog" as cmd_vel_watchdog <<module>> {
+    + is_moving(linear_x: float, linear_y: float, angular_z: float): bool
+}
+
+class CmdVelWatchdogNode <<ROS2 node>> {
+    - _dog: CmdVelWatchdog
+    - _stop_pub: Publisher
+    - _on_command(msg: Twist): None
+    - _on_timer(): None
+}
+
+CmdVelWatchdog *-- WatchdogConfig
+CmdVelWatchdogNode *-- CmdVelWatchdog
+CmdVelWatchdogNode --> cmd_vel_watchdog : is_moving()
+note right of CmdVelWatchdogNode
+  구독: /controller/cmd_vel, /cmd_vel
+  발행: /controller/cmd_vel (끊겼을 때만 0 속도 3번)
+  0.05초마다 확인
+end note
+@enduml
+
+' 명령이 끊겼을 때
+@startuml
+participant "바퀴 명령 노드\n(#82, 시험용, 팔)" as Sender
+participant "/controller/cmd_vel" as Topic
+participant CmdVelWatchdogNode as Dog
+participant "Hiwonder controller" as Ctrl
+
+loop 0.1초마다
+  Sender -> Topic : 속도 (움직임)
+  Topic -> Ctrl : 바퀴 돌림
+  Topic -> Dog : on_command(moving=True)
+end
+Sender -[#red]x Sender : 갑자기 죽음
+note over Ctrl : 마지막 속도를 계속 유지
+Dog -> Dog : check(): 0.5초 넘게 명령 없음
+Dog -> Topic : 0 속도 x3
+Topic -> Ctrl : 멈춤
+Topic -> Dog : on_command(moving=False)
+@enduml

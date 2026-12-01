@@ -1,0 +1,165 @@
+package com.watchout.mobile.emergency
+
+import com.watchout.gesture.CarProtocol
+import com.watchout.gesture.FallResult
+import com.watchout.gesture.FallSuspected
+import com.watchout.mobile.alert.AlertPhoto
+import com.watchout.mobile.alert.AlertRepository
+import com.watchout.mobile.alert.AlertSource
+import com.watchout.mobile.alert.NewAlert
+import com.watchout.mobile.guardian.Guardian
+import com.watchout.mobile.sms.SmsSender
+import com.watchout.mobile.sms.SmsSettingsStore
+import com.watchout.mobile.sms.SmsTemplate
+import kotlinx.coroutines.CancellationException
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.Base64
+
+/** 로봇카 결과를 무시한 이유 */
+enum class IgnoreReason(val message: String) {
+    /** 폰이 낙상 의심을 보낸 적이 없다 (같은 Wi-Fi의 다른 기기가 보낸 가짜일 수 있다) */
+    NOT_REQUESTED("요청하지 않은 낙상 결과라 무시했어요"),
+
+    /** 낙상 의심과 시각(ts)이 다르다 */
+    TS_MISMATCH("다른 낙상의 결과라 무시했어요"),
+
+    /** 너무 늦게 왔다 */
+    STALE("너무 늦게 온 결과라 무시했어요"),
+}
+
+/** 로봇카 결과를 처리한 뒤 일어난 일. 화면 알림·기록에 쓴다 */
+sealed interface RobotFallOutcome {
+    data class Ignored(val reason: IgnoreReason) : RobotFallOutcome
+
+    /** 로봇카가 쓰러진 모습을 보지 못했다 → 아무에게도 알리지 않는다 */
+    data object NotConfirmed : RobotFallOutcome
+
+    /** 로그인하지 않아서 보호자 목록을 읽을 수 없다 */
+    data object NotSignedIn : RobotFallOutcome
+
+    /**
+     * 알림을 보냈다. 119는 항상 시뮬레이션이라 따로 담지 않는다.
+     * @property alertSaved 보호자 앱 알림 저장 성공
+     * @property smsSent 문자를 보낸 보호자 수
+     * @property smsFailed 문자를 못 보낸 보호자 수 (권한 없음 포함)
+     * @property noSmsPermission 문자 권한이 없음
+     */
+    data class Notified(
+        val alertSaved: Boolean,
+        val smsSent: Int,
+        val smsFailed: Int,
+        val noSmsPermission: Boolean,
+    ) : RobotFallOutcome
+}
+
+/**
+ * 로봇카의 낙상 확인 결과를 받아 보호자에게 알리는 "두뇌" (#78).
+ *
+ * 흐름: 워치 충격 + 10초 무응답(워치에서 취소 가능) → 폰이 로봇카에 낙상 의심 전달([onFallForwarded])
+ *      → 로봇카가 다가가 카메라로 확인 → 결과 수신([onResult])
+ *      → 확정이면 ① 보호자 앱 알림(사진·움직임) ② 보호자 번호로 문자 ③ 119 시뮬레이션(화면만)
+ *
+ * 안전장치
+ * - 폰이 **직접 보낸 낙상 의심**과 시각이 같고, [MAX_WAIT_MILLIS] 안에 온 결과만 받는다.
+ *   로봇카 MQTT는 같은 Wi-Fi 누구나 쓸 수 있어서, 가짜 "쓰러짐 확인"으로 진짜 문자가 나가는 걸 막는다.
+ * - 결과 하나를 처리하면 기억을 지운다. 같은 결과가 두 번 와도(QoS 1 재전송) 한 번만 알린다.
+ * - 안드로이드 기능에 기대지 않아서 PC에서 테스트할 수 있다. 번호·문자 내용은 로그에 남기지 않는다.
+ *
+ * @param currentUid 로그인한 환자 uid. 로그아웃 상태면 null
+ * @param loadGuardians 환자의 보호자 연락처 목록 (Firestore)
+ * @param clock 지금 시각 (테스트에서 바꿔 끼운다)
+ */
+class RobotFallHandler(
+    private val currentUid: () -> String?,
+    private val loadGuardians: suspend (uid: String) -> List<Guardian>,
+    private val alertRepo: AlertRepository,
+    private val sms: SmsSender,
+    private val settings: SmsSettingsStore,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+) {
+    private val lock = Any()
+    private var pending: FallSuspected? = null
+    private var pendingAt = 0L
+
+    /** 폰이 로봇카로 낙상 의심을 보냈다. 이 값과 맞는 결과만 나중에 받는다. */
+    fun onFallForwarded(json: String) {
+        val suspected = CarProtocol.parseFallSuspected(json) ?: return
+        synchronized(lock) {
+            pending = suspected
+            pendingAt = clock()
+        }
+    }
+
+    /** 로봇카 결과를 처리한다. 확정이면 알림·문자를 보낸다. */
+    suspend fun onResult(result: FallResult): RobotFallOutcome {
+        // 1) 내가 보낸 낙상 의심과 맞는 결과인가? 맞으면 기억을 지운다(한 번만 처리)
+        val suspected: FallSuspected = synchronized(lock) {
+            val p = pending ?: return RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED)
+            if (result.ts != p.ts) return RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH)
+            pending = null
+            if (clock() - pendingAt > MAX_WAIT_MILLIS) return RobotFallOutcome.Ignored(IgnoreReason.STALE)
+            p
+        }
+        // 2) 로봇카가 쓰러진 모습을 보지 못했다 → 알리지 않는다 (사진도 보내지 않는다)
+        if (!result.confirmed) return RobotFallOutcome.NotConfirmed
+
+        val uid = currentUid() ?: return RobotFallOutcome.NotSignedIn
+        val moving = result.moving ?: false
+
+        // 3) 보호자 앱 알림 (사진은 쓰러짐이 확정됐을 때만)
+        val saved = try {
+            alertRepo.create(uid, NewAlert(moving = moving, source = AlertSource.ROBOT, photo = decodePhoto(result.photoB64)))
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            false
+        }
+
+        // 4) 보호자 번호로 문자. 알림 저장이 실패해도 문자는 따로 보낸다 (하나라도 가는 게 중요)
+        val guardians = try {
+            loadGuardians(uid)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val text = SmsTemplate.compose(
+            s = settings.load(),
+            time = LocalDateTime.ofInstant(Instant.ofEpochMilli(suspected.ts), zone),
+            impactG = suspected.impactG,
+            confirmedBy = "로봇카 카메라로 쓰러짐 확인",
+            moving = result.moving,
+        )
+        val noPermission = !sms.canSend()
+        var sent = 0
+        guardians.forEach { if (trySms(it.phone, text)) sent++ }
+
+        return RobotFallOutcome.Notified(saved, sent, guardians.size - sent, noPermission)
+    }
+
+    private fun trySms(phone: String, text: String): Boolean {
+        if (!sms.canSend()) return false
+        return try {
+            sms.send(phone, text)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    companion object {
+        /** 낙상 의심을 보낸 뒤 결과를 기다리는 최대 시간 (로봇카가 다가가 확인하는 시간 포함) */
+        const val MAX_WAIT_MILLIS = 5 * 60 * 1000L
+
+        /** Base64 사진을 JPEG으로. 깨졌거나 너무 크면 null (사진 없이 알린다) */
+        fun decodePhoto(b64: String?): AlertPhoto? {
+            if (b64.isNullOrEmpty()) return null
+            val bytes = runCatching { Base64.getDecoder().decode(b64) }.getOrNull() ?: return null
+            return AlertPhoto(bytes).takeIf { bytes.isNotEmpty() && bytes.size <= AlertPhoto.MAX_BYTES }
+        }
+    }
+}

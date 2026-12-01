@@ -1,0 +1,184 @@
+' 실제 로봇카(wo-pi)를 폰 앱에 연결 (#82)
+' 코드: car/watchout_car_node.py, car/motion.py, car/car_driver.py, car/fall_check.py
+' 장애물 판단 StopPolicy는 #80(car/stop_policy.py), 메시지 형식은 demo/protocol.py
+@startuml real-car-link-classes
+title 실제 로봇카 노드 구조 (#82)
+
+package "car (하드웨어 없이 테스트)" {
+    enum MotionKind {
+        STOP
+        FORWARD
+        BACKWARD
+        TURN
+    }
+    class MotionLimits {
+        + linear_speed_mps: float
+        + turn_speed_rad_s: float
+        + approach_s: float
+    }
+    class Motion {
+        + kind: MotionKind
+        + linear_x: float
+        + angular_z: float
+        + duration_s: float
+        + label: str
+        + uses_obstacle_check: bool
+    }
+    class "motion" as motion_mod <<module>> {
+        + plan_motion(cmd: Command, limits: MotionLimits): Motion | None
+        + unsupported_message(cmd: Command): str
+    }
+    interface SpeedGate {
+        + decide(reading: ObstacleReading | None, now: float): SpeedDecision
+        + reset(): None
+    }
+    class CarDriver {
+        - _gate: SpeedGate
+        - _motion: Motion | None
+        - _blocked_since: float | None
+        + start(motion: Motion, now: float): None
+        + stop(): Motion | None
+        + tick(reading: ObstacleReading | None, now: float): Tick
+    }
+    class Tick {
+        + linear_x: float
+        + angular_z: float
+        + reason: str
+        + finished: Finish | None
+        + motion: Motion | None
+    }
+    enum Finish {
+        TIME_UP
+        BLOCKED
+    }
+    interface FallJudge {
+        + judge(frame: ndarray | None): bool
+    }
+    class DemoJudge {
+        + mode: str
+        + judge(frame: ndarray | None): bool
+    }
+    class FallCheckSteps {
+        + status(state: str, msg: str)
+        + approach()
+        + capture(): ndarray | None
+        + sleep(s: float)
+        + publish_result(payload: str)
+        + encode_photo(frame: ndarray): bytes | None
+    }
+    class "fall_check" as fall_mod <<module>> {
+        + run_fall_check(event: FallEvent, judge: FallJudge, steps: FallCheckSteps): str
+        + is_moving(first: ndarray, second: ndarray): bool
+        + bgr_from_buffer(data: bytes, width: int, height: int, step: int, encoding: str): ndarray
+        + encode_small_jpeg(frame: ndarray): bytes | None
+        + describe_result(payload: str): str
+    }
+}
+
+package "#80 (최소리)" {
+    class StopPolicy {
+        + decide(reading: ObstacleReading | None, now: float): SpeedDecision
+        + reset(): None
+    }
+    class DepthObstacleSensor
+}
+
+package "차에서만 실행 (ROS2·MQTT)" {
+    class WatchOutCarNode {
+        - _driver: CarDriver
+        - _sensor: DepthObstacleSensor
+        - _judge: DemoJudge
+        - _lock: Lock
+        - _fall_busy: Lock
+        - _motion_done: Event
+        + start_mqtt(): None
+        + stop_now(): None
+        - _handle_command(cmd: Command): None
+        - _handle_fall(event: FallEvent): None
+        - _on_timer(): None
+    }
+}
+
+Motion --> MotionKind
+motion_mod --> Motion
+motion_mod --> MotionLimits
+CarDriver --> Motion
+CarDriver --> Tick
+Tick --> Finish
+CarDriver o-- SpeedGate
+SpeedGate <|.. StopPolicy
+FallJudge <|.. DemoJudge
+fall_mod --> FallJudge
+fall_mod --> FallCheckSteps
+WatchOutCarNode *-- CarDriver
+WatchOutCarNode *-- DepthObstacleSensor
+WatchOutCarNode *-- DemoJudge
+WatchOutCarNode --> motion_mod
+WatchOutCarNode --> fall_mod
+
+note bottom of WatchOutCarNode
+  MQTT: watchout/cars/{id}/cmd·fall 받기, status·fall/result 보내기
+  UDP 47474로 1초마다 알리기
+  ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다,
+  ascamera depth0·rgb0 받기
+end note
+@enduml
+
+@startuml real-car-link-sequence
+title 실제 로봇카: 명령과 낙상 확인 흐름 (#82)
+participant "📱 폰 앱" as Phone
+participant "MQTT 브로커\n(차 mosquitto)" as Broker
+participant "WatchOutCarNode" as Node
+participant "CarDriver\n+ StopPolicy" as Driver
+participant "fall_check" as Fall
+participant "바퀴\n/controller/cmd_vel" as Wheels
+participant "카메라\ndepth0·rgb0" as Cam
+
+== 찾기·연결 ==
+Node -> Phone : UDP 47474 {"type":"watchout_car","id":"wo-pi",...} (1초마다)
+Phone -> Broker : 연결, status·fall/result 구독
+Node -> Broker : status {"state":"idle"}
+Broker -> Phone
+
+== 명령 (예: 이리 와) ==
+Phone -> Broker : cmd {"cmd":"approach",...}
+Broker -> Node
+Node -> Driver : plan_motion → start(FORWARD, 5초)
+Node -> Phone : status moving "사용자 쪽으로 다가갑니다"
+loop 0.1초마다
+    Cam -> Node : 거리 사진 → ObstacleReading
+    Node -> Driver : tick(reading, now)
+    Driver --> Node : 속도 (70cm부터 감속, 40cm 멈춤, 값 없으면 0)
+    Node -> Wheels : Twist
+end
+Driver --> Node : 끝남 BLOCKED(1초 넘게 장애물 앞) / TIME_UP
+Node -> Phone : status idle "사용자 앞에 왔어요"
+
+== 멈춤 (언제든 가장 먼저) ==
+Phone -> Broker : cmd {"cmd":"stop"}
+Broker -> Node
+Node -> Driver : stop()
+Node -> Wheels : 0 속도 (타이머를 기다리지 않고 바로)
+
+== 낙상 의심 ==
+Phone -> Broker : fall {"event":"fall_suspected","ts":T,"impact_g":G}
+Broker -> Node
+Node -> Fall : run_fall_check (따로 스레드, 그동안 멈춤만 받음)
+Fall -> Phone : status moving "사용자에게 가는 중"
+Fall -> Driver : 다가가기 (위 루프와 같음, 끝날 때까지 기다림)
+Fall -> Phone : status checking "카메라로 확인 중"
+Fall -> Cam : 컬러 사진 (메모리에만)
+Fall -> Fall : 쓰러짐 판단 (데모 auto/ask/deny → #46 AI)
+alt 쓰러짐 확정
+    Fall -> Cam : 1초 뒤 한 장 더 → 움직임 비교
+    Fall -> Phone : fall/result {"confirmed":true,"ts":T,"impact_g":G,"moving":..,"photo_b64":..}
+    note right of Phone : 보호자 알림·문자·119 시뮬레이션은 폰이 한다
+else 아님
+    Fall -> Phone : fall/result {"confirmed":false,"ts":T,"impact_g":G} (사진 없음)
+end
+Fall -> Phone : status idle
+
+== 통신 끊김 ==
+Broker -x Node : 연결 끊김
+Node -> Wheels : 0 속도 (스스로 멈춤)
+@enduml

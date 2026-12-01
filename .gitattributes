@@ -1,3 +1,5 @@
 # 줄바꿈 고정: gradlew는 Linux CI에서 실행되므로 LF, .bat은 CRLF
 android/gradlew text eol=lf
 *.bat text eol=crlf
+# 차(Linux)에서 실행하는 셸 스크립트는 LF여야 한다 (#100)
+*.sh text eol=lf
