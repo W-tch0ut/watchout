@@ -27,37 +27,26 @@ class PatientViewModelTest {
 
     // lazy: 가짜 메인 디스패처를 끼운 뒤에 만든다
     private val vm by lazy {
-        PatientViewModel("patient", "홍길동", links, alerts, sms, testPhoto = { photo }, clock = { 0L })
+        PatientViewModel("patient", { "홍길동" }, links, alerts, sms, testPhoto = { photo }, clock = { 0L })
     }
 
     private val daughter = Guardian("g1", "김딸", "딸", "01000000001")
     private val son = Guardian("g2", "김아들", "아들", "01000000002")
 
     @Test
-    fun `초대하면 코드를 만들고 그 보호자 번호로 코드를 문자로 보낸다`() {
-        vm.sendInvite(daughter)
+    fun `초대하면 코드를 만들어 화면에 보여 주고 문자는 보내지 않는다 (#114)`() {
+        vm.createInvite(daughter)
 
         assertEquals(FakeLinkRepository.StoredInvite("patient", "홍길동", "g1", expired = false), links.invites["123456"])
-        val (phone, text) = sms.sent.single()
-        assertEquals("01000000001", phone)
-        assertTrue(text.contains("123456"))
-        assertEquals(InviteResult("김딸", "123456", smsSent = true), vm.state.value.invite)
+        assertEquals(InviteResult("김딸", "123456"), vm.state.value.invite)
         assertNull(vm.state.value.invitingId)
+        assertTrue(sms.sent.isEmpty()) // 초대 코드는 문자로 가지 않는다
     }
 
     @Test
-    fun `문자 권한이 없으면 문자 없이 코드만 보여준다`() {
-        sms.permitted = false
-        vm.sendInvite(daughter)
-
-        assertTrue(sms.sent.isEmpty())
-        assertEquals(InviteResult("김딸", "123456", smsSent = false), vm.state.value.invite)
-    }
-
-    @Test
-    fun `코드를 못 만들면 안내하고 문자도 보내지 않는다`() {
+    fun `코드를 못 만들면 안내한다`() {
         links.failCreate = true
-        vm.sendInvite(daughter)
+        vm.createInvite(daughter)
 
         assertEquals(LinkError.INVITE_FAILED.message, vm.state.value.errorMessage)
         assertTrue(sms.sent.isEmpty())

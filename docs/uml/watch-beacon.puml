@@ -60,10 +60,17 @@ package "com.watchout.wear (:wear)" {
         - KeepScreenBright()
     }
     class WatchOutService {
-        - sendCommand(cmd: CarCommand, source: String, gesture: String?)
+        + onGesture(gesture: CustomGesture): Unit
+    }
+    class PhoneCommands <<object>> {
+        + send(context: Context, cmd: CarCommand, source: String, gesture: String?): Unit
+        + send(context: Context, json: String, wireCmd: String?, logLine: String): Unit
+    }
+    class Notifications <<object>> {
+        + ID_BEACON: Int
     }
     class PhoneCommandSender {
-        + send(command: RobotCommand)
+        + send(command: RobotCommand): Unit
     }
     class MainActivity
     class PhoneLink <<object>> {
@@ -105,8 +112,10 @@ Beacon *-- BeaconBlinker
 Beacon --> DemoState : beacon 값을 바꾼다
 Beacon --> PhoneLink : 앱 띄우는 알림
 DemoState --> BeaconUi
-WatchOutService --> Beacon : 제스처·버튼 명령
-PhoneCommandSender --> Beacon : 음성 명령
+WatchOutService --> PhoneCommands : 제스처·버튼 명령
+PhoneCommandSender --> PhoneCommands : 음성 명령
+PhoneCommands --> Beacon : onCommandSent(wireCmd)
+Beacon --> Notifications : 알림 id
 MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
 MainActivity --> Beacon : 빛 신호 테스트 / 눌러서 끄기
 PhoneLink --> Beacon : onCarState (#105)
@@ -125,7 +134,7 @@ participant "로봇카\n(팔 카메라)" as car
 사용자 -> svc : 부르기 제스처 (또는 음성 "이리 와")
 svc -> phone : {"cmd":"approach",...}
 phone -> car : watchout/cars/{id}/cmd
-svc -> beacon : onCommandSent("approach")
+svc -> beacon : PhoneCommands → onCommandSent("approach")
 beacon -> ui : 흰 화면 250ms ↔ 검은 화면 250ms\n(화면 켜짐 유지, 최대 밝기)
 car -> car : 조금 돌고 1초 멈춤 반복,\n팔 카메라로 1초에 2번 깜빡이는 빛 찾기\n(로봇팔·로봇카 담당, 다음 이슈)
 car -> phone : status {"state":"moving"}

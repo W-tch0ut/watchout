@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import com.watchout.gesture.Ppg
 import com.watchout.gesture.SampleRateLimiter
 import com.watchout.gesture.SensorSample
@@ -30,31 +31,41 @@ class SensorStreamer(context: Context) : SensorEventListener {
     private val ppgSensor: Sensor? = sensorManager.getSensorList(Sensor.TYPE_ALL).firstOrNull { it.stringType == Ppg.STRING_TYPE }
 
     private val latestGyro = FloatArray(3)
-    private var latestPpg = Float.NaN
     private val rateLimiter = SampleRateLimiter(MIN_INTERVAL_MS)
-    private var listener: ((SensorSample) -> Unit)? = null
-    private var pressureListener: ((Long, Float) -> Unit)? = null
+
+    // start/stop(메인 스레드)이 쓰고 센서 스레드가 읽으므로 @Volatile
+    @Volatile private var latestPpg = Float.NaN
+    @Volatile private var listener: ((SensorSample) -> Unit)? = null
+    @Volatile private var pressureListener: ((Long, Float) -> Unit)? = null
 
     val isAvailable: Boolean get() = accelerometer != null && gyroscope != null
 
     /**
      * @param onPressure (시각 ms, 기압 hPa). 기압계가 없으면 불리지 않는다
+     * @param handler 센서 값을 받을 스레드. null이면 화면(메인) 스레드. 감지 서비스는 전용 스레드를 넘겨 화면이 버벅이지 않게 한다 (#113)
      * @return 센서가 없으면 false
      */
-    fun start(onPressure: ((Long, Float) -> Unit)? = null, onSample: (SensorSample) -> Unit): Boolean {
+    fun start(
+        onPressure: ((Long, Float) -> Unit)? = null,
+        handler: Handler? = null,
+        onSample: (SensorSample) -> Unit,
+    ): Boolean {
         if (!isAvailable) return false
         stop()
         listener = onSample
         pressureListener = onPressure
         rateLimiter.reset()
         latestPpg = Float.NaN
-        sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US)
-        sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US)
+        // 가속도·자이로는 서로 짝을 맞춰야 해서 바로바로 받는다
+        sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US, handler)
+        sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US, handler)
+        // 기압계는 0.5초씩 모아서 받는다 (CPU를 덜 깨워 배터리 절약, 높이에는 충분).
+        // 심박 광센서는 제스처 모양에 쓰여 움직임과 시각이 맞아야 해서 바로바로 받는다
         if (onPressure != null && barometer != null) {
-            sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME, BATCH_US, handler)
         }
         // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
-        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST) }
+        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, handler) }
         return true
     }
 
@@ -87,7 +98,14 @@ class SensorStreamer(context: Context) : SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     companion object {
+        /** 가속도·자이로가 있는가. 화면에서 버튼을 켤지 정할 때 쓴다 (센서를 켜지 않는다) */
+        fun hasMotionSensors(context: Context): Boolean {
+            val sm = context.getSystemService(SensorManager::class.java)
+            return sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
+        }
+
         const val SAMPLING_PERIOD_US = 20_000 // 50Hz
+        private const val BATCH_US = 500_000
         private const val MIN_INTERVAL_MS = 18L
     }
 }

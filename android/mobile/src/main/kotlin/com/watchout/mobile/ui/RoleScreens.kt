@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.profile.ProfileError
 import com.watchout.mobile.profile.UserRole
 
@@ -79,15 +78,8 @@ fun RoleSelectScreen(
     }
 }
 
-/** 두 모드 화면 위쪽 공통 줄: 제목 + 계정 + [모드 바꾸기] [로그아웃] */
+/** 탭 화면 맨 위 줄: 앱 이름 (#113). 계정·[모드 바꾸기]·[로그아웃]은 두 모드 모두 ⚙️ 설정 탭에만 있다. */
 @Composable
-fun ModeHeader(title: String, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            Text(user.email ?: user.displayName ?: "", style = MaterialTheme.typography.bodySmall)
-        }
-        TextButton(onClick = onChangeMode) { Text("모드 바꾸기") }
-        TextButton(onClick = onSignOut) { Text("로그아웃") }
-    }
+fun AppTitle() {
+    Text("Watch-out", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
 }

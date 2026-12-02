@@ -1,7 +1,5 @@
 package com.watchout.gesture
 
-import kotlin.math.sqrt
-
 /**
  * 낙상·"쿵!" 기준값을 실제 움직임에 맞추기 위한 측정 도구 (#45, 개발자 모드에서만 쓴다).
  *
@@ -33,7 +31,7 @@ class ImpactProbe(
     private var lastTrigger: Long? = null
 
     fun onSample(s: SensorSample): Summary? {
-        val g = sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az) / MotionSegmenter.GRAVITY
+        val g = s.accelG()
         val t = s.timestampMs
         while (times.isNotEmpty() && t - times.first() > lookbackMs) {
             times.removeFirst()

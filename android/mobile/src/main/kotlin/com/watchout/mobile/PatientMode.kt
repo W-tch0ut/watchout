@@ -1,0 +1,238 @@
+package com.watchout.mobile
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.watchout.gesture.LinkState
+import com.watchout.mobile.alert.TestPhoto
+import com.watchout.mobile.auth.AppUser
+import com.watchout.mobile.backup.SettingsViewModel
+import com.watchout.mobile.car.CarHub
+import com.watchout.mobile.car.CarLinkState
+import com.watchout.mobile.car.CarViewModel
+import com.watchout.mobile.chat.ChatHub
+import com.watchout.mobile.chat.GuardianRelay
+import com.watchout.mobile.chat.PetProfile
+import com.watchout.mobile.gesture.GestureViewModel
+import com.watchout.mobile.guardian.GuardianViewModel
+import com.watchout.mobile.onboarding.OnboardingFacts
+import com.watchout.mobile.patient.PatientViewModel
+import com.watchout.mobile.sms.SmsViewModel
+import com.watchout.mobile.ui.CarScreen
+import com.watchout.mobile.ui.ChatScreen
+import com.watchout.mobile.ui.GestureScreen
+import com.watchout.mobile.ui.GuardianScreen
+import com.watchout.mobile.ui.InviteStep
+import com.watchout.mobile.ui.OnboardingScreen
+import com.watchout.mobile.ui.PatientHome
+import com.watchout.mobile.ui.PatientTab
+import com.watchout.mobile.ui.PetEditor
+import com.watchout.mobile.ui.SettingsScreen
+import com.watchout.mobile.ui.SmsScreen
+import kotlinx.coroutines.delay
+
+/** ⚙️ 설정 안에서 여는 화면 (#113). 아래 탭을 줄이려고 설정 안에 넣었다 */
+private enum class SettingsPage { GUARDIANS, CAR, SMS }
+
+/**
+ * 본인(환자) 모드 (#110, #113). 튜토리얼을 아직 안 마쳤으면 [OnboardingScreen], 마쳤으면 [PatientHome] 탭.
+ * 두 곳이 **같은 탭 화면과 같은 ViewModel**을 쓴다. 그래서 튜토리얼에서 등록한 것이 탭에 그대로 보인다.
+ *
+ * 아래 탭: 🚗 로봇카(기록)·💬 채팅·(워치를 쓰면) ✋ 제스처·⚙️ 설정. 로봇카 연결·보호자·문자·워치는 설정 안에 있다.
+ */
+@Composable
+fun PatientMode(
+    container: AppContainer,
+    user: AppUser,
+    sessionKey: String,
+    onEditName: (String) -> Unit,
+    nameOf: NameOf,
+    onChangeMode: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val context = LocalContext.current
+    var onboarded by remember(user.uid) { mutableStateOf(container.onboardingStore.isDone(user.uid)) }
+    fun setOnboarded(done: Boolean) {
+        container.onboardingStore.setDone(user.uid, done)
+        onboarded = done
+    }
+    // 워치를 쓰는가 (#113). 안 쓰면 제스처 탭·단계를 숨기고 채팅으로 안내한다
+    var usesWatch by remember(user.uid) { mutableStateOf(container.onboardingStore.usesWatch(user.uid)) }
+    fun setUsesWatch(uses: Boolean) {
+        container.onboardingStore.setUsesWatch(user.uid, uses)
+        usesWatch = uses
+    }
+
+    // ── ViewModel ──
+    val myName by rememberUpdatedState(user.shownName)
+    val guardianVm: GuardianViewModel = viewModel(
+        key = "guardians:$sessionKey",
+        factory = GuardianViewModel.factory(user.uid, container.guardianRepository),
+    )
+    val smsVm: SmsViewModel = viewModel(key = "sms:$sessionKey", factory = SmsViewModel.factory(container.smsSettingsStore))
+    val settingsVm: SettingsViewModel = viewModel(
+        key = "settings:$sessionKey",
+        factory = SettingsViewModel.factory(user.uid, container.backupManager),
+    )
+    // 보호자 연결(초대)·테스트 응급 알림 (#50). 보호자 화면과 튜토리얼 "보호자 앱 연결" 단계가 같이 쓴다
+    val patientVm: PatientViewModel = viewModel(
+        key = "patient:$sessionKey",
+        factory = PatientViewModel.factory(
+            uid = user.uid,
+            patientName = { myName },
+            linkRepo = container.linkRepository,
+            alertRepo = container.alertRepository,
+            sms = container.smsSender,
+            testPhoto = TestPhoto::create,
+        ),
+    )
+    val carVm: CarViewModel = viewModel(key = "car", factory = CarViewModel.factory(container.carFinder, container.carSession))
+
+    val guardians by guardianVm.guardians.collectAsStateWithLifecycle()
+    val smsState by smsVm.state.collectAsStateWithLifecycle()
+    // 저장된 문자 내용 (화면에서 고치는 중인 값이 아니라). 저장할 때마다 다시 읽는다
+    val savedSms = remember(smsState.saved, smsState.dirty) { container.smsSettingsStore.load() }
+    // 백업을 불러오면 문자 화면도 새로 읽는다 (설정 탭·튜토리얼 첫 화면 어디서 불러오든)
+    val settingsState by settingsVm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(settingsState.message) { if (settingsState.message != null) smsVm.reload() }
+
+    // 설정에 보일 로봇카·워치 상태, 로봇카 정보
+    val carLink by CarHub.link.collectAsStateWithLifecycle()
+    var watchConnected by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            watchConnected = container.watchRepository.isWatchConnected()
+            delay(5_000)
+        }
+    }
+    val petName by PetProfile.name.collectAsStateWithLifecycle()
+    val petImage by PetProfile.image.collectAsStateWithLifecycle()
+
+    // 환자 모드: 채팅은 이 폰이 직접, 보호자 질문에 답하기, 로봇카 정보를 서버에도 (#113)
+    LaunchedEffect(user.uid) {
+        ChatHub.remote = null
+        PetProfile.syncUp(context, user.uid, container.profileRepository)
+    }
+    LaunchedEffect(user.uid, user.shownName) {
+        GuardianRelay.startInbox(context, user.uid, patientName = { user.shownName }, petName = { PetProfile.name.value })
+    }
+
+    // ── 화면 ──
+    val guardiansPage: @Composable () -> Unit = { GuardianScreen(vm = guardianVm, patientVm = patientVm) }
+    val carPage: @Composable () -> Unit = { CarScreen(vm = carVm) } // 연결·끊기
+    val smsPage: @Composable () -> Unit = { SmsScreen(vm = smsVm) }
+
+    val tabContent: @Composable (PatientTab) -> Unit = { tab ->
+        when (tab) {
+            // 🚗 탭: 로봇카 상태와 최근 기록 (연결·끊기는 ⚙️ 설정)
+            PatientTab.CAR -> CarScreen(vm = carVm, manage = false)
+            PatientTab.GESTURES -> GestureScreen(
+                vm = viewModel(key = "gestures", factory = GestureViewModel.factory(container.watchRepository)),
+            )
+            PatientTab.GUARDIANS -> guardiansPage()
+            PatientTab.SMS -> smsPage()
+            PatientTab.CHAT -> ChatScreen()
+            PatientTab.SETTINGS -> {
+                var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+                val sub = page
+                if (sub != null) {
+                    BackHandler { page = null }
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { page = null }, modifier = Modifier.statusBarsPadding()) { Text("← 설정") }
+                        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
+                            when (sub) {
+                                SettingsPage.GUARDIANS -> guardiansPage()
+                                SettingsPage.CAR -> carPage()
+                                SettingsPage.SMS -> smsPage()
+                            }
+                        }
+                    }
+                } else {
+                    SettingsScreen(
+                        vm = settingsVm,
+                        user = user,
+                        onEditName = onEditName,
+                        onChangeMode = onChangeMode,
+                        onSignOut = onSignOut,
+                        guardianCount = guardians.size,
+                        smsReady = savedSms.name.isNotBlank() && savedSms.address.isNotBlank(),
+                        onOpenGuardians = { page = SettingsPage.GUARDIANS },
+                        onOpenSms = { page = SettingsPage.SMS },
+                        usesWatch = usesWatch != false,
+                        onUsesWatch = ::setUsesWatch,
+                        watchConnected = watchConnected,
+                        carStatus = settingsCarStatus(carLink),
+                        carConnected = carLink.state == LinkState.CONNECTED,
+                        onOpenCar = { page = SettingsPage.CAR },
+                        pet = PetEditor(
+                            name = petName,
+                            image = petImage,
+                            editable = true,
+                            onRename = { PetProfile.setName(context, it, user.uid, container.profileRepository) },
+                            onPhoto = { PetProfile.setPhoto(context, it, user.uid, container.profileRepository) },
+                            onClearPhoto = { PetProfile.clearPhoto(context, user.uid, container.profileRepository) },
+                        ),
+                        onReplayTutorial = { setOnboarded(false) },
+                        onResetDone = {
+                            smsVm.reload()
+                            patientVm.unlinkAll() // 보호자 앱 연결도 끊는다 (연락처만 지우면 보호자가 계속 알림을 볼 수 있다)
+                            ChatHub.clear(context)
+                            setOnboarded(false) // 초기화하면 처음 설정부터 다시
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (!onboarded) {
+        OnboardingScreen(
+            facts = OnboardingFacts(
+                guardianCount = guardians.size,
+                savedSms = savedSms,
+                usesWatch = usesWatch,
+                carConnected = carLink.state == LinkState.CONNECTED,
+            ),
+            settingsVm = settingsVm,
+            watch = container.watchRepository,
+            onChooseWatch = ::setUsesWatch,
+            linkContent = { InviteStep(guardians = guardians, patientVm = patientVm, nameOf = nameOf) },
+            carSetup = carPage,
+            onFinish = { setOnboarded(true) },
+            content = tabContent,
+        )
+    } else {
+        PatientHome(
+            tabs = listOf(PatientTab.CAR, PatientTab.CHAT, PatientTab.GESTURES, PatientTab.SETTINGS)
+                .filter { it != PatientTab.GESTURES || usesWatch != false },
+            content = tabContent,
+        )
+    }
+}
+
+/** ⚙️ 설정의 🚗 로봇카 줄에 보일 상태 */
+private fun settingsCarStatus(link: CarLinkState): String = when (link.state) {
+    LinkState.CONNECTED -> "${link.car?.name} 연결됨" + link.message.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+    LinkState.CONNECTING -> "연결 중…"
+    LinkState.ERROR -> "연결 끊김 (다시 연결 중)"
+    LinkState.OFF -> "⚠ 연결 안 됨 · 눌러서 로봇카 찾기"
+}

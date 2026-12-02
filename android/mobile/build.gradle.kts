@@ -78,6 +78,8 @@ dependencies {
     implementation(libs.firebase.firestore)
     // 앱이 꺼져 있어도 오는 보호자 푸시 알림 (#77)
     implementation(libs.firebase.messaging)
+    // 펫 채팅(#113): 못 알아들은 말을 서버 함수(petChat → OpenAI)로 해석
+    implementation(libs.firebase.functions)
     // Firebase의 Task를 코루틴(await)으로 기다리기
     implementation(libs.kotlinx.coroutines.play.services)
 
@@ -88,6 +90,8 @@ dependencies {
 
     // 워치와 같은 메시지 규약(WatchLink)·로봇카 찾기(CarScanner) (#42 데모)
     implementation(project(":gesture"))
+    // 펫 채팅(#113): 명령 메시지·낱말 해석기·대화 처리 (워치 음성 명령과 같은 것)
+    implementation(project(":command"))
     // 워치와 로봇카 선택·상태를 주고받는다 (Wear OS Data Layer)
     implementation(libs.play.services.wearable)
     // 로봇카와 MQTT로 통신한다 (폰이 로봇카와 직접 연결하고, 워치 명령은 폰을 거쳐 간다)
@@ -95,5 +99,7 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)
+    // 백업(#110)이 쓰는 org.json은 안드로이드에만 있어서, PC 테스트에는 같은 라이브러리를 넣는다
+    testImplementation(libs.org.json)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

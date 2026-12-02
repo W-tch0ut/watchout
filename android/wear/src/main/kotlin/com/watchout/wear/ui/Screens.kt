@@ -43,6 +43,7 @@ import com.watchout.wear.GestureToolViewModel
 import com.watchout.wear.LiveMotion
 import com.watchout.wear.RecordPhase
 import com.watchout.wear.demo.DemoState
+import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.connectionSummary
 import java.util.Locale
 
@@ -88,7 +89,7 @@ internal fun KeepScreenOn() {
 
 /** 제목. 7번 연달아 누르면 개발자 모드를 켜고 끈다 (안드로이드 '빌드 번호 7번 누르기'와 같은 방식) */
 @Composable
-private fun DevTitle(onTitleTap: () -> Unit, small: Boolean = false) {
+internal fun DevTitle(onTitleTap: () -> Unit, small: Boolean = false) {
     Text(
         "WatchOut",
         style = if (small) MaterialTheme.typography.caption1 else MaterialTheme.typography.title3,
@@ -117,7 +118,7 @@ private fun HomeScreen(
     sensorsAvailable: Boolean,
     onCar: () -> Unit,
     onGestures: () -> Unit,
-    onVoice: () -> Unit,
+    onChat: () -> Unit,
     onTitleTap: () -> Unit,
 ) {
     val connected = DemoState.connection == DemoState.Connection.CONNECTED
@@ -135,7 +136,8 @@ private fun HomeScreen(
                 onClick = onGestures,
                 enabled = sensorsAvailable,
             )
-            HomeChip("🎤 음성 명령", widthFraction = 0.72f, onClick = onVoice)
+            // 이 워치에는 기기 안 음성 인식이 없어 음성 명령 대신 채팅(키보드 음성 입력)을 둔다 (#113). 음성 명령은 개발자 메뉴에
+            HomeChip("💬 채팅", widthFraction = 0.72f, onClick = onChat)
         }
     }
 }
@@ -156,13 +158,15 @@ private val HOME_CHIP_HEIGHT = 40.dp
 
 @Composable
 fun MenuScreen(
-    vm: GestureToolViewModel,
+    sensorsAvailable: Boolean,
+    tools: GestureToolViewModel?,
     onRecognize: () -> Unit,
     onCollect: () -> Unit,
     onSamsungCollect: () -> Unit,
     onCar: () -> Unit,
     onGestures: () -> Unit,
     onVoice: () -> Unit,
+    onChat: () -> Unit,
     onFall: () -> Unit,
     onBeaconTest: () -> Unit,
     gestureCount: Int,
@@ -174,21 +178,28 @@ fun MenuScreen(
     val titleTap: () -> Unit = { onTitleTap()?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
 
     // 사용자 화면은 버튼이 세 개뿐이라 스크롤 없이 한 화면에 고정한다
+    // 짝인 폰이 보호자 모드면 감지·제스처 없이 안내만 (#113)
+    if (!devMode && DemoState.role == PhoneLink.ROLE_GUARDIAN) {
+        GuardianWatchScreen(onTitleTap = titleTap)
+        return
+    }
     if (!devMode) {
         HomeScreen(
             gestureCount = gestureCount,
-            sensorsAvailable = vm.sensorsAvailable,
+            sensorsAvailable = sensorsAvailable,
             onCar = onCar,
             onGestures = onGestures,
-            onVoice = onVoice,
+            onChat = onChat,
             onTitleTap = titleTap,
         )
         return
     }
 
+    // 개발 도구 ViewModel은 개발자 모드에서만 만든다 (MainActivity)
+    val vm = tools ?: return
     ListScreen {
         item { DevTitle(onTitleTap = titleTap) }
-        if (!vm.sensorsAvailable) {
+        if (!sensorsAvailable) {
             item { Text("⚠ 가속도·자이로 센서가 없어요", color = Color(0xFFFF8A80), textAlign = TextAlign.Center) }
         }
         // ----- 사용자 화면: 로봇카, 내 제스처, 음성 명령 (낙상 감지는 연결되면 뒤에서 돌고, 감지되면 팝업만 뜬다) -----
@@ -206,7 +217,7 @@ fun MenuScreen(
                 label = { Text("✋ 내 제스처") },
                 secondaryLabel = { Text("${gestureCount}개 등록됨") },
                 onClick = onGestures,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
             )
         }
         item {
@@ -244,7 +255,7 @@ fun MenuScreen(
                 label = { Text("실시간 인식") },
                 secondaryLabel = { Text("제스처를 하면 이름을 알려줘요") },
                 onClick = onRecognize,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
             )
         }
         item {
@@ -253,7 +264,7 @@ fun MenuScreen(
                 label = { Text("데이터 모으기") },
                 secondaryLabel = { Text("AI 학습용 녹화") },
                 onClick = onCollect,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }
@@ -263,7 +274,7 @@ fun MenuScreen(
                 label = { Text("삼성 제스처 수집") },
                 secondaryLabel = { Text("유니버설 제스처 센서 기록") },
                 onClick = onSamsungCollect,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }

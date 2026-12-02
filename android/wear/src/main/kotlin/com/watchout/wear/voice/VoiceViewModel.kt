@@ -1,10 +1,6 @@
 package com.watchout.wear.voice
 
 import android.app.Application
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.speech.SpeechRecognizer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +10,7 @@ import com.watchout.command.CommandSender
 import com.watchout.command.RobotCommand
 import com.watchout.command.VoiceConversation
 import com.watchout.command.VoiceResult
+import com.watchout.wear.demo.Haptics
 
 /** 음성 화면이 그릴 상태 */
 sealed interface VoiceUiState {
@@ -43,14 +40,6 @@ class VoiceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 폰으로 보낸다 → 폰이 로봇카에 전달한다 (#42). Logcat(WatchOutCmd)에도 명령 JSON을 남긴다. */
     private val sender: CommandSender = PhoneCommandSender(app)
-
-    private val vibrator: Vibrator =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            app.getSystemService(VibratorManager::class.java).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            app.getSystemService(Vibrator::class.java)
-        }
 
     var state by mutableStateOf<VoiceUiState>(
         if (speech.isAvailable) VoiceUiState.Idle() else VoiceUiState.Unavailable,
@@ -137,12 +126,12 @@ class VoiceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun vibrate(ms: Long) {
-        vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        Haptics.oneShot(getApplication(), ms)
     }
 
     /** "못 알아들었어요" 진동: 짧게 두 번. 명령을 보냈을 때(한 번)와 손목으로 구분된다. */
     private fun vibrateFail() {
-        vibrator.vibrate(VibrationEffect.createWaveform(FAIL_PATTERN_MS, -1))
+        Haptics.pulse(getApplication(), FAIL_PATTERN_MS)
     }
 
     override fun onCleared() {

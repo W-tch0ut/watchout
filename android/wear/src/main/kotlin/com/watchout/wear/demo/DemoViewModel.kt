@@ -13,16 +13,11 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.GesturePresets
-import com.watchout.gesture.SensorSample
 import com.watchout.gesture.TapCounter
 import com.watchout.gesture.WatchLink
-import com.watchout.gesture.WearingHand
-import com.watchout.wear.SensorStreamer
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 데모 화면용 ViewModel: 내 제스처 목록·삭제, 개발자 모드, 낙상 감지 설정.
@@ -119,27 +114,20 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     var regPhase by mutableStateOf<RegPhase>(RegPhase.Ready)
         private set
     val regShapes = mutableStateListOf<FloatArray>()
-    private val streamer = SensorStreamer(app)
-    private var buffer: MutableList<SensorSample>? = null
-    private val recent = com.watchout.gesture.RecentSamples()
+    private val capture = GestureCapture(app)
     private var regJob: Job? = null
 
     fun beginRegistration() {
-        DemoState.registering = true
+        DemoState.setRegistering(this, true)
         regShapes.clear()
         regPhase = RegPhase.Ready
-        recent.clear()
-        streamer.start {
-            recent.add(it)
-            buffer?.add(it)
-        }
+        capture.start()
     }
 
     fun endRegistration() {
         regJob?.cancel()
-        buffer = null
-        streamer.stop()
-        DemoState.registering = false
+        capture.stop()
+        DemoState.setRegistering(this, false)
     }
 
     /** 3초 세고 2.5초 녹화한 뒤, 동작 구간을 찾아 모양으로 저장한다 */
@@ -151,23 +139,18 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
                 delay(1000)
             }
             regPhase = RegPhase.Recording
-            val warmup = recent.snapshot() // 카운트다운 동안 값: 맥박 크기를 미리 잰다
-            val samples = mutableListOf<SensorSample>().also { buffer = it }
-            delay(RECORD_MS)
-            buffer = null
-            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand(), warmup) }
-            if (segment == null) {
-                val why = withContext(Dispatchers.Default) { DtwMatcher.whyNoSegment(samples.toList(), hand(), warmup) }
-                regPhase = RegPhase.Failed("동작이 안 잡혔어요\n$why")
-            } else {
-                regShapes.add(DtwMatcher.shape(segment))
-                regPhase = RegPhase.Added(regShapes.size)
+            when (val r = capture.record()) {
+                is GestureCapture.Result.NoSegment -> regPhase = RegPhase.Failed("동작이 안 잡혔어요\n${r.why}")
+                is GestureCapture.Result.Shape -> {
+                    regShapes.add(r.shape)
+                    regPhase = RegPhase.Added(regShapes.size)
+                }
             }
         }
     }
 
     fun saveGesture(name: String, command: CarCommand) {
-        if (regShapes.size < MIN_SAMPLES) return
+        if (regShapes.size < WatchLink.MIN_SAMPLES) return
         val gesture: CustomGesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, regShapes.toList())
         store.add(gesture)
         reloadGestures()
@@ -175,17 +158,9 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
         regPhase = RegPhase.Saved
     }
 
-    private fun hand(): WearingHand = runCatching {
-        WearingHand.valueOf(getApplication<Application>().getSharedPreferences("gesture_tool", Context.MODE_PRIVATE).getString("hand", null) ?: "")
-    }.getOrDefault(WearingHand.LEFT)
-
     override fun onCleared() = endRegistration()
 
     companion object {
-        const val MIN_SAMPLES = WatchLink.MIN_SAMPLES
-        const val GOOD_SAMPLES = WatchLink.GOOD_SAMPLES
-        private const val RECORD_MS = 2500L
-
         /** 제스처 이름 후보 → 추천 명령 (폰과 같은 목록) */
         val NAME_PRESETS: List<Pair<String, CarCommand>> = GesturePresets.ALL
     }

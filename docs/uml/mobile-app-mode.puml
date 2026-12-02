@@ -52,27 +52,41 @@ package "com.watchout.mobile.ui" {
     class RoleScreens <<Composable>> {
         + LoadingScreen(): Unit
         + RoleSelectScreen(current: UserRole?, isSaving: Boolean, error: ProfileError?, canCancel: Boolean, ...): Unit
-        + ModeHeader(title: String, user: AppUser, ...): Unit
+        + AppTitle(): Unit
     }
-    class GuardianScreen <<Composable>> {
-        + GuardianScreen(vm: GuardianViewModel, patientVm: PatientViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit): Unit
-    }
-    class GuardianHomeScreen <<Composable>> {
-        + GuardianHomeScreen(vm: GuardianHomeViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit): Unit
+    class TypedConfirmDialog <<Composable>> {
+        + TypedConfirmDialog(title: String, message: String, phrase: String, confirmLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit): Unit
     }
     class PatientHome <<Composable>> {
-        + PatientHome(content: (PatientTab) -> Unit): Unit
+        + PatientHome(tabs: List<PatientTab>, content: (PatientTab) -> Unit): Unit
     }
-    enum PatientTab {
-        CAR
-        GESTURES
-        GUARDIANS
-        SMS
+    class GuardianModeHome <<Composable>> {
+        + GuardianModeHome(content: (GuardianTab) -> Unit): Unit
     }
 }
 
-class MainActivity {
-    + onCreate(savedInstanceState: Bundle?): Unit
+package "com.watchout.mobile.safety" {
+    class SafetyPhrase <<object>> {
+        + guardianRemoval(g: Guardian): String
+        + carDisconnect(carName: String): String
+        + accountReset(name: String): String
+        + matches(typed: String, phrase: String): Boolean
+    }
+}
+
+package "com.watchout.mobile (화면 연결)" {
+    class MainActivity {
+        + onCreate(savedInstanceState: Bundle?): Unit
+    }
+    class "SignedInApp()" as SIA <<Composable>>
+    class AppNameState {
+        + value: String?
+        + checked: Boolean
+        + save(name: String): Unit
+        + reload(): Unit
+    }
+    class "PatientMode()" as PM <<Composable>>
+    class "GuardianMode()" as GM <<Composable>>
 }
 
 ProfileRepository <|.. FirestoreProfileRepository
@@ -80,22 +94,26 @@ RoleViewModel o-- ProfileRepository
 RoleViewModel *-- RoleUiState
 RoleUiState --> UserRole
 RoleUiState --> ProfileError
-MainActivity --> RoleViewModel
-MainActivity --> RoleScreens
-MainActivity --> PatientHome
-PatientHome --> PatientTab
-PatientHome --> GuardianScreen : 보호자 탭
-MainActivity --> GuardianHomeScreen
-GuardianScreen --> RoleScreens : ModeHeader
-GuardianHomeScreen --> RoleScreens : ModeHeader
-note bottom of GuardianHomeScreen : 연결·알림 클래스는 mobile-guardian.puml (#50)
-note bottom of PatientHome : 로봇카·제스처·문자 탭은 phone-watch-link.puml (#42)
+MainActivity --> SIA : 로그인했으면
+SIA --> RoleViewModel
+SIA --> RoleScreens
+SIA *-- AppNameState : 내 이름 (폰 ↔ 서버)
+SIA --> PM : 본인(환자)
+SIA --> GM : 보호자
+PM --> PatientHome
+GM --> GuardianModeHome
+TypedConfirmDialog --> SafetyPhrase
+note bottom of SIA : 로그아웃하면 GuardianRelay.stopInbox(), ChatHub.remote = null\n(같은 계정으로 다시 로그인해도 새로 시작)
+note bottom of TypedConfirmDialog : 보호자 삭제·로봇카 끊기·계정 초기화 (#113)\n문장을 똑같이 따라 써야 진행
+note bottom of PM : 탭: 🚗 로봇카 · 💬 채팅 · ✋ 제스처 · ⚙️ 설정\n보호자·문자·로봇카 연결은 ⚙️ 설정 안 (phone-watch-link.puml, mobile-onboarding-backup.puml)
+note bottom of GM : 탭: 🔔 알림 · 💬 채팅 · ⚙️ 설정 (mobile-guardian.puml)
 @enduml
 
 @startuml mobile-app-mode-flow
 title 로그인 후 어떤 화면을 보여줄까
 start
 :로그인 성공 (currentUser != null);
+:SignedInApp: 내 이름 확인 (없으면 NameSetupScreen);
 :RoleViewModel이 users/{uid}.role 구독;
 if (서버 응답 왔나?) then (아직)
   :LoadingScreen;
@@ -106,11 +124,11 @@ if (role이 없거나 "모드 바꾸기" 중?) then (예)
   :choose(role) → users/{uid}.role 저장;
 endif
 if (role) then (GUARDIAN)
-  :GuardianHomeScreen\n연결된 가족·받은 알림 (#50);
+  :GuardianMode\n🔔 알림 · 💬 채팅 · ⚙️ 설정 (#50, #113);
 else (PATIENT)
-  :PatientHome 탭 (#42)\n🚗 로봇카 · ✋ 제스처 · 👪 보호자 · ✉️ 문자;
-  :👪 보호자 탭 = GuardianScreen\n보호자 연락처 등록·수정 (#49)\n초대 문자·테스트 응급 알림 (#50);
+  :PatientMode\n🚗 로봇카 · 💬 채팅 · ✋ 제스처 · ⚙️ 설정 (#42, #113);
+  :⚙️ 설정 안: 보호자 연락처(GuardianScreen, #49·#50)\n응급 문자 · 로봇카 연결;
 endif
-:[모드 바꾸기] → 선택 화면 (취소하면 원래 화면);
+:⚙️ 설정 [모드 바꾸기] → 선택 화면 (취소하면 원래 화면);
 stop
 @enduml

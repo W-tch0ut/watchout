@@ -1,0 +1,43 @@
+package com.watchout.mobile.chat
+
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.watchout.command.ChatMessage
+import kotlinx.coroutines.tasks.await
+
+/**
+ * 채팅 기록을 계정에 저장한다 (#113): Firestore `users/{uid}/chatMessages/{id}` (본인만 읽고 쓴다).
+ * 폰을 바꾸거나 다른 폰에서 로그인해도 최근 대화가 돌아온다. 폰 안에도 계정별 파일로 같이 저장한다([ChatStore]).
+ * 한 줄 = 문서 하나, 키는 [ChatCodec] (보안 규칙 firebase/firestore.rules와 같아야 한다).
+ */
+object ChatCloud {
+    private const val RESTORE_LIMIT = 500L
+    const val MAX_TEXT = 1000
+    private val db get() = FirebaseFirestore.getInstance()
+    private fun col(uid: String) = db.collection("users").document(uid).collection("chatMessages")
+
+    /** 한 줄 올리기. 실패해도(오프라인) 대화는 막지 않는다 — Firestore가 인터넷이 돌아오면 보낸다 */
+    fun append(uid: String, m: ChatMessage) {
+        runCatching { col(uid).add(ChatCodec.toFields(m, maxText = MAX_TEXT)) }
+    }
+
+    /** 최근 대화 (오래된 것부터). 없거나 못 읽으면 빈 목록 */
+    suspend fun loadRecent(uid: String): List<ChatMessage> = runCatching {
+        col(uid).orderBy("ts", Query.Direction.DESCENDING).limit(RESTORE_LIMIT).get().await().documents
+            .map { d -> ChatCodec.fromFields(d::get) }
+            .reversed()
+    }.getOrDefault(emptyList())
+
+    /** 계정의 채팅 기록을 모두 지운다 (지우기·계정 초기화) */
+    suspend fun clear(uid: String) {
+        runCatching {
+            while (true) {
+                val docs = col(uid).limit(400).get().await().documents
+                if (docs.isEmpty()) break
+                val batch = db.batch()
+                docs.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+    }
+}

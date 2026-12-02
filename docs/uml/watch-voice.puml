@@ -86,11 +86,9 @@ package "com.watchout.wear (:wear)" {
         + onFinal(candidates: List<String>): Unit
         + onError(code: Int): Unit
     }
-    class LogCommandSender {
-        + send(command: RobotCommand): Unit
-    }
     class PhoneCommandSender {
         - app: Context
+        + {static} TAG: String
         + send(command: RobotCommand): Unit
     }
 }
@@ -109,7 +107,6 @@ Understood --> RobotCommand
 VoiceCommandParser --> VoiceResult
 VoiceConversation --> VoiceCommandParser
 
-CommandSender <|.. LogCommandSender
 CommandSender <|.. PhoneCommandSender
 VoiceScreen --> VoiceViewModel
 VoiceViewModel *-- OnDeviceSpeechInput
@@ -118,7 +115,7 @@ VoiceViewModel o-- PhoneCommandSender
 VoiceViewModel --> VoiceUiState
 OnDeviceSpeechInput --> Listener
 note bottom of PhoneCommandSender : #42: 명령에 source:"voice"·ts를 붙여\n폰으로 보낸다(Data Layer /watchout/msg/cmd).\n폰이 로봇카(MQTT)에 전달한다. (phone-watch-link.puml)
-note bottom of LogCommandSender : 처음 임시 구현 (Logcat만). 지금은 쓰지 않는다
+note right of PhoneCommandSender : 보내기·화면 기록·빛 신호는\ndemo.PhoneCommands가 제스처 명령과 같은 길로 한다\n(demo-watch-car.puml)
 @enduml
 
 @startuml

@@ -25,6 +25,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- 펫 채팅(#113): 종이비행기 → 삼성 음성 입력기를 바로 연다 -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
     </queries>
     <!-- 가속도·자이로는 200Hz로 읽는다. 200Hz까지는 HIGH_SAMPLING_RATE_SENSORS 권한이 필요 없다 -->
 
@@ -91,6 +95,28 @@
                 <data
                     android:host="*"
                     android:pathPrefix="/watchout/status"
+                    android:scheme="wear" />
+            </intent-filter>
+            <!-- 펫 채팅 대화(#113)와 폰 앱 모드(본인/보호자) -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/watchout/chat"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/watchout/role"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/watchout/pet_avatar"
                     android:scheme="wear" />
             </intent-filter>
             <intent-filter>

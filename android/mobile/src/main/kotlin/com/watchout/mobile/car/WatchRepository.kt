@@ -2,8 +2,8 @@ package com.watchout.mobile.car
 
 import android.content.Context
 import android.net.Uri
+import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.DataMapItem
-import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.watchout.gesture.GestureSummary
 import com.watchout.gesture.RegState
@@ -24,6 +24,9 @@ interface WatchRepository {
 
     /** 블루투스로 연결된 워치가 있는지 */
     suspend fun isWatchConnected(): Boolean
+
+    /** 연결된 워치에 WatchOut 워치 앱이 설치돼 있는지 (#113). 워치 앱이 알리는 capability로 본다 */
+    suspend fun isWatchAppInstalled(): Boolean = false
 
     /** 연결된 워치(모두)에 메시지를 보낸다. 받은 워치가 하나라도 있으면 true */
     suspend fun sendMessage(path: String, text: String): Boolean
@@ -50,6 +53,12 @@ class DataLayerWatchRepository(context: Context) : WatchRepository {
     override suspend fun isWatchConnected(): Boolean =
         runCatching { nodeClient.connectedNodes.await().isNotEmpty() }.getOrDefault(false)
 
+    override suspend fun isWatchAppInstalled(): Boolean = runCatching {
+        Wearable.getCapabilityClient(app)
+            .getCapability(WatchLink.WATCH_APP_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
+            .await().nodes.isNotEmpty()
+    }.getOrDefault(false)
+
     override suspend fun sendMessage(path: String, text: String): Boolean = WatchBridge.send(app, path, text)
 
     override suspend fun refreshGestures() {
@@ -66,25 +75,5 @@ class DataLayerWatchRepository(context: Context) : WatchRepository {
 
     override fun clearRegState() {
         CarHub.reg.value = null
-    }
-}
-
-/** 워치로 보내기 (서비스·리스너·화면이 함께 쓴다) */
-object WatchBridge {
-    /** 연결된 워치 모두에 메시지. 받은 워치가 하나라도 있으면 true */
-    suspend fun send(context: Context, path: String, text: String): Boolean = runCatching {
-        val nodes = Wearable.getNodeClient(context).connectedNodes.await()
-        val client = Wearable.getMessageClient(context)
-        nodes.map { client.sendMessage(it.id, path, text.toByteArray(Charsets.UTF_8)) }.forEach { it.await() }
-        nodes.isNotEmpty()
-    }.getOrDefault(false)
-
-    /** 로봇카 연결 상태를 워치에 알린다. 워치가 꺼져 있어도 다음에 켜면 마지막 값을 받는다 */
-    fun publishStatus(context: Context, state: CarLinkState) {
-        val json = WatchLink.status(state.state, state.car?.name, state.message, System.currentTimeMillis(), state.carState)
-        val request = PutDataMapRequest.create(WatchLink.PATH_STATUS).apply {
-            dataMap.putString(WatchLink.KEY_JSON, json)
-        }.asPutDataRequest().setUrgent()
-        Wearable.getDataClient(context).putDataItem(request)
     }
 }

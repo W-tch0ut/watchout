@@ -1,5 +1,7 @@
 package com.watchout.gesture
 
+import kotlin.math.sqrt
+
 /**
  * 워치 센서 한 번 측정값 (6축 + 심박 광센서).
  *
@@ -34,6 +36,17 @@ data class SensorSample(
     fun normalizedFor(hand: WearingHand): SensorSample = when (hand) {
         WearingHand.LEFT -> this
         WearingHand.RIGHT -> copy(ax = -ax, ay = -ay, gx = -gx, gy = -gy)
+    }
+
+    /** 가속도 크기 (g 단위, 가만히 있으면 약 1). CLAUDE.md "충격 감지"의 g = √(ax²+ay²+az²) / 9.81 */
+    fun accelG(): Float = sqrt(ax * ax + ay * ay + az * az) / GRAVITY
+
+    /** 자이로 크기 (rad/s) */
+    fun gyroMagnitude(): Float = sqrt(gx * gx + gy * gy + gz * gz)
+
+    companion object {
+        /** 중력 가속도 (m/s²) */
+        const val GRAVITY = 9.81f
     }
 }
 

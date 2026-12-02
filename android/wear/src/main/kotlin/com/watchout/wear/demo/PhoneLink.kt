@@ -6,10 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
+import androidx.compose.ui.graphics.asImageBitmap
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -21,6 +21,7 @@ import com.watchout.gesture.GestureSummary
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.WatchLink
 import com.watchout.wear.MainActivity
+import org.json.JSONArray
 
 /**
  * 워치 ↔ 폰 연결 (Wear OS Data Layer). 규약은 [WatchLink].
@@ -33,23 +34,44 @@ import com.watchout.wear.MainActivity
  */
 object PhoneLink {
     private const val TAG = "PhoneLink"
-    private const val CH_PHONE = "phone"
-    private const val NOTIFY_PENDING = 3
-    private val main = Handler(Looper.getMainLooper())
+    private const val PREFS = "phone_link"
+    private const val KEY_ROLE = "role"
+    const val ROLE_GUARDIAN = "guardian"
 
     /** 감지 서비스를 켜야 하는데 백그라운드라 막혀서 못 켰다 (앱을 열면 켠다) */
     @Volatile
     private var startPending = false
 
     /** 폰(연결된 모든 노드)에 메시지를 보낸다 */
-    fun sendToPhone(context: Context, path: String, text: String) {
+    fun sendToPhone(context: Context, path: String, text: String) = sendBytesToPhone(context, path, text.toByteArray(Charsets.UTF_8))
+
+    /** 폰에 바이트를 보낸다 (녹음 등, #113). 메시지 하나는 100KB까지 */
+    fun sendBytesToPhone(context: Context, path: String, bytes: ByteArray) {
         val app = context.applicationContext
         Wearable.getNodeClient(app).connectedNodes
             .addOnSuccessListener { nodes ->
-                if (nodes.isEmpty()) main.post { DemoState.log("⚠ 폰과 연결 안 됨") }
-                nodes.forEach { Wearable.getMessageClient(app).sendMessage(it.id, path, text.toByteArray(Charsets.UTF_8)) }
+                if (nodes.isEmpty()) onMain { DemoState.log("⚠ 폰과 연결 안 됨") }
+                nodes.forEach { Wearable.getMessageClient(app).sendMessage(it.id, path, bytes) }
             }
             .addOnFailureListener { Log.w(TAG, "폰에 보내지 못함: ${it.message}") }
+    }
+
+    /** 폰이 백업하려고 제스처 전체를 달라고 했다 (#110) */
+    fun exportGestures(context: Context) {
+        val json = CustomGestureStore(context).exportJson()
+        val body = if (json.toByteArray().size > WatchLink.MAX_GESTURES_BYTES) WatchLink.GESTURES_TOO_BIG else json
+        sendToPhone(context, WatchLink.MSG_GESTURES_DATA, body)
+    }
+
+    /** 폰이 백업에서 불러온 제스처(또는 초기화 "[]")를 보냈다 (#110) */
+    fun importGestures(context: Context, json: String) {
+        val count = CustomGestureStore(context).importJson(json) ?: return
+        publishGestures(context)
+        // 바인더 스레드에서 불린다. DemoState는 메인에서만 바꾼다
+        onMain {
+            DemoState.gesturesVersion++
+            DemoState.log(if (count == 0) "🗑 제스처 모두 지움 (폰 초기화)" else "📥 제스처 ${count}개 불러옴 (폰 백업)")
+        }
     }
 
     /** 내 제스처 목록을 폰에 올린다 (폰 화면의 목록) */
@@ -65,6 +87,21 @@ object PhoneLink {
     /** 앱 화면이 열릴 때: 폰이 마지막으로 알려준 상태를 읽고, 막혔던 감지 시작을 한다 */
     fun onAppOpened(context: Context) {
         val app = context.applicationContext
+        onMain { DemoState.role = savedRole(app) }
+        // 로봇카 프로필 사진 (#113)
+        Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(WatchLink.PATH_PET_AVATAR).build())
+            .addOnSuccessListener { items ->
+                val bytes = items.lastOrNull()?.let { DataMapItem.fromDataItem(it).dataMap.getByteArray(WatchLink.KEY_IMAGE) }
+                items.release()
+                applyPetAvatar(bytes)
+            }
+        // 꺼져 있던 동안 폰이 보낸 대화를 읽는다 (#113)
+        Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(WatchLink.PATH_CHAT).build())
+            .addOnSuccessListener { items ->
+                val text = items.lastOrNull()?.let { DataMapItem.fromDataItem(it).dataMap.getString(WatchLink.KEY_JSON) }
+                items.release()
+                text?.let(::applyChat)
+            }
         val uri = Uri.Builder().scheme("wear").path(WatchLink.PATH_STATUS).build()
         Wearable.getDataClient(app).getDataItems(uri).addOnSuccessListener { items ->
             val last = items.lastOrNull()
@@ -75,15 +112,57 @@ object PhoneLink {
         if (startPending) {
             startPending = false
             runCatching { WatchOutService.start(app) }
-            app.getSystemService(NotificationManager::class.java).cancel(NOTIFY_PENDING)
+            app.getSystemService(NotificationManager::class.java).cancel(Notifications.ID_PENDING)
         }
         publishGestures(app)
     }
 
+    /** 폰이 보낸 최근 대화 (#113) */
+    fun applyChat(json: String) {
+        val lines = runCatching {
+            val arr = JSONArray(json)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ChatLine(
+                    user = o.optString("r") == "u",
+                    text = o.optString("t"),
+                    command = if (o.isNull("c")) null else o.optString("c"),
+                    fromWatch = o.optBoolean("w"),
+                    timeMs = o.optLong("ts"),
+                )
+            }
+        }.getOrNull() ?: return
+        onMain {
+            DemoState.chat = lines
+            DemoState.chatPending = null
+        }
+    }
+
+    /** 폰이 보낸 로봇카 프로필 사진 (#113). 빈 배열이면 기본 그림 */
+    fun applyPetAvatar(bytes: ByteArray?) {
+        val image = bytes?.takeIf { it.isNotEmpty() }?.let {
+            BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+        }
+        onMain { DemoState.petAvatar = image }
+    }
+
+    /** 폰 앱 모드 (#113). 보호자 모드면 감지를 끄고 안내만 보여준다 */
+    fun applyRole(context: Context, role: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ROLE, role).apply()
+        onMain { DemoState.role = role }
+        if (role == ROLE_GUARDIAN) WatchOutService.stop(context)
+    }
+
+    fun savedRole(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ROLE, "").orEmpty()
+
+    /** 이 워치와 짝인 폰이 보호자 모드인가 (보호자 폰에 찬 워치는 낙상 감지를 하지 않는다) */
+    fun isGuardian(context: Context) = savedRole(context) == ROLE_GUARDIAN
+
     /** 폰이 알려준 로봇카 상태를 화면에 반영하고, 감지 서비스를 켜거나 끈다 */
     fun applyStatus(context: Context, json: String) {
         val status = WatchLink.parseStatus(json) ?: return
-        main.post {
+        onMain {
             val before = DemoState.connection
             DemoState.connection = when (status.state) {
                 LinkState.OFF -> DemoState.Connection.OFF
@@ -101,7 +180,8 @@ object PhoneLink {
             }
             when (status.state) {
                 LinkState.OFF -> WatchOutService.stop(context)
-                LinkState.CONNECTED -> startService(context)
+                // 보호자 폰에 찬 워치는 감지를 하지 않는다 (#113)
+                LinkState.CONNECTED -> if (!isGuardian(context)) startService(context)
                 else -> Unit // 연결 중·잠깐 끊김: 켜져 있으면 그대로 둔다
             }
         }
@@ -115,7 +195,7 @@ object PhoneLink {
             // 그러면 "눌러서 시작" 알림을 띄우고, 앱을 열면 시작한다.
             Log.w(TAG, "백그라운드에서 감지 시작이 막힘: ${e.message}")
             startPending = true
-            notify(context, NOTIFY_PENDING, "로봇카 연결됨", "눌러서 제스처·낙상 감지를 켜 주세요")
+            notify(context, Notifications.ID_PENDING, "로봇카 연결됨", "눌러서 제스처·낙상 감지를 켜 주세요")
         }
     }
 
@@ -125,12 +205,12 @@ object PhoneLink {
      */
     fun notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean = false, timeoutMs: Long? = null) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_PHONE, "폰에서 온 알림", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(Notifications.CH_PHONE, "폰에서 온 알림", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(
             context, id, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val b = Notification.Builder(context, CH_PHONE)
+        val b = Notification.Builder(context, Notifications.CH_PHONE)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title)
             .setContentText(text)
@@ -149,9 +229,17 @@ object PhoneLink {
 class PhoneLinkListener : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         for (event in events) {
-            if (event.type != DataEvent.TYPE_CHANGED || event.dataItem.uri.path != WatchLink.PATH_STATUS) continue
+            if (event.type != DataEvent.TYPE_CHANGED) continue
+            if (event.dataItem.uri.path == WatchLink.PATH_PET_AVATAR) {
+                PhoneLink.applyPetAvatar(DataMapItem.fromDataItem(event.dataItem).dataMap.getByteArray(WatchLink.KEY_IMAGE))
+                continue
+            }
             val json = DataMapItem.fromDataItem(event.dataItem).dataMap.getString(WatchLink.KEY_JSON) ?: continue
-            PhoneLink.applyStatus(applicationContext, json)
+            when (event.dataItem.uri.path) {
+                WatchLink.PATH_STATUS -> PhoneLink.applyStatus(applicationContext, json)
+                WatchLink.PATH_CHAT -> PhoneLink.applyChat(json)
+                WatchLink.PATH_ROLE -> PhoneLink.applyRole(applicationContext, json)
+            }
         }
     }
 
@@ -160,6 +248,15 @@ class PhoneLinkListener : WearableListenerService() {
         when (event.path) {
             WatchLink.MSG_FALL_RESULT -> WatchOutService.fallResult(applicationContext, text)
             WatchLink.MSG_REG -> WatchLink.parseRegRequest(text)?.let { RemoteRegistrar.handle(applicationContext, it) }
+            WatchLink.MSG_GESTURES_EXPORT -> PhoneLink.exportGestures(applicationContext)
+            WatchLink.MSG_VOICE_TEXT -> onMain {
+                // 받아쓴 글이 오면 확인 단계로 (못 알아들었으면 처음으로)
+                if (DemoState.voicePhase == VoicePhase.TRANSCRIBING) {
+                    DemoState.voiceDraft = text.takeIf { it.isNotBlank() }
+                    DemoState.voicePhase = if (text.isBlank()) VoicePhase.IDLE else VoicePhase.CONFIRM
+                }
+            }
+            WatchLink.MSG_GESTURES_IMPORT -> PhoneLink.importGestures(applicationContext, text)
         }
     }
 }

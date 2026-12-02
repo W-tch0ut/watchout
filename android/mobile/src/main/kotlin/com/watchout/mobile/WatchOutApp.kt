@@ -10,27 +10,35 @@ import com.watchout.mobile.alert.FirestoreAlertRepository
 import com.watchout.mobile.auth.AuthRepository
 import com.watchout.mobile.auth.FirebaseAuthRepository
 import com.watchout.mobile.auth.GoogleSignInHelper
+import com.watchout.mobile.backup.BackupManager
+import com.watchout.mobile.backup.WatchGestureTransfer
 import com.watchout.mobile.car.CarFinder
 import com.watchout.mobile.car.CarSession
-import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.DataLayerWatchRepository
+import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
+import com.watchout.mobile.chat.ChatHub
+import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.emergency.RobotFallHandler
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.tasks.await
-import com.watchout.mobile.push.FirestorePushTokenRepository
-import com.watchout.mobile.push.PushRegistrar
-import com.watchout.mobile.sms.PrefsSmsSettingsStore
-import com.watchout.mobile.sms.SmsSettingsStore
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
 import com.watchout.mobile.guardian.GuardianRepository
 import com.watchout.mobile.link.FirestoreLinkRepository
 import com.watchout.mobile.link.LinkRepository
+import com.watchout.mobile.onboarding.OnboardingStore
+import com.watchout.mobile.onboarding.PrefsOnboardingStore
 import com.watchout.mobile.profile.FirestoreProfileRepository
+import com.watchout.mobile.profile.NameStore
+import com.watchout.mobile.profile.PrefsNameStore
 import com.watchout.mobile.profile.ProfileRepository
+import com.watchout.mobile.push.FirestorePushTokenRepository
+import com.watchout.mobile.push.PushRegistrar
 import com.watchout.mobile.sms.AndroidSmsSender
+import com.watchout.mobile.sms.PrefsSmsSettingsStore
 import com.watchout.mobile.sms.SmsSender
+import com.watchout.mobile.sms.SmsSettingsStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.tasks.await
 
 /**
  * 앱 전체에서 함께 쓰는 부품 보관함.
@@ -65,6 +73,15 @@ class AppContainer(context: Context) {
         )
     }
 
+    // 앱에서 쓰는 내 이름 (#113, 구글 계정 이름 대신)
+    val nameStore: NameStore by lazy { PrefsNameStore(context.applicationContext) }
+
+    // 첫 실행 튜토리얼·백업·계정 초기화 (#110)
+    val onboardingStore: OnboardingStore by lazy { PrefsOnboardingStore(context.applicationContext) }
+    val backupManager: BackupManager by lazy {
+        BackupManager(guardianRepository, smsSettingsStore, WatchGestureTransfer(context.applicationContext), names = nameStore)
+    }
+
     // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
     val robotFallHandler: RobotFallHandler by lazy {
         RobotFallHandler(
@@ -80,4 +97,12 @@ class AppContainer(context: Context) {
 /** 앱이 켜질 때 가장 먼저 만들어지는 객체. AndroidManifest의 android:name으로 연결한다. */
 class WatchOutApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // 로그인해 있던 계정의 펫 채팅 대화와 로봇카 이름·사진을 읽는다 (#113). 앱을 껐다 켜도 남게
+        val uid = container.authRepository.currentUser.value?.uid
+        ChatHub.useAccount(this, uid)
+        PetProfile.useAccount(this, uid)
+    }
 }

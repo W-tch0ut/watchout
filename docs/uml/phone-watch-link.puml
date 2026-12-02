@@ -1,7 +1,7 @@
 ' 폰 ↔ 워치 ↔ 로봇카 (#42 데모): 폰이 로봇카와 연결하고, 워치는 센서만 맡는다
 ' 코드: android/gesture/.../{WatchLink,CarScanner,CarProtocol}.kt
 '       android/mobile/.../{car,gesture,sms}/*, ui/{CarScreen,GestureScreen,SmsScreen,PatientHome}.kt
-'       android/wear/.../demo/{PhoneLink,RemoteRegistrar,WatchOutService}.kt
+'       android/wear/.../demo/{PhoneLink,RemoteRegistrar,WatchOutService,FallFlow,PhoneCommands}.kt
 @startuml phone-watch-link-classes
 title 폰 ↔ 워치 ↔ 로봇카 — 클래스 구조
 skinparam classAttributeIconSize 0
@@ -127,7 +127,6 @@ package "com.watchout.mobile (폰)" {
         + scan(): Unit
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
-        + checkWatch(): Unit
         + testFall(): Unit
     }
     class GestureViewModel {
@@ -173,6 +172,13 @@ package "com.watchout.wear.demo (워치)" {
         + {static} stop(context: Context): Unit
         + {static} fallResult(context: Context, json: String): Unit
     }
+    class FallFlow {
+        + trigger(impactG: Float, source: String): Unit
+        + showResult(json: String): Unit
+    }
+    class PhoneCommands <<object>> {
+        + send(context: Context, cmd: CarCommand, source: String, gesture: String?): Unit
+    }
 }
 
 WatchLink --> RegState
@@ -207,7 +213,10 @@ PhoneLinkListener --> PhoneLink
 PhoneLinkListener --> RemoteRegistrar
 PhoneLinkListener --> WatchOutService
 PhoneLink --> WatchOutService : 연결되면 시작·끊기면 멈춤
-WatchOutService --> PhoneLink : 명령·낙상 의심을 폰으로
+WatchOutService *-- FallFlow
+WatchOutService --> PhoneCommands
+PhoneCommands --> PhoneLink : 명령을 폰으로
+FallFlow --> PhoneLink : 낙상 의심을 폰으로
 RemoteRegistrar --> PhoneLink : 진행 상황·목록을 폰으로
 @enduml
 

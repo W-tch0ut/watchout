@@ -1,7 +1,7 @@
 {
   "name": "watchout-functions",
   "private": true,
-  "description": "가족 응급 푸시 (#77). Blaze 요금제에서 배포한다.",
+  "description": "가족 응급 푸시 (#77), 펫 채팅 (#113). Blaze 요금제에서 배포한다.",
   "main": "index.js",
   "engines": {
     "node": "22"
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "firebase-admin": "14.5.1",
-    "firebase-functions": "7.4.0"
+    "firebase-functions": "7.4.0",
+    "openai": "7.66.0"
   }
 }

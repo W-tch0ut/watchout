@@ -4,7 +4,10 @@ __pycache__/
 .env
 .env.*
 dist/
-dataset/
+# 손목 카메라 학습 사진(12/01)만 올리고, 나머지 dataset/ 은 빼기
+dataset/*
+!dataset/wrist_20261201/
+*.cache
 runs/
 data/poses_fake.json
 *.key

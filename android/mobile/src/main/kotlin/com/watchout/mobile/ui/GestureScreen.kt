@@ -32,7 +32,6 @@ import com.watchout.gesture.GesturePresets
 import com.watchout.gesture.GestureSummary
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.WatchLink
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.gesture.GestureViewModel
 import com.watchout.mobile.gesture.Registration
 
@@ -41,7 +40,7 @@ import com.watchout.mobile.gesture.Registration
  * 등록·삭제는 폰에서 하고, 동작 녹화는 워치가 한다. 손짓하는 손으로 워치를 누르지 않아도 된다.
  */
 @Composable
-fun GestureScreen(vm: GestureViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
+fun GestureScreen(vm: GestureViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<GestureSummary?>(null) }
@@ -53,7 +52,7 @@ fun GestureScreen(vm: GestureViewModel, user: AppUser, onChangeMode: () -> Unit,
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ModeHeader(title = "내 제스처", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
+        AppTitle()
         Text(
             "워치를 찬 손으로 할 동작을 등록해요. 로봇카에 연결돼 있으면 손짓만으로 로봇카를 부를 수 있어요.",
             style = MaterialTheme.typography.bodyMedium,

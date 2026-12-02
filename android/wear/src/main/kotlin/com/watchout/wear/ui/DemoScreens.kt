@@ -29,14 +29,15 @@ import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.RegPhase
-import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.RegState
+import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
@@ -212,13 +213,13 @@ fun RegisterGestureScreen(vm: DemoViewModel, name: String, command: CarCommand, 
         item { Text("→ ${command.label}", style = MaterialTheme.typography.caption2, color = Blue) }
         item {
             Text(
-                "'시연'을 누르고 3초 뒤 '● 지금!'이 뜨면 동작을 한 번 하세요. ${DemoViewModel.GOOD_SAMPLES}번 반복",
+                "'시연'을 누르고 3초 뒤 '● 지금!'이 뜨면 동작을 한 번 하세요. ${WatchLink.GOOD_SAMPLES}번 반복",
                 style = MaterialTheme.typography.caption3,
                 color = Color.Gray,
                 textAlign = TextAlign.Center,
             )
         }
-        item { Text("$count / ${DemoViewModel.GOOD_SAMPLES}", fontSize = 28.sp, fontWeight = FontWeight.Bold) }
+        item { Text("$count / ${WatchLink.GOOD_SAMPLES}", fontSize = 28.sp, fontWeight = FontWeight.Bold) }
         item {
             when (phase) {
                 is LocalRegPhase.Countdown -> Text("${phase.secondsLeft}", fontSize = 32.sp)
@@ -236,12 +237,12 @@ fun RegisterGestureScreen(vm: DemoViewModel, name: String, command: CarCommand, 
             }
             Text(msg, style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
         }
-        if (count >= DemoViewModel.MIN_SAMPLES && phase != LocalRegPhase.Saved) {
+        if (count >= WatchLink.MIN_SAMPLES && phase != LocalRegPhase.Saved) {
             item {
                 Chip(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("저장하기") },
-                    secondaryLabel = { Text(if (count < DemoViewModel.GOOD_SAMPLES) "더 하면 더 정확해요" else "충분해요") },
+                    secondaryLabel = { Text(if (count < WatchLink.GOOD_SAMPLES) "더 하면 더 정확해요" else "충분해요") },
                     onClick = { vm.saveGesture(name, command) },
                     colors = ChipDefaults.primaryChipColors(),
                 )
@@ -264,7 +265,7 @@ fun FallScreen(vm: DemoViewModel) {
                 onCheckedChange = { vm.toggleFallDetection() },
                 label = { Text("낙상 감지") },
                 secondaryLabel = { Text(if (vm.fallDetectionOn) "켜짐" else "꺼짐") },
-                toggleControl = { androidx.wear.compose.material.Icon(ToggleChipDefaults.switchIcon(vm.fallDetectionOn), null) },
+                toggleControl = { Icon(ToggleChipDefaults.switchIcon(vm.fallDetectionOn), null) },
             )
         }
         item {

@@ -155,4 +155,14 @@ class CarProtocolTest {
         assertEquals(CarCommand.GRAB_PHONE, CarCommand.fromId("grab_phone"))
         assertNull(CarCommand.fromId("fly"))
     }
+
+    @Test
+    fun `모르는 배열·객체 필드가 있어도 나머지는 읽는다`() {
+        val status = CarProtocol.parseStatus("""{"state":"moving","box":[1,{"a":"]"}],"extra":{"k":[2]},"msg":"가는 중"}""")
+        assertEquals(CarStatus("moving", "가는 중"), status)
+        val m = Json.parseFlat("""{"a":[],"b":{},"c":1}""")
+        assertEquals(null, m["a"])
+        assertEquals(null, m["b"])
+        assertEquals(1L, m["c"])
+    }
 }

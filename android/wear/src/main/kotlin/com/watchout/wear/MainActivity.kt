@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.wear.compose.material.MaterialTheme
@@ -19,6 +21,7 @@ import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.WatchOutService
 import com.watchout.wear.ui.BeaconOverlay
 import com.watchout.wear.ui.CarScreen
+import com.watchout.wear.ui.ChatScreen
 import com.watchout.wear.ui.CollectScreen
 import com.watchout.wear.ui.FallOverlay
 import com.watchout.wear.ui.FallScreen
@@ -48,12 +51,18 @@ import com.watchout.wear.voice.VoiceViewModel
  * "이리 와"를 보낸 뒤의 빛 신호([BeaconOverlay], #102), 낙상 의심·결과([FallOverlay])와 폰에서 시작한 제스처 등록([RemoteRegOverlay])은 어느 화면에 있든 위에 덮어서 보여준다.
  */
 class MainActivity : ComponentActivity() {
+    /** 개발 도구 ViewModel. 처음 부를 때 만들고, 액티비티가 살아 있는 동안 같은 것을 준다 */
+    @Composable
+    private fun tools(): GestureToolViewModel = viewModel(viewModelStoreOwner = this)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                val vm: GestureToolViewModel = viewModel()
                 val demo: DemoViewModel = viewModel()
+                // 개발 도구 ViewModel은 개발자 화면에서만 만든다 (센서 기록기 준비·폴더 읽기가 있어서).
+                // 화면끼리 같은 것을 나눠 쓰도록 액티비티에 붙인다
+                val sensorsAvailable = remember { SensorStreamer.hasMotionSensors(this@MainActivity) }
                 // 화면이 다시 보일 때, 그리고 어디서든 제스처가 바뀌었을 때 목록을 파일에서 다시 읽는다
                 LifecycleResumeEffect(DemoState.gesturesVersion) {
                     demo.refreshGestures()
@@ -69,7 +78,8 @@ class MainActivity : ComponentActivity() {
                     SwipeDismissableNavHost(navController = nav, startDestination = "menu") {
                         composable("menu") {
                             MenuScreen(
-                                vm = vm,
+                                sensorsAvailable = sensorsAvailable,
+                                tools = if (demo.devMode) tools() else null,
                                 onRecognize = { nav.navigate("recognize") },
                                 onCollect = { nav.navigate("collect") },
                                 onSamsungCollect = { nav.navigate("samsung") },
@@ -77,6 +87,7 @@ class MainActivity : ComponentActivity() {
                                 onGestures = { nav.navigate("gestures") },
                                 onFall = { nav.navigate("fall") },
                                 onVoice = { nav.navigate("voice") },
+                                onChat = { nav.navigate("chat") },
                                 onBeaconTest = { Beacon.start(this@MainActivity, test = true) },
                                 gestureCount = demo.gestures.size,
                                 devMode = demo.devMode,
@@ -98,15 +109,16 @@ class MainActivity : ComponentActivity() {
                             RegisterGestureScreen(demo, name, cmd, onDone = { nav.popBackStack("gestures", false) })
                         }
                         composable("voice") { VoiceScreen(viewModel<VoiceViewModel>()) }
+                        composable("chat") { ChatScreen() }
                         composable("fall") { FallScreen(demo) }
-                        composable("samsung") { SamsungCollectScreen(vm) }
-                        composable("recognize") { RecognizeScreen(vm) }
+                        composable("samsung") { SamsungCollectScreen(tools()) }
+                        composable("recognize") { RecognizeScreen(tools()) }
                         composable("collect") {
-                            CollectScreen(vm, onPick = { nav.navigate("record/${it.id}") })
+                            CollectScreen(tools(), onPick = { nav.navigate("record/${it.id}") })
                         }
                         composable("record/{id}") { entry ->
                             val label = Gesture.fromId(entry.arguments?.getString("id") ?: Gesture.IDLE.id)
-                            RecordScreen(vm, label)
+                            RecordScreen(tools(), label)
                         }
                     }
                     // 폰에서 시작한 제스처 등록 (워치를 보라는 화면)

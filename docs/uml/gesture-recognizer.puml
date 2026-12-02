@@ -11,8 +11,13 @@ class SensorSample <<data>> {
     + gx: Float
     + gy: Float
     + gz: Float
+    + ppg: Float
+    + {static} GRAVITY: Float
     + normalizedFor(hand: WearingHand): SensorSample
+    + accelG(): Float
+    + gyroMagnitude(): Float
 }
+note right of SensorSample : accelG()는 낙상·쿵! 감지(FallDetector, JoltDetector, ImpactProbe)가 함께 쓴다
 
 enum WearingHand {
     LEFT
@@ -63,7 +68,7 @@ class MotionSegmenter {
     - gravity: FloatArray?
     - preRoll: ArrayDeque<MotionFrame>
     - active: ArrayList<MotionFrame>
-    + {static} GRAVITY: Float
+    + {static} GRAVITY: Float = SensorSample.GRAVITY
     + onSample(sample: SensorSample): List<MotionFrame>?
     + reset(): Unit
     - snapGravityTo(s: SensorSample): Unit
