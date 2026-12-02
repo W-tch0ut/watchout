@@ -125,7 +125,7 @@
 
 ### 팔 서비스 (#123, `arm/arm_service.py` · `arm/scripts/30_arm_service.py`)
 가져오기는 단계별로 나눈다: 1 물건 찾기 · 2 물건 앞에 가기 · 4 주인한테 가기는 최소리, 3 잡기 · 5 건네기는 성완님. 팔 보드·손목 카메라는 한 프로그램만 열 수 있어서 **팔 서비스 하나가 열어 두고** `watchout/cars/{id}/arm/cmd`로 명령을 받는다(답은 `arm/status`, 명령마다 `id`, 답에 같은 `id`).
-- 명령: `pose`(`name`: `fold`·`look`·`carry` → `pose_ok`) · `look`(`pan_deg`, 왼쪽 +, ±**60°** 안. 받침 관절은 +가 오른쪽이라 부호를 뒤집어 보낸다, 실물 확인) · `camera`(`on` → 켜 있는 동안만 손목 화면을 ROS2 `/arm/wrist_cam/image/compressed`로 JPEG **10장/초**) · `grab`(`target`, 물건 위치 `x_cm`·`y_cm`는 차 중심 기준 → `picked`/`failed`(`reason`, `retry`), 잡으면 `carry` 자세) · `release`(사람이 당기면 놓기, **10초** 안 받으면 `holding`, 놓으면 접은 뒤 `released`) · `stop`
+- 명령: `pose`(`name`: `fold`·`look`·`carry`·`high` → `pose_ok`. `high`는 손목 카메라를 가장 높이(바닥 약 48cm) 들고 정면을 보는 자세로, 팔이 35cm를 넘으니 차가 서 있을 때만 쓴다. 손목 비틀기는 look 값 + **12°**에서 화면이 수평. `high_wide`는 같은 높이에서 손목을 look 값 **-85°**로 비틀고 화면 돌리기를 꺼서 가로(640×480)로 넓게 본다(누운 사람 찾기)) · `tilt`(`deg`, 손목만 위 +) · `twist`(`deg`, 손목 비틀기만, 화면 수평 맞추기) · `look`(`pan_deg`, 왼쪽 +, ±**60°** 안. 받침 관절은 +가 오른쪽이라 부호를 뒤집어 보낸다, 실물 확인) · `camera`(`on` → 켜 있는 동안만 손목 화면을 ROS2 `/arm/wrist_cam/image/compressed`로 JPEG **10장/초**) · `grab`(`target`, 물건 위치 `x_cm`·`y_cm`는 차 중심 기준 → `picked`/`failed`(`reason`, `retry`), 잡으면 `carry` 자세) · `release`(사람이 당기면 놓기, **10초** 안 받으면 `holding`, 놓으면 접은 뒤 `released`) · `stop`
 - 동작 중 **2초**마다 `working`, 쉬는 동안 `ready`. 한 번에 한 동작만(`busy`로 거절, `stop`·`camera`는 예외). `stop`은 동작을 기다리지 않고 바로 멈춘다. MQTT가 끊기면 스스로 멈춘다
 - 팔을 실제로 움직이는 일은 성완님 `ArmSkills`를 그대로 부른다(그 파일은 고치지 않는다). 접기만 서보 속도 **300**으로 부른다(기본 70은 look에서 접는 데 약 17초, 300은 약 7초). 시작하면 팔 힘을 켜서 지금 자세를 붙잡고, 끝낼 때도 힘은 그대로 둔다(축 처지지 않게)
 

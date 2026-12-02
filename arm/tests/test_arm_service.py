@@ -36,6 +36,14 @@ class FakeActions:
         self.calls.append(("look", pan_deg))
         self._work()
 
+    def tilt(self, deg):
+        self.calls.append(("tilt", deg))
+        self._work()
+
+    def twist(self, deg):
+        self.calls.append(("twist", deg))
+        self._work()
+
     def grab(self, target, car_xy_m):
         self.calls.append(("grab", target, car_xy_m))
         self._work()
@@ -265,3 +273,29 @@ def test_unknown_command_is_refused():
 def test_heartbeat_must_be_positive():
     with pytest.raises(ValueError):
         ArmService(FakeActions(), lambda _m: None, heartbeat_s=0)
+
+
+def test_tilt_with_limit():
+    service, actions, sent = make()
+
+    service.handle({"cmd": "tilt", "deg": 15, "id": "t1"})
+    service.wait_idle(WAIT)
+    service.handle({"cmd": "tilt", "deg": 60, "id": "t2"})
+    service.handle({"cmd": "tilt", "id": "t3"})
+
+    assert actions.calls == [("tilt", 15.0)]
+    assert done(sent, "t1")[0]["result"] == "pose_ok"
+    assert done(sent, "t2")[0]["reason"] == "bad_command"
+    assert done(sent, "t3")[0]["reason"] == "bad_command"
+
+
+def test_twist_with_limit():
+    service, actions, sent = make()
+
+    service.handle({"cmd": "twist", "deg": -10, "id": "w1"})
+    service.wait_idle(WAIT)
+    service.handle({"cmd": "twist", "deg": 90, "id": "w2"})
+
+    assert actions.calls == [("twist", -10.0)]
+    assert done(sent, "w1")[0]["msg"] == "손목 비틀기 -10°"
+    assert done(sent, "w2")[0]["reason"] == "bad_command"

@@ -10,8 +10,11 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
 가짜 ArmActions로 테스트할 수 있다.
 
 명령 (arm/cmd, 명령마다 id → 답에 같은 id)
-  {"cmd":"pose","name":"look"}      fold · look · carry       → done pose_ok
+  {"cmd":"pose","name":"look"}      fold · look · carry · high → done pose_ok
+                                     (high: 카메라를 가장 높이 들고 정면을 봄. 높이 35cm를 넘으니 서 있을 때만)
   {"cmd":"look","pan_deg":-30}      look 자세에서 좌우로 돌기 (+ 왼쪽) → done pose_ok
+  {"cmd":"tilt","deg":15}           손목만 위(+)·아래(-)로 기울이기 (지금 자세 기준) → done pose_ok
+  {"cmd":"twist","deg":5}            손목 비틀기만 돌리기 (화면 수평 맞추기, 지금 자세 기준) → done pose_ok
   {"cmd":"camera","on":true}         손목 카메라 화면 보내기·멈추기 → done camera_on / camera_off
   {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
                                      → 잡는 동안 working(2초마다), done picked / failed
@@ -34,9 +37,12 @@ from typing import Protocol
 
 # 동작 중 working을 이 간격으로 보낸다. 차 노드는 5초 넘게 안 오면 팔이 죽은 것으로 본다 (#122).
 HEARTBEAT_S = 2.0
-POSES = ("fold", "look", "carry")
+POSES = ("fold", "look", "carry", "high", "high_wide")  # high: 손목 카메라를 가장 높이 들고 앞을 봄
+# high_wide: high와 같은 높이에서 손목을 90° 더 비틀어 화면을 가로로 넓게 (누운 사람 찾기)
 # 좌우 둘러보기 한계 (도). 팔 받침이 도는 범위 안에서 케이블이 꼬이지 않게 넉넉히 줄였다.
 MAX_PAN_DEG = 60.0
+# 손목 기울이기 한 번의 한계 (도). 관절 범위는 팔 코드(SDK)가 다시 자른다.
+MAX_TILT_DEG = 45.0
 # 건네기: 이 시간 동안 아무도 안 받으면 holding (성완님 제안)
 DEFAULT_RELEASE_WAIT_S = 10.0
 
@@ -56,6 +62,10 @@ class ArmActions(Protocol):
     def pose(self, name: str) -> None: ...
 
     def look(self, pan_deg: float) -> None: ...
+
+    def tilt(self, deg: float) -> None: ...
+
+    def twist(self, deg: float) -> None: ...
 
     def grab(self, target: str, car_xy_m: tuple[float, float] | None) -> GrabResult: ...
 
@@ -171,6 +181,11 @@ class ArmService:
             if pan is None or abs(pan) > MAX_PAN_DEG:
                 raise BadCommand(f"pan_deg는 -{MAX_PAN_DEG:g}~{MAX_PAN_DEG:g} 사이 숫자예요")
             return lambda: self._do_look(pan)
+        if cmd in ("tilt", "twist"):
+            deg = _number(data.get("deg"))
+            if deg is None or abs(deg) > MAX_TILT_DEG:
+                raise BadCommand(f"deg는 -{MAX_TILT_DEG:g}~{MAX_TILT_DEG:g} 사이 숫자예요")
+            return lambda: self._do_wrist(str(cmd), deg)
         if cmd == "grab":
             target = data.get("target")
             if not isinstance(target, str) or not target:
@@ -188,6 +203,13 @@ class ArmService:
     def _do_look(self, pan_deg: float) -> tuple[str, str, dict]:
         self._actions.look(pan_deg)
         return "pose_ok", f"look {pan_deg:+g}°", {}
+
+    def _do_wrist(self, cmd: str, deg: float) -> tuple[str, str, dict]:
+        if cmd == "tilt":
+            self._actions.tilt(deg)
+            return "pose_ok", f"손목 {deg:+g}°", {}
+        self._actions.twist(deg)
+        return "pose_ok", f"손목 비틀기 {deg:+g}°", {}
 
     def _do_grab(self, target: str, xy: tuple[float, float] | None) -> tuple[str, str, dict]:
         result = self._actions.grab(target, xy)
