@@ -1,5 +1,6 @@
 package com.watchout.mobile.car
 
+import android.os.SystemClock
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
@@ -9,77 +10,219 @@ import org.eclipse.paho.client.mqttv3.MqttConnectOptions
 import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 로봇카와의 MQTT 연결.
  *
- * - 명령·낙상 의심을 보내고([send]), 차의 상태·낙상 확인 결과를 받는다([Listener]).
+ * - 명령·낙상 의심을 보내고([send]), 차의 상태·낙상 확인 결과·살아 있음(online)을 받는다([Listener]).
  * - 끊기면 Paho가 스스로 다시 연결한다. 다시 붙으면 구독도 다시 한다.
+ * - **Paho만 믿지 않는다 (#126).** 5초마다 자기한테 확인 편지(ping)를 보내고, [LinkWatchdog]가
+ *   15초 넘게 아무것도 못 들었다고 하면 "응답 없음"을 알리고 연결을 통째로 새로 만든다.
+ *   처음 연결이 실패했을 때도 5초마다 다시 시도한다 (Paho 자동 재연결은 한 번 붙은 뒤에만 돈다).
  * - 네트워크 작업은 전용 스레드 하나에서 한다. 화면 스레드를 막지 않는다.
  *
  * 메시지는 QoS 1(최소 한 번 전달)로 보낸다. "멈춰" 같은 명령이 빠지면 안 되기 때문이다.
+ * 확인 편지만 QoS 0이다 (지난 편지는 쓸모없다).
  */
-class CarLink(private val car: CarInfo, private val listener: Listener) {
+class CarLink(
+    private val car: CarInfo,
+    private val listener: Listener,
+    /** 잠든 시간까지 세는 시계. 폰이 깨어나자마자 "오래 못 들었다"를 알 수 있다 */
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
 
     interface Listener {
         fun onConnected()
         fun onDisconnected(reason: String)
+
+        /** 차 프로그램이 살아 있는지 (`online` 토픽, #126) */
+        fun onCarOnline(online: Boolean)
         fun onStatus(json: String)
         fun onFallResult(json: String)
+
+        /** 보내려던 메시지가 브로커에 닿았는지 확인하지 못했다 */
+        fun onSendFailed(reason: String)
     }
 
-    private val io = Executors.newSingleThreadExecutor { Thread(it, "car-link") }
+    private val io = Executors.newSingleThreadScheduledExecutor { Thread(it, "car-link") }
+    private val watchdog = LinkWatchdog()
+
+    /**
+     * 지금 쓰는(또는 접속 중인) 연결. 버린 연결의 콜백은 이것과 비교해 무시한다 —
+     * 접속이 시간 초과로 실패한 연결이 나중에 몰래 붙어서 상태를 바꾸는 "유령 연결"을 막는다.
+     */
+    @Volatile
     private var client: MqttClient? = null
 
-    fun connect() = io.execute {
-        try {
-            val c = MqttClient(car.brokerUri, "phone-" + System.currentTimeMillis(), MemoryPersistence())
-            c.setCallback(object : MqttCallbackExtended {
-                override fun connectComplete(reconnect: Boolean, serverURI: String?) {
-                    c.subscribe(CarProtocol.statusTopic(car.id), 1)
-                    c.subscribe(CarProtocol.fallResultTopic(car.id), 1)
-                    listener.onConnected()
+    /** 지금 쓰는 연결의 확인 편지 토픽 (연결마다 client id가 달라서 바뀐다) */
+    @Volatile
+    private var pingTopic: String? = null
+
+    /** [close] 뒤에는 아무것도 하지 않고, 화면에도 알리지 않는다 (새 연결의 상태를 덮어쓰지 않게) */
+    @Volatile
+    private var closed = false
+
+    /** "응답 없음"을 이미 알렸나 (다시 붙을 때까지 같은 말을 5초마다 되풀이하지 않게) */
+    @Volatile
+    private var reportedNoReply = false
+
+    fun connect() {
+        io.execute(::open)
+        io.scheduleWithFixedDelay(::tick, LinkWatchdog.PING_EVERY_MS, LinkWatchdog.PING_EVERY_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** 5초마다 (통신 스레드): 연결 상태를 확인하고 확인 편지를 보낸다 */
+    private fun tick() {
+        if (closed) return
+        val c = client ?: return open() // 처음 연결이 실패했다 → 다시 시도
+        when (watchdog.check(clock())) {
+            LinkWatchdog.Verdict.NOT_CONNECTED -> Unit // Paho가 다시 연결하는 중
+            LinkWatchdog.Verdict.NO_REPLY -> {
+                if (!reportedNoReply) {
+                    reportedNoReply = true
+                    tell { onDisconnected(NO_REPLY) }
                 }
+                reopen(c)
+            }
+            LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> {
+                val topic = pingTopic ?: return
+                val ping = "{\"ts\":${System.currentTimeMillis()}}".toByteArray(Charsets.UTF_8)
+                runCatching { c.publish(topic, ping, 0, false) }
+            }
+        }
+    }
 
-                override fun connectionLost(cause: Throwable?) =
-                    listener.onDisconnected(cause?.message ?: "연결 끊김")
+    /** 새 MQTT 연결을 만든다 (통신 스레드에서만) */
+    private fun open() {
+        if (closed) return
+        // 연결마다 새 이름: 브로커(특히 amqtt)가 이전 연결의 찌꺼기와 헷갈리지 않게
+        val clientId = "phone-" + System.currentTimeMillis()
+        val ping = CarProtocol.pingTopic(car.id, clientId)
+        val c = MqttClient(car.brokerUri, clientId, MemoryPersistence())
+        // 보내기·구독이 답을 영원히 기다리지 않게 한다. 기다리는 동안 통신 스레드가 막히면 감시도 멈춘다
+        c.timeToWait = WAIT_MS
+        c.setCallback(object : MqttCallbackExtended {
+            override fun connectComplete(reconnect: Boolean, serverURI: String?) {
+                if (client !== c) return // 버린 연결
+                watchdog.onConnected(clock())
+                try {
+                    c.subscribe(
+                        arrayOf(
+                            CarProtocol.statusTopic(car.id),
+                            CarProtocol.fallResultTopic(car.id),
+                            CarProtocol.onlineTopic(car.id),
+                            ping,
+                        ),
+                        intArrayOf(1, 1, 1, 0),
+                    )
+                } catch (e: Exception) {
+                    // 구독이 안 되면 확인 편지도 안 돌아온다 → 15초 뒤 감시견이 연결을 새로 만든다
+                    tell { onDisconnected("구독 실패: ${e.message ?: e.javaClass.simpleName}") }
+                    return
+                }
+                reportedNoReply = false
+                tell { onConnected() }
+            }
 
-                override fun messageArrived(topic: String, message: MqttMessage) {
-                    val text = String(message.payload, Charsets.UTF_8)
-                    when (topic) {
-                        CarProtocol.statusTopic(car.id) -> listener.onStatus(text)
-                        CarProtocol.fallResultTopic(car.id) -> listener.onFallResult(text)
+            override fun connectionLost(cause: Throwable?) {
+                if (client !== c) return
+                watchdog.onDisconnected()
+                tell { onDisconnected(cause?.message ?: "연결 끊김") }
+            }
+
+            override fun messageArrived(topic: String, message: MqttMessage) {
+                if (client !== c) return
+                watchdog.onHeard(clock())
+                val text = String(message.payload, Charsets.UTF_8)
+                when (topic) {
+                    CarProtocol.statusTopic(car.id) -> tell { onStatus(text) }
+                    CarProtocol.fallResultTopic(car.id) -> tell { onFallResult(text) }
+                    CarProtocol.onlineTopic(car.id) -> CarProtocol.parseOnline(text)?.let { online ->
+                        watchdog.onCarOnline(online, clock())
+                        tell { onCarOnline(online) }
                     }
+                    // 확인 편지(ping)는 onHeard로 충분하다
                 }
+            }
 
-                override fun deliveryComplete(token: IMqttDeliveryToken?) = Unit
-            })
+            override fun deliveryComplete(token: IMqttDeliveryToken?) = Unit
+        })
+        // 접속 전에 정해 둔다: 접속 중에 오는 connectComplete가 "지금 연결"인지 알아볼 수 있게
+        client = c
+        pingTopic = ping
+        try {
             c.connect(
                 MqttConnectOptions().apply {
                     isAutomaticReconnect = true
+                    maxReconnectDelay = MAX_RECONNECT_DELAY_MS // 기본 128초는 응급용으로 너무 길다
                     isCleanSession = true
                     connectionTimeout = 8
                     keepAliveInterval = 15
                 },
             )
-            client = c
         } catch (e: Exception) {
-            listener.onDisconnected("연결 실패: ${e.message ?: e.javaClass.simpleName}")
+            client = null
+            pingTopic = null
+            discard(c)
+            tell { onDisconnected("연결 실패: ${e.message ?: e.javaClass.simpleName}") }
         }
     }
 
-    fun send(topic: String, json: String) = io.execute {
+    /** 응답 없는 연결을 버리고 새로 만든다 (통신 스레드에서만) */
+    private fun reopen(old: MqttClient) {
+        client = null
+        pingTopic = null
+        watchdog.onDisconnected()
+        discard(old)
+        open()
+    }
+
+    /**
+     * 연결을 확실히 버린다. 그냥 close()는 "아직 접속 중"이면 실패해서 연결이 살아남는다
+     * (2026-12-02 폰 시험에서 연결이 두 번 붙은 원인). 끊기를 강제하고 close(force)로 닫는다.
+     */
+    private fun discard(c: MqttClient) {
+        runCatching { c.disconnectForcibly(0, 1000) }
+        runCatching { c.close(true) }
+    }
+
+    /**
+     * 보내기를 줄 세운다. 지금 연결돼 있지 않으면 **false** (조용히 버리지 않는다, #126).
+     * 보내다가 실패하면 [Listener.onSendFailed]로 알린다.
+     */
+    fun send(topic: String, json: String): Boolean {
         val c = client
-        if (c == null || !c.isConnected) return@execute
-        runCatching { c.publish(topic, json.toByteArray(Charsets.UTF_8), 1, false) }
+        if (closed || c == null || !c.isConnected) return false
+        io.execute {
+            try {
+                c.publish(topic, json.toByteArray(Charsets.UTF_8), 1, false)
+            } catch (e: Exception) {
+                tell { onSendFailed(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+        return true
     }
 
     fun close() {
+        closed = true
         io.execute {
-            runCatching { client?.disconnect(1000) }
-            runCatching { client?.close() }
+            val c = client ?: return@execute
             client = null
+            runCatching { c.disconnect(1000) } // 정상 인사 (브로커에 "나가요")
+            discard(c)
         }
-        io.shutdown()
+        io.shutdown() // 5초 확인 타이머도 함께 멈춘다
+    }
+
+    private inline fun tell(block: Listener.() -> Unit) {
+        if (!closed) listener.block()
+    }
+
+    companion object {
+        const val NO_REPLY = "로봇카 응답 없음 · 다시 연결하는 중"
+        /** 보내기·구독·접속이 답을 기다리는 최대 시간. 접속 제한(connectionTimeout 8초)보다 길어야 한다 */
+        private const val WAIT_MS = 10_000L
+        private const val MAX_RECONNECT_DELAY_MS = 10_000
     }
 }

@@ -11,6 +11,8 @@ package com.watchout.gesture
  * | `watchout/cars/{carId}/status` | 차 → 폰 | 상태 `{"state":"moving","msg":"사용자에게 가는 중"}` |
  * | `watchout/cars/{carId}/fall` | 폰 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1,"source":"sensor"}` |
  * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}` |
+ * | `watchout/cars/{carId}/online` | 차 → 폰 | 차 프로그램이 살아 있나 `{"online":true}` / 유언 `{"online":false}` (retained, #126) |
+ * | `watchout/cars/{carId}/ping/{clientId}` | 폰 → 폰 | 폰이 5초마다 자기한테 보내는 확인 편지 (QoS 0, #126) |
  *
  * 낙상 확인 결과(#78): 로봇카는 확인 결과와 응급 사진만 폰에 보낸다. 보호자 알림·문자는 **폰이** 보낸다(CLAUDE.md 팀 결정).
  * - `ts`·`impact_g`: 폰이 보낸 낙상 의심 값을 그대로 돌려준다. 폰은 자기가 보낸 낙상 의심과 맞는 결과만 받는다.
@@ -28,6 +30,16 @@ object CarProtocol {
     fun statusTopic(carId: String) = "watchout/cars/$carId/status"
     fun fallTopic(carId: String) = "watchout/cars/$carId/fall"
     fun fallResultTopic(carId: String) = "watchout/cars/$carId/fall/result"
+
+    /** 차 프로그램이 살아 있는지. 차가 retained로 붙여 두고, 죽으면 브로커가 유언으로 false를 붙인다 (#126) */
+    fun onlineTopic(carId: String) = "watchout/cars/$carId/online"
+
+    /** 폰이 자기한테 보내는 확인 편지 토픽. 폰마다 따로라서 다른 폰의 편지와 섞이지 않는다 (#126) */
+    fun pingTopic(carId: String, clientId: String) = "watchout/cars/$carId/ping/$clientId"
+
+    /** `{"online":true}` → true. 형식이 틀리면 null */
+    fun parseOnline(text: String): Boolean? =
+        runCatching { Json.parseFlat(text)["online"] as? Boolean }.getOrNull()
 
     /**
      * 명령 메시지. 앞부분은 음성 명령(#71 `RobotCommand`, CLAUDE.md 예시)과 같은 형식이다.
@@ -120,6 +132,12 @@ object CarProtocol {
 
 data class CarInfo(val id: String, val name: String, val host: String, val port: Int) {
     val brokerUri: String get() = "tcp://$host:$port"
+
+    /**
+     * "같은 차"를 가리는 열쇠: id + 주소. id만 보면 같은 id로 켠 데모카 두 대(예: 두 PC의 `demo-car`)가
+     * 하나로 합쳐져서, 폰이 어느 PC에 붙을지 운에 맡기게 된다 (#126, 2026-12-02 실제로 겪음).
+     */
+    val key: String get() = "$id@$host:$port"
 }
 
 data class CarStatus(val state: String, val message: String)

@@ -23,6 +23,13 @@
     moving·photo_b64(작은 JPEG, Base64)는 쓰러짐이 확정됐을 때만 넣는다 (#78).
     보호자 알림·문자는 폰이 보낸다 (CLAUDE.md 팀 결정). 로봇카는 문자를 보내지 않는다.
 
+- watchout/cars/{id}/online (차 → 폰, retained, #126)
+    {"online": true}  차 프로그램이 브로커에 접속하면 붙여 둔다 (출생 신고).
+    {"online": false} 차 프로그램이 끝날 때 붙인다. 갑자기 죽으면 브로커가 유언(Last Will)으로
+    대신 붙인다. retained라서 폰이 나중에 접속해도 지금 차가 살아 있는지 바로 안다.
+- watchout/cars/{id}/ping/{폰 client id} (폰 → 폰, #126)
+    폰이 5초마다 자기한테 보내는 확인 편지. 차는 듣지 않는다 (브로커 길이 살아 있는지 폰이 확인).
+
 로봇카 찾기: 차가 UDP 방송(포트 47474)으로 1초마다 자기를 알린다.
 """
 
@@ -111,6 +118,49 @@ def fall_topic(car_id: str) -> str:
 
 def fall_result_topic(car_id: str) -> str:
     return f"watchout/cars/{car_id}/fall/result"
+
+
+def online_topic(car_id: str) -> str:
+    """차 프로그램이 살아 있는지 (retained, #126)."""
+    return f"watchout/cars/{car_id}/online"
+
+
+def online(is_online: bool) -> str:
+    return json.dumps({"online": is_online})
+
+
+def parse_online(payload: bytes | str) -> bool | None:
+    """{"online": true/false} → True/False. 형식이 틀리면 None."""
+    data = _load(payload)
+    if data is None or not isinstance(data.get("online"), bool):
+        return None
+    return data["online"]
+
+
+def set_online_will(client, car_id: str) -> None:
+    """접속하기 **전에** 부른다: 차 프로그램이 갑자기 죽으면 브로커가 {"online": false}를 붙인다.
+
+    client는 paho.mqtt.client.Client (테스트에서는 가짜). 유언은 QoS 1, retained.
+    """
+    client.will_set(online_topic(car_id), online(False), qos=1, retain=True)
+
+
+def publish_online(client, car_id: str, is_online: bool):
+    """출생·사망 신고: 접속하면 True, 스스로 끝낼 때는 False (정상 종료에는 유언이 안 나가서)."""
+    return client.publish(online_topic(car_id), online(is_online), qos=1, retain=True)
+
+
+def announce_offline(client, car_id: str, timeout_s: float = 1.0) -> bool:
+    """스스로 끝내기 직전에 부른다: {"online": false}를 붙이고 최대 timeout_s초 기다린다.
+
+    이미 끊겨 있으면 보내지 못해도 괜찮다 (그때는 브로커가 유언을 붙인다). 끝내기를 막지 않도록
+    paho가 내는 오류는 삼키고, 보냈으면 True를 돌려준다.
+    """
+    try:
+        publish_online(client, car_id, False).wait_for_publish(timeout_s)
+    except (RuntimeError, ValueError):
+        return False
+    return True
 
 
 # 명령의 값이 아닌 꼬리표 필드 (어디서 왔는지, 언제)
@@ -219,6 +269,17 @@ def encode_photo(jpeg: bytes | None) -> str | None:
     if not jpeg or len(jpeg) > MAX_PHOTO_BYTES:
         return None
     return base64.b64encode(jpeg).decode("ascii")
+
+
+def default_car_name(host: str) -> str:
+    """데모카 기본 이름. 주소 끝자리를 붙여 같은 Wi-Fi의 여러 데모카를 구분한다 (#126).
+
+    "192.168.0.68" → "데모 로봇카(PC .68)". IPv4가 아니면 주소를 그대로 붙인다.
+    PC 이름(hostname)은 쓰지 않는다: 사람 이름이 들어 있을 수 있는데 방송은 Wi-Fi 전체에 퍼진다.
+    """
+    parts = host.split(".")
+    tail = f".{parts[-1]}" if len(parts) == 4 and all(p.isdigit() for p in parts) else host
+    return f"데모 로봇카(PC {tail})"
 
 
 def discovery(car_id: str, name: str, host: str, port: int) -> str:

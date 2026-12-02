@@ -153,3 +153,85 @@ def test_parse_arm_status_from_arm_program():
     assert done.result == "picked"
     assert protocol.parse_arm_status('{"id":"g1"}') is None
     assert protocol.parse_arm_status(b"not json") is None
+
+
+class _FakeMqtt:
+    """paho Client 대신: will_set·publish 부른 내용을 기록한다."""
+
+    def __init__(self):
+        self.will = None
+        self.published = []
+        self.info = "info"
+
+    def will_set(self, topic, payload, qos, retain):
+        self.will = (topic, payload, qos, retain)
+
+    def publish(self, topic, payload, qos, retain):
+        self.published.append((topic, payload, qos, retain))
+        return self.info
+
+
+class _Info:
+    """paho MessageInfo 대신. error가 있으면 wait_for_publish에서 그 오류를 낸다."""
+
+    def __init__(self, error=None):
+        self.error = error
+        self.waited = None
+
+    def wait_for_publish(self, timeout):
+        self.waited = timeout
+        if self.error is not None:
+            raise self.error
+
+
+def test_online_message_round_trip():
+    assert protocol.online_topic("wo-pi") == "watchout/cars/wo-pi/online"
+    assert protocol.parse_online(protocol.online(True)) is True
+    assert protocol.parse_online(protocol.online(False).encode("utf-8")) is False
+
+
+def test_bad_online_messages_are_ignored():
+    for bad in ["", "not json", "[]", '{"online": "yes"}', '{"state": "idle"}']:
+        assert protocol.parse_online(bad) is None
+
+
+def test_will_says_offline_and_is_retained():
+    # 차가 갑자기 죽어도 브로커가 대신 "꺼졌어요"를 붙여 두게 한다 (#126)
+    client = _FakeMqtt()
+    protocol.set_online_will(client, "wo-pi")
+    topic, payload, qos, retain = client.will
+    assert topic == "watchout/cars/wo-pi/online"
+    assert protocol.parse_online(payload) is False
+    assert qos == 1 and retain is True
+
+
+def test_publish_online_is_retained_birth_and_death():
+    client = _FakeMqtt()
+    assert protocol.publish_online(client, "wo-pi", True) == "info"
+    protocol.publish_online(client, "wo-pi", False)
+    assert [protocol.parse_online(p[1]) for p in client.published] == [True, False]
+    assert all(p[0] == "watchout/cars/wo-pi/online" and p[3] is True for p in client.published)
+
+
+def test_announce_offline_waits_briefly_for_the_message():
+    client = _FakeMqtt()
+    client.info = _Info()
+    assert protocol.announce_offline(client, "wo-pi", timeout_s=0.5) is True
+    assert client.info.waited == 0.5
+    assert protocol.parse_online(client.published[0][1]) is False
+    assert client.published[0][3] is True  # retained
+
+
+def test_announce_offline_does_not_block_shutdown_when_already_disconnected():
+    # 이미 끊겨 있으면 paho가 RuntimeError를 낸다 → 끝내기는 계속돼야 한다 (그때는 유언이 대신 간다)
+    for error in [RuntimeError("no conn"), ValueError("queue full")]:
+        client = _FakeMqtt()
+        client.info = _Info(error)
+        assert protocol.announce_offline(client, "wo-pi") is False
+
+
+def test_default_car_name_tells_two_demo_pcs_apart():
+    # 2026-12-02: 두 PC가 똑같이 "데모 로봇카(PC)"로 방송해서 폰이 엉뚱한 PC에 붙었다 (#126)
+    assert protocol.default_car_name("192.168.0.68") == "데모 로봇카(PC .68)"
+    assert protocol.default_car_name("192.168.0.68") != protocol.default_car_name("192.168.0.34")
+    assert protocol.default_car_name("my-pc.local") == "데모 로봇카(PC my-pc.local)"

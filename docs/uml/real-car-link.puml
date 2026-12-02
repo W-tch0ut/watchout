@@ -144,6 +144,7 @@ WatchOutCarNode --> fall_mod
 note bottom of WatchOutCarNode
   MQTT: watchout/cars/{id}/cmd·fall·arm/status 받기, status·fall/result 보내기
   명령에 id가 있으면 그 명령의 status 답에 같은 id를 넣는다 (#122)
+  online {"online":true}을 retained로 붙이고, 유언(Last Will)은 {"online":false} (#126)
   UDP 47474로 1초마다 알리기
   ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다 (linear.x·linear.y·angular.z),
   ascamera depth0·rgb0 받기
@@ -227,4 +228,6 @@ note over Phone, Arm : 폰·워치 stop은 언제든 받고, 잡는 중이면 ar
 == 통신 끊김 ==
 Broker -x Node : 연결 끊김
 Node -> Wheels : 0 속도 (스스로 멈춤)
+Broker -> Phone : online {"online":false} (노드의 유언, #126)
+note right of Phone : 폰 쪽 확인(5초 ping, 15초 응답 없음)은 phone-watch-link.puml
 @enduml

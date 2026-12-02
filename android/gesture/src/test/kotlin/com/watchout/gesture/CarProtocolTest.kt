@@ -165,4 +165,16 @@ class CarProtocolTest {
         assertEquals(null, m["b"])
         assertEquals(1L, m["c"])
     }
+
+    @Test
+    fun `차 살아 있음 토픽과 메시지를 읽는다 (#126)`() {
+        assertEquals("watchout/cars/wo-pi/online", CarProtocol.onlineTopic("wo-pi"))
+        assertEquals("watchout/cars/wo-pi/ping/phone-1", CarProtocol.pingTopic("wo-pi", "phone-1"))
+        assertEquals(true, CarProtocol.parseOnline("""{"online":true}"""))
+        // demo/protocol.py online()이 만드는 모양 그대로 (콜론 뒤 띄어쓰기)
+        assertEquals(false, CarProtocol.parseOnline("""{"online": false}"""))
+        for (bad in listOf("", "not json", """{"online":"yes"}""", """{"state":"idle"}""")) {
+            assertNull(CarProtocol.parseOnline(bad), bad)
+        }
+    }
 }

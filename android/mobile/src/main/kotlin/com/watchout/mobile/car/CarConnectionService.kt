@@ -43,6 +43,10 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 로봇카가 마지막으로 알려준 상태(state). "쿵!" 보러 오기를 보낼지 정할 때 쓴다 (#45) */
     @Volatile
     private var carState: String? = null
+
+    /** 차 프로그램이 살아 있나 (`online`, #126). 아직 모르면 null → 살아 있다고 본다 */
+    @Volatile
+    private var carOnline: Boolean? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
 
@@ -76,7 +80,9 @@ class CarConnectionService : Service(), CarLink.Listener {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (car?.id != info.id) { // 처음 연결하거나 다른 로봇카로 바꿨다
+        // 처음 연결하거나, 다른 로봇카로 바꿨거나(id가 같아도 주소가 다르면 다른 차),
+        // 같은 차를 다시 눌렀는데 지금 통하지 않는다 (#126)
+        if (car?.key != info.key || CarHub.link.value.state != LinkState.CONNECTED) {
             link?.close()
             car = info
             setState(LinkState.CONNECTING, "연결 중…")
@@ -85,26 +91,54 @@ class CarConnectionService : Service(), CarLink.Listener {
         return START_NOT_STICKY
     }
 
-    /** 워치에서 온 메시지를 로봇카로 보낸다. 연결돼 있지 않으면 false */
+    /**
+     * 워치·채팅에서 온 메시지를 로봇카로 보낸다. 연결돼 있지 않으면 false.
+     * 화면 상태만 보지 않고 MQTT 연결도 확인한다 → 조용히 버리면서 "보냈어요"라고 하지 않는다 (#126)
+     */
     private fun send(topicOf: (String) -> String, json: String): Boolean {
         val c = car ?: return false
         if (CarHub.link.value.state != LinkState.CONNECTED) return false
-        link?.send(topicOf(c.id), json)
-        return true
+        return link?.send(topicOf(c.id), json) ?: false
     }
 
     // ---------- 로봇카 (CarLink.Listener, 통신 스레드에서 불림) ----------
 
     override fun onConnected() {
+        carOnline = null // 차가 붙여 둔 online(retained)이 곧 다시 온다
         setState(LinkState.CONNECTED, "연결됨")
         CarHub.log("🔗 ${car?.name} 연결")
     }
 
-    override fun onDisconnected(reason: String) = setState(LinkState.ERROR, reason)
+    override fun onDisconnected(reason: String) {
+        // 잘 되다가 끊겼을 때만 기록에 남긴다 (다시 연결 시도마다 쌓이지 않게)
+        if (CarHub.link.value.state == LinkState.CONNECTED) CarHub.log("⚠ ${car?.name} $reason")
+        setState(LinkState.ERROR, reason)
+    }
+
+    override fun onCarOnline(online: Boolean) {
+        val before = carOnline
+        carOnline = online
+        when {
+            online && before == false -> {
+                CarHub.log("🔗 ${car?.name} 프로그램이 다시 켜졌어요")
+                setState(LinkState.CONNECTED, "연결됨")
+            }
+            online -> Unit // 접속 직후 받는 "살아 있어요" — 이미 연결됨으로 보이고 있다
+            before != false -> {
+                CarHub.log("⚠ ${car?.name} $CAR_OFFLINE")
+                setState(LinkState.ERROR, CAR_OFFLINE)
+            }
+        }
+    }
+
+    override fun onSendFailed(reason: String) {
+        CarHub.log("⚠ 로봇카로 보내지 못했어요 ($reason)")
+    }
 
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
         carState = status.state
+        if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
     }
@@ -231,6 +265,9 @@ class CarConnectionService : Service(), CarLink.Listener {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
             return if (service.send(CarProtocol::cmdTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
         }
+
+        /** 브로커와는 통하는데 차 프로그램이 꺼져 있을 때 (유언 online:false, #126) */
+        const val CAR_OFFLINE = "로봇카 프로그램이 꺼져 있어요 · 켜지면 자동으로 이어져요"
 
         /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
         const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"
