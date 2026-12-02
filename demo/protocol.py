@@ -7,8 +7,13 @@
     앞부분(cmd와 값)은 워치 음성 명령(#71 RobotCommand)·CLAUDE.md 예시와 같은 형식이다.
     {"cmd": "stop"}  {"cmd": "grab", "target": "phone"}  {"cmd": "turn", "angle_deg": 90}
     {"cmd": "move", "dist_cm": 30}  {"cmd": "follow", "target": "user"}
+    {"cmd": "strafe", "dist_cm": 3, "source": "arm", "id": "a1"}  (옆걸음, 왼쪽 +, #122)
 - watchout/cars/{id}/status (차 → 워치)
     {"state": "moving", "msg": "사용자에게 가는 중"}
+    명령에 id가 있었으면 그 명령의 답에 같은 id를 넣는다 {"state": "idle", "id": "a1", ...}
+- watchout/cars/{id}/arm/status (팔 → 차, #122)
+    {"id": "...", "state": "working"|"done", "result": "picked"|"failed"|..., "msg": "..."}
+    팔이 잡는 동안 몇 초마다 working을 보낸다. 차는 그동안 팔(source "arm")의 이동 부탁만 받는다.
 - watchout/cars/{id}/fall (워치 → 차)
     {"event": "fall_suspected", "ts": ..., "impact_g": 3.1, "source": "sensor"}
 - watchout/cars/{id}/fall/result (차 → 폰)
@@ -71,6 +76,9 @@ def describe(cmd: str, args: dict) -> str:
     if cmd == "move" and isinstance(args.get("dist_cm"), int | float):
         d = args["dist_cm"]
         return f"{'앞으로' if d > 0 else '뒤로'} {abs(d):g}cm 갑니다"
+    if cmd == "strafe" and isinstance(args.get("dist_cm"), int | float):
+        d = args["dist_cm"]
+        return f"{'왼쪽' if d > 0 else '오른쪽'}으로 {abs(d):g}cm 옆걸음합니다"
     return f"모르는 명령({cmd})"
 
 
@@ -80,6 +88,21 @@ def cmd_topic(car_id: str) -> str:
 
 def status_topic(car_id: str) -> str:
     return f"watchout/cars/{car_id}/status"
+
+
+def arm_cmd_topic(car_id: str) -> str:
+    """차 → 팔 (grab, release, pose, stop …). 형식은 #92."""
+    return f"watchout/cars/{car_id}/arm/cmd"
+
+
+def arm_status_topic(car_id: str) -> str:
+    """팔 → 차 (working, done)."""
+    return f"watchout/cars/{car_id}/arm/status"
+
+
+def arm_stop() -> str:
+    """차 → 팔 멈춤 (폰·워치의 stop을 잡는 중인 팔에 넘길 때)."""
+    return json.dumps({"cmd": "stop", "source": "car"}, ensure_ascii=False)
 
 
 def fall_topic(car_id: str) -> str:
@@ -139,8 +162,34 @@ def parse_fall(payload: bytes | str) -> FallEvent | None:
     )
 
 
-def status(state: str, msg: str) -> str:
-    return json.dumps({"state": state, "msg": msg}, ensure_ascii=False)
+def status(state: str, msg: str, cmd_id: str | None = None) -> str:
+    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122)."""
+    data: dict = {"state": state, "msg": msg}
+    if cmd_id is not None:
+        data["id"] = cmd_id
+    return json.dumps(data, ensure_ascii=False)
+
+
+@dataclass(frozen=True)
+class ArmStatus:
+    state: str
+    """working(잡는 중) · done(끝남)"""
+    result: str
+    """done일 때 결과 (picked, failed, released, holding, stopped …). 없으면 빈 문자열."""
+    cmd_id: str | None
+
+
+def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
+    """팔 상태를 읽는다. 형식이 틀리면 None."""
+    data = _load(payload)
+    if not data or not isinstance(data.get("state"), str):
+        return None
+    cmd_id = data.get("id")
+    return ArmStatus(
+        state=data["state"],
+        result=str(data.get("result", "")),
+        cmd_id=cmd_id if isinstance(cmd_id, str) else None,
+    )
 
 
 def fall_result(

@@ -113,3 +113,27 @@ def test_with_real_stop_policy_slows_and_stops():
     assert 0 < d.tick(reading(0.55, 0.2), 0.2).linear_x < 0.2
     assert d.tick(reading(0.35, 0.3), 0.3).is_stop
     assert d.tick(None, 0.4).is_stop  # 카메라 값 없음 → 멈춤
+
+
+def test_strafe_sends_side_speed_without_obstacle_check():
+    gate = FakeGate(ratio=0.0, reason="obstacle")  # 앞이 막혀도 옆걸음은 앞 장애물과 상관없다
+    driver = CarDriver(gate)
+    driver.start(Motion(MotionKind.STRAFE, 0.0, 0.0, 1.0, "왼쪽", linear_y=0.05), 0.0)
+
+    t = driver.tick(None, 0.5)
+
+    assert t.linear_y == pytest.approx(0.05)
+    assert t.linear_x == 0.0
+    assert not t.is_stop
+
+
+def test_forward_without_obstacle_check_ignores_blocking():
+    gate = FakeGate(ratio=0.0, reason="obstacle")
+    driver = CarDriver(gate)
+    near = Motion(MotionKind.FORWARD, 0.05, 0.0, 1.0, "앞으로 5cm", obstacle_check=False)
+    driver.start(near, 0.0)
+
+    t = driver.tick(None, 0.5)
+
+    assert t.linear_x == pytest.approx(0.05)
+    assert t.finished is None

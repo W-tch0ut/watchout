@@ -123,3 +123,33 @@ def test_too_big_or_missing_photo_is_left_out():
     assert protocol.encode_photo(b"") is None
     assert protocol.encode_photo(b"x" * (protocol.MAX_PHOTO_BYTES + 1)) is None
     assert protocol.encode_photo(b"x" * protocol.MAX_PHOTO_BYTES) is not None
+
+
+def test_status_carries_command_id_only_when_given():
+    assert "id" not in json.loads(protocol.status("idle", "대기 중"))
+    assert json.loads(protocol.status("idle", "다 움직였어요", "a1"))["id"] == "a1"
+
+
+def test_strafe_command_keeps_id_in_args_and_describes_side():
+    cmd = protocol.parse_command('{"cmd":"strafe","dist_cm":3,"source":"arm","id":"a1"}')
+    assert cmd.source == "arm"
+    assert cmd.args == {"dist_cm": 3, "id": "a1"}
+    assert cmd.description == "왼쪽으로 3cm 옆걸음합니다"
+    assert protocol.describe("strafe", {"dist_cm": -5}) == "오른쪽으로 5cm 옆걸음합니다"
+
+
+def test_arm_topics_and_stop():
+    assert protocol.arm_cmd_topic("wo-pi") == "watchout/cars/wo-pi/arm/cmd"
+    assert protocol.arm_status_topic("wo-pi") == "watchout/cars/wo-pi/arm/status"
+    assert json.loads(protocol.arm_stop()) == {"cmd": "stop", "source": "car"}
+
+
+def test_parse_arm_status_from_arm_program():
+    working = protocol.parse_arm_status('{"id":"g1","state":"working","step":"집기","ts":1}')
+    done = protocol.parse_arm_status(
+        '{"id":"g1","state":"done","result":"picked","msg":"집었어요"}'
+    )
+    assert working == protocol.ArmStatus(state="working", result="", cmd_id="g1")
+    assert done.result == "picked"
+    assert protocol.parse_arm_status('{"id":"g1"}') is None
+    assert protocol.parse_arm_status(b"not json") is None

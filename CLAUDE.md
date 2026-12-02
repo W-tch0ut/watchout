@@ -37,14 +37,17 @@
 | 토픽 | 방향 | 내용 |
 |---|---|---|
 | `watchout/cars/{id}/cmd` | 폰 → 차 | `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":1796...}` |
-| `watchout/cars/{id}/status` | 차 → 폰 | `{"state":"moving","msg":"사용자에게 가는 중"}` (`state`: `idle`·`moving`·`arrived`(사용자 앞 도착)·`stopped`(장애물에 막힘)·`checking`. 폰은 `msg`를 보여 주고, 로봇카 소리 안내는 `state`로 소리를 고른다) |
+| `watchout/cars/{id}/status` | 차 → 폰 | `{"state":"moving","msg":"사용자에게 가는 중"}` (`state`: `idle`·`moving`·`arrived`(사용자 앞 도착)·`stopped`(장애물에 막힘)·`checking`. 폰은 `msg`를 보여 주고, 로봇카 소리 안내는 `state`로 소리를 고른다. 명령에 `id`가 있었으면 그 명령의 답에 같은 `id`를 넣는다(#122)) |
+| `watchout/cars/{id}/arm/cmd` | 차 → 팔 | `{"cmd":"grab","target":"cup","id":"..."}` · `{"cmd":"stop"}` 등 (형식은 #92) |
+| `watchout/cars/{id}/arm/status` | 팔 → 차 | `{"id":"...","state":"working"}`(잡는 중, 몇 초마다) · `{"state":"done","result":"picked"}` 등 (형식은 #92) |
 | `watchout/cars/{id}/fall` | 폰 → 차 | `{"event":"fall_suspected","ts":1796...,"impact_g":3.1,"source":"sensor"}` |
 | `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"...","ts":(받은 값),"impact_g":(받은 값),"moving":false,"photo_b64":"..."}` |
 
-- **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
-- `source`(`gesture`·`voice`·`button`·`chat`), `gesture`, `ts`(epoch ms)는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
+- **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `strafe` (`dist_cm`, 옆걸음 왼쪽 +, #122) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
+- `source`(`gesture`·`voice`·`button`·`chat`·`arm`), `gesture`, `ts`(epoch ms), `id`는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
 - `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
 - 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다.
+- **팔이 잡는 동안** (#122 `ArmHandoff`, 성완님과 합의): 팔이 `arm/status`로 `working`을 보내는 동안 차는 `source:"arm"`의 `move`·`turn`·`strafe`만 받고, 다른 명령은 "멈춤만 받아요"로 거절한다. `stop`은 누가 보내도 바로 받고, 폰·워치의 `stop`은 팔에도 넘긴다. 잡는 중이 아닐 때 온 팔의 이동 부탁은 받지 않는다. `working`이 **5초** 넘게 안 오면 멈추고 주도권을 되찾는다. 팔의 이동 부탁이 끝나면(막혀서 멈춰도) 같은 `id`로 `idle`을 보낸다
 - 코드: `demo/protocol.py`(Python)와 `android/gesture/.../CarProtocol.kt`(Kotlin). **한쪽을 바꾸면 다른 쪽과 이 표도 같이 바꾼다.**
 
 ## 기술 스택 (안)
@@ -131,7 +134,7 @@
 - 옆 장애물 기억 (#97 `SideMemory`): 왼쪽·오른쪽 **0.50m** 안에 보이던 장애물이 시야 밖으로 사라지면 "차 옆에 있다"고 보고, 그 거리 + **0.30m**를 더 갈 때까지 그쪽으로 꺾기·옆걸음·찾기 회전을 하지 않는다(그쪽으로 20°보다 돌아야 하면 천천히 곧장 지나감). 사람을 놓쳤을 때 마지막으로 본 사람과 앞 가운데 장애물이 모두 **0.70m** 안이면 도착으로 본다(다리만 보여 인식이 끊김)
 - 머리 위 장애물 기억 (#104 `OverheadMemory`): 길 위 **25~40cm** 높이에 걸린 장애물(선반·책상 아래처럼 아래는 뚫림)은 가까이 가면 시야 위로 사라진다(40cm 높이는 약 0.73m 앞에서). 본 위치를 기억하고 차가 움직인 만큼(보낸 속도로 어림한 앞·옆·회전) 옮겨 가며 앞 장애물로 보고, 멈춤·옆걸음을 그대로 한다. 차 뒤로 **0.30m** 지나가거나, 보여야 할 거리(+0.10m)인데 안 보이거나, **2m**보다 멀어지면 잊는다
 - 속도 명령 감시 (#90 `CmdVelWatchdog`): 움직이라는 명령이 오다가 **0.5초** 동안 `/controller/cmd_vel`·`/cmd_vel` 명령이 없으면 0 속도를 보낸다. 바퀴 노드는 움직이는 동안 0.5초보다 자주(0.1초마다) 보내야 한다
-- 움직임 상한 (#82 `car/motion.py`): 앞뒤 기본 0.2m/s(최대 0.3), 회전 1.0rad/s(최대 2.0), 다가가기 최대 5초, 앞 ≤100cm, 뒤 ≤30cm, 회전 ≤180°. 막혀서 1초 넘게 서 있으면 도착으로 본다
+- 움직임 상한 (#82 `car/motion.py`): 앞뒤 기본 0.2m/s(최대 0.3), 회전 1.0rad/s(최대 2.0), 다가가기 최대 5초, 앞 ≤100cm, 뒤 ≤30cm, 옆(`strafe`) ≤15cm·최대 0.15m/s(옆은 카메라가 못 봄), 회전 ≤180°. **10cm 이하** 이동은 **0.05m/s**로 천천히(#122). 팔이 잡는 동안 팔이 부탁한 10cm 이하 앞 이동은 장애물 판단을 하지 않는다(집을 물건이 장애물로 잡힘). 막혀서 1초 넘게 서 있으면 도착으로 본다
 - 쓰러짐 판단(카메라): **#46에서 정해 기록한다.** 그 전에는 차 노드의 `--vision ask`로 사람이 y/n을 정한다
 - 응급 사진: 320×240 JPEG, 500KB 이하, 쓰러짐 확정 때만. 차에 저장하지 않는다
 - 원본 데이터(`data/`), 영상·사진, 녹음, 대용량 모델 파일, 안내 소리 파일(`voice/clips/`)은 **Git에 커밋하지 않는다**. 공유 드라이브에 두고, 리포에는 위치와 형식 설명만 남긴다.
