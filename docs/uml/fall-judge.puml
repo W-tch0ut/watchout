@@ -1,0 +1,119 @@
+' 카메라 쓰러짐 판단 (car/fall_judge.py, #46)
+' 자세 모델(YOLOv8-pose)이 찾은 사람 하나의 상자·관절 → "누워서 3초 넘게" → 쓰러짐.
+' 카메라·모델에 접근하지 않는다. 팔 손목 카메라든 차 카메라든 같은 입력을 넣는다.
+@startuml fall-judge-classes
+skinparam classAttributeIconSize 0
+
+class PoseObservation <<data>> {
+    + score: float
+    + box: tuple[float, float, float, float]
+    + keypoints: ndarray | None
+    + stamp: float
+    + width: float
+    + height: float
+    + center: tuple[float, float]
+}
+
+enum Posture {
+    UPRIGHT
+    LYING
+    UNKNOWN
+}
+
+class PostureReading <<data>> {
+    + posture: Posture
+    + method: str
+    + value: float | None
+}
+
+class FallJudgeConfig <<data>> {
+    + min_score: float
+    + min_keypoint: float
+    + lying_tilt_deg: float
+    + upright_tilt_deg: float
+    + min_torso_px: float
+    + lying_aspect: float
+    + upright_aspect: float
+    + confirm_s: float
+    + gap_s: float
+    + upright_hold_s: float
+    + move_window_s: float
+    + move_ratio: float
+}
+
+class FallVerdict <<data>> {
+    + fallen: bool
+    + lying_s: float
+    + moving: bool | None
+    + reading: PostureReading | None
+}
+
+class FallJudge {
+    - _cfg: FallJudgeConfig
+    - _lying_since: float | None
+    - _last_lying_or_gap: float | None
+    - _last_seen: float | None
+    - _upright_since: float | None
+    - _track: deque
+    + reset(): None
+    + update(obs: PoseObservation | None, now: float): FallVerdict
+    - _moving(now: float): bool | None
+}
+
+class "fall_judge" as fall_judge_module <<module>> {
+    + torso_tilt_deg(keypoints: ndarray, min_keypoint: float, min_torso_px: float): float | None
+    + read_posture(obs: PoseObservation, config: FallJudgeConfig): PostureReading
+}
+
+FallJudge *-- FallJudgeConfig
+FallJudge --> PoseObservation : 받음
+FallJudge --> FallVerdict : 만듦
+FallJudge --> fall_judge_module : read_posture()
+fall_judge_module --> PostureReading
+PostureReading --> Posture
+note bottom of FallJudge
+  이중 확인의 두 번째 단계 (워치 충격 다음). 병명·원인은 판단하지 않는다.
+  moving은 fall/result의 moving(쓰러짐 확정 때만 보냄)에 쓴다.
+end note
+@enduml
+
+@startuml fall-judge-activity
+title 사진 한 장마다 (update)
+start
+if (사람이 없거나 확신도 0.3 미만?) then (예)
+  if (사람을 1초 넘게 못 봄?) then (예)
+    :처음부터 다시;
+  endif
+  :지금까지 결과 (움직임 모름);
+  stop
+endif
+:상자 가운데 위치 기억 (최근 2초);
+if (어깨·엉덩이가 보이고 몸통이 15px 이상?) then (예)
+  :몸 기울기 = 어깨 가운데 → 엉덩이 가운데 선이 세로에서 몇 도;
+  if (60° 이상?) then (예)
+    :누움;
+  elseif (30° 이하?) then (예)
+    :서 있음·앉음;
+  else
+    :모름;
+  endif
+else (아니오, 하늘 보고 누우면 자주)
+  :상자 가로/세로;
+  if (2.0 이상?) then (예)
+    :누움;
+  elseif (0.8 이하?) then (예)
+    :서 있음·앉음;
+  else
+    :모름;
+  endif
+endif
+if (누움?) then (예)
+  :누움 시작 시각 기억 (처음이면);
+elseif (서 있음·앉음이 1초 이어짐?) then (예)
+  :누움 시간 0으로;
+elseif (마지막 누움에서 1초 넘게 모름?) then (예)
+  :누움 시간 0으로;
+endif
+:누움이 3초 이상 → 쓰러짐\n최근 2초 상자 가운데가 상자 크기의 15% 넘게 움직임 → 움직이는 중;
+stop
+@enduml
