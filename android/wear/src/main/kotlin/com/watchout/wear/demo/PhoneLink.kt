@@ -173,6 +173,8 @@ object PhoneLink {
             DemoState.carName = status.carName
             DemoState.connectionMessage = status.message
             DemoState.carStatus = if (status.state == LinkState.CONNECTED) status.message else ""
+            // 로봇카가 "이리 와"로 왔다가 멈추면 워치 빛 신호를 끈다 (#105)
+            Beacon.onCarState(context, status.carState)
             if (before != DemoState.connection) {
                 DemoState.log(if (status.state == LinkState.OFF) "⏹ 로봇카 연결 끊김" else "🔗 ${status.carName} ${status.state.label}")
             }

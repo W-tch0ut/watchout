@@ -10,11 +10,13 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         + maxDurationMs: Long = 20_000
         + active: Boolean
         - startedMs: Long
+        - carMoved: Boolean
         + start(nowMs: Long)
         + stop(): Boolean
         + tick(nowMs: Long): Light
         + msUntilChange(nowMs: Long): Long?
         + secondsLeft(nowMs: Long): Int
+        + onCarState(state: String?): Boolean
         .. companion ..
         + MAX_FLASHES_PER_SECOND: Int = 3
         + TEST_DURATION_MS: Long = 60_000
@@ -28,6 +30,10 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         DARK
     }
     BeaconBlinker +-- Light
+    class CarProtocol <<object>> {
+        + isCarFree(state: String?): Boolean
+    }
+    BeaconBlinker --> CarProtocol : 서 있는 상태인가
 }
 
 package "com.watchout.wear (:wear)" {
@@ -37,6 +43,7 @@ package "com.watchout.wear (:wear)" {
         + onCommandSent(context: Context, wireCmd: String?)
         + start(context: Context, test: Boolean)
         + stop(context: Context)
+        + onCarState(context: Context, carState: String?)
         - tick: Runnable
         - finish(message: String)
     }
@@ -68,7 +75,37 @@ package "com.watchout.wear (:wear)" {
     class MainActivity
     class PhoneLink <<object>> {
         + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean, timeoutMs: Long?)
+        + applyStatus(context: Context, json: String)
     }
+}
+
+package "com.watchout.gesture (:gesture) — 폰 ↔ 워치 규약" {
+    class WatchLink <<object>> {
+        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
+        + parseStatus(text: String): WatchStatus?
+    }
+    class WatchStatus <<data>> {
+        + state: LinkState
+        + carName: String?
+        + message: String
+        + carState: String?
+    }
+    WatchLink --> WatchStatus
+}
+
+package "com.watchout.mobile (:mobile, 폰)" {
+    class CarLinkState <<data>> {
+        + state: LinkState
+        + car: CarInfo?
+        + message: String
+        + carState: String?
+    }
+    class CarConnectionService {
+        + onStatus(json: String)
+        - setState(state: LinkState, message: String, carState: String?)
+    }
+    CarConnectionService --> CarLinkState : 로봇카 status의 state를 담는다
+    CarConnectionService --> WatchLink : WatchBridge.publishStatus
 }
 
 Beacon *-- BeaconBlinker
@@ -81,12 +118,14 @@ PhoneCommands --> Beacon : onCommandSent(wireCmd)
 Beacon --> Notifications : 알림 id
 MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
 MainActivity --> Beacon : 빛 신호 테스트 / 눌러서 끄기
+PhoneLink --> Beacon : onCarState (#105)
+PhoneLink --> WatchLink : parseStatus
 @enduml
 
 @startuml
-title 워치 빛 신호 — 흐름 (이번 범위: 워치)
+title 워치 빛 신호 — 흐름
 actor 사용자
-participant "워치\nWatchOutService" as svc
+participant "워치\n(WatchOutService·PhoneLink)" as svc
 participant "Beacon\n+ BeaconBlinker" as beacon
 participant "워치 화면\nBeaconOverlay" as ui
 participant "폰" as phone
@@ -98,7 +137,16 @@ phone -> car : watchout/cars/{id}/cmd
 svc -> beacon : PhoneCommands → onCommandSent("approach")
 beacon -> ui : 흰 화면 250ms ↔ 검은 화면 250ms\n(화면 켜짐 유지, 최대 밝기)
 car -> car : 조금 돌고 1초 멈춤 반복,\n팔 카메라로 1초에 2번 깜빡이는 빛 찾기\n(로봇팔·로봇카 담당, 다음 이슈)
-alt 20초 지남
+car -> phone : status {"state":"moving"}
+phone -> svc : 연결 상태 {..., "car_state":"moving"}
+svc -> beacon : onCarState("moving") → 움직였다고 기억
+alt 로봇카 도착 (#105)
+    car -> phone : status {"state":"arrived","msg":"사용자 앞에 왔어요"}
+(장애물이면 "stopped", 시간 끝이면 "idle")
+    phone -> svc : 연결 상태 {..., "car_state":"arrived"}
+    svc -> beacon : onCarState("arrived") → 움직였다가 섬 = 도착
+    beacon -> ui : 끔 (짧은 진동)
+else 20초 지남 (로봇카가 안 움직였거나 상태를 못 받음)
     beacon -> ui : 끔
 else 사용자가 화면을 누름
     ui -> beacon : stop()
@@ -106,8 +154,8 @@ else 사용자가 화면을 누름
 else 다른 명령(멈춰, 돌기 등)을 보냄
     svc -> beacon : onCommandSent("stop") → 끔
 end
-note over phone, car
-  다음 단계: 폰이 로봇카 상태(searching/idle)를 워치로 넘겨
-  도착하면 자동으로 끄기 (메시지 형식 변경 필요)
+note over svc, beacon
+  "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
+  워치 쪽 받는 곳은 PhoneLink.applyStatus
 end note
 @enduml

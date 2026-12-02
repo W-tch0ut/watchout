@@ -112,4 +112,81 @@ class BeaconBlinkerTest {
         assertNull(BeaconBlinker.wireCmdOf("""{"target":"user"}"""))
         assertNull(BeaconBlinker.wireCmdOf("이상한 글자"))
     }
+
+    // ---------- 로봇카가 도착하면 끄기 (#105) ----------
+
+    @Test
+    fun `로봇카가 움직였다가 멈추면 끈다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState("moving"))
+        assertTrue(b.active)
+        assertTrue(b.onCarState("idle"))
+        assertFalse(b.active)
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 5_000))
+    }
+
+    @Test
+    fun `로봇카가 도착(arrived)이나 장애물 멈춤(stopped)을 알려도 끈다 (#68 상태 이름)`() {
+        for (end in listOf("arrived", "stopped", "not_found")) {
+            val b = BeaconBlinker()
+            b.start(t0)
+            assertFalse(b.onCarState("moving"))
+            assertTrue(b.onCarState(end), end)
+        }
+    }
+
+    @Test
+    fun `시작 직후의 arrived는 지난번 도착이라 무시한다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState("arrived"))
+        assertTrue(b.active)
+    }
+
+    @Test
+    fun `시작 직후의 idle은 출발 전이라 무시한다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState("idle"))
+        assertTrue(b.active)
+        // 그 뒤 출발했다가 멈추면 끈다
+        assertFalse(b.onCarState("moving"))
+        assertTrue(b.onCarState("idle"))
+    }
+
+    @Test
+    fun `idle이 아닌 상태는 모두 움직이는 것으로 본다 (앞으로 생길 상태 포함)`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState("searching"))
+        assertTrue(b.onCarState("idle"))
+    }
+
+    @Test
+    fun `로봇카 상태를 모르면 아무것도 하지 않는다 (옛 폰 앱)`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarState(null))
+        assertFalse(b.onCarState(null))
+        assertTrue(b.active)
+    }
+
+    @Test
+    fun `꺼져 있을 때는 로봇카 상태를 무시한다`() {
+        val b = BeaconBlinker()
+        assertFalse(b.onCarState("moving"))
+        assertFalse(b.onCarState("idle"))
+        assertFalse(b.active)
+    }
+
+    @Test
+    fun `다시 시작하면 움직였던 기록도 지운다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        b.onCarState("moving")
+        b.start(t0 + 3_000) // "이리 와"를 또 보냄
+        assertFalse(b.onCarState("idle")) // 새 출발 전의 idle
+        assertTrue(b.active)
+    }
 }

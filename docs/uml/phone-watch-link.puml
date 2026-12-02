@@ -15,7 +15,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + MSG_FALL_RESULT: String
         + MSG_REG: String
         + MSG_REG_STATE: String
-        + status(state: LinkState, carName: String?, message: String, ts: Long): String
+        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
         + parseStatus(text: String): WatchStatus?
         + gestureList(gestures: List<GestureSummary>): String
         + parseGestureList(text: String): List<GestureSummary>
