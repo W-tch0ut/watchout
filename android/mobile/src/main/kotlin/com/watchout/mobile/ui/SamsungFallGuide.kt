@@ -15,6 +15,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.remember
+import android.content.Context
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -27,13 +32,23 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun SamsungFallGuideCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
+    // [닫기]를 누르면 다음에도 보이지 않는다. ⚙️ 설정 → 튜토리얼 카드에서 다시 볼 수 있다
+    var hidden by remember { mutableStateOf(SamsungGuidePrefs.isHidden(context)) }
+    if (hidden) return
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("⌚ 갤럭시 워치 낙상 감지(SOS)도 켜 두세요", style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("⌚ 갤럭시 워치 낙상 감지(SOS)도 켜 두세요", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    SamsungGuidePrefs.setHidden(context, true)
+                    hidden = true
+                }) { Text("닫기 ✕") }
+            }
             Text(
                 "넘어진 뒤 30초쯤 움직임이 없으면 워치가 \"넘어지셨나요?\"를 묻고, 응답이 없으면 " +
                     "삼성 긴급 연락처로 SOS를 보내요. WatchOut은 이때 로봇카를 보내 사진을 찍고 " +
@@ -83,4 +98,15 @@ private fun GuideSection(title: String, body: String) {
         Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         Text(body, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** 갤럭시 낙상 감지 안내 카드를 닫았는지 (폰 안에 기억) */
+object SamsungGuidePrefs {
+    private const val PREFS = "ui_prefs"
+    private const val KEY = "samsung_guide_hidden"
+
+    fun isHidden(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
+
+    fun setHidden(context: Context, hidden: Boolean) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, hidden).apply()
 }

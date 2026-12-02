@@ -104,10 +104,12 @@ class GuardianViewModel(
         }
     }
 
-    fun delete(guardianId: String) {
+    /** @param onDeleted 서버에서 실제로 지워진 뒤 부른다 (예: 그 보호자에게 삭제 알림 문자, #113) */
+    fun delete(guardianId: String, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             try {
                 repo.delete(uid, guardianId)
+                onDeleted()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {

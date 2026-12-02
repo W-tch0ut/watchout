@@ -14,6 +14,11 @@ object SmsMessages {
     /** 문자를 보내도 되는 번호인가: 한국 휴대폰 번호(숫자만)만 허용. 119·112 같은 번호는 false */
     fun isMobileNumber(phone: String): Boolean = MOBILE.matches(phone)
 
+    /** 보호자 연락처에서 지워졌다고 그 보호자에게 알린다 (#113 삭제 안전장치). 실수나 이상한 일이면 바로 알 수 있게 */
+    fun guardianRemoved(patientName: String, guardianName: String, timeMillis: Long): String =
+        "[WatchOut] ${patientName}님이 ${AlertFormat.time(timeMillis)}에 보호자 연락처에서 ${guardianName}님을 삭제했어요. " +
+            "본인이 한 일이 아니라면 ${patientName}님께 확인해 주세요."
+
     /**
      * @param isTest 테스트 버튼으로 보낸 알림이면 맨 앞에 [테스트]를 붙여 놀라지 않게 한다
      */

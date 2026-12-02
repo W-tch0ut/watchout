@@ -46,6 +46,10 @@ import com.watchout.wear.SensorStreamer
 class WatchOutService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
+
+    // 센서 받기·낙상·제스처 계산은 전용 스레드에서 (#113). 화면을 바꾸는 일만 main으로 넘긴다
+    private var sensorThread: android.os.HandlerThread? = null
+    private var sensorHandler: Handler? = null
     private lateinit var streamer: SensorStreamer
     private var running = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -108,7 +112,11 @@ class WatchOutService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "watchout:service")
             .apply { acquire(4 * 60 * 60 * 1000L) }
         height.reset()
-        streamer.start(onPressure = { t, hPa -> height.onPressure(t, hPa) }, onSample = ::onSample)
+        val thread = android.os.HandlerThread("watchout-sensors").apply { start() }
+        sensorThread = thread
+        val h = Handler(thread.looper)
+        sensorHandler = h
+        streamer.start(onPressure = { t, hPa -> height.onPressure(t, hPa) }, handler = h, onSample = ::onSample)
         DemoState.log("👂 제스처·낙상 감지 시작")
     }
 
@@ -116,7 +124,7 @@ class WatchOutService : Service() {
 
     private fun onSample(s: SensorSample) {
         if (prefs().getBoolean(KEY_FALL_ON, true)) {
-            fallDetector.onSample(s)?.let { triggerFall(it, "sensor") }
+            fallDetector.onSample(s)?.let { g -> main.post { triggerFall(g, "sensor") } }
             // "쿵!" → 로봇카가 하던 일이 없으면 강아지처럼 보러 온다 (#45). 낙상 처리 중이면 그쪽이 맡는다
             // 넘어져서 가만히 있으면 2.5초 뒤 낙상("괜찮으세요?")이 시작되므로, 3초 기다렸다가 그때도 낙상이 아니면 보낸다
             // (같은 넘어짐으로 로봇카에 두 번 요청하지 않게)
@@ -130,11 +138,12 @@ class WatchOutService : Service() {
             impactProbe.onSample(s)?.let { sum ->
                 // 2.5초 뒤 손목이 얼마나 내려가 있는지도 같이 남긴다 (기압계가 없으면 "높이 ?")
                 val at = s.timestampMs
-                main.postDelayed({
+                // 높이는 센서 스레드에서 계산하고(기압 값과 같은 스레드), 화면 로그만 main으로
+                sensorHandler?.postDelayed({
                     val drop = height.lastMs?.let { height.dropSince(at, it) }
                     val line = "$sum 높이↓=" + (drop?.let { "%.2fm".format(it) } ?: "?")
                     android.util.Log.i("WatchOutImpact", line)
-                    if (devMode) DemoState.log("· 충격 $line")
+                    if (devMode) main.post { DemoState.log("· 충격 $line") }
                 }, PROBE_HEIGHT_DELAY_MS)
             }
         }
@@ -154,13 +163,15 @@ class WatchOutService : Service() {
             val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f".format(DtwMatcher.peakPpg(shape))
             DtwMatcher.explain(shape, gestures)?.let {
                 android.util.Log.i("WatchOutGesture", "$it $ppg")
-                DemoState.log("· $it $ppg")
+                main.post { DemoState.log("· $it $ppg") }
             }
         }
         val hit = DtwMatcher.match(shape, gestures) ?: return
         lastHitMs = s.timestampMs
-        Haptics.pulse(this, longArrayOf(0, 60, 80, 60))
-        sendCommand(hit.gesture.command, "gesture", hit.gesture.name)
+        main.post {
+            Haptics.pulse(this, longArrayOf(0, 60, 80, 60))
+            sendCommand(hit.gesture.command, "gesture", hit.gesture.name)
+        }
     }
 
     /**
@@ -301,6 +312,9 @@ class WatchOutService : Service() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         if (running) streamer.stop()
+        sensorThread?.quitSafely()
+        sensorThread = null
+        sensorHandler = null
         running = false
         wakeLock?.let { if (it.isHeld) it.release() }
         DemoState.log("⏹ 감지 멈춤")

@@ -1,4 +1,5 @@
 [versions]
+orgJson = "20240303"
 agp = "9.5.3"
 kotlin = "2.4.21"
 coreKtx = "1.19.1"
@@ -19,6 +20,8 @@ paho = "1.2.5"
 playServicesWearable = "19.0.0"
 
 [libraries]
+# PC 테스트에서 안드로이드 org.json 대신 쓰는 같은 라이브러리 (#110 백업)
+org-json = { module = "org.json:json", version.ref = "orgJson" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -26,6 +29,8 @@ androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 wear-compose-material = { module = "androidx.wear.compose:compose-material", version.ref = "wearCompose" }
 wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
+# 펫 채팅(#113): 워치 키보드(삼성 키보드 음성·타자) 입력 화면 열기
+androidx-wear-input = { module = "androidx.wear:wear-input", version = "1.1.0" }
 wear-compose-navigation = { module = "androidx.wear.compose:compose-navigation", version.ref = "wearCompose" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
@@ -40,6 +45,8 @@ firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 # 보호자 앱 푸시 알림 (#77)
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+# 펫 채팅(#113): 서버 함수 petChat 부르기
+firebase-functions = { module = "com.google.firebase:firebase-functions" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleId" }

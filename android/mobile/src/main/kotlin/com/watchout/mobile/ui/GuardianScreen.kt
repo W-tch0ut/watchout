@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import com.watchout.mobile.guardian.GuardianRemoval
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -139,19 +140,35 @@ fun GuardianScreen(
         )
     }
 
+    // 실수로 지우지 않게: 긴 문장을 똑같이 따라 써야 지워지고, 지우면 그 보호자에게 문자로 알린다 (#113)
     deleting?.let { g ->
+        var typed by remember(g.id) { mutableStateOf("") }
+        val phrase = GuardianRemoval.phrase(g)
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("삭제할까요?") },
-            text = { Text("${g.name}(${g.relation}) 님의 연락처를 삭제해요. 보호자 앱 연결도 함께 끊겨요. 되돌릴 수 없어요.") },
+            title = { Text("보호자를 삭제할까요?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${g.name}(${g.relation}) 님의 연락처를 지우고 보호자 앱 연결도 끊어요. 되돌릴 수 없어요.\n" +
+                            "지운 뒤에는 ${g.name}님께 삭제했다는 문자가 가요.\n\n계속하려면 아래 문장을 똑같이 적어 주세요.",
+                    )
+                    Text(phrase, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                    OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("여기에 똑같이 적기") })
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    g.id?.let {
-                        patientVm.unlink(it) // 연락처를 지우면 그 보호자는 알림도 더 못 보게
-                        vm.delete(it)
-                    }
-                    deleting = null
-                }) { Text("삭제") }
+                TextButton(
+                    enabled = GuardianRemoval.matches(typed, g),
+                    onClick = {
+                        g.id?.let {
+                            patientVm.unlink(it) // 연락처를 지우면 그 보호자는 알림도 더 못 보게
+                            // 삭제 알림 문자는 실제로 지워진 뒤에만 (오프라인이라 실패했는데 "삭제했어요"가 가면 안 된다)
+                            withSmsPermission { vm.delete(it, onDeleted = { patientVm.notifyRemoved(g) }) }
+                        }
+                        deleting = null
+                    },
+                ) { Text("삭제", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("취소") } },
         )
@@ -177,7 +194,7 @@ fun GuardianScreen(
  * 거절해도 [action]은 한다: ViewModel이 권한을 다시 확인해서 문자만 빼고 진행한다.
  */
 @Composable
-private fun rememberSmsPermission(): (() -> Unit) -> Unit {
+internal fun rememberSmsPermission(): (() -> Unit) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -255,7 +272,7 @@ private fun EmergencyConfirmDialog(guardianCount: Int, onSend: (moving: Boolean)
 }
 
 @Composable
-private fun InviteResultDialog(r: InviteResult, onClose: () -> Unit) {
+internal fun InviteResultDialog(r: InviteResult, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("${r.guardianName}님 초대 코드") },

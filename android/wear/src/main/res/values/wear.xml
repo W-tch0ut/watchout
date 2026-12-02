@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@array/android_wear_capabilities">
+    <!-- 폰 앱이 "워치에 WatchOut 앱이 설치됐나"를 알 수 있게 알린다 (#113, WatchLink.WATCH_APP_CAPABILITY) -->
+    <string-array name="android_wear_capabilities">
+        <item>watchout_watch_app</item>
+    </string-array>
+</resources>

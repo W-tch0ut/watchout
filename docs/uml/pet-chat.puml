@@ -1,0 +1,122 @@
+' 펫 채팅: 자연어로 로봇카에 명령 (#113)
+' 코드: android/command/.../PetChat.kt, android/mobile/.../chat/ChatHub.kt, ui/ChatScreen.kt,
+'       android/wear/.../ui/ChatScreens.kt, demo/PhoneLink.kt, firebase/functions/petChat.js, index.js(petChat)
+@startuml pet-chat
+title 펫 채팅 구조 (#113)
+
+package "command (순수 Kotlin)" {
+    class ChatMessage <<data>> {
+        + role: ChatRole
+        + text: String
+        + timeMs: Long
+        + commandLabel: String?
+        + fromWatch: Boolean
+    }
+    interface PetBrain {
+        + ask(text: String, history: List<ChatMessage>): PetAnswer
+    }
+    class ChatEngine {
+        - brain: PetBrain?
+        - send: (RobotCommand) -> Boolean
+        - conversation: VoiceConversation
+        + handle(text: String, history: List<ChatMessage>, fromWatch: Boolean): List<ChatMessage>
+        + {static} label(c: RobotCommand): String
+        + {static} localReply(c: RobotCommand): String
+    }
+    class "RobotCommand.fromWire(values: Map): RobotCommand?" as FW
+    ChatEngine *-- VoiceConversation : 1. 낱말 해석
+    ChatEngine o-- PetBrain : 2. 못 알아들으면
+    ChatEngine --> RobotCommand
+}
+
+package "mobile" {
+    class ChatHub <<object>> {
+        + messages: StateFlow<List<ChatMessage>>
+        + thinking: StateFlow<Boolean>
+        + say(context: Context, text: String, fromWatch: Boolean): Unit
+        + publishToWatch(context: Context): Unit
+    }
+    class CloudPetBrain {
+        + ask(text: String, history: List<ChatMessage>): PetAnswer
+    }
+    class "ChatScreen() 💬 탭" as PCS
+    PetBrain <|.. CloudPetBrain
+    CloudPetBrain --> FW : 서버 명령 다시 검사
+    ChatHub *-- ChatEngine
+    PCS --> ChatHub
+}
+
+package "wear" {
+    class "ChatScreen() 💬" as WCS
+    class "GuardianWatchScreen()" as GWS
+    class "PhoneLink.applyChat / applyRole" as PL
+}
+
+package "firebase functions" {
+    class "petChat (onCall, OPENAI_API_KEY)" as PF
+    class "petChat.js" as PJ {
+        + cleanRequest(data): {text, history}
+        + buildInput(req): input[]
+        + parseReply(outputText): {reply, command}
+    }
+    PF --> PJ
+}
+
+CloudPetBrain --> PF : HTTPS (로그인 토큰)
+
+package "계정 저장·보호자 연결 (#113)" {
+    class ChatCloud <<object>> {
+        + append(uid: String, m: ChatMessage): Unit
+        + loadRecent(uid: String): List<ChatMessage>
+        + clear(uid: String): Unit
+    }
+    class GuardianRelay <<object>> {
+        + ask(patientUid: String, guardianUid: String, guardianName: String, text: String): String?
+        + startInbox(context, patientUid, patientName, petName): Unit
+        + answerPending(context, patientUid, patientName, petName): Unit
+    }
+    class StatusReport <<object>> {
+        + compose(patientName, petName, carConnected, carStatus, lastEvent): String
+    }
+    class "wakePatientForGuardianChat (Firestore 트리거)" as WAKE
+}
+ChatHub --> ChatCloud : users/{uid}/chatMessages (계정별)
+ChatHub --> GuardianRelay : 보호자 모드면 환자 폰에 묻기
+GuardianRelay --> StatusReport
+WAKE --> GuardianRelay : data 푸시 guardian_chat → answerPending (앱이 꺼져 있어도)
+
+WCS --> ChatHub : /watchout/msg/chat (글자)
+ChatHub --> PL : /watchout/chat (최근 12줄)
+PL --> GWS : /watchout/role = guardian
+
+newpage 펫 채팅 흐름 (#113)
+actor 사용자
+participant "워치\nChatScreen" as W
+participant "폰\nChatHub" as H
+participant "ChatEngine" as E
+participant "petChat\n(서버)" as F
+participant "OpenAI" as O
+participant "로봇카" as C
+
+alt ⌨ 키보드 (삼성 키보드 음성·타자)
+    사용자 -> W : ⌨ 키보드
+    W -> H : /watchout/msg/chat "핸드폰 좀 갖다줄래"
+else 🎤 바로 말하기 (폰 채팅의 🎤도 같은 길)
+    사용자 -> W : 🎤 누르고 말하기 (VoiceRecorder, m4a 10초까지)
+    W -> H : /watchout/msg/voice (녹음 바이트)
+    H -> F : transcribe(audio base64) → OpenAI gpt-transcribe (languages ko)
+    F --> H : {text} (녹음은 저장하지 않음)
+end
+H -> E : handle(text)
+alt 낱말로 알아들음 ("이리 와", "멈춰" …)
+    E -> C : {"cmd":"approach","target":"user","source":"chat"}
+else 못 알아들음
+    E -> F : petChat(text, 앞 대화 6줄)
+    F -> O : responses.create (json_schema strict)
+    O --> F : {reply, cmd, target, …}
+    F --> E : parseReply → 정해진 명령만
+    E -> E : RobotCommand.fromWire (한 번 더 검사)
+    E -> C : {"cmd":"grab","target":"phone","source":"chat"}
+end
+H -> W : /watchout/chat 최근 대화 → 🐶 "휴대폰 가져올게요 🦴"
+@enduml

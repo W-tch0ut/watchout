@@ -1,5 +1,12 @@
 package com.watchout.mobile
 
+import com.watchout.mobile.backup.BackupManager
+import com.watchout.mobile.backup.WatchGestureTransfer
+import com.watchout.mobile.onboarding.OnboardingStore
+import com.watchout.mobile.onboarding.PrefsOnboardingStore
+import com.watchout.mobile.profile.NameStore
+import com.watchout.mobile.profile.PrefsNameStore
+
 import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
@@ -65,6 +72,15 @@ class AppContainer(context: Context) {
         )
     }
 
+    // 앱에서 쓰는 내 이름 (#113, 구글 계정 이름 대신)
+    val nameStore: NameStore by lazy { PrefsNameStore(context.applicationContext) }
+
+    // 첫 실행 튜토리얼·백업·계정 초기화 (#110)
+    val onboardingStore: OnboardingStore by lazy { PrefsOnboardingStore(context.applicationContext) }
+    val backupManager: BackupManager by lazy {
+        BackupManager(guardianRepository, smsSettingsStore, WatchGestureTransfer(context.applicationContext), names = nameStore)
+    }
+
     // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
     val robotFallHandler: RobotFallHandler by lazy {
         RobotFallHandler(
@@ -80,4 +96,11 @@ class AppContainer(context: Context) {
 /** 앱이 켜질 때 가장 먼저 만들어지는 객체. AndroidManifest의 android:name으로 연결한다. */
 class WatchOutApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // 앱을 껐다 켜도 펫 채팅 대화가 남게 저장해 둔 것을 읽는다 (#113)
+        com.watchout.mobile.chat.ChatHub.load(this)
+        com.watchout.mobile.chat.PetProfile.load(this) // 로봇카 이름·사진 (#113)
+    }
 }

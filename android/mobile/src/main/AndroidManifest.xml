@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Firebase 로그인·Firestore 통신 -->
+    <!-- 펫 채팅(#113): 🎤를 누른 동안만 녹음해서 서버 음성 인식으로 글자로 바꾼다. 녹음은 저장하지 않는다 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 로봇카 찾기: 같은 Wi-Fi의 UDP 방송을 듣는다 (#42 데모) -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

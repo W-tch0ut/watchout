@@ -18,6 +18,7 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test) // 펫 채팅(#113)의 suspend 함수 테스트
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

@@ -44,6 +44,7 @@ class SamsungFallListener : NotificationListenerService() {
     }
 
     private fun decide(d: Decision) {
+        if (PhoneLink.isGuardian(applicationContext)) return // 보호자 워치는 낙상 흐름을 시작하지 않는다 (#113)
         when (d) {
             Decision.SEND -> {
                 Log.i(TAG, "삼성 낙상 감지: 30초간 응답 없음 → 로봇카 확인 요청")

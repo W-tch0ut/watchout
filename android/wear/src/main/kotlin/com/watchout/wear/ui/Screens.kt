@@ -39,6 +39,7 @@ import androidx.wear.compose.material.TimeText
 import com.watchout.gesture.Gesture
 import com.watchout.gesture.GestureResult
 import com.watchout.gesture.WearingHand
+import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.GestureToolViewModel
 import com.watchout.wear.LiveMotion
 import com.watchout.wear.RecordPhase
@@ -88,7 +89,7 @@ internal fun KeepScreenOn() {
 
 /** 제목. 7번 연달아 누르면 개발자 모드를 켜고 끈다 (안드로이드 '빌드 번호 7번 누르기'와 같은 방식) */
 @Composable
-private fun DevTitle(onTitleTap: () -> Unit, small: Boolean = false) {
+internal fun DevTitle(onTitleTap: () -> Unit, small: Boolean = false) {
     Text(
         "WatchOut",
         style = if (small) MaterialTheme.typography.caption1 else MaterialTheme.typography.title3,
@@ -117,7 +118,7 @@ private fun HomeScreen(
     sensorsAvailable: Boolean,
     onCar: () -> Unit,
     onGestures: () -> Unit,
-    onVoice: () -> Unit,
+    onChat: () -> Unit,
     onTitleTap: () -> Unit,
 ) {
     val connected = DemoState.connection == DemoState.Connection.CONNECTED
@@ -135,7 +136,8 @@ private fun HomeScreen(
                 onClick = onGestures,
                 enabled = sensorsAvailable,
             )
-            HomeChip("🎤 음성 명령", widthFraction = 0.72f, onClick = onVoice)
+            // 이 워치에는 기기 안 음성 인식이 없어 음성 명령 대신 채팅(키보드 음성 입력)을 둔다 (#113). 음성 명령은 개발자 메뉴에
+            HomeChip("💬 채팅", widthFraction = 0.72f, onClick = onChat)
         }
     }
 }
@@ -163,6 +165,7 @@ fun MenuScreen(
     onCar: () -> Unit,
     onGestures: () -> Unit,
     onVoice: () -> Unit,
+    onChat: () -> Unit,
     onFall: () -> Unit,
     onBeaconTest: () -> Unit,
     gestureCount: Int,
@@ -174,13 +177,18 @@ fun MenuScreen(
     val titleTap: () -> Unit = { onTitleTap()?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
 
     // 사용자 화면은 버튼이 세 개뿐이라 스크롤 없이 한 화면에 고정한다
+    // 짝인 폰이 보호자 모드면 감지·제스처 없이 안내만 (#113)
+    if (!devMode && DemoState.role == PhoneLink.ROLE_GUARDIAN) {
+        GuardianWatchScreen(onTitleTap = titleTap)
+        return
+    }
     if (!devMode) {
         HomeScreen(
             gestureCount = gestureCount,
             sensorsAvailable = vm.sensorsAvailable,
             onCar = onCar,
             onGestures = onGestures,
-            onVoice = onVoice,
+            onChat = onChat,
             onTitleTap = titleTap,
         )
         return
