@@ -27,7 +27,7 @@ class PatientViewModelTest {
 
     // lazy: 가짜 메인 디스패처를 끼운 뒤에 만든다
     private val vm by lazy {
-        PatientViewModel("patient", "홍길동", links, alerts, sms, testPhoto = { photo }, clock = { 0L })
+        PatientViewModel("patient", { "홍길동" }, links, alerts, sms, testPhoto = { photo }, clock = { 0L })
     }
 
     private val daughter = Guardian("g1", "김딸", "딸", "01000000001")

@@ -3,10 +3,15 @@ package com.watchout.mobile.push
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.watchout.mobile.WatchOutApp
+import com.watchout.mobile.chat.ChatHub
+import com.watchout.mobile.chat.GuardianRelay
+import com.watchout.mobile.chat.PetProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * FCM 푸시를 받는 곳 (#77). 앱이 꺼져 있어도 안드로이드가 이 서비스를 깨워서 부른다.
@@ -30,22 +35,14 @@ class WatchOutMessagingService : FirebaseMessagingService() {
 
     private fun answerGuardian(patientUid: String?) {
         val container = (application as WatchOutApp).container
-        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
-        if (patientUid != uid) return // 이 폰에 로그인한 환자 앞으로 온 것만
-        val user = container.authRepository.currentUser.value
-        val name = container.nameStore.get(uid) ?: user?.shownName ?: "가족"
-        com.watchout.mobile.chat.PetProfile.load(this)
-        com.watchout.mobile.chat.ChatHub.useAccount(this, uid)
+        val user = container.authRepository.currentUser.value ?: return
+        if (patientUid != user.uid) return // 이 폰에 로그인한 환자 앞으로 온 것만
+        val name = container.nameStore.get(user.uid) ?: user.shownName
+        PetProfile.useAccount(this, user.uid)
+        ChatHub.useAccount(this, user.uid)
         // onMessageReceived가 끝나기 전에 답을 다 쓰도록 기다린다 (짧게)
-        kotlinx.coroutines.runBlocking {
-            kotlinx.coroutines.withTimeoutOrNull(8_000) {
-                com.watchout.mobile.chat.GuardianRelay.answerPending(
-                    this@WatchOutMessagingService,
-                    uid,
-                    name,
-                    com.watchout.mobile.chat.PetProfile.name.value,
-                )
-            }
+        runBlocking {
+            withTimeoutOrNull(8_000) { GuardianRelay.answerPending(this@WatchOutMessagingService, user.uid, name, PetProfile.name.value) }
         }
     }
 

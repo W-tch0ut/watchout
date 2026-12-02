@@ -40,7 +40,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.chat.ChatHub
 import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.chat.VoiceRecorder
@@ -54,7 +53,7 @@ import kotlinx.coroutines.delay
  * 녹음은 저장하지 않는다. 정해진 말은 폰 안에서, 그 밖의 말은 서버 AI가 알아듣는다(인터넷 필요).
  */
 @Composable
-fun ChatScreen(user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
+fun ChatScreen() {
     val context = LocalContext.current
     val messages by ChatHub.messages.collectAsStateWithLifecycle()
     val thinking by ChatHub.thinking.collectAsStateWithLifecycle()
@@ -117,7 +116,7 @@ fun ChatScreen(user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ModeHeader(title = "채팅", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
+        AppTitle()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(messages) { ChatRow(it, avatar, petName) }
             if (waiting) item { ThinkingRow(avatar, petName, if (listening) "듣고 이해하는 중" else "생각하는 중") }

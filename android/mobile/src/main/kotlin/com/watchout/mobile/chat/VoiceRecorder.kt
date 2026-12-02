@@ -13,8 +13,6 @@ class VoiceRecorder(context: Context) {
     private val app = context.applicationContext
     private var recorder: MediaRecorder? = null
 
-    val isRecording get() = recorder != null
-
     /** 지난번에 부른 뒤 가장 큰 소리 크기 0~1 (음파 그리기용) */
     fun level(): Float = (runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)
 

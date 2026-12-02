@@ -1,5 +1,5 @@
 ' 폰 앱 첫 실행 튜토리얼 · 설정 탭(백업·초기화) (#110)
-' 코드: android/mobile/.../onboarding/*, backup/*, ui/OnboardingScreen.kt, ui/SettingsScreen.kt, MainActivity.PatientMode
+' 코드: android/mobile/.../onboarding/*, backup/*, ui/OnboardingScreen.kt, ui/SettingsScreen.kt, PatientMode.kt
 '       android/wear/.../demo/CustomGestureStore.kt, PhoneLink.kt (제스처 내보내기·넣기)
 @startuml mobile-onboarding-backup
 title 폰 앱 튜토리얼과 백업 (#110)
@@ -90,7 +90,7 @@ package "ui" {
 }
 
 PM --> OS : 튜토리얼 안 마침
-PM --> PH : 마침 (탭 5개: 로봇카·제스처·보호자·문자·⚙️설정)
+PM --> PH : 마침 (탭: 로봇카·채팅·제스처·⚙️설정)
 PM --> OnboardingStore
 OS --> OnboardingRules
 OS --> BB : 첫 화면: 백업 불러오기

@@ -71,13 +71,13 @@ data class PatientUiState(
  *
  * 문자는 응급 알림에만 쓴다. 문자 권한은 화면이 미리 물어보고, 권한이 없으면 문자 없이 진행한다.
  *
- * @param patientName 문자와 보호자 화면에 보일 환자 이름
+ * @param patientName 문자와 보호자 화면에 보일 환자 이름. 바꾸면 바로 반영되게 부를 때마다 읽는다
  * @param testPhoto 테스트 알림에 붙일 사진을 만드는 함수 (안드로이드 그림 기능이 필요해서 밖에서 받는다)
  * @param clock 지금 시각 (테스트에서 바꿔 끼운다)
  */
 class PatientViewModel(
     private val uid: String,
-    private val patientName: String,
+    private val patientName: () -> String,
     private val linkRepo: LinkRepository,
     private val alertRepo: AlertRepository,
     private val sms: SmsSender,
@@ -102,7 +102,7 @@ class PatientViewModel(
         _state.update { it.copy(invitingId = guardianId, errorMessage = null) }
         viewModelScope.launch {
             try {
-                val code = linkRepo.createInvite(uid, patientName, guardianId)
+                val code = linkRepo.createInvite(uid, patientName(), guardianId)
                 _state.update { it.copy(invitingId = null, invite = InviteResult(guardian.name, code)) }
             } catch (ce: CancellationException) {
                 throw ce
@@ -132,7 +132,7 @@ class PatientViewModel(
                 false
             }
 
-            val text = SmsMessages.emergency(patientName, moving, clock(), isTest = true)
+            val text = SmsMessages.emergency(patientName(), moving, clock(), isTest = true)
             val noPermission = !sms.canSend()
             var sent = 0
             guardians.forEach { if (trySms(it.phone, text)) sent++ }
@@ -165,7 +165,7 @@ class PatientViewModel(
 
     /** 보호자 연락처를 지운 뒤, 그 보호자에게 언제 지웠는지 문자로 알린다 (#113 삭제 안전장치) */
     fun notifyRemoved(guardian: Guardian) {
-        trySms(guardian.phone, SmsMessages.guardianRemoved(patientName, guardian.name, clock()))
+        trySms(guardian.phone, SmsMessages.guardianRemoved(patientName(), guardian.name, clock()))
     }
 
     /** 연결된 보호자 계정을 모두 끊는다 (계정 초기화, #113). 연락처를 지워도 연결은 따로 남아 있어서 */
@@ -204,7 +204,7 @@ class PatientViewModel(
     companion object {
         fun factory(
             uid: String,
-            patientName: String,
+            patientName: () -> String,
             linkRepo: LinkRepository,
             alertRepo: AlertRepository,
             sms: SmsSender,

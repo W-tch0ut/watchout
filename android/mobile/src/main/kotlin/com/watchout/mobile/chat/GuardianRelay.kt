@@ -2,11 +2,15 @@ package com.watchout.mobile.chat
 
 import android.content.Context
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarHub
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -14,6 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
+import java.util.Date
 
 /**
  * 보호자 ↔ 환자 채팅 전달 (#113). 보호자는 로봇카와 다른 곳에 있어서, 보호자의 말은 서버를 거쳐 **환자 폰**이 받는다.
@@ -33,8 +39,15 @@ object GuardianRelay {
     private val db get() = FirebaseFirestore.getInstance()
     private var inbox: ListenerRegistration? = null
     private var inboxUid: String? = null
-    private val handled = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+
+    // 답장에 넣을 이름. 이름을 바꾸면 [startInbox]가 새 값으로 바꿔 둔다
+    @Volatile
+    private var patientNameOf: () -> String = { "" }
+
+    @Volatile
+    private var petNameOf: () -> String = { PetProfile.DEFAULT_NAME }
+    private val handled = Collections.synchronizedSet(mutableSetOf<String>())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private fun chats(patientUid: String) = db.collection("users").document(patientUid).collection("guardianChats")
 
@@ -56,17 +69,22 @@ object GuardianRelay {
         }
     }
 
-    /** 환자 폰: 보호자 메시지를 받기 시작한다 (환자 모드일 때, 앱이 켜져 있는 동안) */
+    /**
+     * 환자 폰: 보호자 메시지를 받기 시작한다 (환자 모드일 때, 앱이 켜져 있는 동안).
+     * 이미 같은 계정으로 받는 중이면 이름만 새로 바꾼다. 로그아웃·보호자 모드에서는 [stopInbox].
+     */
     fun startInbox(context: Context, patientUid: String, patientName: () -> String, petName: () -> String) {
+        patientNameOf = patientName
+        petNameOf = petName
         if (inboxUid == patientUid && inbox != null) return
         stopInbox()
         inboxUid = patientUid
         val app = context.applicationContext
-        val since = Timestamp(java.util.Date(System.currentTimeMillis() - FRESH_MS))
+        val since = Timestamp(Date(System.currentTimeMillis() - FRESH_MS))
         inbox = chats(patientUid).whereGreaterThan("createdAt", since).addSnapshotListener { snap, _ ->
             snap?.documents.orEmpty().forEach { d ->
                 if (d.contains("reply") || !handled.add(d.id)) return@forEach
-                scope.launch { runCatching { answer(app, d, patientName(), petName()) }.onFailure { handled.remove(d.id) } }
+                scope.launch { runCatching { answer(app, d, patientNameOf(), petNameOf()) }.onFailure { handled.remove(d.id) } }
             }
         }
     }
@@ -76,7 +94,7 @@ object GuardianRelay {
      */
     suspend fun answerPending(context: Context, patientUid: String, patientName: String, petName: String) {
         val app = context.applicationContext
-        val since = Timestamp(java.util.Date(System.currentTimeMillis() - FRESH_MS))
+        val since = Timestamp(Date(System.currentTimeMillis() - FRESH_MS))
         val docs = runCatching { chats(patientUid).whereGreaterThan("createdAt", since).get().await().documents }.getOrDefault(emptyList())
         docs.filter { !it.contains("reply") && handled.add(it.id) }.forEach { d ->
             runCatching { answer(app, d, patientName, petName) }.onFailure { handled.remove(d.id) } // 실패하면 다음에 다시
@@ -84,7 +102,7 @@ object GuardianRelay {
     }
 
     /** 답을 쓰고 **서버에 저장될 때까지** 기다린다 (앱이 꺼져 있다 깨어난 경우, 쓰기 전에 다시 잠들지 않게) */
-    private suspend fun answer(app: Context, d: com.google.firebase.firestore.DocumentSnapshot, patientName: String, petName: String) {
+    private suspend fun answer(app: Context, d: DocumentSnapshot, patientName: String, petName: String) {
         val guardianName = d.getString("guardianName").orEmpty().ifBlank { "보호자" }
         val link = CarHub.link.value
         val reply = StatusReport.compose(
@@ -103,19 +121,4 @@ object GuardianRelay {
         inbox = null
         inboxUid = null
     }
-}
-
-/** 보호자에게 보낼 상태 답장 (순수 함수, PC에서 테스트) */
-object StatusReport {
-    fun compose(patientName: String, petName: String, carConnected: Boolean, carStatus: String, lastEvent: String?): String =
-        buildString {
-            append("${petName}예요. ")
-            if (carConnected) {
-                append("지금 ${patientName}님 곁에 있어요.")
-                if (carStatus.isNotBlank()) append(" 로봇카 상태: $carStatus.")
-            } else {
-                append("지금은 로봇카가 ${patientName}님 폰과 연결돼 있지 않아요.")
-            }
-            lastEvent?.takeIf { it.isNotBlank() }?.let { append("\n최근 기록: $it") }
-        }
 }

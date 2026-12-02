@@ -36,9 +36,8 @@ class CarViewModelTest {
 
     private val car = CarInfo("demo-car", "데모 로봇카(PC)", "192.168.0.34", 1883)
     private val session = FakeSession()
-    private val watch = FakeWatch()
     private var found: List<CarInfo>? = listOf(car)
-    private val vm by lazy { CarViewModel({ found ?: error("wifi off") }, session, watch) }
+    private val vm by lazy { CarViewModel({ found ?: error("wifi off") }, session) }
 
     @Test
     fun `찾기를 누르면 로봇카 목록과 안내를 보여준다`() {
@@ -66,7 +65,6 @@ class CarViewModelTest {
 
         assertEquals(listOf(car), session.connected)
         assertEquals(LinkState.CONNECTING, vm.state.value.link.state)
-        assertTrue(watch.sent.isEmpty()) // 워치에 연결하라고 보내지 않는다
 
         session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
         assertEquals("대기 중", vm.state.value.link.message)
@@ -82,11 +80,7 @@ class CarViewModelTest {
     }
 
     @Test
-    fun `워치 연결 여부와 최근 일을 보여준다`() {
-        watch.connected = false
-        vm.checkWatch()
-        assertEquals(false, vm.state.value.watchConnected)
-
+    fun `최근 일을 보여준다`() {
         session.events.value = listOf("✋ 부르기 → 이리 와")
         assertEquals(listOf("✋ 부르기 → 이리 와"), vm.state.value.events)
     }

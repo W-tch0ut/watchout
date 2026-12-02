@@ -1,12 +1,5 @@
 package com.watchout.mobile
 
-import com.watchout.mobile.backup.BackupManager
-import com.watchout.mobile.backup.WatchGestureTransfer
-import com.watchout.mobile.onboarding.OnboardingStore
-import com.watchout.mobile.onboarding.PrefsOnboardingStore
-import com.watchout.mobile.profile.NameStore
-import com.watchout.mobile.profile.PrefsNameStore
-
 import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
@@ -17,27 +10,35 @@ import com.watchout.mobile.alert.FirestoreAlertRepository
 import com.watchout.mobile.auth.AuthRepository
 import com.watchout.mobile.auth.FirebaseAuthRepository
 import com.watchout.mobile.auth.GoogleSignInHelper
+import com.watchout.mobile.backup.BackupManager
+import com.watchout.mobile.backup.WatchGestureTransfer
 import com.watchout.mobile.car.CarFinder
 import com.watchout.mobile.car.CarSession
-import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.DataLayerWatchRepository
+import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
+import com.watchout.mobile.chat.ChatHub
+import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.emergency.RobotFallHandler
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.tasks.await
-import com.watchout.mobile.push.FirestorePushTokenRepository
-import com.watchout.mobile.push.PushRegistrar
-import com.watchout.mobile.sms.PrefsSmsSettingsStore
-import com.watchout.mobile.sms.SmsSettingsStore
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
 import com.watchout.mobile.guardian.GuardianRepository
 import com.watchout.mobile.link.FirestoreLinkRepository
 import com.watchout.mobile.link.LinkRepository
+import com.watchout.mobile.onboarding.OnboardingStore
+import com.watchout.mobile.onboarding.PrefsOnboardingStore
 import com.watchout.mobile.profile.FirestoreProfileRepository
+import com.watchout.mobile.profile.NameStore
+import com.watchout.mobile.profile.PrefsNameStore
 import com.watchout.mobile.profile.ProfileRepository
+import com.watchout.mobile.push.FirestorePushTokenRepository
+import com.watchout.mobile.push.PushRegistrar
 import com.watchout.mobile.sms.AndroidSmsSender
+import com.watchout.mobile.sms.PrefsSmsSettingsStore
 import com.watchout.mobile.sms.SmsSender
+import com.watchout.mobile.sms.SmsSettingsStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.tasks.await
 
 /**
  * 앱 전체에서 함께 쓰는 부품 보관함.
@@ -99,8 +100,9 @@ class WatchOutApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 앱을 껐다 켜도 펫 채팅 대화가 남게 저장해 둔 것을 읽는다 (#113)
-        com.watchout.mobile.chat.ChatHub.load(this)
-        com.watchout.mobile.chat.PetProfile.load(this) // 로봇카 이름·사진 (#113)
+        // 로그인해 있던 계정의 펫 채팅 대화와 로봇카 이름·사진을 읽는다 (#113). 앱을 껐다 켜도 남게
+        val uid = container.authRepository.currentUser.value?.uid
+        ChatHub.useAccount(this, uid)
+        PetProfile.useAccount(this, uid)
     }
 }

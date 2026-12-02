@@ -1,5 +1,5 @@
 ' 펫 채팅: 자연어로 로봇카에 명령 (#113)
-' 코드: android/command/.../PetChat.kt, android/mobile/.../chat/ChatHub.kt, ui/ChatScreen.kt,
+' 코드: android/command/.../PetChat.kt·RobotCommand.kt, android/mobile/.../chat/*, car/WatchBridge.kt, ui/ChatScreen.kt,
 '       android/wear/.../ui/ChatScreens.kt, demo/PhoneLink.kt, firebase/functions/petChat.js, index.js(petChat)
 @startuml pet-chat
 title 펫 채팅 구조 (#113)
@@ -31,19 +31,71 @@ package "command (순수 Kotlin)" {
 
 package "mobile" {
     class ChatHub <<object>> {
+        - current: Conversation?
         + messages: StateFlow<List<ChatMessage>>
         + thinking: StateFlow<Boolean>
+        + listening: StateFlow<Boolean>
+        + remote: RemoteTarget?
+        + useAccount(context: Context, uid: String?): Unit
         + say(context: Context, text: String, fromWatch: Boolean): Unit
+        + hear(context: Context, audio: ByteArray, fromWatch: Boolean): Unit
+        + addLog(context: Context, text: String): Unit
+        + clear(context: Context): Unit
+        + exportText(petName: String): String
         + publishToWatch(context: Context): Unit
+    }
+    class Conversation {
+        + uid: String?
+        + store: ChatStore
+        + cleared: Boolean
+    }
+    class ChatStore {
+        + load(): List<ChatMessage>
+        + save(messages: List<ChatMessage>): Unit
+        + clear(): Unit
+    }
+    class ChatCodec <<object>> {
+        + toFields(m: ChatMessage, maxText: Int): Map<String, Any?>
+        + fromFields(get: (String) -> Any?, fallbackTs: Long): ChatMessage
+        + toJson(m: ChatMessage): JSONObject
+        + fromJson(o: JSONObject, fallbackTs: Long): ChatMessage
+    }
+    class CloudFunctions <<object>> {
+        + REGION: String
+        + call(name: String, request: Map<String, Any?>): Map<*, *>?
     }
     class CloudPetBrain {
         + ask(text: String, history: List<ChatMessage>): PetAnswer
     }
+    class CloudTranscriber {
+        + transcribe(audio: ByteArray): String?
+    }
+    class PetProfile <<object>> {
+        + name: StateFlow<String>
+        + image: StateFlow<ImageBitmap?>
+        + useAccount(context: Context, uid: String?): Unit
+        + syncUp(context: Context, uid: String, repo: ProfileRepository): Unit
+        + follow(patientUid: String?, repo: ProfileRepository): Unit
+    }
+    class "WatchBridge (car)" as WB <<object>> {
+        + send(context: Context, path: String, text: String): Boolean
+        + putData(context: Context, path: String, fill: DataMap.() -> Unit): Unit
+    }
     class "ChatScreen() 💬 탭" as PCS
     PetBrain <|.. CloudPetBrain
     CloudPetBrain --> FW : 서버 명령 다시 검사
+    CloudPetBrain --> CloudFunctions
+    CloudTranscriber --> CloudFunctions
     ChatHub *-- ChatEngine
+    ChatHub *-- Conversation : 지금 열린 대화 (계정별)
+    Conversation *-- ChatStore
+    ChatHub --> CloudTranscriber
+    ChatStore --> ChatCodec
+    ChatHub --> WB : 최근 12줄
+    PetProfile --> WB : 이름·사진
     PCS --> ChatHub
+    PCS --> PetProfile
+    note bottom of Conversation : 답을 기다리는 동안 계정이 바뀌면 원래 계정에 저장,\n대화를 지우면(cleared) 늦은 답은 버린다
 }
 
 package "wear" {
@@ -81,6 +133,7 @@ package "계정 저장·보호자 연결 (#113)" {
     class "wakePatientForGuardianChat (Firestore 트리거)" as WAKE
 }
 ChatHub --> ChatCloud : users/{uid}/chatMessages (계정별)
+ChatCloud --> ChatCodec
 ChatHub --> GuardianRelay : 보호자 모드면 환자 폰에 묻기
 GuardianRelay --> StatusReport
 WAKE --> GuardianRelay : data 푸시 guardian_chat → answerPending (앱이 꺼져 있어도)

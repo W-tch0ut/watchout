@@ -62,8 +62,6 @@ data class CarUiState(
     val scanMessage: String? = null,
     /** 폰 ↔ 로봇카 연결 */
     val link: CarLinkState = CarLinkState(),
-    /** 블루투스로 연결된 워치가 있나. 확인 전이면 null */
-    val watchConnected: Boolean? = null,
     /** 최근 일 (워치 제스처 → 명령, 낙상 등) */
     val events: List<String> = emptyList(),
     /** 개발용 낙상 테스트를 누른 결과 안내 (#78). 누르기 전에는 null */
@@ -77,7 +75,6 @@ data class CarUiState(
 class CarViewModel(
     private val finder: CarFinder,
     private val session: CarSession,
-    private val watch: WatchRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(CarUiState())
@@ -86,14 +83,6 @@ class CarViewModel(
     init {
         session.link.onEach { l -> _state.update { it.copy(link = l) } }.launchIn(viewModelScope)
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
-        checkWatch()
-    }
-
-    fun checkWatch() {
-        viewModelScope.launch {
-            val connected = watch.isWatchConnected()
-            _state.update { it.copy(watchConnected = connected) }
-        }
     }
 
     fun scan() {
@@ -137,7 +126,7 @@ class CarViewModel(
     }
 
     companion object {
-        fun factory(finder: CarFinder, session: CarSession, watch: WatchRepository): ViewModelProvider.Factory =
-            viewModelFactory { initializer { CarViewModel(finder, session, watch) } }
+        fun factory(finder: CarFinder, session: CarSession): ViewModelProvider.Factory =
+            viewModelFactory { initializer { CarViewModel(finder, session) } }
     }
 }
