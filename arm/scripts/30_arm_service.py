@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
-from arm_ik import check_reach  # noqa: E402
+from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
 from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped  # noqa: E402
 from arm_skills import ArmSkills  # noqa: E402
@@ -33,6 +33,24 @@ CAMERA_FPS = 10  # 손목 카메라 화면을 보내는 빠르기 (보기용이�
 # 접기 속도 (서보 틱/초). ArmSkills 기본(SLOW 70)은 look에서 접는 데 약 17초 걸려 너무 느렸다
 # (2026-12-02 실물). 140도 14초라 300으로 올림 (어깨·팔꿈치가 차례로 약 90°씩 움직임).
 FOLD_SPEED = 300
+# high 자세: 손목 카메라를 가장 높이 들고 정면(위아래 0°)을 보는 관절 값 (서보값, 관절 2·3·4).
+# 2026-12-02 이 팔의 calibration.json 범위 안에서 기구학으로 찾음: 카메라 약 바닥 48cm, 받침 앞 23cm.
+# 팔이 35cm보다 높아지므로 차가 서 있을 때만 쓴다. 천천히(SLOW) 움직인다.
+HIGH_LOOK = {2: 1881, 3: 1212, 4: 3052}
+HIGH_SPEED = 70
+# high 자세의 손목 비틀기 = 가르친 look 자세 값 + 이 각도. look 값 그대로면 화면이 약 11° 기울었다
+# (2026-12-02 실물, 문틀 세로선으로 재서 +12°에서 0°).
+HIGH_ROLL_OFFSET_DEG = 12.0
+# high_wide: 손목 카메라는 옆으로 누운 채 달려 있어 평소엔 화면을 90° 돌려 세로로 본다.
+# 손목을 90° 더 비틀고 화면 돌리기를 끄면 가로로 넓은 화면이 된다 (누운 사람이 잘리지 않게).
+# 손목 비틀기 = 가르친 look 값 + 이 각도. +쪽으로 돌리면 카메라 받침이 아래로 내려가서 -쪽으로
+# 돌린다. 2026-12-02 실물: 화면 속 가로선(가구 윗면)이 수평이 되게 맞춤 → look-85. 카메라가 아래·옆을
+# 비스듬히 봐서 세로선은 약 5° 기울어 보인다 (가로·세로를 둘 다 0으로는 못 맞춤, 사용자가 가로를 고름).
+WIDE_ROLL_DEG = -85.0
+# high_wide 화면을 소프트웨어로 더 돌릴 각도 (0 또는 180). 화면이 뒤집혀 보이면 180으로
+WIDE_IMAGE_ROTATE = 0
+# 손목(관절 4) 서보값이 커지면 카메라가 아래를 본다 (2026-12-02 실물 확인) → 위(+)로 가려면 줄인다
+WRIST_UP_SIGN = -1
 JPEG_QUALITY = 70
 
 
@@ -46,6 +64,18 @@ class WristStream:
         self._stop_ros = None
         self._pub = None
         self._running = False
+        self._upright = True
+
+    def set_upright(self, rotate_image):
+        """화면을 소프트웨어로 돌릴지 (True: 평소 세로 화면, False: high_wide 가로 화면)"""
+        self._upright = rotate_image
+        if self._cam is not None:
+            self._cam.rotate = self._rotate_code()
+
+    def _rotate_code(self):
+        from vision.camera import Camera
+
+        return Camera._ROT.get(config.CAMERA_ROTATE if self._upright else WIDE_IMAGE_ROTATE)
 
     def set(self, on):
         if on and not self._running:
@@ -61,6 +91,7 @@ class WristStream:
         from vision.camera import Camera
 
         self._cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
+        self._cam.rotate = self._rotate_code()
         self._node, self._stop_ros = ros_node("arm_wrist_cam")
         self._pub = self._node.create_publisher(CompressedImage, WRIST_TOPIC, 1)
         self._running = True
@@ -117,8 +148,22 @@ class RealActions:
     def pose(self, name):
         if name == "fold":
             self._act(self.skills.fold, FOLD_SPEED)
+        elif name in ("high", "high_wide"):
+            # 손목 비틀기: 화면이 수평이 되는 값 (가르친 look 값 + 자세별 보정)
+            offset = WIDE_ROLL_DEG if name == "high_wide" else HIGH_ROLL_OFFSET_DEG
+            roll = self._taught_roll("look") + round(offset * TICKS_PER_DEG)
+            goals = {**HIGH_LOOK, 5: roll}
+            self._act(lambda: self.skills._move(goals, name, HIGH_SPEED))
         else:
             self._act(self.skills.pose, name)
+        self.stream.set_upright(name != "high_wide")
+
+    def _taught_roll(self, name):
+        """가르친 자세의 손목 비틀기 서보값 (카메라가 수평으로 보이는 값)"""
+        from soarm.robot import POSE_FORMAT, _decode
+
+        entry = self.bot.poses()[name]
+        return _decode(entry.get("positions"), entry.get("format") == POSE_FORMAT)[5]
 
     def look(self, pan_deg):
         def go():
@@ -126,6 +171,21 @@ class RealActions:
             # 받침(관절 1)만 돌린다. 관절 각도는 +가 차의 오른쪽이라(2026-12-02 실물 확인:
             # -30°가 차 뒤에서 볼 때 왼쪽) 팀 규칙(pan_deg +가 왼쪽)에 맞춰 부호를 뒤집는다.
             self.skills._move({1: deg_to_pos(-pan_deg)}, f"둘러보기 {pan_deg:+.0f}°")
+
+        self._act(go)
+
+    def tilt(self, deg):
+        def go():
+            now = self.bot.positions()[4]
+            goal = round(now + WRIST_UP_SIGN * deg * TICKS_PER_DEG)
+            self.skills._move({4: goal}, f"손목 {deg:+.0f}°")
+
+        self._act(go)
+
+    def twist(self, deg):
+        def go():
+            now = self.bot.positions()[5]
+            self.skills._move({5: round(now + deg * TICKS_PER_DEG)}, f"손목 비틀기 {deg:+.0f}°")
 
         self._act(go)
 
