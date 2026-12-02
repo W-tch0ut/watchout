@@ -259,8 +259,13 @@ YOLO11 의 Hailo 변환은 아직 우리 차에서 시험 전. 변환 뒤 정확
    - `dataset/labels/<물체>/<사진이름>.txt` — 사진(`dataset/images/<물체>/<사진이름>.jpg`)과 같은 자리 · 같은 이름
 4. **확인**: `13_train.py --check` (사진·이름표 짝, 잘못된 이름표를 알려 줌)
 5. **학습**: `13_train.py` → `models/my_best.pt` + `my_best.labels.json`. 이후 06 · 11 이 자동으로 함께 씀
-   - 이 PC 는 그래픽카드(GPU)가 없어 느림 → 시험은 `--epochs 3`, 진짜 학습은 Google Colab 권장
-     (Colab 에서는 `dataset/` 를 올리고 거기서 `13_train.py` 실행 → `my_best.*` 만 받아 오기)
+   - 이 PC 는 그래픽카드(GPU)가 없어 느림 → 시험은 `--epochs 3`, 진짜 학습은 아래 GPU 서버 화면 권장
+   - **GPU 서버 학습 화면**: `scripts/28_gpu_train_ui.py` — 출발 모델 · 바퀴 수 · 일찍 멈추기 · batch 를 고르고
+     시작 → 진행 · 물체별 점수 → 결과(`my_best.*`) · 확인 사진 받기. 공용 서버라 **GPU 1번 고정**
+     (`CUDA_VISIBLE_DEVICES=1`, 메모리가 모자라면 GPU 를 바꾸지 말고 batch 를 줄임).
+     서버 주소는 코드에 없음 → 각자 PC 에 `setx MOBILE_ARM_GPU_HOST "계정@서버주소"`, 접속은 SSH 열쇠로만
+   - **사진 묶음**: 사진 모으기(23)의 `∅ 물체 없음`(background) · `★ 여러 개`(mixed) 칸 — 물체가 없는 사진과
+     여러 물체가 겹친 사진도 꼭 섞기 (안 그러면 처음 보는 물건을 억지로 아는 물체로 부름)
 6. **Hailo 준비**: `14_export_for_hailo.py` → `models/hailo_export/` (ONNX · 보정 사진 · 이름 목록 · `compile_hef.sh`)
 7. **Hailo 변환**(x86 리눅스 PC 또는 WSL2): Hailo Dataflow Compiler + Model Zoo 설치 후 `bash compile_hef.sh`
    - 자동차 Pi 의 **HailoRT 4.23.0 과 짝이 맞는 버전**이어야 함 (Hailo 개발자 사이트 회원가입 필요)

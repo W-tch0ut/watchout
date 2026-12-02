@@ -36,18 +36,24 @@ OBJECTS = [
 
 
 DEFAULT_OBJECTS = OBJECTS
+# 물체가 아닌 '사진 묶음' 폴더 — classes.txt 에는 절대 넣지 않음 (이름표 화면에서 상자 · 물체 없음으로 처리)
+#   background: 우리 물체가 하나도 없는 사진 (빈 바닥 · 공 · 파이 · 상자 · 전선 · 팔/차 몸체) → 이름표 '∅ 물체 없음'
+#   mixed     : 물체 2~3개를 함께 · 겹치게 (+ 모르는 물건 옆에) → 이름표에서 물체마다 상자
+PHOTO_GROUPS = obj_classes.PHOTO_GROUPS
 
 
 def _load_objects():
-    """물체 목록 = dataset/classes.txt (+ 한국어 이름). 이름표 화면(24)에서 추가한 것도 여기 나옴"""
+    """물체 목록 = dataset/classes.txt (+ 한국어 이름) + 사진 묶음 2개. 이름표 화면(24)에서 추가한 것도 여기 나옴"""
     names = obj_classes.load_names(config.DATASET_DIR)
     if not names:
-        return DEFAULT_OBJECTS  # 아직 classes.txt 가 없으면 기본 4개
+        return DEFAULT_OBJECTS + PHOTO_GROUPS  # 아직 classes.txt 가 없으면 기본 4개
     ko = obj_classes.load_ko(config.DATASET_DIR)
     order = [k for k, _ in DEFAULT_OBJECTS if k in names] + [
         n for n in names if n not in dict(DEFAULT_OBJECTS)
     ]
-    return [(n, ko.get(n, n)) for n in order]  # 기본 4개 순서 유지 + 새 물체는 뒤에
+    return [
+        (n, ko.get(n, n)) for n in order
+    ] + PHOTO_GROUPS  # 기본 4개 순서 유지 + 새 물체 + 사진 묶음
 
 
 OBJECTS = _load_objects()
@@ -136,7 +142,9 @@ class CollectApp:
             "• 세운 것 · 눕힌 것 · 뒤집은 것\n"
             "• 바닥 · 체스판 종이 위 · 전선 옆\n"
             "• 손은 찍기 전에 화면 밖으로\n"
-            "• 물체마다 50장 정도면 충분"
+            "• 물체마다 50장 정도면 충분\n"
+            "• ∅ 물체 없음: 빈 바닥 · 공 · 파이 · 상자 · 전선 40~50장\n"
+            "• ★ 여러 개: 2~3개 붙이거나 겹치게 40~50장"
         )
         tk.Label(side, text=tips, font=("맑은 고딕", 10), justify="left", fg="#444").pack(
             anchor="w", pady=(14, 0)

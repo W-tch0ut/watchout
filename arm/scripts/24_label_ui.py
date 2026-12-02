@@ -41,8 +41,9 @@ KOREAN = {
     "cup": "컵",
     "glasses": "안경 케이스",
     "phone": "휴대폰",
-    "remote": "리모컨",
-}  # 버튼에 보일 이름
+    "remote": "리모컨",  # 버튼에 보일 이름
+    **dict(obj_classes.PHOTO_GROUPS),
+}  # 사진 묶음 폴더: background(물체 없음) · mixed(여러 개)
 COLORS = [
     "#22b14c",
     "#ff8c00",
