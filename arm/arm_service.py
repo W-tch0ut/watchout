@@ -1,0 +1,262 @@
+"""팔 서비스 — 팔 보드와 손목 카메라를 계속 열어 두고, MQTT 명령으로 팔을 움직인다 (#123).
+
+가져오기 단계 (팀 결정 2026-12-02)
+  1 물건 찾기 · 2 물건 앞에 가기 · 4 주인한테 가기 → 최소리 (이 서비스에 pose · look · camera를 부탁)
+  3 물건 잡기(grab) · 5 주인한테 물건 주기(release) → 팔
+팔 보드·카메라는 한 프로그램만 열 수 있어서 이 서비스 하나가 열어 두고 모두 명령으로 쓴다.
+
+이 파일은 "어떤 명령을 받으면 무엇을 하고 무엇을 답하나"만 판단한다. 팔을 실제로 움직이는 일은
+ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 맡긴다. 그래서 진짜 팔 없이
+가짜 ArmActions로 테스트할 수 있다.
+
+명령 (arm/cmd, 명령마다 id → 답에 같은 id)
+  {"cmd":"pose","name":"look"}      fold · look · carry       → done pose_ok
+  {"cmd":"look","pan_deg":-30}      look 자세에서 좌우로 돌기 (+ 왼쪽) → done pose_ok
+  {"cmd":"camera","on":true}         손목 카메라 화면 보내기·멈추기 → done camera_on / camera_off
+  {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
+                                     → 잡는 동안 working(2초마다), done picked / failed
+  {"cmd":"release"}                  사람이 잡아당기면 놓기   → done released / holding
+  {"cmd":"stop"}                     언제든 가장 먼저 멈춤     → done stopped
+답 (arm/status): {"id":..., "state":"working"|"done"|"ready", "result":..., "msg":..., "ts":...}
+  쉬는 동안 몇 초마다 ready를 보낸다 (차가 "팔 서비스가 살아 있다"를 안다).
+
+안전: 한 번에 한 동작만 한다. 동작 중에 온 명령은 stop · camera 말고 거절한다(busy).
+stop은 동작을 기다리지 않고 바로 ArmActions.stop()을 부르고, 동작 쪽은 should_quit()으로 그만둔다.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+# 동작 중 working을 이 간격으로 보낸다. 차 노드는 5초 넘게 안 오면 팔이 죽은 것으로 본다 (#122).
+HEARTBEAT_S = 2.0
+POSES = ("fold", "look", "carry")
+# 좌우 둘러보기 한계 (도). 팔 받침이 도는 범위 안에서 케이블이 꼬이지 않게 넉넉히 줄였다.
+MAX_PAN_DEG = 60.0
+# 건네기: 이 시간 동안 아무도 안 받으면 holding (성완님 제안)
+DEFAULT_RELEASE_WAIT_S = 10.0
+
+
+@dataclass(frozen=True)
+class GrabResult:
+    picked: bool
+    reason: str = ""
+    """실패 이유 (no_position, out_of_reach, not_found, empty, stopped …)."""
+    retry: bool = False
+    """다시 다가가서 요청하면 될 수도 있는 실패인가."""
+
+
+class ArmActions(Protocol):
+    """팔을 실제로 움직이는 쪽. 오래 걸리는 동작은 should_quit()이 True가 되면 그만둔다."""
+
+    def pose(self, name: str) -> None: ...
+
+    def look(self, pan_deg: float) -> None: ...
+
+    def grab(self, target: str, car_xy_m: tuple[float, float] | None) -> GrabResult: ...
+
+    def release(self, wait_s: float) -> bool: ...
+
+    def stop(self) -> None: ...
+
+    def camera(self, on: bool) -> None: ...
+
+
+class Stopped(Exception):
+    """stop 명령으로 동작을 그만둠 (ArmActions가 던진다)."""
+
+
+class BadCommand(ValueError):
+    """명령 값이 틀림. 답의 msg로 그대로 보낸다."""
+
+
+Publish = Callable[[dict], None]
+
+
+class ArmService:
+    def __init__(
+        self,
+        actions: ArmActions,
+        publish: Publish,
+        *,
+        heartbeat_s: float = HEARTBEAT_S,
+        release_wait_s: float = DEFAULT_RELEASE_WAIT_S,
+        clock: Callable[[], float] = time.time,
+        log: Callable[[str], None] = print,
+    ) -> None:
+        if heartbeat_s <= 0:
+            raise ValueError("heartbeat_s must be positive")
+        self._actions = actions
+        self._publish = publish
+        self._heartbeat_s = heartbeat_s
+        self._release_wait_s = release_wait_s
+        self._clock = clock
+        self._log = log
+        self._lock = threading.Lock()
+        self._busy_id: str | None = None
+        self._busy_cmd = ""
+        self._worker: threading.Thread | None = None
+        self._quit = threading.Event()
+
+    # ---------- 바깥에서 쓰는 것 ----------
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._worker is not None
+
+    def should_quit(self) -> bool:
+        """ArmSkills가 동작 중에 계속 묻는다. True면 그 자리에서 멈추고 Stopped를 던진다."""
+        return self._quit.is_set()
+
+    def handle(self, data: dict) -> None:
+        """arm/cmd 메시지 하나를 처리한다 (MQTT 스레드에서 부른다)."""
+        cmd = data.get("cmd")
+        cmd_id = data.get("id") if isinstance(data.get("id"), str) else None
+        if cmd == "stop":
+            self._stop(cmd_id)
+            return
+        if cmd == "camera":
+            self._camera(cmd_id, data.get("on"))
+            return
+        try:
+            job = self._job(cmd, data)
+        except BadCommand as err:
+            self._done(cmd_id, "failed", str(err), reason="bad_command")
+            return
+        with self._lock:
+            if self._worker is not None:
+                busy = self._busy_cmd
+            else:
+                busy = ""
+                self._quit.clear()
+                self._busy_id, self._busy_cmd = cmd_id, str(cmd)
+                self._worker = threading.Thread(target=self._run, args=(cmd_id, job), daemon=True)
+                self._worker.start()
+        if busy:
+            self._done(cmd_id, "failed", f"{busy} 하는 중이에요", reason="busy")
+
+    def heartbeat(self) -> None:
+        """heartbeat_s마다 부른다: 동작 중이면 working, 쉬면 ready."""
+        with self._lock:
+            working, cmd_id, cmd = self._worker is not None, self._busy_id, self._busy_cmd
+        if working:
+            self._send(cmd_id, "working", step=cmd)
+        else:
+            self._send(None, "ready")
+
+    def wait_idle(self, timeout: float | None = None) -> bool:
+        """동작이 끝날 때까지 기다린다 (테스트·끝낼 때). 끝났으면 True."""
+        with self._lock:
+            worker = self._worker
+        if worker is not None:
+            worker.join(timeout)
+        return not self.busy
+
+    # ---------- 명령 → 할 일 ----------
+
+    def _job(self, cmd: object, data: dict) -> Callable[[], tuple[str, str, dict]]:
+        """명령을 '나중에 돌릴 일'로 바꾼다. 값이 틀리면 BadCommand."""
+        if cmd == "pose":
+            name = data.get("name")
+            if name not in POSES:
+                raise BadCommand(f"모르는 자세예요 ({name}). {', '.join(POSES)} 중 하나")
+            return lambda: self._do_pose(name)
+        if cmd == "look":
+            pan = _number(data.get("pan_deg", 0.0))
+            if pan is None or abs(pan) > MAX_PAN_DEG:
+                raise BadCommand(f"pan_deg는 -{MAX_PAN_DEG:g}~{MAX_PAN_DEG:g} 사이 숫자예요")
+            return lambda: self._do_look(pan)
+        if cmd == "grab":
+            target = data.get("target")
+            if not isinstance(target, str) or not target:
+                raise BadCommand("grab에는 target이 있어야 해요")
+            xy = _car_xy(data)
+            return lambda: self._do_grab(target, xy)
+        if cmd == "release":
+            return self._do_release
+        raise BadCommand(f"모르는 명령이에요 ({cmd})")
+
+    def _do_pose(self, name: str) -> tuple[str, str, dict]:
+        self._actions.pose(name)
+        return "pose_ok", f"{name} 자세", {}
+
+    def _do_look(self, pan_deg: float) -> tuple[str, str, dict]:
+        self._actions.look(pan_deg)
+        return "pose_ok", f"look {pan_deg:+g}°", {}
+
+    def _do_grab(self, target: str, xy: tuple[float, float] | None) -> tuple[str, str, dict]:
+        result = self._actions.grab(target, xy)
+        if result.picked:
+            return "picked", f"{target} 집었어요", {}
+        extra = {"reason": result.reason, "retry": result.retry}
+        return "failed", f"{target} 못 집었어요 ({result.reason})", extra
+
+    def _do_release(self) -> tuple[str, str, dict]:
+        if self._actions.release(self._release_wait_s):
+            return "released", "건넸어요", {}
+        return "holding", "아무도 안 받아서 들고 있어요", {}
+
+    # ---------- 실행 ----------
+
+    def _run(self, cmd_id: str | None, job: Callable[[], tuple[str, str, dict]]) -> None:
+        self._send(cmd_id, "working", step=self._busy_cmd)
+        try:
+            result, msg, extra = job()
+        except Stopped:
+            result, msg, extra = "stopped", "멈췄어요", {}
+        except Exception as err:  # 팔 오류가 나도 서비스는 살아 있어야 한다
+            self._log(f"arm action failed: {err!r}")
+            result, msg, extra = "failed", "팔 동작 중 오류가 났어요", {"reason": "error"}
+        with self._lock:
+            self._worker, self._busy_id, self._busy_cmd = None, None, ""
+        if self._quit.is_set():
+            result, msg, extra = "stopped", "멈췄어요", {}  # stop이 이긴다
+        self._done(cmd_id, result, msg, **extra)
+
+    def _stop(self, cmd_id: str | None) -> None:
+        self._quit.set()
+        self._actions.stop()  # 동작을 기다리지 않고 바로
+        self._log("STOP")
+        self._done(cmd_id, "stopped", "멈췄어요")
+
+    def _camera(self, cmd_id: str | None, on: object) -> None:
+        if not isinstance(on, bool):
+            self._done(
+                cmd_id, "failed", "camera에는 on: true/false가 있어야 해요", reason="bad_command"
+            )
+            return
+        try:
+            self._actions.camera(on)
+        except Exception as err:  # 카메라가 안 열려도 서비스는 산다
+            self._log(f"camera failed: {err!r}")
+            self._done(cmd_id, "failed", "손목 카메라를 못 열었어요", reason="camera_error")
+            return
+        self._done(cmd_id, "camera_on" if on else "camera_off", "손목 카메라 켬" if on else "끔")
+
+    # ---------- 답 ----------
+
+    def _done(self, cmd_id: str | None, result: str, msg: str, **extra: object) -> None:
+        self._send(cmd_id, "done", result=result, msg=msg, **extra)
+
+    def _send(self, cmd_id: str | None, state: str, **extra: object) -> None:
+        message = {"id": cmd_id, "state": state, "ts": int(self._clock() * 1000), **extra}
+        self._publish(message)
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _car_xy(data: dict) -> tuple[float, float] | None:
+    """grab의 물건 위치 (차 중심 기준, m). x_cm·y_cm 둘 다 숫자일 때만."""
+    x, y = _number(data.get("x_cm")), _number(data.get("y_cm"))
+    if x is None or y is None:
+        return None
+    return x / 100.0, y / 100.0

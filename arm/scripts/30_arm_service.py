@@ -1,0 +1,232 @@
+"""팔 서비스 실행 — 팔 보드·손목 카메라를 열어 두고 MQTT 명령을 받는다 (#123, 판단은 arm_service.py).
+
+차 Pi 도커(h1-car) 안에서, mobile_arm 폴더에서:
+    python3 scripts/30_arm_service.py             실물 팔 (보드는 일련번호로 찾음, arm_port.py)
+    python3 scripts/30_arm_service.py --fake      가상 팔 (실물 없이 명령 흐름만 시험)
+멈추기: Ctrl+C (팔은 그 자리에서 멈춘 채 힘을 유지한다)
+
+시작하면 팔 힘(토크)을 켜서 지금 자세를 붙잡는다. 움직이는 것은 명령을 받았을 때뿐이다.
+팔을 실제로 움직이는 일은 성완님 ArmSkills(arm_skills.py)를 그대로 부른다.
+손목 카메라 화면은 camera on 명령을 받은 동안만 ROS2 /arm/wrist_cam/image/compressed로 보낸다.
+"""
+
+import argparse
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import config  # noqa: E402
+from arm_ik import check_reach  # noqa: E402
+from arm_port import arm_port  # noqa: E402
+from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped  # noqa: E402
+from arm_skills import ArmSkills  # noqa: E402
+from arm_skills import Stopped as SkillStopped  # noqa: E402
+from grab_service import camera_names  # noqa: E402
+from soarm import Robot  # noqa: E402
+from soarm.robot import deg_to_pos  # noqa: E402
+
+WRIST_TOPIC = "/arm/wrist_cam/image/compressed"
+CAMERA_FPS = 10  # 손목 카메라 화면을 보내는 빠르기 (보기용이라 낮게)
+# 접기 속도 (서보 틱/초). ArmSkills 기본(SLOW 70)은 look에서 접는 데 약 17초 걸려 너무 느렸다
+# (2026-12-02 실물). 140도 14초라 300으로 올림 (어깨·팔꿈치가 차례로 약 90°씩 움직임).
+FOLD_SPEED = 300
+JPEG_QUALITY = 70
+
+
+class WristStream:
+    """camera on인 동안 손목 카메라 사진을 JPEG로 압축해 ROS2로 보낸다. 사진은 저장하지 않는다."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self._cam = None
+        self._node = None
+        self._stop_ros = None
+        self._pub = None
+        self._running = False
+
+    def set(self, on):
+        if on and not self._running:
+            self._start()
+        elif not on and self._running:
+            self._stop()
+
+    def _start(self):
+        import cv2  # noqa: F401  (카메라·압축은 켤 때만 불러온다)
+        from sensor_msgs.msg import CompressedImage
+
+        from ros_common import ros_node
+        from vision.camera import Camera
+
+        self._cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
+        self._node, self._stop_ros = ros_node("arm_wrist_cam")
+        self._pub = self._node.create_publisher(CompressedImage, WRIST_TOPIC, 1)
+        self._running = True
+        threading.Thread(target=self._loop, daemon=True).start()
+        self.log(f"wrist camera → {WRIST_TOPIC}")
+
+    def _loop(self):
+        import cv2
+        from sensor_msgs.msg import CompressedImage
+
+        last = 0.0
+        while self._running:
+            frame, stamp = self._cam.latest()
+            if frame is not None and stamp > last:
+                last = stamp
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+                if ok:
+                    msg = CompressedImage()
+                    msg.format = "jpeg"
+                    msg.data = buf.tobytes()
+                    self._pub.publish(msg)
+            time.sleep(1.0 / CAMERA_FPS)
+
+    def _stop(self):
+        self._running = False
+        time.sleep(0.2)
+        self._cam.stop()
+        self._stop_ros()
+        self._cam = self._node = self._pub = self._stop_ros = None
+        self.log("wrist camera off")
+
+
+class RealActions:
+    """ArmService가 부르는 실제 팔 동작. 성완님 ArmSkills를 그대로 쓴다."""
+
+    def __init__(self, bot, should_quit, log=print):
+        self.bot = bot
+        self.skills = ArmSkills(bot, should_quit=should_quit, log=log)
+        self.stream = WristStream(log)
+        self.log = log
+        self._running = (
+            threading.Event()
+        )  # 동작 중이면 ArmSkills가 직접 멈춘다 (버스를 함께 쓰지 않게)
+
+    def _act(self, fn, *args):
+        self._running.set()
+        try:
+            return fn(*args)
+        except SkillStopped as err:
+            raise Stopped() from err
+        finally:
+            self._running.clear()
+
+    def pose(self, name):
+        if name == "fold":
+            self._act(self.skills.fold, FOLD_SPEED)
+        else:
+            self._act(self.skills.pose, name)
+
+    def look(self, pan_deg):
+        def go():
+            self.skills.look()
+            # 받침(관절 1)만 돌린다. 관절 각도는 +가 차의 오른쪽이라(2026-12-02 실물 확인:
+            # -30°가 차 뒤에서 볼 때 왼쪽) 팀 규칙(pan_deg +가 왼쪽)에 맞춰 부호를 뒤집는다.
+            self.skills._move({1: deg_to_pos(-pan_deg)}, f"둘러보기 {pan_deg:+.0f}°")
+
+        self._act(go)
+
+    def grab(self, target, car_xy_m):
+        if car_xy_m is None:
+            return GrabResult(False, "no_position", False)
+        names = camera_names(target)
+        x, y = car_xy_m
+        # vision/locate.py Locator.arm_xyz와 같은 계산: 차 기준 → 팔 기준, 바닥 물건 잡는 높이
+        xyz = (x - config.ARM_OFFSET_X, y, -config.ARM_BASE_HEIGHT + config.GRASP_HEIGHT)
+        ok, why = check_reach(xyz)
+        if not ok:
+            self.log(f"  ✗ 닿지 않음: {why}")
+            return GrabResult(False, "out_of_reach", True)
+
+        def go():
+            if not self.skills.pick_at(xyz, names=names or None):
+                return GrabResult(False, "empty", True)
+            self.skills.carry()  # 들고 이동하는 자세 (35cm 안)
+            return GrabResult(True)
+
+        return self._act(go)
+
+    def release(self, wait_s):
+        def go():
+            given = self.skills.handover(wait_s=wait_s)
+            if given:
+                self.skills.fold(FOLD_SPEED)  # 건넸으면 접기 (팔을 접은 다음 released)
+            return given
+
+        return self._act(go)
+
+    def stop(self):
+        if not self._running.is_set():
+            self.bot.stop()  # 쉬는 중이면 바로 그 자리에 붙잡기 (동작 중이면 ArmSkills가 멈춘다)
+
+    def camera(self, on):
+        self.stream.set(on)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="팔 서비스 (#123)")
+    ap.add_argument("--fake", action="store_true", help="가상 팔로 시험")
+    ap.add_argument("--mqtt-host", default=config.CAR_MQTT_HOST)
+    ap.add_argument("--mqtt-port", type=int, default=config.CAR_MQTT_PORT)
+    args = ap.parse_args()
+
+    import paho.mqtt.client as mqtt
+
+    bot = Robot("fake" if args.fake else arm_port())
+    bot.lock()  # 힘을 켜서 지금 자세를 붙잡는다 (움직이지 않음)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="arm-service")
+
+    def publish(message):
+        client.publish(config.ARM_STATUS_TOPIC, json.dumps(message, ensure_ascii=False), qos=1)
+        if message["state"] != "ready":
+            print(f"→ {json.dumps(message, ensure_ascii=False)}", flush=True)
+
+    service = None
+    actions = RealActions(bot, should_quit=lambda: service.should_quit())
+    service = ArmService(actions, publish)
+
+    def on_connect(c, userdata, flags, reason_code, properties):
+        c.subscribe(config.ARM_CMD_TOPIC, qos=1)
+        print(f"MQTT connected ({reason_code}), listening {config.ARM_CMD_TOPIC}", flush=True)
+
+    def on_disconnect(c, userdata, flags, reason_code, properties):
+        service.handle({"cmd": "stop"})  # 통신이 끊기면 스스로 멈춘다
+        print(f"MQTT disconnected ({reason_code}) → stopped", flush=True)
+
+    def on_message(c, userdata, msg):
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return
+        if isinstance(data, dict):
+            print(f"← {json.dumps(data, ensure_ascii=False)}", flush=True)
+            service.handle(data)
+
+    client.on_connect, client.on_disconnect, client.on_message = (
+        on_connect,
+        on_disconnect,
+        on_message,
+    )
+    client.connect(args.mqtt_host, args.mqtt_port, keepalive=15)
+    client.loop_start()
+    print(f"arm service ready ({'fake' if args.fake else bot.port})", flush=True)
+    try:
+        while True:
+            service.heartbeat()
+            time.sleep(HEARTBEAT_S)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        service.handle({"cmd": "stop"})
+        service.wait_idle(5)
+        actions.camera(False)
+        client.loop_stop()
+        client.disconnect()
+        bot.close()  # 힘은 그대로 (팔이 축 처지지 않게)
+
+
+if __name__ == "__main__":
+    main()
