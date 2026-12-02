@@ -129,7 +129,7 @@ private fun FamilyCard(s: GuardianHomeUiState, onAdd: () -> Unit, onLeave: (Link
             when {
                 s.isLoading -> Text("불러오는 중…")
                 s.patients.isEmpty() -> Text(
-                    "아직 연결된 가족이 없어요. 가족(환자)이 보낸 문자 속 ${InviteCode.LENGTH}자리 코드를 입력해 주세요.\n" +
+                    "아직 연결된 가족이 없어요. 가족(환자) 폰에 뜬 ${InviteCode.LENGTH}자리 초대 코드를 받아 입력해 주세요.\n" +
                         "환자 본인이라면 위 [모드 바꾸기]에서 본인(환자)을 고르면 연결된 보호자를 볼 수 있어요.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -206,7 +206,7 @@ private fun CodeDialog(s: GuardianHomeUiState, onChange: (String) -> Unit, onSub
         title = { Text("초대 코드 입력") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("가족(환자)이 보낸 문자 속 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
+                Text("가족(환자) 폰의 [초대 코드]에 뜬 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
                 OutlinedTextField(
                     value = s.codeInput,
                     onValueChange = onChange,
