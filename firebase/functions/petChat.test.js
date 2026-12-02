@@ -51,3 +51,9 @@ test("JSON이 깨져도 죽지 않고 '못 알아들었어요'", () => {
 test("답장은 80자까지", () => {
   assert.equal(parseReply(ai({ reply: "멍".repeat(200) })).reply.length, 80);
 });
+
+test("JSON이 객체가 아니어도(null·숫자) 죽지 않고 '못 알아들었어요'", () => {
+  for (const raw of ["null", "3", '"멍"']) {
+    assert.deepEqual(parseReply(raw), { reply: "잘 못 알아들었어요.", command: null });
+  }
+});

@@ -1,10 +1,9 @@
-// 가족 응급 푸시 보내기 (#77) — Firebase Cloud Functions
+// WatchOut 서버 함수 (Firebase Cloud Functions, Blaze 요금제로 배포됨). 배포 방법: docs/mobile-guardian.md "푸시 알림 (#77)".
 //
-// 응급 알림 문서(users/{환자}/alerts/{id})가 새로 생기면, 그 환자와 연결된 보호자 폰들로 푸시를 보낸다.
-// 앱이 꺼져 있거나 폰이 잠겨 있어도 보호자 폰 알림창에 뜬다 (UC4: 1분 안에 가족이 알기).
-//
-// ⚠️ Cloud Functions는 Blaze(종량제) 요금제에서만 배포할 수 있다. 지금 프로젝트는 무료(Spark)라서
-//    코드만 준비해 두고 배포하지 않았다. 배포 방법: docs/mobile-guardian.md "푸시 알림 (#77)".
+// - sendFallPush (#77): 응급 알림 문서가 생기면 연결된 보호자 폰들로 푸시
+// - petChat, transcribe (#113): 펫 채팅 해석·음성 받아쓰기 (OpenAI)
+// - wakePatientForGuardianChat (#113): 보호자 질문이 오면 환자 폰 깨우기
+// Firebase 없이 도는 순수 로직은 각 파일(fallPush.js, petChat.js …)에 두고 테스트한다. 이 파일은 연결만 한다.
 //
 // 왜 서버가 보내나: 푸시를 보내려면 관리자 키가 필요하다. 이 키를 환자 폰 앱에 넣으면 앱을 뜯어서 훔칠 수 있다.
 // Cloud Functions는 Firebase 안에서 관리자 권한으로 돌기 때문에 키를 어디에도 둘 필요가 없다.
@@ -18,8 +17,27 @@ const { buildMessages, deadTokens } = require("./fallPush");
 
 initializeApp();
 
+// 모든 함수가 같은 리전(서울)에서 돈다. 앱 쪽 값(android/mobile/.../chat/CloudFunctions.kt)과 같아야 한다
+const REGION = "asia-northeast3";
+
+/**
+ * 푸시를 보내고, 못 쓰게 된 토큰(앱을 지웠거나 로그아웃한 폰)은 지운다.
+ * @param {object[]} messages FCM 메시지 (token 포함)
+ * @param {(token: string) => import("firebase-admin/firestore").DocumentReference} tokenRef 토큰 문서 위치
+ * @param {string} label 로그 이름 (개인정보 없이 숫자만 남긴다)
+ */
+async function sendAndPrune(messages, tokenRef, label) {
+  const result = await getMessaging().sendEach(messages);
+  logger.info(`${label} sent`, { sent: result.successCount, failed: result.failureCount });
+  const dead = deadTokens(messages, result.responses);
+  if (dead.length === 0) return;
+  const batch = getFirestore().batch();
+  dead.forEach((token) => batch.delete(tokenRef(token)));
+  await batch.commit();
+}
+
 exports.sendFallPush = onDocumentCreated(
-  { document: "users/{patientUid}/alerts/{alertId}", region: "asia-northeast3" },
+  { document: "users/{patientUid}/alerts/{alertId}", region: REGION },
   async (event) => {
     const snap = event.data;
     if (!snap) return;
@@ -52,19 +70,14 @@ exports.sendFallPush = onDocumentCreated(
       logger.info("fall push: no guardian tokens", { guardians: guardians.length });
       return;
     }
-    const result = await getMessaging().sendEach(messages);
-    logger.info("fall push sent", { sent: result.successCount, failed: result.failureCount });
-
-    // 못 쓰는 토큰 정리
-    const dead = new Set(deadTokens(messages, result.responses));
-    if (dead.size === 0) return;
-    const batch = db.batch();
-    for (const g of guardians) {
-      for (const token of g.tokens) {
-        if (dead.has(token)) batch.delete(db.collection("users").doc(g.uid).collection("pushTokens").doc(token));
-      }
-    }
-    await batch.commit();
+    // 토큰 → 그 토큰을 가진 보호자 (못 쓰는 토큰을 지울 위치)
+    const ownerOf = new Map();
+    guardians.forEach((g) => g.tokens.forEach((t) => ownerOf.set(t, g.uid)));
+    await sendAndPrune(
+      messages,
+      (token) => db.collection("users").doc(ownerOf.get(token)).collection("pushTokens").doc(token),
+      "fall push",
+    );
   },
 );
 
@@ -81,8 +94,14 @@ const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY");
 // 짧은 해석이라 가볍고 싼 모델을 쓴다. 바꾸려면 여기를 고친다
 const OPENAI_MODEL = "gpt-6-luna";
 
+/** OpenAI 연결 (키는 Secret Manager에서만 읽는다) */
+function openai() {
+  const OpenAI = require("openai");
+  return { OpenAI, client: new OpenAI({ apiKey: OPENAI_API_KEY.value() }) };
+}
+
 exports.petChat = onCall(
-  { region: "asia-northeast3", secrets: [OPENAI_API_KEY], timeoutSeconds: 20, maxInstances: 3 },
+  { region: REGION, secrets: [OPENAI_API_KEY], timeoutSeconds: 20, maxInstances: 3 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
     let req;
@@ -91,8 +110,7 @@ exports.petChat = onCall(
     } catch (e) {
       throw new HttpsError("invalid-argument", e.message);
     }
-    const OpenAI = require("openai");
-    const client = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
+    const { client } = openai();
     try {
       const response = await client.responses.create({
         model: OPENAI_MODEL,
@@ -117,7 +135,7 @@ const { cleanAudio, cleanText, HINT } = require("./transcribe");
 const TRANSCRIBE_MODEL = "gpt-transcribe";
 
 exports.transcribe = onCall(
-  { region: "asia-northeast3", secrets: [OPENAI_API_KEY], timeoutSeconds: 30, maxInstances: 3 },
+  { region: REGION, secrets: [OPENAI_API_KEY], timeoutSeconds: 30, maxInstances: 3 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
     let audio;
@@ -126,8 +144,7 @@ exports.transcribe = onCall(
     } catch (e) {
       throw new HttpsError("invalid-argument", e.message);
     }
-    const OpenAI = require("openai");
-    const client = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
+    const { OpenAI, client } = openai();
     try {
       const result = await client.audio.transcriptions.create({
         file: await OpenAI.toFile(audio, "voice.m4a", { type: "audio/mp4" }),
@@ -150,16 +167,16 @@ exports.transcribe = onCall(
 const { buildWakeMessages } = require("./guardianChatWake");
 
 exports.wakePatientForGuardianChat = onDocumentCreated(
-  { document: "users/{patientUid}/guardianChats/{chatId}", region: "asia-northeast3" },
+  { document: "users/{patientUid}/guardianChats/{chatId}", region: REGION },
   async (event) => {
     const { patientUid, chatId } = event.params;
-    const tokens = await getFirestore().collection("users").doc(patientUid).collection("pushTokens").get();
+    const tokensCol = getFirestore().collection("users").doc(patientUid).collection("pushTokens");
+    const tokens = await tokensCol.get();
     const messages = buildWakeMessages({ patientUid, chatId, tokens: tokens.docs.map((d) => d.id) });
     if (messages.length === 0) {
       logger.info("guardian chat wake: no patient tokens");
       return;
     }
-    const result = await getMessaging().sendEach(messages);
-    logger.info("guardian chat wake sent", { sent: result.successCount, failed: result.failureCount });
+    await sendAndPrune(messages, (token) => tokensCol.doc(token), "guardian chat wake");
   },
 );
