@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
@@ -31,6 +32,12 @@ interface CarSession {
      * 로봇카에 연결돼 있지 않으면 false.
      */
     fun testFall(): Boolean
+
+    /**
+     * 폰 버튼으로 로봇카에 명령 (#124, 📣 이리 와 · ✋ 멈춰). 메시지 형식(#34)은 그대로, `source:"button"`.
+     * 워치 빛 신호도 함께 맞춘다 (#125). 로봇카로 보냈으면 true.
+     */
+    fun sendCommand(cmd: CarCommand): Boolean
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -48,9 +55,17 @@ class ServiceCarSession(context: Context) : CarSession {
         return sent
     }
 
+    override fun sendCommand(cmd: CarCommand): Boolean {
+        val json = CarProtocol.command(cmd, BUTTON_SOURCE, gesture = null, ts = System.currentTimeMillis())
+        val sent = PhoneCarCommands.send(app, json) == ForwardResult.SENT
+        CarHub.log("📱 ${cmd.label}" + if (sent) "" else " (로봇카 연결 안 됨)")
+        return sent
+    }
+
     private companion object {
         const val TEST_IMPACT_G = 3.0f
         const val TEST_SOURCE = "phone_test"
+        const val BUTTON_SOURCE = "button"
     }
 }
 
@@ -66,7 +81,12 @@ data class CarUiState(
     val events: List<String> = emptyList(),
     /** 개발용 낙상 테스트를 누른 결과 안내 (#78). 누르기 전에는 null */
     val testFallMessage: String? = null,
-)
+    /** 📣 이리 와 · ✋ 멈춰 버튼을 누른 결과 안내 (#124). 누르기 전에는 null */
+    val commandMessage: String? = null,
+) {
+    /** 폰 버튼으로 로봇카에 명령을 보낼 수 있나 (연결됐을 때만) */
+    val canCommand: Boolean get() = link.state == LinkState.CONNECTED
+}
 
 /**
  * 로봇카 화면의 "두뇌".
@@ -125,7 +145,38 @@ class CarViewModel(
         _state.update { it.copy(testFallMessage = message) }
     }
 
+    /** 📣 이리 와 (#124): 로봇카가 사용자에게 온다. 워치가 연결돼 있으면 워치도 깜빡인다 (#125) */
+    fun callCar() {
+        if (!_state.value.canCommand) {
+            _state.update { it.copy(commandMessage = NOT_CONNECTED) }
+            return
+        }
+        val message = if (session.sendCommand(CarCommand.APPROACH)) {
+            "📣 불렀어요. 워치를 로봇카 쪽으로 보여 주면 더 잘 찾아요"
+        } else {
+            SEND_FAILED
+        }
+        _state.update { it.copy(commandMessage = message) }
+    }
+
+    /**
+     * ✋ 멈춰 (#124). 멈춤은 가장 먼저(CLAUDE.md): 연결 상태를 따지기 전에 일단 보낸다.
+     * 로봇카에 못 갔어도 워치 빛 신호는 끈다 ([PhoneCarCommands]).
+     */
+    fun stopCar() {
+        val sent = session.sendCommand(CarCommand.STOP)
+        val message = when {
+            sent -> "✋ 멈추라고 했어요"
+            !_state.value.canCommand -> NOT_CONNECTED
+            else -> SEND_FAILED
+        }
+        _state.update { it.copy(commandMessage = message) }
+    }
+
     companion object {
+        const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
+        const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
+
         fun factory(finder: CarFinder, session: CarSession): ViewModelProvider.Factory =
             viewModelFactory { initializer { CarViewModel(finder, session) } }
     }

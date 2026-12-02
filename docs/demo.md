@@ -43,7 +43,7 @@
  ├ 👪 보호자 · ✉️ 문자 설정
         ▲  Wear OS Data Layer (블루투스)
         │   워치 → 폰: /watchout/msg/cmd, /watchout/msg/fall, /watchout/msg/reg_state, /watchout/gestures
-        │   폰 → 워치: /watchout/status, /watchout/msg/fall_result, /watchout/msg/reg
+        │   폰 → 워치: /watchout/status, /watchout/msg/fall_result, /watchout/msg/reg, /watchout/msg/beacon
         ▼
 ⌚ 워치 (Wear OS)  PhoneLinkListener → WatchOutService (백그라운드), RemoteRegistrar (등록 녹화)
  └ 화면: 🚗 로봇카(상태만) · ✋ 내 제스처(목록) · 🎤 음성 명령  + 팝업: 괜찮으세요? / 제스처 등록   (개발자 모드: 제목 7번)
@@ -88,6 +88,7 @@
 | `/watchout/msg/fall_result` | 메시지 | 폰 → 워치 | 로봇카의 낙상 확인 결과 |
 | `/watchout/msg/reg` | 메시지 | 폰 → 워치 | 등록 조작 `{"action":"start","name":"부르기","command":"approach"}` / `record` / `save` / `cancel` / `delete` |
 | `/watchout/msg/reg_state` | 메시지 | 워치 → 폰 | 등록 진행 `{"phase":"added","count":3,…}` (ready·countdown·recording·added·failed·saved·cancelled) |
+| `/watchout/msg/beacon` | 메시지 | 폰 → 워치 | 폰(채팅·버튼)이 로봇카에 보낸 명령 이름 `{"cmd":"approach"}` → 워치 빛 신호 켜기/끄기 (#125) |
 
 데이터는 마지막 값이 남는 "상태", 메시지는 한 번 보내고 끝나는 "사건"이다. 센서 원본은 폰으로 보내지 않는다(동작 모양만 워치에 저장).
 
