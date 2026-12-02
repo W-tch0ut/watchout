@@ -148,7 +148,7 @@ private fun FamilyCard(
             when {
                 s.isLoading -> Text("불러오는 중…")
                 s.patients.isEmpty() -> Text(
-                    "아직 연결된 가족이 없어요. [＋ 가족 추가]를 누르고 가족(환자)이 보낸 문자 속 ${InviteCode.LENGTH}자리 코드를 입력해 주세요.\n" +
+                    "아직 연결된 가족이 없어요. 가족(환자) 폰에 뜬 ${InviteCode.LENGTH}자리 초대 코드를 받아 입력해 주세요.\n" +
                         "환자 본인이라면 ⚙️ 설정의 [모드 바꾸기]에서 본인(환자)을 고르세요.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -221,7 +221,7 @@ private fun CodeDialog(s: GuardianHomeUiState, onChange: (String) -> Unit, onSub
         title = { Text("가족 연결") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("가족(환자)이 보낸 문자 속 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
+                Text("가족(환자) 폰의 [초대 코드]에 뜬 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
                 OutlinedTextField(
                     value = s.codeInput,
                     onValueChange = onChange,
@@ -253,7 +253,7 @@ fun FamilySection(vm: GuardianHomeViewModel, nameOf: @Composable (String, String
         when {
             s.isLoading -> Text("불러오는 중…", style = MaterialTheme.typography.bodySmall)
             p == null -> {
-                Text("가족(환자)이 보낸 문자 속 ${InviteCode.LENGTH}자리 코드로 연결해요.", style = MaterialTheme.typography.bodySmall)
+                Text("가족(환자) 폰에 뜬 ${InviteCode.LENGTH}자리 초대 코드로 연결해요.", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = vm::openCodeDialog, modifier = Modifier.fillMaxWidth()) { Text("가족 연결") }
             }
             else -> Row(verticalAlignment = Alignment.CenterVertically) {

@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,13 +44,14 @@ import com.watchout.mobile.guardian.GuardianEditor
 import com.watchout.mobile.guardian.GuardianValidator
 import com.watchout.mobile.guardian.GuardianViewModel
 import com.watchout.mobile.patient.EmergencyResult
+import com.watchout.mobile.link.InviteCode
 import com.watchout.mobile.patient.InviteResult
 import com.watchout.mobile.patient.PatientViewModel
 
 /**
  * 본인(환자) 모드의 첫 화면.
  * - 보호자 연락처 등록·수정·삭제 (#49)
- * - 연락처마다 [초대 문자]: 보호자 앱과 연결할 6자리 코드를 문자로 보낸다 (#50)
+ * - 연락처마다 [초대 코드]: 보호자 앱과 연결할 6자리 코드를 화면에 보여 준다. 문자는 보내지 않는다 (#50, #114)
  * - [테스트 응급 알림]: 보호자 앱 알림 + 보호자 번호로 실제 문자 + 119 시뮬레이션 (#50)
  */
 @Composable
@@ -82,7 +84,7 @@ fun GuardianScreen(
         ModeHeader(title = "보호자 연락처", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
         Text(
             "응급 상황이 확정되면 이 분들께 문자와 앱 알림이 가요. (최대 ${GuardianValidator.MAX_GUARDIANS}명)\n" +
-                "[초대 문자]로 보호자 앱과 연결하면 사진과 상태도 볼 수 있어요.",
+                "[초대 코드]를 보호자에게 알려 주고 보호자 앱에서 입력하면, 사진과 상태도 볼 수 있어요.",
             style = MaterialTheme.typography.bodyMedium,
         )
 
@@ -108,7 +110,7 @@ fun GuardianScreen(
                     g = g,
                     isLinked = patient.isLinked(g.id),
                     isInviting = patient.invitingId == g.id,
-                    onInvite = { withSmsPermission { patientVm.sendInvite(g) } },
+                    onInvite = { patientVm.createInvite(g) }, // 문자를 보내지 않아서 문자 권한이 필요 없다
                     onUnlink = { g.id?.let(patientVm::unlink) },
                     onEdit = { vm.startEdit(g) },
                     onDelete = { deleting = g },
@@ -234,7 +236,7 @@ private fun GuardianRow(
                     TextButton(onClick = onUnlink) { Text("연결 끊기") }
                 } else {
                     TextButton(onClick = onInvite, enabled = !isInviting) {
-                        Text(if (isInviting) "보내는 중…" else "초대 문자")
+                        Text(if (isInviting) "만드는 중…" else "초대 코드")
                     }
                 }
                 TextButton(onClick = onEdit) { Text("수정") }
@@ -273,15 +275,22 @@ private fun EmergencyConfirmDialog(guardianCount: Int, onSend: (moving: Boolean)
 internal fun InviteResultDialog(r: InviteResult, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("초대 코드: ${r.code}") },
+        title = { Text("${r.guardianName}님 초대 코드") },
         text = {
-            Text(
-                if (r.smsSent) {
-                    "${r.guardianName}님께 코드를 문자로 보냈어요. 10분 안에 보호자 모드에서 입력하면 연결돼요."
-                } else {
-                    "문자를 보내지 못했어요(권한 없음 또는 유심 없음). 위 코드를 ${r.guardianName}님께 직접 알려 주세요. 10분 동안 쓸 수 있어요."
-                },
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 받아 적기 쉽게 크게, "123 456"처럼 띄어서 보여 준다 (입력할 때는 띄어 써도 된다)
+                Text(
+                    "${r.code.take(3)} ${r.code.drop(3)}",
+                    style = MaterialTheme.typography.displaySmall,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    "이 코드를 ${r.guardianName}님께 직접 알려 주세요. " +
+                        "${r.guardianName}님이 WatchOut 앱 보호자 모드의 [초대 코드 입력]에 넣으면 연결돼요.\n" +
+                        "${InviteCode.VALID_MINUTES}분 동안 한 번만 쓸 수 있어요.",
+                )
+            }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("확인") } },
     )

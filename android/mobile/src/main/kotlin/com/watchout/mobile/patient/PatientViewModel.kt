@@ -27,11 +27,13 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 초대 코드를 만든 결과. 문자를 못 보냈으면 화면에 코드를 크게 보여 줘서 직접 알려 주게 한다. */
+/**
+ * 초대 코드를 만든 결과 (#114). 코드는 문자로 보내지 않고 화면에만 크게 보여 준다.
+ * 환자가 보호자에게 말이나 메신저로 직접 알려 주면, 보호자가 보호자 모드에서 입력해 연결한다.
+ */
 data class InviteResult(
     val guardianName: String,
     val code: String,
-    val smsSent: Boolean,
 )
 
 /**
@@ -64,10 +66,10 @@ data class PatientUiState(
 
 /**
  * 본인(환자) 모드의 "연결 + 응급" 두뇌 (#50).
- * - 보호자 연락처마다 초대 코드를 만들어 문자로 보낸다.
+ * - 보호자 연락처마다 초대 코드를 만들어 화면에 보여 준다 (문자로 보내지 않는다, #114).
  * - [테스트 응급 알림]: 알림 저장(보호자 앱 목록) + 보호자 번호로 실제 문자 + 119 시뮬레이션.
  *
- * 문자 권한은 화면이 미리 물어보고, 권한이 없으면 문자 없이 진행한다.
+ * 문자는 응급 알림에만 쓴다. 문자 권한은 화면이 미리 물어보고, 권한이 없으면 문자 없이 진행한다.
  *
  * @param patientName 문자와 보호자 화면에 보일 환자 이름
  * @param testPhoto 테스트 알림에 붙일 사진을 만드는 함수 (안드로이드 그림 기능이 필요해서 밖에서 받는다)
@@ -93,18 +95,15 @@ class PatientViewModel(
             .launchIn(viewModelScope)
     }
 
-    /** 보호자 연락처 [guardian] 앞으로 초대 코드를 만들고 그 번호로 문자를 보낸다. */
-    fun sendInvite(guardian: Guardian) {
+    /** 보호자 연락처 [guardian] 앞으로 초대 코드를 만들어 화면에 보여 준다. 문자는 보내지 않는다. */
+    fun createInvite(guardian: Guardian) {
         val guardianId = guardian.id ?: return
         if (_state.value.invitingId != null) return // 한 번에 하나씩
         _state.update { it.copy(invitingId = guardianId, errorMessage = null) }
         viewModelScope.launch {
             try {
                 val code = linkRepo.createInvite(uid, patientName, guardianId)
-                val sent = trySms(guardian.phone, SmsMessages.invite(patientName, code))
-                _state.update {
-                    it.copy(invitingId = null, invite = InviteResult(guardian.name, code, smsSent = sent))
-                }
+                _state.update { it.copy(invitingId = null, invite = InviteResult(guardian.name, code)) }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {

@@ -17,15 +17,6 @@ class SmsMessagesTest {
     }
 
     @Test
-    fun `초대 문자에는 환자 이름, 코드, 유효 시간이 들어간다`() {
-        val text = SmsMessages.invite("홍길동", "012345")
-        assertTrue(text.contains("홍길동"))
-        assertTrue(text.contains("012345"))
-        assertTrue(text.contains("10분"))
-        assertTrue(text.contains("보호자 모드"))
-    }
-
-    @Test
     fun `응급 문자는 쓰러짐과 움직임만 알리고, 테스트면 표시한다`() {
         val test = SmsMessages.emergency("홍길동", moving = false, timeMillis = null, isTest = true)
         assertTrue(test.startsWith("[WatchOut 테스트]"))

@@ -23,7 +23,7 @@ import com.watchout.mobile.profile.NameStore
 
 /**
  * 처음 로그인한 뒤 이름 정하기 (#113). 구글 계정 이름 대신 가족이 알아볼 이름을 쓴다.
- * 이 이름은 초대 문자·응급 알림·보호자 화면에 보인다. ⚙️ 설정에서 바꿀 수 있다.
+ * 이 이름은 초대 코드·응급 알림·보호자 화면에 보인다. ⚙️ 설정에서 바꿀 수 있다.
  */
 @Composable
 fun NameSetupScreen(suggestion: String?, onSave: (String) -> Unit, importContent: @Composable () -> Unit = {}) {
@@ -36,7 +36,7 @@ fun NameSetupScreen(suggestion: String?, onSave: (String) -> Unit, importContent
         Text("Watch-out", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
         Text("이름을 알려 주세요", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "가족이 알아볼 수 있는 이름을 적어 주세요. 초대 문자와 응급 알림에 이 이름이 보여요.",
+            "가족이 알아볼 수 있는 이름을 적어 주세요. 보호자 화면과 응급 알림에 이 이름이 보여요.",
             style = MaterialTheme.typography.bodyMedium,
         )
         OutlinedTextField(
