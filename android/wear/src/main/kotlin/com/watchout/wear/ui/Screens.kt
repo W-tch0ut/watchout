@@ -39,11 +39,11 @@ import androidx.wear.compose.material.TimeText
 import com.watchout.gesture.Gesture
 import com.watchout.gesture.GestureResult
 import com.watchout.gesture.WearingHand
-import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.GestureToolViewModel
 import com.watchout.wear.LiveMotion
 import com.watchout.wear.RecordPhase
 import com.watchout.wear.demo.DemoState
+import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.connectionSummary
 import java.util.Locale
 
@@ -158,7 +158,8 @@ private val HOME_CHIP_HEIGHT = 40.dp
 
 @Composable
 fun MenuScreen(
-    vm: GestureToolViewModel,
+    sensorsAvailable: Boolean,
+    tools: GestureToolViewModel?,
     onRecognize: () -> Unit,
     onCollect: () -> Unit,
     onSamsungCollect: () -> Unit,
@@ -185,7 +186,7 @@ fun MenuScreen(
     if (!devMode) {
         HomeScreen(
             gestureCount = gestureCount,
-            sensorsAvailable = vm.sensorsAvailable,
+            sensorsAvailable = sensorsAvailable,
             onCar = onCar,
             onGestures = onGestures,
             onChat = onChat,
@@ -194,9 +195,11 @@ fun MenuScreen(
         return
     }
 
+    // 개발 도구 ViewModel은 개발자 모드에서만 만든다 (MainActivity)
+    val vm = tools ?: return
     ListScreen {
         item { DevTitle(onTitleTap = titleTap) }
-        if (!vm.sensorsAvailable) {
+        if (!sensorsAvailable) {
             item { Text("⚠ 가속도·자이로 센서가 없어요", color = Color(0xFFFF8A80), textAlign = TextAlign.Center) }
         }
         // ----- 사용자 화면: 로봇카, 내 제스처, 음성 명령 (낙상 감지는 연결되면 뒤에서 돌고, 감지되면 팝업만 뜬다) -----
@@ -214,7 +217,7 @@ fun MenuScreen(
                 label = { Text("✋ 내 제스처") },
                 secondaryLabel = { Text("${gestureCount}개 등록됨") },
                 onClick = onGestures,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
             )
         }
         item {
@@ -252,7 +255,7 @@ fun MenuScreen(
                 label = { Text("실시간 인식") },
                 secondaryLabel = { Text("제스처를 하면 이름을 알려줘요") },
                 onClick = onRecognize,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
             )
         }
         item {
@@ -261,7 +264,7 @@ fun MenuScreen(
                 label = { Text("데이터 모으기") },
                 secondaryLabel = { Text("AI 학습용 녹화") },
                 onClick = onCollect,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }
@@ -271,7 +274,7 @@ fun MenuScreen(
                 label = { Text("삼성 제스처 수집") },
                 secondaryLabel = { Text("유니버설 제스처 센서 기록") },
                 onClick = onSamsungCollect,
-                enabled = vm.sensorsAvailable,
+                enabled = sensorsAvailable,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }

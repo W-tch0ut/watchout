@@ -8,33 +8,34 @@ import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.getValue
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,9 @@ import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.VoicePhase
 import com.watchout.wear.voice.VoiceRecorder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val MAX_CHARS = 200
@@ -151,6 +155,8 @@ fun ChatScreen() {
 
     // 대화: 오래된 것이 위, 최신이 아래. 맨 끝에 종이비행기 버튼 (그 아래로 빈 공간 없이)
     val lines = DemoState.chat
+    // 보내는 중인 말의 시각: 다시 그릴 때마다 바뀌지 않게 보낸 말이 바뀔 때만 잰다
+    val pendingAt = remember(DemoState.chatPending) { System.currentTimeMillis() }
     val listState = rememberScalingLazyListState()
     val extra = (if (DemoState.chatPending != null) 2 else 0) + (if (DemoState.voiceDraft != null) 1 else 0)
     val lastIndex = (if (lines.isEmpty() && DemoState.chatPending == null) 1 else lines.size) + extra
@@ -175,7 +181,7 @@ fun ChatScreen() {
         }
         items(lines) { ChatBubble(it) }
         DemoState.chatPending?.let {
-            item { ChatBubble(ChatLine(true, it, null, true, System.currentTimeMillis())) }
+            item { ChatBubble(ChatLine(true, it, null, true, pendingAt)) }
             item { ThinkingBubble() } // 폰·서버가 답하는 동안
         }
         DemoState.voiceDraft?.let { item { ChatBubble(ChatLine(true, it, null, true), note = "종이비행기를 누르면 보내요") } }
@@ -222,11 +228,11 @@ fun ChatScreen() {
 private const val TRANSCRIBE_TIMEOUT_MS = 15_000L
 private const val SAMSUNG_KEYBOARD = "com.samsung.android.honeyboard"
 
-private val TIME = java.text.SimpleDateFormat("a h:mm", java.util.Locale.KOREA)
+private val TIME = SimpleDateFormat("a h:mm", Locale.KOREA)
 
 @Composable
 private fun ChatBubble(line: ChatLine, note: String? = null) {
-    val time = if (line.timeMs > 0) TIME.format(java.util.Date(line.timeMs)) else ""
+    val time = if (line.timeMs > 0) TIME.format(Date(line.timeMs)) else ""
     if (line.user) {
         Column(Modifier.fillMaxWidth(0.92f).padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {
             if (line.fromWatch) Text("워치에서 보냄", style = MaterialTheme.typography.caption3, color = Color.Gray)
@@ -253,7 +259,7 @@ private fun ChatBubble(line: ChatLine, note: String? = null) {
 
 /** 로봇카 프로필 사진 (작게). 폰 설정에서 정하지 않았으면 기본 동그라미 */
 @Composable
-private fun PetFace(image: androidx.compose.ui.graphics.ImageBitmap?) {
+private fun PetFace(image: ImageBitmap?) {
     val m = Modifier.size(20.dp).clip(CircleShape)
     if (image != null) {
         Image(image, contentDescription = "멍멍이", contentScale = ContentScale.Crop, modifier = m)

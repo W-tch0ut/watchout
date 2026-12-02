@@ -2,6 +2,7 @@ package com.watchout.wear.voice
 
 import android.content.Context
 import android.media.MediaRecorder
+import android.os.Build
 import java.io.File
 
 /**
@@ -13,13 +14,11 @@ class VoiceRecorder(context: Context) {
     private val app = context.applicationContext
     private var recorder: MediaRecorder? = null
 
-    val isRecording get() = recorder != null
-
     /** 녹음 시작. 마이크를 못 쓰면 false */
     fun start(): Boolean {
         stopQuietly()
         file.delete()
-        val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(app) else @Suppress("DEPRECATION") MediaRecorder()
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(app) else @Suppress("DEPRECATION") MediaRecorder()
         return try {
             r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)

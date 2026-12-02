@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.watchout.gesture.RegState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -15,7 +16,7 @@ import java.util.Locale
  *
  * 연결 상태는 폰이 알려준다(워치는 로봇카와 직접 연결하지 않는다, [PhoneLink]).
  * 서비스가 값을 바꾸고 화면은 그리기만 한다. Compose 상태라서 값이 바뀌면 화면이 저절로 다시 그려진다.
- * 값은 화면 스레드에서만 바꾼다. (서비스는 Handler로 화면 스레드에 넘겨서 바꾼다)
+ * 값은 화면 스레드에서만 바꾼다. (다른 스레드에서는 [onMain]으로 넘겨서 바꾼다)
  */
 object DemoState {
     enum class Connection { OFF, CONNECTING, CONNECTED, ERROR }
@@ -39,8 +40,10 @@ object DemoState {
     /** 빛 신호(#102) 깜빡임 상태. null이면 꺼짐. [Beacon]이 바꾼다 */
     var beacon by mutableStateOf<BeaconUi?>(null)
 
-    /** 내 제스처를 등록하는 동안에는 백그라운드 인식을 잠시 멈춘다 */
+    /** 내 제스처를 등록하는 동안에는 백그라운드 인식을 잠시 멈춘다. 바꾸기는 [setRegistering]으로 */
     var registering by mutableStateOf(false)
+        private set
+    private val registeringOwners = mutableSetOf<Any>()
 
     /** 펫 채팅 최근 대화 (#113). 폰이 보내 준다. 오래된 것이 앞 */
     var chat by mutableStateOf<List<ChatLine>>(emptyList())
@@ -52,7 +55,7 @@ object DemoState {
     var voiceDraft by mutableStateOf<String?>(null)
 
     /** 로봇카 프로필 사진 (폰 설정에서 정한 것, 96px). 없으면 기본 그림 (#113) */
-    var petAvatar by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var petAvatar by mutableStateOf<ImageBitmap?>(null)
 
     /** 워치에서 보냈는데 폰 답을 아직 못 받은 말 */
     var chatPending by mutableStateOf<String?>(null)
@@ -62,6 +65,16 @@ object DemoState {
 
     /** 내 제스처 목록이 바뀌면 올린다. 서비스가 보고 다시 읽는다 */
     var gesturesVersion by mutableIntStateOf(0)
+
+    /**
+     * 등록을 시작·끝낸 쪽([owner])을 기억한다. 워치 등록과 폰 등록이 겹쳐도
+     * 한쪽이 끝났다고 다른 쪽이 등록 중인데 인식이 다시 켜지지 않게, 하나라도 등록 중이면 true.
+     * 같은 [owner]가 두 번 끝내도 괜찮다.
+     */
+    fun setRegistering(owner: Any, on: Boolean) {
+        if (on) registeringOwners.add(owner) else registeringOwners.remove(owner)
+        registering = registeringOwners.isNotEmpty()
+    }
 
     fun log(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())

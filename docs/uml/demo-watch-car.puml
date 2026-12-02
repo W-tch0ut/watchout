@@ -7,22 +7,93 @@ skinparam classAttributeIconSize 0
 
 package "com.watchout.wear.demo" {
     class WatchOutService {
-        - streamer: SensorStreamer
-        - segmenter: MotionSegmenter
-        - fallDetector: FallDetector
-        - fallTimer: FallAlertTimer
-        - gestures: List<CustomGesture>
-        - onSample(s: SensorSample): Unit
-        - sendCommand(cmd: CarCommand, source: String, gesture: String?): Unit
-        - triggerFall(impactG: Float, source: String): Unit
-        - cancelFall(): Unit
-        - showFallResult(json: String): Unit
+        - notifications: ServiceNotifications
+        - settings: DetectionSettings
+        - pipeline: DetectionPipeline
+        - fallFlow: FallFlow
+        - wakeLock: WakeLock?
+        + onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
+        + onFallSuspected(impactG: Float): Unit
+        + onJolt(impactG: Float): Unit
+        + onGesture(gesture: CustomGesture): Unit
+        + onDestroy(): Unit
         + {static} start(context: Context): Unit
         + {static} stop(context: Context): Unit
         + {static} send(context: Context, cmd: CarCommand): Unit
         + {static} testFall(context: Context): Unit
         + {static} cancelFall(context: Context): Unit
         + {static} fallResult(context: Context, json: String): Unit
+        + {static} samsungCheck(context: Context): Unit
+        + {static} samsungFall(context: Context): Unit
+    }
+    interface "DetectionPipeline.Listener" as PipelineListener {
+        + onFallSuspected(impactG: Float): Unit
+        + onJolt(impactG: Float): Unit
+        + onGesture(gesture: CustomGesture): Unit
+    }
+    class DetectionPipeline {
+        - streamer: SensorStreamer
+        - sensorThread: HandlerThread?
+        - segmenter: MotionSegmenter
+        - height: HeightTracker
+        - fallDetector: FallDetector
+        - joltDetector: JoltDetector
+        - impactProbe: ImpactProbe
+        - gestures: List<CustomGesture>
+        - lastHitMs: Long
+        + running: Boolean
+        + start(): Unit
+        + stop(): Unit
+        - onSample(s: SensorSample): Unit
+    }
+    class FallFlow {
+        - checkInAt: Long?
+        - fallTimer: FallAlertTimer
+        - fallImpactG: Float
+        - fallSource: String
+        + checkIn(impactG: Float): Unit
+        + trigger(impactG: Float, source: String): Unit
+        + samsungCheckIn(): Unit
+        + sendSamsungFall(): Unit
+        + cancel(): Unit
+        + showResult(json: String): Unit
+        + release(): Unit
+    }
+    class ServiceNotifications {
+        + createChannels(): Unit
+        + ongoing(text: String): Notification
+        + notifyFall(title: String, text: String, withCancel: Boolean): Unit
+        + cancelFall(): Unit
+    }
+    class DetectionSettings {
+        + fallOn: Boolean
+        + devMode: Boolean
+        + register(): Unit
+        + unregister(): Unit
+    }
+    class PhoneCommands <<object>> {
+        + send(context: Context, cmd: CarCommand, source: String, gesture: String?): Unit
+        + send(context: Context, json: String, wireCmd: String?, logLine: String): Unit
+    }
+    class Notifications <<object>> {
+        + CH_ONGOING: String
+        + CH_FALL: String
+        + CH_PHONE: String
+        + ID_ONGOING: Int
+        + ID_FALL: Int
+        + ID_PENDING: Int
+        + ID_BEACON: Int
+        + ID_REG: Int
+    }
+    class GestureCapture {
+        - streamer: SensorStreamer
+        - recent: RecentSamples
+        + start(): Unit
+        + stop(): Unit
+        + record(): Result
+    }
+    class MainThread <<file>> {
+        + onMain(block: () -> Unit): Unit
     }
     class PhoneLink <<object>> {
         + sendToPhone(context: Context, path: String, text: String): Unit
@@ -42,6 +113,7 @@ package "com.watchout.wear.demo" {
     }
     class Haptics <<object>> {
         + pulse(context: Context, pattern: LongArray): Unit
+        + oneShot(context: Context, ms: Long): Unit
         + stop(context: Context): Unit
     }
     class CustomGestureStore {
@@ -59,7 +131,9 @@ package "com.watchout.wear.demo" {
         + changeDevMode(on: Boolean): Unit
         + refreshGestures(): Unit
         + delete(id: String): Unit
+        - capture: GestureCapture
         + beginRegistration(): Unit
+        + endRegistration(): Unit
         + recordSample(): Unit
         + saveGesture(name: String, command: CarCommand): Unit
         + send(cmd: CarCommand): Unit
@@ -74,7 +148,15 @@ package "com.watchout.wear.demo" {
         + remoteReg: RegState?
         + registering: Boolean
         + gesturesVersion: Int
+        + setRegistering(owner: Any, on: Boolean): Unit
         + log(message: String): Unit
+    }
+}
+
+package "com.watchout.wear" {
+    class HandPref <<object>> {
+        + get(context: Context): WearingHand
+        + set(context: Context, hand: WearingHand): Unit
     }
 }
 
@@ -164,31 +246,53 @@ package "com.watchout.gesture (:gesture)" {
     }
 }
 
-WatchOutService *-- FallDetector
-WatchOutService *-- FallAlertTimer
-WatchOutService *-- JoltDetector : "쿵!" 보러 오기 (#45)
-WatchOutService *-- HeightTracker : 기압계 → 손목 높이
+PipelineListener <|.. WatchOutService
+WatchOutService *-- DetectionPipeline : 센서 스레드
+WatchOutService *-- FallFlow : 메인 스레드
+WatchOutService *-- ServiceNotifications
+WatchOutService *-- DetectionSettings
+WatchOutService --> PhoneCommands : 제스처·버튼 명령
+WatchOutService --> Haptics
+DetectionPipeline --> PipelineListener : 메인으로 넘겨 알림
+DetectionPipeline --> DetectionSettings : 낙상 켜짐·개발자 모드
+DetectionPipeline --> HandPref : 시작할 때 찬 손
+DetectionPipeline *-- FallDetector
+DetectionPipeline *-- JoltDetector : "쿵!" 보러 오기 (#45)
+DetectionPipeline *-- HeightTracker : 기압계 → 손목 높이
 FallDetector --> HeightTracker
 JoltDetector --> HeightTracker
-WatchOutService --> DtwMatcher : 7채널(가속도·자이로·심박광)
+DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
+DetectionPipeline --> CustomGestureStore
+DetectionPipeline --> DemoState
 SensorStreamer --> Ppg : 심박 원시 값 풀기
-RemoteRegistrar *-- RecentSamples : 카운트다운 동안 값 = 맥박 재기
-WatchOutService --> CustomGestureStore
-WatchOutService --> DemoState
-WatchOutService --> PhoneLink : 명령·낙상 의심을 폰으로
-WatchOutService --> CarProtocol
-WatchOutService --> Haptics
+FallFlow *-- FallAlertTimer
+FallFlow --> ServiceNotifications
+FallFlow --> PhoneLink : 낙상 의심을 폰으로
+FallFlow --> CarProtocol
+FallFlow --> DemoState
+FallFlow --> Haptics
+ServiceNotifications --> Notifications
+PhoneCommands --> PhoneLink : 명령을 폰으로
+PhoneCommands --> CarProtocol
+PhoneCommands --> MainThread
+GestureCapture *-- RecentSamples : 카운트다운 동안 값 = 맥박 재기
+GestureCapture --> DtwMatcher
+GestureCapture --> HandPref
+PhoneLink --> MainThread
+PhoneLink --> Notifications
 PhoneLinkListener --> PhoneLink
 PhoneLinkListener --> RemoteRegistrar
 SamsungFallListener *-- SamsungFallWatcher
-SamsungFallListener --> WatchOutService : 30초 무응답이면
-samsungFall()
+SamsungFallListener --> WatchOutService : 감지 즉시 samsungCheck()\n30초 무응답이면 samsungFall()
 PhoneLink --> WatchOutService : 폰이 로봇카에 연결되면 시작
 PhoneLink --> DemoState
+RemoteRegistrar *-- GestureCapture
 RemoteRegistrar --> DtwMatcher
 RemoteRegistrar --> CustomGestureStore
 RemoteRegistrar --> PhoneLink
 RemoteRegistrar --> Haptics
+RemoteRegistrar --> Notifications
+DemoViewModel *-- GestureCapture
 DemoViewModel --> CustomGestureStore
 DemoViewModel --> DtwMatcher
 DemoViewModel --> WatchOutService
@@ -202,7 +306,7 @@ title 낙상 확인 흐름 — 시작점 셋 (워치 → 폰 → 로봇카)
 actor 사용자
 participant "삼성 안전 앱\n(갤럭시 낙상 감지)" as SAM
 participant "SamsungFallListener\n(워치, #45)" as SFL
-participant "WatchOutService\n(워치)" as SVC
+participant "WatchOutService\n(워치: DetectionPipeline → FallFlow)" as SVC
 participant "CarConnectionService\n(폰)" as PHONE
 participant "로봇카\n(데모 PC)" as CAR
 

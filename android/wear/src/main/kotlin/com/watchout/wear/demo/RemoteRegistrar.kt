@@ -1,24 +1,20 @@
 package com.watchout.wear.demo
 
 import android.content.Context
+import android.util.Log
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.DtwMatcher
-import com.watchout.gesture.RecentSamples
 import com.watchout.gesture.RegAction
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegRequest
 import com.watchout.gesture.RegState
-import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WatchLink
-import com.watchout.gesture.WearingHand
-import com.watchout.wear.SensorStreamer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 폰에서 시작한 제스처 등록을 워치에서 진행한다.
@@ -31,13 +27,8 @@ import kotlinx.coroutines.withContext
  * 동작 녹화·모양 저장은 센서가 있는 워치에서만 한다 (센서 원본은 폰으로 보내지 않는다).
  */
 object RemoteRegistrar {
-    private const val NOTIFY_REG = 4
-    private const val RECORD_MS = 2500L
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var streamer: SensorStreamer? = null
-    private var buffer: MutableList<SensorSample>? = null
-    private val recent = RecentSamples()
+    private var capture: GestureCapture? = null
     private val shapes = mutableListOf<FloatArray>()
     private var name = ""
     private var command = CarCommand.APPROACH
@@ -66,22 +57,17 @@ object RemoteRegistrar {
         this.name = name
         this.command = command
         shapes.clear()
-        DemoState.registering = true // 등록하는 동안 백그라운드 제스처 인식은 쉰다
-        recent.clear()
-        streamer = SensorStreamer(app).also {
-            it.start { s ->
-                recent.add(s)
-                buffer?.add(s)
-            }
-        }
+        DemoState.setRegistering(this, true) // 등록하는 동안 백그라운드 제스처 인식은 쉰다
+        capture = GestureCapture(app).also { it.start() }
         report(app, RegState(RegPhase.READY, name, 0, message = "폰에서 '시연'을 누르세요"))
         Haptics.pulse(app, longArrayOf(0, 120))
         // 앱이 꺼져 있으면 등록 화면을 띄운다 (화면이 꺼져 있어도 켜지게)
-        PhoneLink.notify(app, NOTIFY_REG, "제스처 등록: $name", "워치를 보세요. 폰에서 '시연'을 누르면 시작해요", fullScreen = true)
+        PhoneLink.notify(app, Notifications.ID_REG, "제스처 등록: $name", "워치를 보세요. 폰에서 '시연'을 누르면 시작해요", fullScreen = true)
     }
 
     private fun record(app: Context) {
-        if (streamer == null || job?.isActive == true) return
+        val capture = capture
+        if (capture == null || job?.isActive == true) return
         job = scope.launch {
             for (s in 3 downTo 1) {
                 report(app, RegState(RegPhase.COUNTDOWN, name, shapes.size, secondsLeft = s))
@@ -90,20 +76,17 @@ object RemoteRegistrar {
             }
             report(app, RegState(RegPhase.RECORDING, name, shapes.size, message = "지금!"))
             Haptics.pulse(app, longArrayOf(0, 250)) // "지금!" — 손목으로 느낄 수 있게 길게
-            val warmup = recent.snapshot() // 카운트다운 동안 값: 맥박 크기를 미리 잰다
-            val samples = mutableListOf<SensorSample>().also { buffer = it }
-            delay(RECORD_MS)
-            buffer = null
-            val segment = withContext(Dispatchers.Default) { DtwMatcher.extractSegment(samples.toList(), hand(app), warmup) }
-            if (segment == null) {
-                // 왜 안 잡혔는지 숫자로 보여준다 (예: "회전 0.9/1.5 · 가속 1.2/3.0 · 광 900/2400" = 측정/기준)
-                val why = withContext(Dispatchers.Default) { DtwMatcher.whyNoSegment(samples.toList(), hand(app), warmup) }
-                android.util.Log.i("WatchOutGesture", "등록 실패: $why")
-                report(app, RegState(RegPhase.FAILED, name, shapes.size, message = "동작이 안 잡혔어요\n$why"))
-                Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
-            } else {
-                shapes += DtwMatcher.shape(segment)
-                report(app, RegState(RegPhase.ADDED, name, shapes.size, message = "${shapes.size}번째 저장 ✓"))
+            when (val r = capture.record()) {
+                is GestureCapture.Result.NoSegment -> {
+                    // 왜 안 잡혔는지 숫자로 보여준다 (예: "회전 0.9/1.5 · 가속 1.2/3.0 · 광 900/2400" = 측정/기준)
+                    Log.i("WatchOutGesture", "등록 실패: ${r.why}")
+                    report(app, RegState(RegPhase.FAILED, name, shapes.size, message = "동작이 안 잡혔어요\n${r.why}"))
+                    Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
+                }
+                is GestureCapture.Result.Shape -> {
+                    shapes += r.shape
+                    report(app, RegState(RegPhase.ADDED, name, shapes.size, message = "${shapes.size}번째 저장 ✓"))
+                }
             }
         }
     }
@@ -122,7 +105,7 @@ object RemoteRegistrar {
         job?.cancel()
         stopSensors()
         report(app, last)
-        PhoneLink.cancelNotification(app, NOTIFY_REG)
+        PhoneLink.cancelNotification(app, Notifications.ID_REG)
         // 결과를 잠깐 보여주고 화면에서 내린다
         scope.launch {
             delay(2500)
@@ -131,18 +114,13 @@ object RemoteRegistrar {
     }
 
     private fun stopSensors() {
-        buffer = null
-        streamer?.stop()
-        streamer = null
-        DemoState.registering = false
+        capture?.stop()
+        capture = null
+        DemoState.setRegistering(this, false)
     }
 
     private fun report(app: Context, state: RegState) {
         DemoState.remoteReg = state
         PhoneLink.sendToPhone(app, WatchLink.MSG_REG_STATE, WatchLink.regState(state))
     }
-
-    private fun hand(app: Context): WearingHand = runCatching {
-        WearingHand.valueOf(app.getSharedPreferences("gesture_tool", Context.MODE_PRIVATE).getString("hand", null) ?: "")
-    }.getOrDefault(WearingHand.LEFT)
 }
