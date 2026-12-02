@@ -168,6 +168,22 @@ class PatientViewModel(
         trySms(guardian.phone, SmsMessages.guardianRemoved(patientName, guardian.name, clock()))
     }
 
+    /** 연결된 보호자 계정을 모두 끊는다 (계정 초기화, #113). 연락처를 지워도 연결은 따로 남아 있어서 */
+    fun unlinkAll() {
+        val targets = _state.value.linkedGuardians
+        viewModelScope.launch {
+            targets.forEach { target ->
+                try {
+                    linkRepo.removeGuardianLink(uid, target.guardianUid)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _state.update { it.copy(errorMessage = LinkError.UNLINK_FAILED.message) }
+                }
+            }
+        }
+    }
+
     fun dismissInvite() = _state.update { it.copy(invite = null) }
 
     fun dismissEmergency() = _state.update { it.copy(emergency = null) }

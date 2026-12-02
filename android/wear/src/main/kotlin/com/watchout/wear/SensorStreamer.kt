@@ -58,12 +58,13 @@ class SensorStreamer(context: Context) : SensorEventListener {
         // 가속도·자이로는 서로 짝을 맞춰야 해서 바로바로 받는다
         sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US, handler)
         sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US, handler)
-        // 기압계·심박 광센서는 0.5초씩 모아서 받는다 (CPU를 덜 깨워 배터리 절약, 높이·제스처에는 충분)
+        // 기압계는 0.5초씩 모아서 받는다 (CPU를 덜 깨워 배터리 절약, 높이에는 충분).
+        // 심박 광센서는 제스처 모양에 쓰여 움직임과 시각이 맞아야 해서 바로바로 받는다
         if (onPressure != null && barometer != null) {
             sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME, BATCH_US, handler)
         }
         // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
-        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, BATCH_US, handler) }
+        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, handler) }
         return true
     }
 

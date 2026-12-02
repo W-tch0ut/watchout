@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -32,7 +33,8 @@ object GuardianRelay {
     private val db get() = FirebaseFirestore.getInstance()
     private var inbox: ListenerRegistration? = null
     private var inboxUid: String? = null
-    private val handled = mutableSetOf<String>()
+    private val handled = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
 
     private fun chats(patientUid: String) = db.collection("users").document(patientUid).collection("guardianChats")
 
@@ -64,7 +66,7 @@ object GuardianRelay {
         inbox = chats(patientUid).whereGreaterThan("createdAt", since).addSnapshotListener { snap, _ ->
             snap?.documents.orEmpty().forEach { d ->
                 if (d.contains("reply") || !handled.add(d.id)) return@forEach
-                answer(app, d, patientName(), petName())
+                scope.launch { runCatching { answer(app, d, patientName(), petName()) }.onFailure { handled.remove(d.id) } }
             }
         }
     }
@@ -77,11 +79,12 @@ object GuardianRelay {
         val since = Timestamp(java.util.Date(System.currentTimeMillis() - FRESH_MS))
         val docs = runCatching { chats(patientUid).whereGreaterThan("createdAt", since).get().await().documents }.getOrDefault(emptyList())
         docs.filter { !it.contains("reply") && handled.add(it.id) }.forEach { d ->
-            answer(app, d, patientName, petName)
+            runCatching { answer(app, d, patientName, petName) }.onFailure { handled.remove(d.id) } // 실패하면 다음에 다시
         }
     }
 
-    private fun answer(app: Context, d: com.google.firebase.firestore.DocumentSnapshot, patientName: String, petName: String) {
+    /** 답을 쓰고 **서버에 저장될 때까지** 기다린다 (앱이 꺼져 있다 깨어난 경우, 쓰기 전에 다시 잠들지 않게) */
+    private suspend fun answer(app: Context, d: com.google.firebase.firestore.DocumentSnapshot, patientName: String, petName: String) {
         val guardianName = d.getString("guardianName").orEmpty().ifBlank { "보호자" }
         val link = CarHub.link.value
         val reply = StatusReport.compose(
@@ -91,7 +94,7 @@ object GuardianRelay {
             carStatus = link.message,
             lastEvent = CarHub.events.value.firstOrNull(),
         )
-        d.reference.update(mapOf("reply" to reply, "repliedAt" to FieldValue.serverTimestamp()))
+        d.reference.update(mapOf("reply" to reply, "repliedAt" to FieldValue.serverTimestamp())).await()
         ChatHub.addLog(app, "보호자 ${guardianName}님이 로봇카로 상태를 확인했어요.")
     }
 

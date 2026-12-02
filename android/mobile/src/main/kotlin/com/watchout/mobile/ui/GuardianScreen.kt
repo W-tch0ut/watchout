@@ -163,8 +163,8 @@ fun GuardianScreen(
                     onClick = {
                         g.id?.let {
                             patientVm.unlink(it) // 연락처를 지우면 그 보호자는 알림도 더 못 보게
-                            withSmsPermission { patientVm.notifyRemoved(g) }
-                            vm.delete(it)
+                            // 삭제 알림 문자는 실제로 지워진 뒤에만 (오프라인이라 실패했는데 "삭제했어요"가 가면 안 된다)
+                            withSmsPermission { vm.delete(it, onDeleted = { patientVm.notifyRemoved(g) }) }
                         }
                         deleting = null
                     },

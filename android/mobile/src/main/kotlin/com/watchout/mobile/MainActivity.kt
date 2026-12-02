@@ -442,6 +442,7 @@ private fun PatientMode(
                         onReplayTutorial = { setOnboarded(false) },
                         onResetDone = {
                             reloadSms()
+                            patientVm.unlinkAll() // 보호자 앱 연결도 끊는다 (연락처만 지우면 보호자가 계속 알림을 볼 수 있다)
                             ChatHub.clear(context)
                             setOnboarded(false) // 초기화하면 처음 설정부터 다시
                         },

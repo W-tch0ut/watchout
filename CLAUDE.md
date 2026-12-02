@@ -42,7 +42,7 @@
 | `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"...","ts":(받은 값),"impact_g":(받은 값),"moving":false,"photo_b64":"..."}` |
 
 - **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
-- `source`(`gesture`·`voice`·`button`), `gesture`, `ts`(epoch ms)는 덧붙이는 정보다. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
+- `source`(`gesture`·`voice`·`button`·`chat`), `gesture`, `ts`(epoch ms)는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
 - `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
 - 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다.
 - 코드: `demo/protocol.py`(Python)와 `android/gesture/.../CarProtocol.kt`(Kotlin). **한쪽을 바꾸면 다른 쪽과 이 표도 같이 바꾼다.**

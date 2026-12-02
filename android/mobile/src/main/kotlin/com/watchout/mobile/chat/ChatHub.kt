@@ -67,6 +67,8 @@ object ChatHub {
         store = s
         val saved = s.load()
         _messages.value = saved.ifEmpty { listOf(greeting()) }
+        // 워치에 보낸 사본은 어느 계정 대화인지 몰라서, 로그인한 계정은 서버 기록에서만 되살린다
+        // (다른 사람이 같은 폰에 로그인했을 때 앞 사람 대화가 섞이지 않게)
         if (saved.isEmpty()) {
             if (uid != null) restoreFromCloud(app, uid) else restoreFromWatchCopy(app)
         }
@@ -80,10 +82,7 @@ object ChatHub {
     private fun restoreFromCloud(app: Context, uid: String) {
         scope.launch {
             val lines = ChatCloud.loadRecent(uid)
-            if (lines.isEmpty()) {
-                restoreFromWatchCopy(app)
-                return@launch
-            }
+            if (lines.isEmpty()) return@launch
             lock.withLock {
                 if (accountUid != uid || _messages.value.size > 1) return@withLock // 그사이 계정이 바뀌었거나 새 대화
                 _messages.value = lines
@@ -118,7 +117,6 @@ object ChatHub {
                     if (_messages.value.size > 1) return@withLock // 그사이 새 대화가 생겼으면 건드리지 않는다
                     _messages.value = lines
                     runCatching { store?.save(lines) }
-                    accountUid?.let { uid -> lines.forEach { ChatCloud.append(uid, it) } }
                 }
             }
         }
@@ -132,7 +130,7 @@ object ChatHub {
             ChatMessage(
                 role = if (o.optString("r") == "u") ChatRole.USER else ChatRole.PET,
                 text = o.optString("t"),
-                timeMs = now,
+                timeMs = o.optLong("ts").takeIf { it > 0 } ?: now,
                 commandLabel = if (o.isNull("c")) null else o.optString("c"),
                 fromWatch = o.optBoolean("w"),
             )
@@ -196,6 +194,9 @@ object ChatHub {
             sayToPatient(app, target, text)
             return
         }
+        // 멈춤은 가장 먼저 (CLAUDE.md): 앞의 말이 서버 AI를 기다리며 줄을 잡고 있어도 기다리지 않고 바로 보낸다.
+        // 대화 기록은 아래에서 평소처럼 남는다 (멈춤을 두 번 보내도 로봇카는 그냥 멈춰 있다)
+        if (com.watchout.command.VoiceCommandParser.isStop(text)) sendToCar(RobotCommand.Stop)
         scope.launch {
             lock.withLock {
                 thinking.value = true
