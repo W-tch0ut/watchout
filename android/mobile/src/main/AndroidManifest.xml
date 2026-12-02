@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
-        보호자 번호로 초대 코드·응급 문자 보내기 (#50). 화면에서 버튼을 누를 때 한 번 물어본다.
+        보호자 번호로 응급 문자 보내기 (#50, #78). 초대 코드는 문자로 보내지 않는다 (#114). 화면에서 버튼을 누를 때 한 번 물어본다.
         119로는 보내지 않는다 (시뮬레이션만).
     -->
     <uses-permission android:name="android.permission.SEND_SMS" />

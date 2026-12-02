@@ -1,7 +1,6 @@
 package com.watchout.mobile.sms
 
 import com.watchout.mobile.alert.AlertFormat
-import com.watchout.mobile.link.InviteCode
 
 /**
  * 보호자에게 보내는 문자 문구 (#50). 순수 함수라 PC에서 테스트한다.
@@ -14,10 +13,6 @@ object SmsMessages {
 
     /** 문자를 보내도 되는 번호인가: 한국 휴대폰 번호(숫자만)만 허용. 119·112 같은 번호는 false */
     fun isMobileNumber(phone: String): Boolean = MOBILE.matches(phone)
-
-    fun invite(patientName: String, code: String): String =
-        "[WatchOut] ${patientName}님이 보호자로 초대했어요. " +
-            "WatchOut 앱 보호자 모드에서 코드 $code 입력 (${InviteCode.VALID_MINUTES}분 유효)"
 
     /**
      * @param isTest 테스트 버튼으로 보낸 알림이면 맨 앞에 [테스트]를 붙여 놀라지 않게 한다

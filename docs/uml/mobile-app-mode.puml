@@ -109,7 +109,7 @@ if (role) then (GUARDIAN)
   :GuardianHomeScreen\n연결된 가족·받은 알림 (#50);
 else (PATIENT)
   :PatientHome 탭 (#42)\n🚗 로봇카 · ✋ 제스처 · 👪 보호자 · ✉️ 문자;
-  :👪 보호자 탭 = GuardianScreen\n보호자 연락처 등록·수정 (#49)\n초대 문자·테스트 응급 알림 (#50);
+  :👪 보호자 탭 = GuardianScreen\n보호자 연락처 등록·수정 (#49)\n초대 코드·테스트 응급 알림 (#50, #114);
 endif
 :[모드 바꾸기] → 선택 화면 (취소하면 원래 화면);
 stop
