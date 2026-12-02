@@ -10,9 +10,13 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   없으면 --embedded-broker로 이 노드 안에서 연다.
 - 명령: car/motion.py → car/car_driver.py(+ #80 StopPolicy) → 0.1초마다 cmd_vel
 - 낙상 의심: car/fall_check.py (다가가기 → 컬러 사진 → 판단 → 결과·사진은 확정일 때만)
+- 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
+  (car/arm_handoff.py, #122).
+  명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
 
 안전
 - 멈춤 명령은 MQTT 메시지를 받은 그 자리에서 바로 0 속도를 보낸다 (0.1초 타이머를 기다리지 않는다).
+  팔이 잡는 중이면 팔에도 stop을 넘긴다. 팔의 working이 5초 넘게 끊기면 스스로 멈춘다.
 - 모든 움직임은 몇 초 안에 끝난다. 브로커와 연결이 끊기면 바로 멈춘다.
 - Hiwonder controller는 마지막 속도를 유지하므로 0.1초마다 계속 보내고, 끝날 때 0을 여러 번 보낸다.
 - 사진은 디스크에 저장하지 않는다. 로봇카는 문자를 보내지 않는다(폰이 보냄).
@@ -39,6 +43,7 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, Image
 
+from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
 from car.car_driver import CarDriver, Finish, Tick
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
@@ -155,6 +160,8 @@ class WatchOutCarNode(Node):
         self._motion_done = threading.Event()
         self._color_msg: Image | None = None
         self._color_at = 0.0
+        self._handoff = ArmHandoff()
+        self._active_cmd: protocol.Command | None = None  # 지금 움직이는 명령 (끝난 뒤 id 답용)
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
@@ -193,7 +200,13 @@ class WatchOutCarNode(Node):
         now = time.monotonic()
         with self._lock:
             tick = self._driver.tick(self._sensor.latest(), now)
-        self._send(tick.linear_x, tick.angular_z)
+            arm_lost = self._handoff.check(now)
+        if arm_lost:
+            self.stop_now()
+            self.get_logger().warn("arm working signal lost → stopped, car takes control back")
+            self._status("idle", "팔 응답이 없어 멈췄어요")
+            return
+        self._send(tick.linear_x, tick.linear_y, tick.angular_z)
         if tick.finished is not None:
             self._on_motion_finished(tick)
 
@@ -204,29 +217,40 @@ class WatchOutCarNode(Node):
         self._motion_done.set()
         if self._fall_busy.locked():
             return  # 낙상 확인 중에는 상태를 낙상 흐름이 보낸다
+        with self._lock:
+            cmd, self._active_cmd = self._active_cmd, None
+        cmd_id = _cmd_id(cmd)
+        if cmd is not None and cmd.source == ARM_SOURCE:
+            # 팔은 같은 id의 idle을 "끝났다"로 본다.
+            # 막혀서 멈췄어도 idle로 답하고 이유는 msg에 쓴다.
+            blocked = tick.finished is Finish.BLOCKED
+            self._status("idle", "앞이 막혀 멈췄어요" if blocked else "다 움직였어요", cmd_id)
+            return
         if (
             tick.finished is Finish.BLOCKED
             and tick.motion
             and tick.motion.label.startswith("사용자")
         ):
-            self._status("arrived", "사용자 앞에 왔어요")
+            self._status("arrived", "사용자 앞에 왔어요", cmd_id)
         elif tick.finished is Finish.BLOCKED:
-            self._status("stopped", "앞에 장애물이 있어 멈췄어요")
+            self._status("stopped", "앞에 장애물이 있어 멈췄어요", cmd_id)
         else:
-            self._status("idle", "대기 중")
+            self._status("idle", "대기 중", cmd_id)
 
-    def _send(self, linear_x: float, angular_z: float) -> None:
+    def _send(self, linear_x: float, linear_y: float, angular_z: float) -> None:
         twist = Twist()
         twist.linear.x = float(linear_x)
+        twist.linear.y = float(linear_y)
         twist.angular.z = float(angular_z)
         self._cmd_pub.publish(twist)
 
     def stop_now(self) -> None:
         with self._lock:
             self._driver.stop()
+            self._active_cmd = None
         self._motion_done.set()
         for _ in range(FINAL_STOP_REPEAT):
-            self._send(0.0, 0.0)
+            self._send(0.0, 0.0, 0.0)
 
     # ---------- MQTT ----------
 
@@ -242,6 +266,7 @@ class WatchOutCarNode(Node):
         # 명령 토픽을 먼저 구독한다 (멈춤이 들어오는 길)
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
+        client.subscribe(protocol.arm_status_topic(self.car_id), qos=1)
         log(self, f"MQTT connected ({reason_code})")
         self._status("idle", "대기 중")
 
@@ -260,30 +285,52 @@ class WatchOutCarNode(Node):
             if event is not None:
                 # 낙상 확인은 오래 걸리므로 따로 돌린다 (그동안에도 '멈춰'를 받을 수 있게)
                 threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+        elif message.topic == protocol.arm_status_topic(self.car_id):
+            arm = protocol.parse_arm_status(message.payload)
+            if arm is not None:
+                with self._lock:
+                    self._handoff.on_arm_status(arm, time.monotonic())
 
-    def _status(self, state: str, msg: str) -> None:
-        self.mqtt.publish(protocol.status_topic(self.car_id), protocol.status(state, msg), qos=1)
+    def _status(self, state: str, msg: str, cmd_id: str | None = None) -> None:
+        payload = protocol.status(state, msg, cmd_id)
+        self.mqtt.publish(protocol.status_topic(self.car_id), payload, qos=1)
 
     # ---------- 명령 ----------
 
     def _handle_command(self, cmd: protocol.Command) -> None:
+        cmd_id = _cmd_id(cmd)
         if cmd.cmd == "stop":
             # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
             self.stop_now()
             log(self, f"STOP ({cmd.source or 'app'})")
-            self._status("idle", "멈췄어요")
+            if cmd.source != ARM_SOURCE and self._handoff.active:
+                self._stop_arm()
+            self._status("idle", "멈췄어요", cmd_id)
             return
         if self._fall_busy.locked():
-            self._status("checking", "낙상 확인 중이라 멈춤만 받아요")
+            self._status("checking", "낙상 확인 중이라 멈춤만 받아요", cmd_id)
             return
-        motion = plan_motion(cmd, self._limits)
+        with self._lock:
+            gate = self._handoff.decide(cmd)
+            skip = self._handoff.skip_obstacle_check(cmd)
+        if gate is not Gate.ACCEPT:
+            log(self, f"{cmd.cmd} ({cmd.source or 'app'}) refused: {gate.value}")
+            self._status("idle", gate_message(gate), cmd_id)
+            return
+        motion = plan_motion(cmd, self._limits, skip_obstacle_check=skip)
         if motion is None:
-            self._status("idle", unsupported_message(cmd))
+            self._status("idle", unsupported_message(cmd), cmd_id)
             return
         with self._lock:
             self._driver.start(motion, time.monotonic())
+            self._active_cmd = cmd
         log(self, f"{cmd.cmd} ({cmd.source or 'app'}) → {motion.label}")
-        self._status("moving", motion.label)
+        self._status("moving", motion.label, cmd_id)
+
+    def _stop_arm(self) -> None:
+        """잡는 중인 팔에도 멈춤을 넘긴다 (팔은 stop을 언제든 가장 먼저 처리한다)."""
+        payload = protocol.arm_stop()
+        self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), payload, qos=1)
 
     # ---------- 낙상 ----------
 
@@ -315,6 +362,7 @@ class WatchOutCarNode(Node):
         self._motion_done.clear()
         with self._lock:
             self._driver.start(motion, time.monotonic())
+            self._active_cmd = None
         # 도착·시간 끝·멈춤 명령 중 하나가 오면 깬다. 혹시 몰라 시간 제한도 둔다.
         if not self._motion_done.wait(motion.duration_s + 2.0):
             self.stop_now()
@@ -336,6 +384,14 @@ class WatchOutCarNode(Node):
 
     def _publish_result(self, payload: str) -> None:
         self.mqtt.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
+
+
+def _cmd_id(cmd: protocol.Command | None) -> str | None:
+    """명령에 붙은 id (끝났을 때 같은 id로 답한다). 없으면 None."""
+    if cmd is None:
+        return None
+    value = cmd.args.get("id")
+    return value if isinstance(value, str) else None
 
 
 def _raise_interrupt(_signum: int, _frame: object) -> None:

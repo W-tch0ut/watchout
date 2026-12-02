@@ -1,5 +1,6 @@
 ' 실제 로봇카(wo-pi)를 폰 앱에 연결 (#82)
-' 코드: car/watchout_car_node.py, car/motion.py, car/car_driver.py, car/fall_check.py
+' 코드: car/watchout_car_node.py, car/motion.py, car/car_driver.py, car/fall_check.py,
+'       car/arm_handoff.py (#122 팔이 잡는 동안 팔의 이동 부탁 받기)
 ' 장애물 판단 StopPolicy는 #80(car/stop_policy.py), 메시지 형식은 demo/protocol.py
 @startuml real-car-link-classes
 title 실제 로봇카 노드 구조 (#82)
@@ -10,6 +11,7 @@ package "car (하드웨어 없이 테스트)" {
         FORWARD
         BACKWARD
         TURN
+        STRAFE
     }
     class MotionLimits {
         + linear_speed_mps: float
@@ -22,10 +24,12 @@ package "car (하드웨어 없이 테스트)" {
         + angular_z: float
         + duration_s: float
         + label: str
+        + linear_y: float
+        + obstacle_check: bool
         + uses_obstacle_check: bool
     }
     class "motion" as motion_mod <<module>> {
-        + plan_motion(cmd: Command, limits: MotionLimits): Motion | None
+        + plan_motion(cmd: Command, limits: MotionLimits, skip_obstacle_check: bool): Motion | None
         + unsupported_message(cmd: Command): str
     }
     interface SpeedGate {
@@ -46,10 +50,26 @@ package "car (하드웨어 없이 테스트)" {
         + reason: str
         + finished: Finish | None
         + motion: Motion | None
+        + linear_y: float
     }
     enum Finish {
         TIME_UP
         BLOCKED
+    }
+    enum Gate {
+        ACCEPT
+        BUSY
+        NOT_GRABBING
+    }
+    class ArmHandoff {
+        - _timeout_s: float
+        - _active: bool
+        - _heard_at: float
+        + active: bool
+        + on_arm_status(status: ArmStatus, now: float): None
+        + check(now: float): bool
+        + decide(cmd: Command): Gate
+        + skip_obstacle_check(cmd: Command): bool
     }
     interface FallJudge {
         + judge(frame: ndarray | None): bool
@@ -86,6 +106,8 @@ package "#80 (최소리)" {
 package "차에서만 실행 (ROS2·MQTT)" {
     class WatchOutCarNode {
         - _driver: CarDriver
+        - _handoff: ArmHandoff
+        - _active_cmd: Command | None
         - _sensor: DepthObstacleSensor
         - _judge: DemoJudge
         - _lock: Lock
@@ -94,6 +116,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
+        - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
         - _on_timer(): None
     }
@@ -105,6 +128,8 @@ motion_mod --> MotionLimits
 CarDriver --> Motion
 CarDriver --> Tick
 Tick --> Finish
+ArmHandoff --> Gate
+WatchOutCarNode *-- ArmHandoff
 CarDriver o-- SpeedGate
 SpeedGate <|.. StopPolicy
 FallJudge <|.. DemoJudge
@@ -117,9 +142,10 @@ WatchOutCarNode --> motion_mod
 WatchOutCarNode --> fall_mod
 
 note bottom of WatchOutCarNode
-  MQTT: watchout/cars/{id}/cmd·fall 받기, status·fall/result 보내기
+  MQTT: watchout/cars/{id}/cmd·fall·arm/status 받기, status·fall/result 보내기
+  명령에 id가 있으면 그 명령의 status 답에 같은 id를 넣는다 (#122)
   UDP 47474로 1초마다 알리기
-  ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다,
+  ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다 (linear.x·linear.y·angular.z),
   ascamera depth0·rgb0 받기
 end note
 @enduml
@@ -177,6 +203,26 @@ else 아님
     Fall -> Phone : fall/result {"confirmed":false,"ts":T,"impact_g":G} (사진 없음)
 end
 Fall -> Phone : status idle
+
+== 팔이 물건을 잡는 동안 (#122) ==
+participant "🦾 팔 프로그램" as Arm
+Arm -> Broker : arm/status {"state":"working"} (몇 초마다)
+Broker -> Node : ArmHandoff: 잡는 중
+Phone -> Broker : cmd {"cmd":"approach"}
+Broker -> Node
+Node -> Phone : status idle "팔이 물건을 잡는 중이라 지금은 멈춤만 받아요"
+Arm -> Broker : cmd {"cmd":"strafe","dist_cm":3,"source":"arm","id":"a1"}
+Broker -> Node
+Node -> Driver : 옆걸음 3cm, 0.05m/s (10cm 이하는 천천히, 짧은 앞 이동은 장애물 판단 없음)
+Driver --> Node : 끝남
+Node -> Arm : status {"state":"idle","id":"a1","msg":"다 움직였어요"}
+alt 팔이 끝남
+    Arm -> Broker : arm/status {"state":"done","result":"picked"}
+    Broker -> Node : 잡는 중 끝
+else working이 5초 넘게 안 옴
+    Node -> Wheels : 0 속도, 주도권 되찾기
+end
+note over Phone, Arm : 폰·워치 stop은 언제든 받고, 잡는 중이면 arm/cmd로 팔에도 stop을 넘긴다
 
 == 통신 끊김 ==
 Broker -x Node : 연결 끊김

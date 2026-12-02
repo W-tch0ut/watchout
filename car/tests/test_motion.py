@@ -7,7 +7,10 @@ import pytest
 from car.motion import (
     MAX_BACKWARD_CM,
     MAX_FORWARD_CM,
+    MAX_STRAFE_CM,
+    MAX_STRAFE_SPEED_MPS,
     MAX_TURN_DEG,
+    PRECISE_SPEED_MPS,
     MotionKind,
     MotionLimits,
     plan_motion,
@@ -110,3 +113,48 @@ def test_unsupported_messages():
 def test_limits_reject_unsafe_values(kwargs):
     with pytest.raises(ValueError):
         MotionLimits(**kwargs)
+
+
+def test_short_move_goes_slowly():
+    m = plan_motion(cmd('{"cmd": "move", "dist_cm": 6}'), LIM)
+    assert m.linear_x == pytest.approx(PRECISE_SPEED_MPS)
+    assert m.duration_s == pytest.approx(0.06 / PRECISE_SPEED_MPS)
+    assert m.uses_obstacle_check
+
+
+def test_ten_cm_is_still_precise_but_longer_is_normal_speed():
+    assert plan_motion(cmd('{"cmd": "move", "dist_cm": 10}'), LIM).linear_x == pytest.approx(
+        PRECISE_SPEED_MPS
+    )
+    assert plan_motion(cmd('{"cmd": "move", "dist_cm": 11}'), LIM).linear_x == pytest.approx(0.2)
+
+
+def test_skip_obstacle_check_only_for_short_moves():
+    short = plan_motion(cmd('{"cmd": "move", "dist_cm": 8}'), LIM, skip_obstacle_check=True)
+    long = plan_motion(cmd('{"cmd": "move", "dist_cm": 30}'), LIM, skip_obstacle_check=True)
+    assert not short.uses_obstacle_check
+    assert long.uses_obstacle_check  # 길게 갈 때는 팔 부탁이어도 장애물을 본다
+
+
+def test_strafe_left_positive_right_negative():
+    left = plan_motion(cmd('{"cmd": "strafe", "dist_cm": 3}'), LIM)
+    right = plan_motion(cmd('{"cmd": "strafe", "dist_cm": -12}'), LIM)
+    assert left.kind is MotionKind.STRAFE
+    assert left.linear_y == pytest.approx(PRECISE_SPEED_MPS)  # 3cm: 천천히
+    assert left.linear_x == 0.0 and left.angular_z == 0.0
+    assert right.linear_y == pytest.approx(-MAX_STRAFE_SPEED_MPS)  # 12cm: 옆걸음 상한 속도
+    assert "왼쪽" in left.label and "오른쪽" in right.label
+    assert not left.uses_obstacle_check  # 옆은 카메라가 못 본다
+
+
+def test_strafe_capped():
+    m = plan_motion(cmd('{"cmd": "strafe", "dist_cm": 100}'), LIM)
+    assert m.duration_s == pytest.approx(MAX_STRAFE_CM / 100 / MAX_STRAFE_SPEED_MPS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['{"cmd": "strafe"}', '{"cmd": "strafe", "dist_cm": 0}', '{"cmd": "strafe", "dist_cm": "3"}'],
+)
+def test_bad_strafe_gives_no_motion(text):
+    assert plan_motion(cmd(text), LIM) is None

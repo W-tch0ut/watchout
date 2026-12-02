@@ -7,8 +7,11 @@ car/watchout_car_node.py가 ROS2 /controller/cmd_vel로 보낸다.
 
 안전 원칙
 - 모든 움직임에는 끝나는 시간이 있다. 폰과 통신이 끊겨도 길어야 몇 초 뒤에는 스스로 선다.
-- 앞으로 가는 움직임만 장애물 판단(#80 StopPolicy)을 거친다. 뒤쪽에는 카메라가 없어서
-  뒤로 가기는 짧은 거리만 허용한다.
+- 앞으로 가는 움직임만 장애물 판단(#80 StopPolicy)을 거친다. 뒤쪽·옆에는 카메라가 없어서
+  뒤로 가기·옆걸음(strafe)은 짧은 거리만 허용한다.
+- 10cm 이하의 짧은 이동은 0.05m/s로 천천히 간다. 0.1초마다 2cm씩 가면 맞추기 어렵다 (#122).
+- 팔이 물건을 잡는 동안(3단계) 팔이 부탁한 짧은 앞 이동은 장애물 판단을 하지 않는다.
+  집을 물건 자체가 장애물로 잡혀 0.40m 앞에서 멈추기 때문이다 (#122, skip_obstacle_check).
 - 로봇팔(grab), 제자리로(go_home)는 아직 차가 못 한다 → 계획 없음(None).
 """
 
@@ -33,6 +36,13 @@ DEFAULT_APPROACH_S = 5.0
 MAX_FORWARD_CM = 100.0
 MAX_BACKWARD_CM = 30.0  # 뒤에는 카메라가 없다
 MAX_TURN_DEG = 180.0
+# 옆은 카메라가 못 본다 (#94). 팔이 좌우를 맞추는 용도라 짧게 둔다 (팔 칸 ±10cm).
+MAX_STRAFE_CM = 15.0
+# 옆걸음 속도 상한 (#94 Sidestep과 같음)
+MAX_STRAFE_SPEED_MPS = 0.15
+# 이 거리 이하는 "정밀 이동": 천천히 간다 (#122, 성완님 요청)
+PRECISE_MAX_CM = 10.0
+PRECISE_SPEED_MPS = 0.05
 
 
 class MotionKind(Enum):
@@ -40,6 +50,7 @@ class MotionKind(Enum):
     FORWARD = "forward"
     BACKWARD = "backward"
     TURN = "turn"
+    STRAFE = "strafe"
 
 
 @dataclass(frozen=True)
@@ -59,7 +70,8 @@ class MotionLimits:
 
 @dataclass(frozen=True)
 class Motion:
-    """한 번의 움직임. 속도는 ROS Twist와 같은 뜻이다 (linear_x: 앞 +, angular_z: 왼쪽 +)."""
+    """한 번의 움직임. 속도는 ROS Twist와 같은 뜻이다 (linear_x: 앞 +, linear_y: 왼쪽 +,
+    angular_z: 왼쪽 +)."""
 
     kind: MotionKind
     linear_x: float
@@ -67,18 +79,27 @@ class Motion:
     duration_s: float
     label: str
     """폰 화면에 보여줄 설명."""
+    linear_y: float = 0.0
+    obstacle_check: bool = True
+    """False면 앞으로 가도 장애물 판단을 하지 않는다 (팔이 잡는 동안의 짧은 이동만)."""
 
     @property
     def uses_obstacle_check(self) -> bool:
         """앞으로 갈 때만 장애물 판단을 거친다."""
-        return self.kind is MotionKind.FORWARD
+        return self.kind is MotionKind.FORWARD and self.obstacle_check
 
 
 STOP = Motion(MotionKind.STOP, 0.0, 0.0, 0.0, "멈춥니다")
 
 
-def plan_motion(cmd: Command, limits: MotionLimits | None = None) -> Motion | None:
-    """명령 → 움직임. 차가 못 하는 명령이거나 값이 이상하면 None."""
+def plan_motion(
+    cmd: Command, limits: MotionLimits | None = None, *, skip_obstacle_check: bool = False
+) -> Motion | None:
+    """명령 → 움직임. 차가 못 하는 명령이거나 값이 이상하면 None.
+
+    skip_obstacle_check: 팔이 잡는 동안 팔이 부탁한 이동일 때만 True로 준다.
+    그래도 정밀 이동(10cm 이하)일 때만 장애물 판단을 뺀다.
+    """
     lim = limits or MotionLimits()
     if cmd.cmd == "stop":
         return STOP
@@ -88,9 +109,11 @@ def plan_motion(cmd: Command, limits: MotionLimits | None = None) -> Motion | No
         label = "사용자 쪽으로 다가갑니다" if cmd.cmd == "approach" else "사용자를 따라갑니다"
         return Motion(MotionKind.FORWARD, lim.linear_speed_mps, 0.0, lim.approach_s, label)
     if cmd.cmd == "move":
-        return _plan_move(cmd.args.get("dist_cm"), lim)
+        return _plan_move(cmd.args.get("dist_cm"), lim, skip_obstacle_check)
     if cmd.cmd == "turn":
         return _plan_turn(cmd.args.get("angle_deg"), lim)
+    if cmd.cmd == "strafe":
+        return _plan_strafe(cmd.args.get("dist_cm"), lim)
     return None
 
 
@@ -103,7 +126,12 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
-def _plan_move(dist_cm: object, lim: MotionLimits) -> Motion | None:
+def _speed_for(cm: float, normal_mps: float) -> float:
+    """짧은 이동은 천천히 (정밀 이동)."""
+    return min(normal_mps, PRECISE_SPEED_MPS) if cm <= PRECISE_MAX_CM else normal_mps
+
+
+def _plan_move(dist_cm: object, lim: MotionLimits, skip_obstacle_check: bool) -> Motion | None:
     d = _number(dist_cm)
     if d is None:
         return None
@@ -113,8 +141,28 @@ def _plan_move(dist_cm: object, lim: MotionLimits) -> Motion | None:
     else:
         cm = min(-d, MAX_BACKWARD_CM)
         kind, sign, label = MotionKind.BACKWARD, -1.0, f"뒤로 {cm:g}cm 갑니다"
-    duration = (cm / 100.0) / lim.linear_speed_mps
-    return Motion(kind, sign * lim.linear_speed_mps, 0.0, duration, label)
+    speed = _speed_for(cm, lim.linear_speed_mps)
+    duration = (cm / 100.0) / speed
+    obstacle_check = not (skip_obstacle_check and cm <= PRECISE_MAX_CM)
+    return Motion(kind, sign * speed, 0.0, duration, label, obstacle_check=obstacle_check)
+
+
+def _plan_strafe(dist_cm: object, lim: MotionLimits) -> Motion | None:
+    d = _number(dist_cm)
+    if d is None:
+        return None
+    cm = min(abs(d), MAX_STRAFE_CM)
+    sign = 1.0 if d > 0 else -1.0  # 왼쪽 +
+    speed = _speed_for(cm, min(lim.linear_speed_mps, MAX_STRAFE_SPEED_MPS))
+    side = "왼쪽" if sign > 0 else "오른쪽"
+    return Motion(
+        MotionKind.STRAFE,
+        0.0,
+        0.0,
+        (cm / 100.0) / speed,
+        f"{side}으로 {cm:g}cm 옆걸음합니다",
+        linear_y=sign * speed,
+    )
 
 
 def _plan_turn(angle_deg: object, lim: MotionLimits) -> Motion | None:

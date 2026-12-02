@@ -1,7 +1,7 @@
 """움직임 계획 → 0.1초마다 낼 바퀴 속도 (#82).
 
 모터에는 접근하지 않는다. car/motion.py의 Motion을 받아, 지금 시각과 장애물 거리를 보고
-"지금 낼 속도(linear_x, angular_z)"만 돌려준다.
+"지금 낼 속도(linear_x, linear_y, angular_z)"만 돌려준다.
 ROS 노드는 이 값을 그대로 /controller/cmd_vel로 보낸다.
 
 판단 순서 (위에서부터)
@@ -58,10 +58,12 @@ class Tick:
     """이번 tick에서 움직임이 끝났으면 그 이유."""
     motion: Motion | None = None
     """끝난 움직임 (finished가 있을 때)."""
+    linear_y: float = 0.0
+    """옆 속도 (왼쪽 +, strafe일 때만)."""
 
     @property
     def is_stop(self) -> bool:
-        return self.linear_x == 0.0 and self.angular_z == 0.0
+        return self.linear_x == 0.0 and self.linear_y == 0.0 and self.angular_z == 0.0
 
 
 IDLE = Tick(0.0, 0.0, "idle")
@@ -112,7 +114,9 @@ class CarDriver:
             self.stop()
             return Tick(0.0, 0.0, Finish.TIME_UP.value, Finish.TIME_UP, motion)
         if not motion.uses_obstacle_check:
-            return Tick(motion.linear_x, motion.angular_z, motion.kind.value)
+            return Tick(
+                motion.linear_x, motion.angular_z, motion.kind.value, linear_y=motion.linear_y
+            )
 
         decision = self._gate.decide(reading, now)
         reason = _reason_text(decision.reason)
