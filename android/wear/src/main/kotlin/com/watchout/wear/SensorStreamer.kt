@@ -41,20 +41,29 @@ class SensorStreamer(context: Context) : SensorEventListener {
      * @param onPressure (시각 ms, 기압 hPa). 기압계가 없으면 불리지 않는다
      * @return 센서가 없으면 false
      */
-    fun start(onPressure: ((Long, Float) -> Unit)? = null, onSample: (SensorSample) -> Unit): Boolean {
+    /**
+     * @param handler 센서 값을 받을 스레드. null이면 화면(메인) 스레드. 감지 서비스는 전용 스레드를 넘겨 화면이 버벅이지 않게 한다 (#113)
+     */
+    fun start(
+        onPressure: ((Long, Float) -> Unit)? = null,
+        handler: android.os.Handler? = null,
+        onSample: (SensorSample) -> Unit,
+    ): Boolean {
         if (!isAvailable) return false
         stop()
         listener = onSample
         pressureListener = onPressure
         rateLimiter.reset()
         latestPpg = Float.NaN
-        sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US)
-        sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US)
+        // 가속도·자이로는 서로 짝을 맞춰야 해서 바로바로 받는다
+        sensorManager.registerListener(this, gyroscope, SAMPLING_PERIOD_US, handler)
+        sensorManager.registerListener(this, accelerometer, SAMPLING_PERIOD_US, handler)
+        // 기압계·심박 광센서는 0.5초씩 모아서 받는다 (CPU를 덜 깨워 배터리 절약, 높이·제스처에는 충분)
         if (onPressure != null && barometer != null) {
-            sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME, BATCH_US, handler)
         }
         // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
-        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST) }
+        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, BATCH_US, handler) }
         return true
     }
 
@@ -88,6 +97,7 @@ class SensorStreamer(context: Context) : SensorEventListener {
 
     companion object {
         const val SAMPLING_PERIOD_US = 20_000 // 50Hz
+        private const val BATCH_US = 500_000
         private const val MIN_INTERVAL_MS = 18L
     }
 }

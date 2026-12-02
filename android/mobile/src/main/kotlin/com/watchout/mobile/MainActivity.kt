@@ -34,6 +34,9 @@ import com.watchout.mobile.ui.LoadingScreen
 import com.watchout.mobile.ui.LoginScreen
 import com.watchout.mobile.ui.RoleSelectScreen
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import com.watchout.mobile.profile.NameStore
 import com.watchout.mobile.ui.GuardianOnboardingScreen
 import com.watchout.mobile.ui.PetEditor
 import com.watchout.gesture.LinkState
@@ -116,6 +119,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // key = uid + 로그아웃 횟수: 다른 계정이든 같은 계정이든 다시 로그인하면 새 ViewModel
                     val sessionKey = "${current.uid}#$signOutCount"
+                    // 채팅 기록은 계정마다 따로 (#113)
+                    LaunchedEffect(current.uid) { ChatHub.useAccount(this@MainActivity, current.uid) }
                     // 가족 응급 푸시(#77): 로그인한 계정 아래에 이 폰의 푸시 주소를 저장한다
                     LaunchedEffect(current.uid) { container.pushRegistrar.register(current.uid) }
                     val onSignOut: () -> Unit = {
@@ -143,6 +148,15 @@ class MainActivity : ComponentActivity() {
                         container.nameStore.set(current.uid, n)
                         myName = n
                     }
+                    // 이 폰에 이름이 없으면 서버 프로필의 이름을 먼저 본다 (새 폰에서 로그인해도 다시 묻지 않게)
+                    var nameChecked by remember(current.uid) { mutableStateOf(myName != null) }
+                    LaunchedEffect(current.uid) {
+                        if (myName == null) {
+                            val remote = withTimeoutOrNull(5_000) { container.profileRepository.observeName(current.uid).first() }
+                            remote?.let { NameStore.clean(it) }?.let(saveName)
+                        }
+                        nameChecked = true
+                    }
                     val me = current.copy(displayName = myName ?: current.displayName)
                     // 이름을 서버 프로필에도 올려서 연결된 상대(보호자 ↔ 환자)가 이 이름으로 보게 한다 (#113)
                     LaunchedEffect(current.uid, myName) {
@@ -164,7 +178,7 @@ class MainActivity : ComponentActivity() {
 
                     // 모드(역할)에 따라 화면을 고른다
                     when {
-                        roleState.isLoading -> LoadingScreen()
+                        roleState.isLoading || !nameChecked -> LoadingScreen()
                         myName == null -> NameSetupScreen(
                             suggestion = current.displayName,
                             onSave = saveName,

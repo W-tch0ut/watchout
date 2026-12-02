@@ -65,6 +65,13 @@ class PetChatTest {
     }
 
     @Test
+    fun `인터넷이 없으면 인터넷 연결을 확인하라고 한다`() = runTest {
+        val e = ChatEngine(brain = { _, _ -> throw OfflineException() }, send = { true }, now = { 0L })
+        val lines = e.handle("오늘 날씨 어때", emptyList())
+        assertTrue("인터넷 연결을 확인해 주세요" in lines[1].text)
+    }
+
+    @Test
     fun `로봇카가 연결돼 있지 않으면 답장에 알린다`() = runTest {
         val lines = engine(carConnected = false).handle("멈춰", emptyList())
 

@@ -27,7 +27,10 @@ data class ChatMessage(
 /** AI의 대답 */
 data class PetAnswer(val reply: String, val command: RobotCommand?)
 
-/** 서버의 AI. 못 알아들은 말만 여기로 온다. 인터넷이 없거나 서버가 실패하면 예외 */
+/** 인터넷이 없어 서버 AI에 물을 수 없다 (#113: "인터넷 연결을 확인해 주세요") */
+class OfflineException : Exception("offline")
+
+/** 서버의 AI. 못 알아들은 말만 여기로 온다. 인터넷이 없으면 [OfflineException], 서버가 실패하면 다른 예외 */
 fun interface PetBrain {
     suspend fun ask(text: String, history: List<ChatMessage>): PetAnswer
 }
@@ -68,6 +71,8 @@ class ChatEngine(
         val b = brain ?: return PetAnswer(NOT_UNDERSTOOD, null)
         return try {
             b.ask(text, history.takeLast(HISTORY))
+        } catch (_: OfflineException) {
+            PetAnswer(OFFLINE, null)
         } catch (_: Exception) {
             PetAnswer("지금은 그 말을 알아듣기 어려워요. '이리 와', '멈춰'처럼 말해 주세요.", null)
         }
@@ -75,6 +80,7 @@ class ChatEngine(
 
     companion object {
         const val HISTORY = 6
+        const val OFFLINE = "인터넷 연결을 확인해 주세요. 지금은 '이리 와', '멈춰' 같은 말만 알아들어요"
         const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '휴대폰 가져와'처럼 말해 주세요."
 
         fun label(c: RobotCommand): String = when (c) {

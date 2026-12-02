@@ -63,6 +63,28 @@ package "firebase functions" {
 }
 
 CloudPetBrain --> PF : HTTPS (로그인 토큰)
+
+package "계정 저장·보호자 연결 (#113)" {
+    class ChatCloud <<object>> {
+        + append(uid: String, m: ChatMessage): Unit
+        + loadRecent(uid: String): List<ChatMessage>
+        + clear(uid: String): Unit
+    }
+    class GuardianRelay <<object>> {
+        + ask(patientUid: String, guardianUid: String, guardianName: String, text: String): String?
+        + startInbox(context, patientUid, patientName, petName): Unit
+        + answerPending(context, patientUid, patientName, petName): Unit
+    }
+    class StatusReport <<object>> {
+        + compose(patientName, petName, carConnected, carStatus, lastEvent): String
+    }
+    class "wakePatientForGuardianChat (Firestore 트리거)" as WAKE
+}
+ChatHub --> ChatCloud : users/{uid}/chatMessages (계정별)
+ChatHub --> GuardianRelay : 보호자 모드면 환자 폰에 묻기
+GuardianRelay --> StatusReport
+WAKE --> GuardianRelay : data 푸시 guardian_chat → answerPending (앱이 꺼져 있어도)
+
 WCS --> ChatHub : /watchout/msg/chat (글자)
 ChatHub --> PL : /watchout/chat (최근 12줄)
 PL --> GWS : /watchout/role = guardian

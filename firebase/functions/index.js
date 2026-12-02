@@ -144,3 +144,22 @@ exports.transcribe = onCall(
     }
   },
 );
+
+// ── 보호자 질문 → 환자 폰 깨우기 (#113) ─────────────────
+// 보호자가 채팅으로 가족 상태를 물으면 환자 폰에 data 푸시를 보내, 앱이 꺼져 있어도 답을 쓰게 한다.
+const { buildWakeMessages } = require("./guardianChatWake");
+
+exports.wakePatientForGuardianChat = onDocumentCreated(
+  { document: "users/{patientUid}/guardianChats/{chatId}", region: "asia-northeast3" },
+  async (event) => {
+    const { patientUid, chatId } = event.params;
+    const tokens = await getFirestore().collection("users").doc(patientUid).collection("pushTokens").get();
+    const messages = buildWakeMessages({ patientUid, chatId, tokens: tokens.docs.map((d) => d.id) });
+    if (messages.length === 0) {
+      logger.info("guardian chat wake: no patient tokens");
+      return;
+    }
+    const result = await getMessaging().sendEach(messages);
+    logger.info("guardian chat wake sent", { sent: result.successCount, failed: result.failureCount });
+  },
+);

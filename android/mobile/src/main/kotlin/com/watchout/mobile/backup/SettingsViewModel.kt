@@ -102,13 +102,19 @@ class SettingsViewModel(
             } catch (e: BackupCrypto.BadBackupException) {
                 e.reason.message
             } catch (e: Exception) {
-                "실패했어요: ${e.message ?: e.javaClass.simpleName}"
+                if (isNetwork(e)) "인터넷 연결을 확인해 주세요." else "실패했어요: ${e.message ?: e.javaClass.simpleName}"
             }
             _state.update { it.copy(busy = null, message = message) }
         }
     }
 
     companion object {
+        /** 인터넷 문제로 실패했나 (Firebase·소켓 오류) */
+        fun isNetwork(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
+            it is java.io.IOException || it.javaClass.simpleName in setOf("FirebaseNetworkException", "UnknownHostException") ||
+                (it.message?.contains("UNAVAILABLE") == true)
+        }
+
         fun describe(r: RestoreResult): String = buildString {
             append("불러왔어요 ✅\n")
             if (r.nameRestored) append("• 이름: 불러옴\n")

@@ -19,8 +19,34 @@ class WatchOutMessagingService : FirebaseMessagingService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onMessageReceived(message: RemoteMessage) {
+        // 보호자가 채팅으로 가족 상태를 물었다 → 앱이 꺼져 있어도 답을 쓴다 (#113, 화면에 띄우지 않는다)
+        if (message.data["type"] == "guardian_chat") {
+            answerGuardian(message.data["patientUid"])
+            return
+        }
         val push = FallPush.parse(message.data) ?: return
         AlertNotifier(this).show(push)
+    }
+
+    private fun answerGuardian(patientUid: String?) {
+        val container = (application as WatchOutApp).container
+        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (patientUid != uid) return // 이 폰에 로그인한 환자 앞으로 온 것만
+        val user = container.authRepository.currentUser.value
+        val name = container.nameStore.get(uid) ?: user?.shownName ?: "가족"
+        com.watchout.mobile.chat.PetProfile.load(this)
+        com.watchout.mobile.chat.ChatHub.useAccount(this, uid)
+        // onMessageReceived가 끝나기 전에 답을 다 쓰도록 기다린다 (짧게)
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                com.watchout.mobile.chat.GuardianRelay.answerPending(
+                    this@WatchOutMessagingService,
+                    uid,
+                    name,
+                    com.watchout.mobile.chat.PetProfile.name.value,
+                )
+            }
+        }
     }
 
     override fun onNewToken(token: String) {

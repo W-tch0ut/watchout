@@ -80,6 +80,18 @@ service cloud.firestore {
       allow create, update: if isOwner(uid) && isValidGuardian(request.resource.data);
     }
 
+    // 채팅 기록 (#113): 계정에 저장해 폰을 바꿔도 돌아온다. 본인만 읽고 쓴다
+    match /users/{uid}/chatMessages/{msgId} {
+      allow read, delete: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['r', 't', 'ts', 'c', 'w'])
+        && request.resource.data.r in ['u', 'p']
+        && request.resource.data.t is string && request.resource.data.t.size() <= 1000
+        && request.resource.data.ts is int
+        && (request.resource.data.c == null || (request.resource.data.c is string && request.resource.data.c.size() <= 50))
+        && request.resource.data.w is bool;
+    }
+
     // 보호자 → 환자 채팅 (#113): 보호자가 로봇카에게 가족 상태를 묻고, 환자 폰이 답을 쓴다.
     // 연결된 보호자만 만들고, 만든 보호자와 환자만 읽는다. 환자는 답(reply)만 한 번 쓴다.
     match /users/{patientUid}/guardianChats/{chatId} {

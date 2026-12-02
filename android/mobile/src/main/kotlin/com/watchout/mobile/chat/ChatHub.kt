@@ -49,17 +49,55 @@ object ChatHub {
     private val _messages = MutableStateFlow(listOf(greeting()))
     private var store: ChatStore? = null
 
-    /** 저장해 둔 대화를 읽는다. 앱이 켜질 때 한 번 ([com.watchout.mobile.WatchOutApp]) */
-    fun load(context: Context) {
-        if (store != null) return
-        val s = ChatStore(java.io.File(context.applicationContext.filesDir, ChatStore.FILE_NAME))
+    private var accountUid: String? = null
+
+    /**
+     * 로그인한 계정의 대화를 연다 (#113). 계정마다 폰 안 파일(pet_chat_<uid>.json)과 서버([ChatCloud])에 따로 저장한다.
+     * 폰에 없으면 서버에서, 서버에도 없으면 워치에 보내 뒀던 최근 대화에서 되살린다.
+     */
+    fun useAccount(context: Context, uid: String?) {
+        if (store != null && uid == accountUid) return
+        val app = context.applicationContext
+        accountUid = uid
+        val file = java.io.File(app.filesDir, if (uid == null) ChatStore.FILE_NAME else "pet_chat_$uid.json")
+        // 예전(계정 구분 전) 기록은 처음 로그인한 계정으로 옮긴다
+        val legacy = java.io.File(app.filesDir, ChatStore.FILE_NAME)
+        if (uid != null && !file.exists() && legacy.exists()) legacy.renameTo(file)
+        val s = ChatStore(file)
         store = s
         val saved = s.load()
-        if (saved.isNotEmpty()) {
-            _messages.value = saved
-        } else {
-            restoreFromWatchCopy(context.applicationContext)
+        _messages.value = saved.ifEmpty { listOf(greeting()) }
+        if (saved.isEmpty()) {
+            if (uid != null) restoreFromCloud(app, uid) else restoreFromWatchCopy(app)
         }
+    }
+
+    /** 아직 계정을 안 정했으면 지금 로그인한 계정으로 ([com.watchout.mobile.WatchOutApp]) */
+    fun load(context: Context) {
+        if (store == null) useAccount(context, com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid)
+    }
+
+    private fun restoreFromCloud(app: Context, uid: String) {
+        scope.launch {
+            val lines = ChatCloud.loadRecent(uid)
+            if (lines.isEmpty()) {
+                restoreFromWatchCopy(app)
+                return@launch
+            }
+            lock.withLock {
+                if (accountUid != uid || _messages.value.size > 1) return@withLock // 그사이 계정이 바뀌었거나 새 대화
+                _messages.value = lines
+                runCatching { store?.save(lines) }
+            }
+        }
+    }
+
+    /** 대화에 줄을 더하고 폰·서버에 저장한다 (lock 안에서 부른다) */
+    private fun appendLocked(app: Context, lines: List<ChatMessage>) {
+        _messages.value = (_messages.value + lines).takeLast(KEEP)
+        load(app)
+        runCatching { store?.save(_messages.value) } // 저장 실패는 대화를 막지 않는다
+        accountUid?.let { uid -> lines.forEach { ChatCloud.append(uid, it) } }
     }
 
     /**
@@ -80,6 +118,7 @@ object ChatHub {
                     if (_messages.value.size > 1) return@withLock // 그사이 새 대화가 생겼으면 건드리지 않는다
                     _messages.value = lines
                     runCatching { store?.save(lines) }
+                    accountUid?.let { uid -> lines.forEach { ChatCloud.append(uid, it) } }
                 }
             }
         }
@@ -114,11 +153,12 @@ object ChatHub {
         }
     }
 
-    /** 대화 기록을 지운다 (계정 초기화) */
+    /** 대화 기록을 지운다 (지우기·계정 초기화). 폰과 서버 모두 */
     fun clear(context: Context) {
         load(context)
         store?.clear()
         _messages.value = listOf(greeting())
+        accountUid?.let { uid -> scope.launch { ChatCloud.clear(uid) } }
         publishToWatch(context)
     }
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
@@ -129,7 +169,7 @@ object ChatHub {
     private var engine: ChatEngine? = null
 
     private fun engine(context: Context) = engine ?: ChatEngine(
-        brain = CloudPetBrain(),
+        brain = CloudPetBrain(context.applicationContext),
         send = { cmd -> sendToCar(cmd) },
     ).also { engine = it }
 
@@ -144,9 +184,7 @@ object ChatHub {
         val app = context.applicationContext
         scope.launch {
             lock.withLock {
-                _messages.value = (_messages.value + ChatMessage(ChatRole.PET, text, System.currentTimeMillis())).takeLast(KEEP)
-                load(app)
-                runCatching { store?.save(_messages.value) }
+                appendLocked(app, listOf(ChatMessage(ChatRole.PET, text, System.currentTimeMillis())))
                 publishToWatch(app)
             }
         }
@@ -164,9 +202,7 @@ object ChatHub {
                 try {
                     val lines = engine(app).handle(text, _messages.value, fromWatch)
                     if (lines.isEmpty()) return@withLock
-                    _messages.value = (_messages.value + lines).takeLast(KEEP)
-                    load(app)
-                    runCatching { store?.save(_messages.value) } // 저장 실패는 대화를 막지 않는다
+                    appendLocked(app, lines)
                     lines.firstOrNull { it.commandLabel != null }?.let {
                         CarHub.log("💬 ${if (fromWatch) "워치" else "채팅"} → ${it.commandLabel}")
                     }
@@ -190,6 +226,13 @@ object ChatHub {
     fun hear(context: Context, audio: ByteArray, fromWatch: Boolean = false) {
         val app = context.applicationContext
         scope.launch {
+            if (!Net.isOnline(app)) {
+                lock.withLock {
+                    appendLocked(app, listOf(ChatMessage(ChatRole.PET, Net.OFFLINE, System.currentTimeMillis())))
+                    publishToWatch(app)
+                }
+                return@launch
+            }
             listening.value = true
             val text = try {
                 transcriber.transcribe(audio)
@@ -200,7 +243,7 @@ object ChatHub {
             }
             if (text.isNullOrBlank()) {
                 lock.withLock {
-                    _messages.value = (_messages.value + ChatMessage(ChatRole.PET, "잘 못 들었어요. 다시 말해 주세요.", System.currentTimeMillis())).takeLast(KEEP)
+                    appendLocked(app, listOf(ChatMessage(ChatRole.PET, "잘 못 들었어요. 다시 말해 주세요.", System.currentTimeMillis())))
                     publishToWatch(app)
                 }
             } else {
@@ -225,18 +268,24 @@ object ChatHub {
         scope.launch {
             lock.withLock {
                 thinking.value = true
-                _messages.value = (_messages.value + ChatMessage(ChatRole.USER, said, System.currentTimeMillis())).takeLast(KEEP)
-                val reply = try {
-                    GuardianRelay.ask(target.patientUid, target.guardianUid, target.guardianName, said)
-                } catch (_: Exception) {
+                appendLocked(app, listOf(ChatMessage(ChatRole.USER, said, System.currentTimeMillis())))
+                val online = Net.isOnline(app)
+                val reply = if (!online) {
                     null
-                } finally {
-                    thinking.value = false
+                } else {
+                    try {
+                        GuardianRelay.ask(target.patientUid, target.guardianUid, target.guardianName, said)
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
-                val answer = reply ?: "가족 폰이 꺼져 있거나 앱이 닫혀 있어서 대답을 받지 못했어요. 잠시 뒤 다시 물어봐 주세요."
-                _messages.value = (_messages.value + ChatMessage(ChatRole.PET, answer, System.currentTimeMillis())).takeLast(KEEP)
-                load(app)
-                runCatching { store?.save(_messages.value) }
+                thinking.value = false
+                val answer = when {
+                    !online -> Net.OFFLINE
+                    reply != null -> reply
+                    else -> "가족 폰이 꺼져 있어서 대답을 받지 못했어요. 잠시 뒤 다시 물어봐 주세요."
+                }
+                appendLocked(app, listOf(ChatMessage(ChatRole.PET, answer, System.currentTimeMillis())))
             }
         }
     }
@@ -270,10 +319,11 @@ object ChatHub {
  * 서버 함수 petChat(firebase/functions/petChat.js → OpenAI)에 묻는다. 로그인해 있어야 한다.
  * 받은 명령은 [RobotCommand.fromWire]로 다시 검사한다 (서버 AI를 그대로 믿지 않는다).
  */
-class CloudPetBrain(region: String = "asia-northeast3") : PetBrain {
+class CloudPetBrain(private val app: Context, region: String = "asia-northeast3") : PetBrain {
     private val functions = FirebaseFunctions.getInstance(region)
 
     override suspend fun ask(text: String, history: List<ChatMessage>): PetAnswer {
+        if (!Net.isOnline(app)) throw com.watchout.command.OfflineException()
         val request = mapOf(
             "text" to text,
             "history" to history.map { mapOf("role" to if (it.role == ChatRole.USER) "user" else "pet", "text" to it.text) },

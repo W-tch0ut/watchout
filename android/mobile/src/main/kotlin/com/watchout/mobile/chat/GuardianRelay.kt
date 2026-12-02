@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   환자 채팅에 "보호자 OO님이 로봇카로 상태를 확인했어요"를 남긴다 ([startInbox]).
  *
  * 보호자는 로봇카를 움직이지 못하고 상태만 묻는다 (환자 곁에 없는 사람이 차를 움직이면 위험하다).
- * 환자 폰 앱이 꺼져 있으면 답을 못 한다 → 보호자는 시간이 지나면 그렇게 안내받는다.
+ * 환자 폰 앱이 꺼져 있으면 서버가 data 푸시로 깨운다 (functions wakePatientForGuardianChat → [answerPending]).
  */
 object GuardianRelay {
     private const val WAIT_MS = 20_000L
@@ -64,19 +64,35 @@ object GuardianRelay {
         inbox = chats(patientUid).whereGreaterThan("createdAt", since).addSnapshotListener { snap, _ ->
             snap?.documents.orEmpty().forEach { d ->
                 if (d.contains("reply") || !handled.add(d.id)) return@forEach
-                val guardianName = d.getString("guardianName").orEmpty().ifBlank { "보호자" }
-                val link = CarHub.link.value
-                val reply = StatusReport.compose(
-                    patientName = patientName(),
-                    petName = petName(),
-                    carConnected = link.state == LinkState.CONNECTED,
-                    carStatus = link.message,
-                    lastEvent = CarHub.events.value.firstOrNull(),
-                )
-                d.reference.update(mapOf("reply" to reply, "repliedAt" to FieldValue.serverTimestamp()))
-                ChatHub.addLog(app, "보호자 ${guardianName}님이 로봇카로 상태를 확인했어요.")
+                answer(app, d, patientName(), petName())
             }
         }
+    }
+
+    /**
+     * 앱이 꺼져 있을 때 서버가 깨워서 부른다 (푸시 type "guardian_chat"): 아직 답하지 않은 질문에 답한다.
+     */
+    suspend fun answerPending(context: Context, patientUid: String, patientName: String, petName: String) {
+        val app = context.applicationContext
+        val since = Timestamp(java.util.Date(System.currentTimeMillis() - FRESH_MS))
+        val docs = runCatching { chats(patientUid).whereGreaterThan("createdAt", since).get().await().documents }.getOrDefault(emptyList())
+        docs.filter { !it.contains("reply") && handled.add(it.id) }.forEach { d ->
+            answer(app, d, patientName, petName)
+        }
+    }
+
+    private fun answer(app: Context, d: com.google.firebase.firestore.DocumentSnapshot, patientName: String, petName: String) {
+        val guardianName = d.getString("guardianName").orEmpty().ifBlank { "보호자" }
+        val link = CarHub.link.value
+        val reply = StatusReport.compose(
+            patientName = patientName,
+            petName = petName,
+            carConnected = link.state == LinkState.CONNECTED,
+            carStatus = link.message,
+            lastEvent = CarHub.events.value.firstOrNull(),
+        )
+        d.reference.update(mapOf("reply" to reply, "repliedAt" to FieldValue.serverTimestamp()))
+        ChatHub.addLog(app, "보호자 ${guardianName}님이 로봇카로 상태를 확인했어요.")
     }
 
     fun stopInbox() {
