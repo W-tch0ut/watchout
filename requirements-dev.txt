@@ -1,3 +1,6 @@
 # 개발용 도구 (lint, 테스트). 실행용 라이브러리는 requirements.txt에 적는다.
 ruff==0.17.6
 pytest==9.2.0
+
+# 로봇팔 테스트(arm/tests)가 arm_skills → soarm 을 불러올 때 필요 (arm/requirements.txt 와 같은 버전)
+pyserial==3.5
