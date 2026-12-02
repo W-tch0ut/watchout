@@ -14,8 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,8 +37,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.mobile.auth.AppUser
+import com.watchout.mobile.safety.SafetyPhrase
 import com.watchout.mobile.backup.BackupCrypto
 import com.watchout.mobile.backup.SettingsViewModel
+import com.watchout.mobile.chat.ChatHub
+import com.watchout.mobile.chat.PetProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -162,7 +163,7 @@ fun SettingsScreen(
 
     if (confirmReset) {
         ResetConfirmDialog(
-            phrase = resetPhrase(user),
+            user = user,
             what = "보호자 연락처, 응급 문자, 워치 제스처, 채팅 기록이 모두 지워져요.",
             onConfirm = {
                 confirmReset = false
@@ -213,7 +214,7 @@ fun GuardianSettingsScreen(
     }
     if (confirmReset) {
         ResetConfirmDialog(
-            phrase = resetPhrase(user),
+            user = user,
             what = "연결된 가족과의 연결이 끊기고 채팅 기록이 지워져요.",
             onConfirm = {
                 confirmReset = false
@@ -281,7 +282,7 @@ private fun PetInfoDialog(pet: PetEditor, onClose: () -> Unit) {
                     if (failed) Text("사진을 열 수 없어요. 다른 사진을 골라 주세요", color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it.take(com.watchout.mobile.chat.PetProfile.MAX_NAME) },
+                        onValueChange = { name = it.take(PetProfile.MAX_NAME) },
                         label = { Text("이름") },
                         singleLine = true,
                     )
@@ -311,7 +312,7 @@ private fun ChatHistoryRows(petName: String) {
         if (uri == null) return@rememberLauncherForActivityResult
         done = runCatching {
             context.contentResolver.openOutputStream(uri, "wt")!!.use {
-                it.write(com.watchout.mobile.chat.ChatHub.exportText(petName).toByteArray(Charsets.UTF_8))
+                it.write(ChatHub.exportText(petName).toByteArray(Charsets.UTF_8))
             }
             "채팅 기록을 저장했어요."
         }.getOrElse { "저장하지 못했어요." }
@@ -321,7 +322,7 @@ private fun ChatHistoryRows(petName: String) {
         Text("이 폰에 저장된 ${petName}와(과)의 대화예요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
-                save.launch("watchout-chat-${java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)}.txt")
+                save.launch("watchout-chat-${LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)}.txt")
             }) { Text("내보내기") }
             OutlinedButton(onClick = { confirmClear = true }) { Text("지우기", color = MaterialTheme.colorScheme.error) }
         }
@@ -335,7 +336,7 @@ private fun ChatHistoryRows(petName: String) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
-                    com.watchout.mobile.chat.ChatHub.clear(context)
+                    ChatHub.clear(context)
                     done = "채팅 기록을 지웠어요."
                 }) { Text("지우기", color = MaterialTheme.colorScheme.error) }
             },
@@ -559,28 +560,15 @@ private fun PasswordDialog(title: String, note: String, confirm: Boolean, onDone
     )
 }
 
-/** 따라 써야 하는 계정 초기화 문장 (이름이 들어 있어 누구 계정인지 다시 보게 한다) */
-fun resetPhrase(user: AppUser) = "계정을 초기화합니다. (${user.shownName})"
-
-/** 실수로 누르지 않게 긴 문장을 똑같이 적어야 지운다 (#113, 보호자 삭제·로봇카 끊기와 같은 안전장치) */
+/** 계정 초기화 확인 창 (#113): 이름이 든 문장을 따라 써야 초기화된다 */
 @Composable
-private fun ResetConfirmDialog(phrase: String, what: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    var typed by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("정말 계정을 초기화할까요?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$what 되돌릴 수 없어요.\n계속하려면 아래 문장을 똑같이 적어 주세요.")
-                Text(phrase, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("여기에 똑같이 적기") })
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = typed.trim().replace(Regex("\\s+"), " ") == phrase) {
-                Text("초기화", color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+private fun ResetConfirmDialog(user: AppUser, what: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    TypedConfirmDialog(
+        title = "정말 계정을 초기화할까요?",
+        message = "$what 되돌릴 수 없어요.",
+        phrase = SafetyPhrase.accountReset(user.shownName),
+        confirmLabel = "초기화",
+        onConfirm = onConfirm,
+        onDismiss = onCancel,
     )
 }

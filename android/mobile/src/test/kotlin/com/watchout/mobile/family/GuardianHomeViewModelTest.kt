@@ -25,7 +25,7 @@ class GuardianHomeViewModelTest {
     private val alerts = FakeAlertRepository()
 
     // lazy: 가짜 메인 디스패처를 끼운 뒤에 만든다
-    private val vm by lazy { GuardianHomeViewModel("guardian", "김딸", links, alerts) }
+    private val vm by lazy { GuardianHomeViewModel("guardian", { "김딸" }, links, alerts) }
 
     private fun alert(id: String, patientUid: String, at: Long?) = EmergencyAlert(
         id = id,

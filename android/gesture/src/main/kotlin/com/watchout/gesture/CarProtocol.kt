@@ -1,15 +1,15 @@
 package com.watchout.gesture
 
 /**
- * 워치 ↔ 로봇카 메시지 규약 (데모용 제안. 팀 합의(#34) 후 확정한다).
+ * 폰 ↔ 로봇카 메시지 규약 (#34, CLAUDE.md "명령 메시지 형식"). Python 쪽은 `demo/protocol.py`. **한쪽을 바꾸면 다른 쪽과 CLAUDE.md 표도 같이 바꾼다.**
  *
- * 통신은 MQTT를 쓴다. 로봇카(또는 데모 PC)가 브로커를 열고, 워치가 접속한다.
+ * 통신은 MQTT를 쓴다. 로봇카(또는 데모 PC)가 브로커를 열고, 폰이 접속한다. 워치는 폰을 거친다.
  *
  * | 토픽 | 방향 | 내용 |
  * |---|---|---|
- * | `watchout/cars/{carId}/cmd` | 워치 → 차 | 명령 `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":...}` |
- * | `watchout/cars/{carId}/status` | 차 → 워치 | 상태 `{"state":"moving","msg":"사용자에게 가는 중"}` |
- * | `watchout/cars/{carId}/fall` | 워치 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1}` |
+ * | `watchout/cars/{carId}/cmd` | 폰 → 차 | 명령 `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":...}` |
+ * | `watchout/cars/{carId}/status` | 차 → 폰 | 상태 `{"state":"moving","msg":"사용자에게 가는 중"}` |
+ * | `watchout/cars/{carId}/fall` | 폰 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1,"source":"sensor"}` |
  * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}` |
  *
  * 낙상 확인 결과(#78): 로봇카는 확인 결과와 응급 사진만 폰에 보낸다. 보호자 알림·문자는 **폰이** 보낸다(CLAUDE.md 팀 결정).
@@ -32,7 +32,7 @@ object CarProtocol {
     /**
      * 명령 메시지. 앞부분은 음성 명령(#71 `RobotCommand`, CLAUDE.md 예시)과 같은 형식이다.
      * 예) `{"cmd":"grab","target":"phone"}`, `{"cmd":"turn","angle_deg":90}`
-     * 뒤에 어디서 왔는지(source: gesture/button/voice)·제스처 이름·시각을 덧붙인다. 로봇카는 모르는 필드는 무시한다.
+     * 뒤에 어디서 왔는지(source: gesture/button/voice/chat)·제스처 이름·시각을 덧붙인다. 로봇카는 모르는 필드는 무시한다.
      */
     fun command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String =
         Json.obj(
@@ -54,7 +54,7 @@ object CarProtocol {
         return Json.obj(LinkedHashMap(m).apply { put("source", source); put("ts", ts) })
     }
 
-    /** "쿵!" 뒤 로봇카가 보러 오는 명령의 source (#45, [JoltDetector]) */
+    /** "쿵!" 뒤 로봇카가 보러 오는 낙상 의심([fallSuspected])의 source (#45, [JoltDetector]) */
     const val SOURCE_CHECK = "check"
 
     /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
@@ -63,7 +63,7 @@ object CarProtocol {
     /** 로봇카가 지금 한가한가 (status의 state 값으로) */
     fun isCarFree(state: String?): Boolean = (state ?: "") in FREE_STATES
 
-    /** "쿵!" 뒤 보러 오기 명령인가 */
+    /** "쿵!" 뒤 보러 오기인가 (source가 [SOURCE_CHECK]인 메시지) */
     fun isCheckIn(json: String): Boolean =
         runCatching { Json.parseFlat(json)["source"] == SOURCE_CHECK }.getOrDefault(false)
 
@@ -139,10 +139,10 @@ data class FallResult(
     val photoB64: String? = null,
 )
 
-/** 폰이 로봇카로 보낸 낙상 의심 (시각, 충격 세기) */
 /**
- * 폰이 로봇카로 보낸 낙상 의심.
- * @property source 어디서 감지했나: "sensor"(우리 워치 감지), "test_button", "samsung"(갤럭시 워치 기본 낙상 감지, #45)
+ * 폰이 로봇카로 보낸 낙상 의심 (시각, 충격 세기).
+ * @property source 어디서 감지했나: "sensor"(우리 워치 감지), "check"(쿵! 보러 오기, [CarProtocol.SOURCE_CHECK]),
+ *   "samsung"(갤럭시 워치 기본 낙상 감지, #45), "test_button"(워치 시험 버튼), "phone_test"(폰 시험 버튼)
  */
 data class FallSuspected(val ts: Long, val impactG: Float, val source: String = "")
 
@@ -167,134 +167,12 @@ enum class CarCommand(
     FORWARD("forward", "앞으로", "move", mapOf("dist_cm" to 30)),
     BACKWARD("backward", "뒤로", "move", mapOf("dist_cm" to -30)),
 
-    /** 음성 명령(#71)에는 아직 없다. #34에서 넣을지 정한다 (제안) */
+    /** 제스처로만 보낸다 (펫 채팅·음성 명령 [com.watchout.command.RobotCommand]에는 없다) */
     GO_HOME("go_home", "제자리로", "go_home"),
     GRAB_PHONE("grab_phone", "로봇팔: 휴대폰 가져오기", "grab", mapOf("target" to "phone")),
     ;
 
     companion object {
         fun fromId(id: String): CarCommand? = entries.firstOrNull { it.id == id }
-    }
-}
-
-/**
- * 아주 작은 JSON 도구. 이 규약은 한 단계짜리 객체(문자열·숫자·참거짓·null)만 쓴다.
- * 순수 Kotlin 모듈이라 안드로이드의 org.json을 쓸 수 없어서 직접 만들었다.
- */
-object Json {
-    fun obj(values: Map<String, Any?>): String = values.entries.joinToString(",", "{", "}") { (k, v) ->
-        "${quote(k)}:${value(v)}"
-    }
-
-    private fun value(v: Any?): String = when (v) {
-        null -> "null"
-        is String -> quote(v)
-        is Boolean, is Int, is Long -> v.toString()
-        is Float -> if (v.isFinite()) v.toString() else "null"
-        is Double -> if (v.isFinite()) v.toString() else "null"
-        else -> quote(v.toString())
-    }
-
-    fun quote(s: String): String = buildString {
-        append('"')
-        for (c in s) {
-            when (c) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (c < ' ') append(String.format("\\u%04x", c.code)) else append(c)
-            }
-        }
-        append('"')
-    }
-
-    /** 한 단계짜리 JSON 객체를 읽는다. 숫자는 Long 또는 Double. 형식이 틀리면 예외 */
-    fun parseFlat(text: String): Map<String, Any?> {
-        val p = Parser(text.trim())
-        val result = p.obj()
-        p.skipWs()
-        require(p.done()) { "JSON 뒤에 남은 글자가 있어요" }
-        return result
-    }
-
-    private class Parser(private val s: String) {
-        private var i = 0
-
-        fun done() = i >= s.length
-        fun skipWs() { while (i < s.length && s[i].isWhitespace()) i++ }
-
-        private fun expect(c: Char) {
-            skipWs()
-            require(i < s.length && s[i] == c) { "'$c'가 필요해요 (위치 $i)" }
-            i++
-        }
-
-        fun obj(): Map<String, Any?> {
-            val out = LinkedHashMap<String, Any?>()
-            expect('{')
-            skipWs()
-            if (s.getOrNull(i) == '}') { i++; return out }
-            while (true) {
-                skipWs()
-                val key = string()
-                expect(':')
-                skipWs()
-                out[key] = value()
-                skipWs()
-                when (s.getOrNull(i)) {
-                    ',' -> i++
-                    '}' -> { i++; return out }
-                    else -> throw IllegalArgumentException("',' 또는 '}'가 필요해요 (위치 $i)")
-                }
-            }
-        }
-
-        private fun value(): Any? = when (val c = s.getOrNull(i)) {
-            '"' -> string()
-            't' -> literal("true", true)
-            'f' -> literal("false", false)
-            'n' -> literal("null", null)
-            else -> if (c != null && (c == '-' || c.isDigit())) number() else throw IllegalArgumentException("값이 아니에요 (위치 $i)")
-        }
-
-        private fun literal(word: String, v: Any?): Any? {
-            require(s.startsWith(word, i)) { "$word 가 필요해요" }
-            i += word.length
-            return v
-        }
-
-        private fun number(): Number {
-            val start = i
-            while (i < s.length && (s[i].isDigit() || s[i] in "+-.eE")) i++
-            val t = s.substring(start, i)
-            return if (t.any { it in ".eE" }) t.toDouble() else t.toLong()
-        }
-
-        private fun string(): String {
-            require(s.getOrNull(i) == '"') { "문자열이 필요해요 (위치 $i)" }
-            i++
-            val sb = StringBuilder()
-            while (true) {
-                require(i < s.length) { "문자열이 끝나지 않았어요" }
-                val c = s[i++]
-                when (c) {
-                    '"' -> return sb.toString()
-                    '\\' -> {
-                        when (val e = s[i++]) {
-                            'n' -> sb.append('\n')
-                            't' -> sb.append('\t')
-                            'r' -> sb.append('\r')
-                            'b' -> sb.append('\b')
-                            'f' -> sb.append('\u000c')
-                            'u' -> { sb.append(s.substring(i, i + 4).toInt(16).toChar()); i += 4 }
-                            else -> sb.append(e) // \" \\ \/
-                        }
-                    }
-                    else -> sb.append(c)
-                }
-            }
-        }
     }
 }

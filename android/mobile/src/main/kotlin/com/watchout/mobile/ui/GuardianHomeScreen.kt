@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +41,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.mobile.alert.AlertFormat
 import com.watchout.mobile.alert.AlertPhoto
 import com.watchout.mobile.alert.AlertSource
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.family.FamilyAlert
 import com.watchout.mobile.family.GuardianHomeUiState
 import com.watchout.mobile.family.GuardianHomeViewModel
@@ -50,16 +48,12 @@ import com.watchout.mobile.link.InviteCode
 import com.watchout.mobile.link.LinkedPatient
 
 /**
- * 보호자 모드 첫 화면 (#50).
- * 위: 연결된 가족 + [＋ 가족 추가]  /  아래: 받은 알림 (사진·움직임·119 시뮬레이션. 화면에 보이면 자동으로 확인)
- * 앱이 켜져 있는 동안 실시간으로 새 알림이 위에 붙는다. (앱이 꺼져 있을 때의 푸시는 다음 단계)
+ * 보호자 모드 🔔 알림 탭 (#50, #113): 받은 알림 (사진·움직임·119 시뮬레이션. 화면에 보이면 자동으로 확인).
+ * 앱이 켜져 있는 동안 실시간으로 새 알림이 위에 붙는다. 연결된 가족은 ⚙️ 설정의 [FamilySection]에 있다.
  */
 @Composable
 fun GuardianHomeScreen(
     vm: GuardianHomeViewModel,
-    user: AppUser,
-    onChangeMode: () -> Unit,
-    onSignOut: () -> Unit,
     nameOf: @Composable (uid: String, fallback: String) -> String = { _, fallback -> fallback },
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
@@ -75,9 +69,6 @@ fun GuardianHomeScreen(
             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    // 연결 끊기는 되돌릴 수 없어서 한 번 더 묻는다
-    var leaving by remember { mutableStateOf<LinkedPatient?>(null) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -85,7 +76,7 @@ fun GuardianHomeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ModeHeader(title = "보호자", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
+        AppTitle()
 
         (s.errorMessage ?: s.message)?.let { text ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -116,59 +107,6 @@ fun GuardianHomeScreen(
             items(s.alerts, key = { "${it.alert.patientUid}/${it.alert.id}" }) { item ->
                 AlertCard(item, name = nameOf(item.alert.patientUid, item.patientName))
             }
-        }
-    }
-
-    leaving?.let { p ->
-        AlertDialog(
-            onDismissRequest = { leaving = null },
-            title = { Text("연결을 끊을까요?") },
-            text = { Text("${p.name}님의 응급 알림을 더 받지 않아요. 다시 연결하려면 새 초대 코드가 필요해요.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.leave(p)
-                    leaving = null
-                }) { Text("연결 끊기") }
-            },
-            dismissButton = { TextButton(onClick = { leaving = null }) { Text("취소") } },
-        )
-    }
-}
-
-@Composable
-private fun FamilyCard(
-    s: GuardianHomeUiState,
-    nameOf: @Composable (String, String) -> String,
-    onAdd: () -> Unit,
-    onLeave: (LinkedPatient) -> Unit,
-) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("연결된 가족", style = MaterialTheme.typography.titleMedium)
-            when {
-                s.isLoading -> Text("불러오는 중…")
-                s.patients.isEmpty() -> Text(
-                    "아직 연결된 가족이 없어요. 가족(환자) 폰에 뜬 ${InviteCode.LENGTH}자리 초대 코드를 받아 입력해 주세요.\n" +
-                        "환자 본인이라면 ⚙️ 설정의 [모드 바꾸기]에서 본인(환자)을 고르세요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            s.patients.forEach { p ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(nameOf(p.uid, p.name), style = MaterialTheme.typography.bodyLarge)
-                        if (p.uid in s.disconnected) {
-                            Text(
-                                "가족이 연결을 끊었어요. 알림을 볼 수 없어요.",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    TextButton(onClick = { onLeave(p) }) { Text("연결 끊기") }
-                }
-            }
-            OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("＋ 가족 추가") }
         }
     }
 }

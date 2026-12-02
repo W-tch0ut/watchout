@@ -35,10 +35,18 @@ package "com.watchout.wear" {
         - sensorManager: SensorManager
         - latestGyro: FloatArray
         - rateLimiter: SampleRateLimiter
+        - listener: ((SensorSample) -> Unit)?
+        - pressureListener: ((Long, Float) -> Unit)?
         + isAvailable: Boolean
-        + start(onSample: (SensorSample) -> Unit): Boolean
+        + start(onPressure: ((Long, Float) -> Unit)?, handler: Handler?, onSample: (SensorSample) -> Unit): Boolean
         + stop(): Unit
         + onSensorChanged(event: SensorEvent): Unit
+        + {static} hasMotionSensors(context: Context): Boolean
+    }
+
+    class HandPref <<object>> {
+        + get(context: Context): WearingHand
+        + set(context: Context, hand: WearingHand): Unit
     }
 
     class RecordingStore {
@@ -64,7 +72,6 @@ package "com.watchout.wear" {
         + ppgSensor: Sensor?
         + directory: File
         + counts: AtomicIntegerArray
-        + currentFile: File?
         + start(hand: WearingHand, withPpg: Boolean): File?
         + stop(): Unit
         + onSensorChanged(event: SensorEvent): Unit
@@ -81,6 +88,10 @@ package "com.watchout.wear" {
     }
 }
 
+package "com.watchout.wear.demo (자세한 구조: demo-watch-car.puml)" {
+    class Haptics <<object>>
+}
+
 package "com.watchout.wear.voice (자세한 구조: watch-voice.puml)" {
     class VoiceViewModel
 }
@@ -94,7 +105,10 @@ package "com.watchout.gesture (:gesture)" {
     class ClockConverter
 }
 
-MainActivity --> GestureToolViewModel
+MainActivity --> GestureToolViewModel : 개발자 화면에서만 만든다
+MainActivity --> SensorStreamer : hasMotionSensors()
+GestureToolViewModel --> HandPref : 찬 손 읽기·저장
+GestureToolViewModel --> Haptics : 진동
 MainActivity --> VoiceViewModel : 음성 명령 화면 (#69)
 GestureToolViewModel *-- SensorStreamer
 GestureToolViewModel *-- RecordingStore

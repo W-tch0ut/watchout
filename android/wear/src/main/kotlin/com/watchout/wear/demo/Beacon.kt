@@ -18,7 +18,6 @@ import com.watchout.gesture.BeaconBlinker
  * - 모든 상태 변경은 화면 스레드에서 한다 ([DemoState] 규칙). 그래서 공개 함수는 [main]으로 넘겨서 처리한다.
  */
 object Beacon {
-    private const val NOTIFY_BEACON = 4
     private val main = Handler(Looper.getMainLooper())
     private var blinker = BeaconBlinker()
     private var test = false
@@ -47,7 +46,7 @@ object Beacon {
                 // 앱 화면이 꺼져 있거나 다른 앱이 떠 있으면 빛이 안 보인다 → 앱을 앞으로 띄운다.
                 // 알림은 깜빡임이 끝나는 20초 뒤에 저절로 사라진다 (Context를 붙잡아 두지 않으려고)
                 PhoneLink.notify(
-                    app, NOTIFY_BEACON, "로봇카가 찾는 중", "화면을 로봇카 쪽으로 보여 주세요",
+                    app, Notifications.ID_BEACON, "로봇카가 찾는 중", "화면을 로봇카 쪽으로 보여 주세요",
                     fullScreen = true, timeoutMs = BeaconBlinker.MAX_DURATION_MS,
                 )
             }
@@ -60,7 +59,7 @@ object Beacon {
         val app = context.applicationContext
         main.post {
             if (blinker.stop()) {
-                PhoneLink.cancelNotification(app, NOTIFY_BEACON)
+                PhoneLink.cancelNotification(app, Notifications.ID_BEACON)
                 finish("💡 빛 신호 끔")
             }
         }

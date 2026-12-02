@@ -1,12 +1,12 @@
 package com.watchout.command
 
 /**
- * 워치 → 로봇카 명령 메시지.
+ * 로봇카 명령 메시지 (펫 채팅·음성 명령이 쓴다. 제스처 명령은 [com.watchout.gesture.CarCommand]).
  *
  * 제스처로 부르든 말로 부르든 로봇카는 **같은 메시지**를 받는다. 그래서 로봇카는 명령이
  * 어디서 왔는지 신경 쓸 필요가 없다.
  *
- * 형식은 #34가 기준이다(아직 확정 전). 지금은 #69 이슈 본문에 적힌 모양을 그대로 따른다.
+ * 형식은 #34(CLAUDE.md "명령 메시지 형식")가 기준이다.
  * ```
  * {"cmd":"stop"}
  * {"cmd":"approach","target":"user"}
@@ -79,4 +79,25 @@ enum class GrabTarget(val id: String, val label: String, val words: List<String>
  */
 fun interface CommandSender {
     fun send(command: RobotCommand)
+}
+
+/** 서버 AI가 준 명령의 최대 범위 (firebase/functions/petChat.js의 MAX_ANGLE·MAX_DIST_CM과 같은 값) */
+private const val MAX_ANGLE = 180
+private const val MAX_DIST_CM = 100
+
+/**
+ * 로봇카 메시지 모양의 값({"cmd":"grab","target":"phone"} 등) → [RobotCommand].
+ * 서버 AI가 준 값을 그대로 믿지 않으려고 쓴다. 정해진 명령·물건이 아니거나 숫자가 이상하면 null.
+ */
+fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
+    fun int(key: String): Int? = (values[key] as? Number)?.toDouble()?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
+    return when (values["cmd"]) {
+        "stop" -> RobotCommand.Stop
+        "approach" -> RobotCommand.Approach
+        "follow" -> RobotCommand.Follow
+        "grab" -> GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
+        "turn" -> int("angle_deg")?.takeIf { it != 0 }?.let { RobotCommand.Turn(it.coerceIn(-MAX_ANGLE, MAX_ANGLE)) }
+        "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }
+        else -> null
+    }
 }

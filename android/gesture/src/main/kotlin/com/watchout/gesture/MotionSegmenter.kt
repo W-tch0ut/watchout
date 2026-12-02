@@ -279,6 +279,6 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
     }
 
     companion object {
-        const val GRAVITY = 9.81f
+        const val GRAVITY = SensorSample.GRAVITY
     }
 }

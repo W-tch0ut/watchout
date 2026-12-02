@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.sms.SmsTemplate
 import com.watchout.mobile.sms.SmsViewModel
 
@@ -40,7 +39,7 @@ import com.watchout.mobile.sms.SmsViewModel
  * 앱 화면이 닫혀 있어도 보내야 하므로, 문자 권한을 미리 받아 둔다.
  */
 @Composable
-fun SmsScreen(vm: SmsViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
+fun SmsScreen(vm: SmsViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val s = state.settings
 
@@ -53,7 +52,7 @@ fun SmsScreen(vm: SmsViewModel, user: AppUser, onChangeMode: () -> Unit, onSignO
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ModeHeader(title = "응급 문자", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
+        AppTitle()
         Text(
             "로봇카가 쓰러짐을 확인하면 이 폰이 👪 보호자 탭에 등록한 번호로 이 문자를 보내요.",
             style = MaterialTheme.typography.bodyMedium,

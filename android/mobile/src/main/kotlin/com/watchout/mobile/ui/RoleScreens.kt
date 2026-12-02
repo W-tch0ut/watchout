@@ -16,11 +16,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.profile.ProfileError
 import com.watchout.mobile.profile.UserRole
 
@@ -80,29 +78,8 @@ fun RoleSelectScreen(
     }
 }
 
-/**
- * 화면 위쪽에 계정·[모드 바꾸기]·[로그아웃]을 보여줄까.
- * 본인(환자) 모드는 이것들을 ⚙️ 설정 탭에 모아서 false로 둔다 (#113). 보호자 모드는 그대로 보여준다.
- */
-val LocalShowAccountInHeader = staticCompositionLocalOf { true }
-
-/** 두 모드 화면 위쪽 공통 줄: 제목 + 계정 + [모드 바꾸기] [로그아웃] (본인 모드는 제목만) */
+/** 탭 화면 맨 위 줄: 앱 이름 (#113). 계정·[모드 바꾸기]·[로그아웃]은 두 모드 모두 ⚙️ 설정 탭에만 있다. */
 @Composable
-fun ModeHeader(title: String, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit) {
-    val showAccount = LocalShowAccountInHeader.current
-    if (!showAccount) {
-        // 계정·모드는 ⚙️ 설정에서 본다. 보통 화면 위에는 앱 이름만 (#113)
-        Text("Watch-out", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            if (showAccount) Text(user.email ?: user.displayName ?: "", style = MaterialTheme.typography.bodySmall)
-        }
-        if (showAccount) {
-            TextButton(onClick = onChangeMode) { Text("모드 바꾸기") }
-            TextButton(onClick = onSignOut) { Text("로그아웃") }
-        }
-    }
+fun AppTitle() {
+    Text("Watch-out", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
 }

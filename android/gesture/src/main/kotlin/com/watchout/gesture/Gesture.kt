@@ -70,8 +70,4 @@ data class Vec3(val x: Float, val y: Float, val z: Float) {
         2 -> z
         else -> throw IndexOutOfBoundsException("axis=$axis")
     }
-
-    companion object {
-        val ZERO = Vec3(0f, 0f, 0f)
-    }
 }

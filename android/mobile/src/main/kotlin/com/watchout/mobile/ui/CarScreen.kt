@@ -25,19 +25,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.gesture.LinkState
-import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarViewModel
+import com.watchout.mobile.safety.SafetyPhrase
 
 /**
  * 로봇카 화면 (본인 모드).
@@ -46,14 +43,10 @@ import com.watchout.mobile.car.CarViewModel
  * @param manage true: ⚙️ 설정 안의 연결 화면 (찾기·연결·끊기). false: 🚗 로봇카 탭 (상태와 최근 기록만, #113)
  */
 @Composable
-fun CarScreen(vm: CarViewModel, user: AppUser, onChangeMode: () -> Unit, onSignOut: () -> Unit, manage: Boolean = true) {
+fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
     val state by vm.state.collectAsStateWithLifecycle()
     // 연결 중 알림(앱을 닫아도 연결 유지)과 낙상 알림을 띄우려면 알림 권한이 필요하다 (안드로이드 13+)
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LifecycleResumeEffect(Unit) {
-        vm.checkWatch()
-        onPauseOrDispose { }
-    }
     val connected = state.link.state != LinkState.OFF
 
     Column(
@@ -63,34 +56,21 @@ fun CarScreen(vm: CarViewModel, user: AppUser, onChangeMode: () -> Unit, onSignO
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ModeHeader(title = "로봇카", user = user, onChangeMode = onChangeMode, onSignOut = onSignOut)
+        AppTitle()
         // 끊기는 실수로 누르지 않게 문장을 따라 써야 한다 (#113, 보호자 삭제와 같은 안전장치)
         var confirmDisconnect by remember { mutableStateOf(false) }
         LinkCard(state.link, onDisconnect = if (manage) ({ confirmDisconnect = true }) else null)
         if (confirmDisconnect) {
-            val carName = state.link.car?.name ?: "로봇카"
-            val phrase = "로봇카와의 연결을 끊습니다. ($carName)"
-            var typed by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { confirmDisconnect = false },
-                title = { Text("로봇카 연결을 끊을까요?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("연결을 끊으면 손짓·채팅 명령과 넘어짐 확인이 로봇카로 가지 않아요.\n계속하려면 아래 문장을 똑같이 적어 주세요.")
-                        Text(phrase, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                        OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("여기에 똑같이 적기") })
-                    }
+            TypedConfirmDialog(
+                title = "로봇카 연결을 끊을까요?",
+                message = "연결을 끊으면 손짓·채팅 명령과 넘어짐 확인이 로봇카로 가지 않아요.",
+                phrase = SafetyPhrase.carDisconnect(state.link.car?.name ?: "로봇카"),
+                confirmLabel = "끊기",
+                onConfirm = {
+                    confirmDisconnect = false
+                    vm.disconnect()
                 },
-                confirmButton = {
-                    TextButton(
-                        enabled = typed.trim().replace(Regex("\\s+"), " ") == phrase,
-                        onClick = {
-                            confirmDisconnect = false
-                            vm.disconnect()
-                        },
-                    ) { Text("끊기", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("취소") } },
+                onDismiss = { confirmDisconnect = false },
             )
         }
 

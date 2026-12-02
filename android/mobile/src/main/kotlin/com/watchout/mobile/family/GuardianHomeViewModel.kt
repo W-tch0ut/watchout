@@ -70,12 +70,12 @@ data class GuardianHomeUiState(
  * 3) 초대 코드를 입력해 새 가족과 연결하고, 4) 알림에 [확인했어요]를 표시한다.
  *
  * @param uid 로그인한 보호자 uid
- * @param guardianName 환자 쪽과 "확인한 사람"에 보일 내 이름
+ * @param guardianName 환자 쪽과 "확인한 사람"에 보일 내 이름. 바꾸면 바로 반영되게 부를 때마다 읽는다
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class GuardianHomeViewModel(
     private val uid: String,
-    private val guardianName: String,
+    private val guardianName: () -> String,
     private val linkRepo: LinkRepository,
     private val alertRepo: AlertRepository,
 ) : ViewModel() {
@@ -137,7 +137,7 @@ class GuardianHomeViewModel(
         _state.update { it.copy(isLinking = true, codeError = null) }
         viewModelScope.launch {
             try {
-                val patient = linkRepo.acceptInvite(code, uid, guardianName)
+                val patient = linkRepo.acceptInvite(code, uid, guardianName())
                 _state.update {
                     it.copy(isLinking = false, showCodeDialog = false, message = "${patient.name}님과 연결됐어요.")
                 }
@@ -158,7 +158,7 @@ class GuardianHomeViewModel(
         _state.update { it.copy(acking = it.acking + alert.id) }
         viewModelScope.launch {
             try {
-                alertRepo.acknowledge(alert.patientUid, alert.id, uid, guardianName)
+                alertRepo.acknowledge(alert.patientUid, alert.id, uid, guardianName())
                 _state.update { it.copy(acking = it.acking - alert.id) }
             } catch (ce: CancellationException) {
                 throw ce
@@ -186,7 +186,7 @@ class GuardianHomeViewModel(
     companion object {
         fun factory(
             uid: String,
-            guardianName: String,
+            guardianName: () -> String,
             linkRepo: LinkRepository,
             alertRepo: AlertRepository,
         ): ViewModelProvider.Factory = viewModelFactory {

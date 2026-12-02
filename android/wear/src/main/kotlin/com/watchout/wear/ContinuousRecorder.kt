@@ -77,9 +77,6 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
     /** onSensorChanged 전용 (기록 스레드에서만 쓴다) */
     private val lineBuffer = StringBuilder(128)
 
-    var currentFile: File? = null
-        private set
-
     /**
      * 기록을 시작한다.
      * @param withPpg 심박 원시 신호도 기록할지 (권한이 있을 때만 true로 부른다)
@@ -111,7 +108,6 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
 
         clock = ClockConverter(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos())
         writer = out
-        currentFile = file
         val handlerThread = HandlerThread("session-recorder").apply { start() }
         thread = handlerThread
         val handler = Handler(handlerThread.looper)

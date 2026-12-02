@@ -1,16 +1,10 @@
 package com.watchout.wear
 
 import android.app.Application
-import android.content.Context
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.watchout.gesture.Gesture
@@ -21,6 +15,7 @@ import com.watchout.gesture.MotionSegmenter
 import com.watchout.gesture.RuleBasedGestureRecognizer
 import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WearingHand
+import com.watchout.wear.demo.Haptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,28 +39,17 @@ sealed interface RecordPhase {
  * - 인식 모드: 센서 → [GestureRecognizer] → 결과 표시 + 진동
  * - 수집 모드: 3초 카운트다운 → 2.5초 녹화 → CSV 저장
  *
- * 화면(Compose)은 여기 있는 상태를 그리기만 한다. 다음 단계에서 MQTT 전송을 붙일 때도
- * [onGestureRecognized] 한 곳에만 추가하면 된다.
+ * 화면(Compose)은 여기 있는 상태를 그리기만 한다.
  */
 class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val prefs = app.getSharedPreferences("gesture_tool", Context.MODE_PRIVATE)
     private val streamer = SensorStreamer(app)
     private val store = RecordingStore(app)
-    private val vibrator: Vibrator =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            app.getSystemService(VibratorManager::class.java).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            app.getSystemService(Vibrator::class.java)
-        }
 
     val sensorsAvailable: Boolean = streamer.isAvailable
     val storagePath: String = store.directory.absolutePath
 
-    var hand by mutableStateOf(
-        runCatching { WearingHand.valueOf(prefs.getString(KEY_HAND, null) ?: "") }.getOrDefault(WearingHand.LEFT),
-    )
+    var hand by mutableStateOf(HandPref.get(app))
         private set
 
     // 인식 모드 상태
@@ -92,7 +76,7 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         hand = if (hand == WearingHand.LEFT) WearingHand.RIGHT else WearingHand.LEFT
         recognizer.hand = hand
         recognizer.reset()
-        prefs.edit { putString(KEY_HAND, hand.name) }
+        HandPref.set(getApplication(), hand)
     }
 
     // ---------- 인식 모드 ----------
@@ -126,7 +110,6 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         if (history.size > HISTORY_SIZE) history.removeAt(history.lastIndex)
         // 제스처로 인식하면 또렷하게, 일상 동작이면 아주 짧게 진동
         vibrate(if (result.gesture == Gesture.IDLE) 20 else 80)
-        // TODO(#42): 여기서 MQTT로 로봇카에 명령을 보낸다.
     }
 
     // ---------- 수집 모드 ----------
@@ -186,7 +169,6 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
 
     private val recorder = ContinuousRecorder(app)
     val ppgSensorName: String? = recorder.ppgSensor?.name
-    val sessionPath: String = recorder.directory.absolutePath
 
     var session by mutableStateOf<SessionState?>(null)
         private set
@@ -231,11 +213,10 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun vibrate(ms: Long) {
-        vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        Haptics.oneShot(getApplication(), ms)
     }
 
     companion object {
-        private const val KEY_HAND = "hand"
         private const val HISTORY_SIZE = 5
         private const val COUNTDOWN_SECONDS = 3
         private const val RECORD_MS = 2500L

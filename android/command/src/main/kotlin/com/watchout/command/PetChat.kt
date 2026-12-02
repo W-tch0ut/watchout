@@ -106,24 +106,3 @@ class ChatEngine(
         }
     }
 }
-
-/** 서버 AI가 준 명령의 최대 범위 (서버와 같은 값) */
-private const val MAX_ANGLE = 180
-private const val MAX_DIST_CM = 100
-
-/**
- * 로봇카 메시지 모양의 값({"cmd":"grab","target":"phone"} 등) → [RobotCommand].
- * 서버 AI가 준 값을 그대로 믿지 않으려고 쓴다. 정해진 명령·물건이 아니거나 숫자가 이상하면 null.
- */
-fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
-    fun int(key: String): Int? = (values[key] as? Number)?.toDouble()?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
-    return when (values["cmd"]) {
-        "stop" -> RobotCommand.Stop
-        "approach" -> RobotCommand.Approach
-        "follow" -> RobotCommand.Follow
-        "grab" -> GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
-        "turn" -> int("angle_deg")?.takeIf { it != 0 }?.let { RobotCommand.Turn(it.coerceIn(-MAX_ANGLE, MAX_ANGLE)) }
-        "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }
-        else -> null
-    }
-}

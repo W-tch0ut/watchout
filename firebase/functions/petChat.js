@@ -83,6 +83,8 @@ function parseReply(outputText) {
   } catch {
     return { reply: "잘 못 알아들었어요.", command: null };
   }
+  // JSON이지만 객체가 아니면(null, 숫자 …) 알아듣지 못한 것으로 본다
+  if (!o || typeof o !== "object") return { reply: "잘 못 알아들었어요.", command: null };
   const reply = (typeof o.reply === "string" && o.reply.trim()) || "네.";
   const out = { reply: reply.trim().slice(0, MAX_REPLY), command: null };
   switch (o.cmd) {
