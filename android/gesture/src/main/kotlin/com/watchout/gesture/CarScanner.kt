@@ -32,7 +32,8 @@ object CarScanner {
                     continue
                 }
                 val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                CarProtocol.parseDiscovery(text)?.let { found[it.id] = it } // 같은 차가 여러 번 들려도 한 번만
+                // 같은 차가 여러 번 들려도 한 번만. id가 같아도 주소가 다르면 다른 차로 둘 다 보여 준다 (#126)
+                CarProtocol.parseDiscovery(text)?.let { found[it.key] = it }
             }
         }
         return found.values.toList()

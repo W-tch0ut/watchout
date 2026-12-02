@@ -104,7 +104,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             }
             state.scanMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                items(state.cars, key = { it.id }) { car ->
+                items(state.cars, key = { it.key }) { car -> // id가 같은 차가 둘이어도 key가 겹치지 않게 (#126)
                     Card(
                         onClick = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

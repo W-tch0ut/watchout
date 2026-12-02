@@ -42,11 +42,14 @@
 | `watchout/cars/{id}/arm/status` | 팔 → 차 | `{"id":"...","state":"working"}`(잡는 중, 몇 초마다) · `{"state":"done","result":"picked"}` 등 (형식은 #92) |
 | `watchout/cars/{id}/fall` | 폰 → 차 | `{"event":"fall_suspected","ts":1796...,"impact_g":3.1,"source":"sensor"}` |
 | `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"...","ts":(받은 값),"impact_g":(받은 값),"moving":false,"photo_b64":"..."}` |
+| `watchout/cars/{id}/online` | 차 → 폰 | `{"online":true}` 차 프로그램이 접속하면 **retained**로 붙인다. 끝날 때 `{"online":false}`, 갑자기 죽으면 브로커가 유언(Last Will)으로 `{"online":false}`를 붙인다 (#126) |
+| `watchout/cars/{id}/ping/{폰 client id}` | 폰 → 폰 | `{"ts":...}` 폰이 5초마다 자기한테 보내는 확인 편지(QoS 0). 차는 듣지 않는다 (#126) |
 
 - **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `strafe` (`dist_cm`, 옆걸음 왼쪽 +, #122) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
 - `source`(`gesture`·`voice`·`button`·`chat`·`arm`), `gesture`, `ts`(epoch ms), `id`는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
 - `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
-- 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다.
+- 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다. 예외: 폰의 확인 편지(`ping`)는 QoS 0 (지난 편지는 쓸모없다).
+- **연결이 정말 살아 있는지** (#126): 폰은 `ping`이 **15초** 넘게 안 돌아오면(로봇카 메시지도 없으면) "로봇카 응답 없음"을 띄우고 연결을 새로 만든다. `online:false`를 받으면 "로봇카 프로그램이 꺼져 있어요"를 띄운다. 둘 다 그동안 명령은 "보냈어요"로 보고하지 않는다. `online`을 한 번도 안 보내는 차는 살아 있다고 본다.
 - **팔이 잡는 동안** (#122 `ArmHandoff`, 성완님과 합의): 팔이 `arm/status`로 `working`을 보내는 동안 차는 `source:"arm"`의 `move`·`turn`·`strafe`만 받고, 다른 명령은 "멈춤만 받아요"로 거절한다. `stop`은 누가 보내도 바로 받고, 폰·워치의 `stop`은 팔에도 넘긴다. 잡는 중이 아닐 때 온 팔의 이동 부탁은 받지 않는다. `working`이 **5초** 넘게 안 오면 멈추고 주도권을 되찾는다. 팔의 이동 부탁이 끝나면(막혀서 멈춰도) 같은 `id`로 `idle`을 보낸다
 - 코드: `demo/protocol.py`(Python)와 `android/gesture/.../CarProtocol.kt`(Kotlin). **한쪽을 바꾸면 다른 쪽과 이 표도 같이 바꾼다.**
 

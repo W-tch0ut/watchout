@@ -127,16 +127,21 @@ class DemoCar:
     # ---------- MQTT ----------
 
     def start(self) -> None:
+        # 갑자기 죽으면 브로커가 {"online": false}를 붙인다 (유언, #126). 접속 전에 정해 둔다.
+        protocol.set_online_will(self.client, self.car_id)
         self.client.connect("127.0.0.1", self.args.port)
         self.client.loop_start()
 
     def stop(self) -> None:
+        # 정상 종료에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
+        protocol.announce_offline(self.client, self.car_id)
         self.client.loop_stop()
         self.client.disconnect()
 
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
+        protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained)
         self._status("idle", "대기 중")
 
     def _status(self, state: str, msg: str) -> None:
@@ -252,6 +257,8 @@ async def run(args: argparse.Namespace) -> None:
     )
     await broker.start()
     host = args.host or local_ip()
+    # 같은 Wi-Fi에 데모카가 여러 대 켜져 있어도 폰 목록에서 구분되게 주소 끝자리를 붙인다 (#126)
+    args.name = args.name or protocol.default_car_name(host)
     stop = threading.Event()
     threading.Thread(
         target=announce_forever, args=(args.id, args.name, host, args.port, stop), daemon=True
@@ -273,7 +280,7 @@ async def run(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="WatchOut 데모 로봇카 (PC)")
     parser.add_argument("--id", default="demo-car")
-    parser.add_argument("--name", default="데모 로봇카(PC)")
+    parser.add_argument("--name", help="폰 목록 이름 (기본: '데모 로봇카(PC .68)'처럼 주소 끝자리)")
     parser.add_argument("--host", help="폰에 알려줄 이 PC 주소 (기본: 자동)")
     parser.add_argument("--port", type=int, default=1883)
     parser.add_argument(

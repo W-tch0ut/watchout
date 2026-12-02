@@ -255,10 +255,14 @@ class WatchOutCarNode(Node):
     # ---------- MQTT ----------
 
     def start_mqtt(self) -> None:
+        # 노드가 갑자기 죽으면 mosquitto가 {"online": false}를 붙인다 (유언, #126)
+        protocol.set_online_will(self.mqtt, self.car_id)
         self.mqtt.connect(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
         self.mqtt.loop_start()
 
     def close_mqtt(self) -> None:
+        # 정상 종료(Ctrl+C)에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
+        protocol.announce_offline(self.mqtt, self.car_id)
         self.mqtt.loop_stop()
         self.mqtt.disconnect()
 
@@ -268,6 +272,7 @@ class WatchOutCarNode(Node):
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
         client.subscribe(protocol.arm_status_topic(self.car_id), qos=1)
         log(self, f"MQTT connected ({reason_code})")
+        protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained, #126)
         self._status("idle", "대기 중")
 
     def _on_mqtt_disconnect(self, client, userdata, flags, reason_code, properties) -> None:

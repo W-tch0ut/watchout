@@ -141,6 +141,28 @@ PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야
 노드가 전원 차단 등으로 갑자기 죽으면 controller가 마지막 속도를 유지할 수 있으니, 처음 시험은 바퀴를 띄우고 한다.
 사진은 차에 저장하지 않는다. 문자는 차가 아니라 폰이 보낸다.
 
+### 폰의 "연결됨"이 진짜인지 확인 (#126)
+
+폰은 5초마다 자기한테 확인 편지(`ping`)를 보내고, 15초 동안 아무것도 못 들으면 "로봇카 응답 없음"을 띄우고 연결을 새로 만든다.
+노드는 접속하면 `online {"online":true}`를 붙여 두고(retained), 꺼지거나 죽으면 `{"online":false}`가 붙는다(유언).
+그림: `docs/uml/phone-watch-link.puml`의 `phone-watch-link-liveness`.
+
+탭 0(차 본체)에서 한 창을 열어 둔다: `mosquitto_sub -v -t 'watchout/cars/wo-pi/#'`
+
+| 시험 | 하는 법 | 기대 |
+|---|---|---|
+| 평소 | 폰 연결 후 30초 둔다 | 창에 `watchout/cars/wo-pi/ping/phone-…`이 5초마다 나온다. `ss -tn \| grep 1883`에 폰 주소가 `ESTAB` |
+| 출생 신고 | 노드를 켠다 | 창에 `online {"online": true}`. 폰 연결 직후에도 바로 받는다 |
+| 노드 정상 종료 | 탭 3에서 `Ctrl+C` | 창에 `online {"online": false}`, 폰은 바로 "로봇카 프로그램이 꺼져 있어요" |
+| 노드 갑자기 죽음 | 탭 0에서 `pkill -9 -f watchout_car_node` | 약 22초 안에(keepalive 15초 × 1.5) mosquitto가 `{"online": false}`를 붙이고, 폰도 같은 안내 |
+| 다시 켜짐 | 노드를 다시 켠다 | 폰이 스스로 "연결됨"으로 돌아온다 (폰에서 아무것도 안 눌러도) |
+| 브로커 재시작 | `sudo systemctl restart mosquitto` | 폰이 잠깐 "연결 끊김" → 10초 안에 다시 "연결됨" |
+| 폰↔차 길이 끊김 (#126 증상) | 폰 Wi-Fi를 30초 껐다 켜거나, 화면을 끄고 3분 뒤 켠다 | 15초 안에 "로봇카 응답 없음 · 다시 연결하는 중" → 다시 "연결됨". 그 사이 채팅 "이리 와"는 "연결 안 됨"으로 답한다 (조용히 버리지 않는다) |
+
+PC 데모(`demo/car.py`, amqtt)에서도 같은 시험을 할 수 있다. PC에서 엿보기는 paho로 `watchout/#`을 구독한다.
+amqtt는 CONNECT 전에 끊긴 연결을 닫지 않아 `netstat`에 `CLOSE_WAIT`이 남고 `No data to decode MQTT packet fixed header`를 찍는다.
+이것은 브로커 쪽 찌꺼기일 뿐이고, 폰은 위 확인으로 스스로 다시 연결한다.
+
 ### 실제 차 시험 결과 (2026-11-30, 바퀴 띄움)
 
 | 시험 | 결과 |

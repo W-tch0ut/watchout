@@ -156,4 +156,29 @@ class WatchLinkTest {
 
         assertEquals(listOf(CarInfo("demo-car", "데모", "10.0.0.2", 1883)), found)
     }
+
+    @Test
+    fun `id가 같은 데모카 두 대는 주소로 구분해 둘 다 찾는다 (#126)`() {
+        val port = ServerSocket(0).use { it.localPort }
+        fun packet(host: String) =
+            """{"type":"watchout_car","id":"demo-car","name":"데모 로봇카(PC)","host":"$host","port":1883}"""
+                .toByteArray(Charsets.UTF_8)
+        val sender = Thread {
+            DatagramSocket().use { s ->
+                repeat(3) {
+                    Thread.sleep(100)
+                    for (host in listOf("192.168.0.34", "192.168.0.68")) {
+                        val p = packet(host)
+                        s.send(DatagramPacket(p, p.size, InetAddress.getLoopbackAddress(), port))
+                    }
+                }
+            }
+        }.apply { start() }
+
+        val found = CarScanner.scan(durationMs = 1000, port = port)
+        sender.join()
+
+        assertEquals(listOf("192.168.0.34", "192.168.0.68"), found.map { it.host })
+        assertEquals(2, found.map { it.key }.toSet().size) // 목록 화면 key가 겹치지 않는다
+    }
 }
