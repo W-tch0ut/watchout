@@ -95,7 +95,6 @@ package "com.watchout.mobile.sms" {
     }
     class SmsMessages <<object>> {
         + isMobileNumber(phone: String): Boolean
-        + invite(patientName: String, code: String): String
         + emergency(patientName: String, moving: Boolean, timeMillis: Long?, isTest: Boolean): String
     }
 }
@@ -109,7 +108,7 @@ package "com.watchout.mobile.patient" {
         - sms: SmsSender
         - testPhoto: () -> AlertPhoto?
         + state: StateFlow<PatientUiState>
-        + sendInvite(guardian: Guardian): Unit
+        + createInvite(guardian: Guardian): Unit
         + sendTestEmergency(guardians: List<Guardian>, moving: Boolean): Unit
         + unlink(guardianId: String): Unit
     }
@@ -125,7 +124,6 @@ package "com.watchout.mobile.patient" {
     class InviteResult {
         + guardianName: String
         + code: String
-        + smsSent: Boolean
     }
     class EmergencyResult {
         + alertSaved: Boolean
@@ -284,8 +282,7 @@ WatchOutMessagingService --> FallPush
 WatchOutMessagingService --> AlertNotifier
 WatchOutMessagingService --> PushRegistrar
 AlertNotifier --> FallPush
-note bottom of PushRegistrar : 로그인하면 register, 로그아웃 직전 unregister
-(MainActivity). 역할과 상관없이 등록한다 (#77)
+note bottom of PushRegistrar : 로그인하면 register, 로그아웃 직전 unregister\n(MainActivity). 역할과 상관없이 등록한다 (#77)
 @enduml
 
 @startuml mobile-guardian-link-flow
@@ -296,10 +293,11 @@ database "Firestore" as DB
 participant "보호자 폰\nGuardianHomeViewModel" as G
 actor 보호자
 
-환자 -> P : 연락처의 [초대 문자]
+환자 -> P : 연락처의 [초대 코드]
 P -> DB : 트랜잭션: invites/{6자리} 비었나? → 만들기\n(patientUid, patientName, guardianId, createdAt=서버 시각)
 DB --> P : 코드
-P -> 보호자 : 문자 "[WatchOut] … 코드 123456 (10분 유효)"\n(권한 없으면 화면에 코드만 표시)
+P --> 환자 : 화면에 "123 456" 크게 표시 (문자는 보내지 않음, #114)
+환자 -> 보호자 : 코드를 직접 알려 줌 (말·메신저)
 보호자 -> G : 보호자 모드 [초대 코드 입력] 123456
 G -> DB : invites/123456 읽기
 alt 없음 / 10분 지남 / 내 코드
@@ -374,17 +372,12 @@ end
 title 응급 알림 → 보호자 폰 푸시 (#77, 서버는 Blaze 요금제에서 배포)
 
 actor "보호자" as G
-participant "보호자 폰 앱
-(PushRegistrar)" as GApp
+participant "보호자 폰 앱\n(PushRegistrar)" as GApp
 database "Firestore" as DB
-participant "환자 폰 앱
-(RobotFallHandler /
-PatientViewModel)" as PApp
-participant "Cloud Function
-sendFallPush" as Fn
+participant "환자 폰 앱\n(RobotFallHandler /\nPatientViewModel)" as PApp
+participant "Cloud Function\nsendFallPush" as Fn
 participant "FCM" as FCM
-participant "보호자 폰
-WatchOutMessagingService" as Svc
+participant "보호자 폰\nWatchOutMessagingService" as Svc
 
 == 로그인할 때 ==
 G -> GApp : 로그인
@@ -396,8 +389,7 @@ GApp -> DB : users/{보호자}/pushTokens/{token} 저장 (본인만)
 PApp -> DB : users/{환자}/alerts/{id} 만들기 (쓰러짐 확정 / 테스트)
 DB -> Fn : 새 알림 (onDocumentCreated)
 Fn -> DB : links → 보호자 uid, patients/{환자}.name, pushTokens 읽기
-Fn -> FCM : sendEach(data: type, patientUid, alertId,
-patientName, moving, source) — 사진 없음
+Fn -> FCM : sendEach(data: type, patientUid, alertId,\npatientName, moving, source) — 사진 없음
 FCM -> Svc : data 메시지 (앱이 꺼져 있어도 깨움)
 Svc -> Svc : FallPush.parse
 Svc -> G : 알림창 "🚨 ○○님 쓰러짐 확인"
