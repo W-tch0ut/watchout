@@ -1,7 +1,5 @@
 package com.watchout.gesture
 
-import kotlin.math.sqrt
-
 /**
  * "쿵!" 감지 — 로봇카가 강아지처럼 **무슨 일 있나 보러 오게** 하는 신호 (#45).
  *
@@ -43,7 +41,7 @@ class JoltDetector(
 
     /** @return 이번 샘플에서 "쿵!"이 감지되면 충격 크기(g), 아니면 null */
     fun onSample(s: SensorSample): Float? {
-        val g = sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az) / MotionSegmenter.GRAVITY
+        val g = s.accelG()
         val t = s.timestampMs
 
         if (g > impactG && height?.isLive(t) == true) {
