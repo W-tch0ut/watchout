@@ -67,3 +67,80 @@ exports.sendFallPush = onDocumentCreated(
     await batch.commit();
   },
 );
+
+// ── 펫 채팅 (#113) ─────────────────────────────────────
+// 앱이 못 알아들은 말을 OpenAI로 해석해 { reply, command }를 돌려준다.
+// - 로그인한 사용자만 부를 수 있다 (onCall이 Firebase 로그인 토큰을 확인한다).
+// - API 키는 Secret Manager의 OPENAI_API_KEY에만 있다. 앱·코드·로그에는 없다.
+// - 사용자가 한 말은 로그에 남기지 않는다 (길이·명령 종류만).
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { defineSecret } = require("firebase-functions/params");
+const { cleanRequest, buildInput, parseReply, REPLY_SCHEMA } = require("./petChat");
+
+const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY");
+// 짧은 해석이라 가볍고 싼 모델을 쓴다. 바꾸려면 여기를 고친다
+const OPENAI_MODEL = "gpt-6-luna";
+
+exports.petChat = onCall(
+  { region: "asia-northeast3", secrets: [OPENAI_API_KEY], timeoutSeconds: 20, maxInstances: 3 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+    let req;
+    try {
+      req = cleanRequest(request.data);
+    } catch (e) {
+      throw new HttpsError("invalid-argument", e.message);
+    }
+    const OpenAI = require("openai");
+    const client = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
+    try {
+      const response = await client.responses.create({
+        model: OPENAI_MODEL,
+        input: buildInput(req),
+        max_output_tokens: 300,
+        text: { format: { type: "json_schema", name: "pet_reply", schema: REPLY_SCHEMA, strict: true } },
+      });
+      const out = parseReply(response.output_text);
+      logger.info("pet chat", { chars: req.text.length, cmd: out.command?.cmd ?? "none" });
+      return out;
+    } catch (e) {
+      logger.error("pet chat failed", { status: e?.status, code: e?.code });
+      throw new HttpsError("unavailable", "펫이 잠깐 대답을 못 해요. 다시 말해 주세요");
+    }
+  },
+);
+
+// ── 음성 → 글자 (#113) ─────────────────────────────────
+// 앱이 녹음한 짧은 말(m4a, base64)을 OpenAI 음성 인식(gpt-transcribe)으로 한국어 글자로 바꾼다.
+// 녹음은 저장하지 않고, 로그에는 크기만 남긴다 (목소리·말한 내용은 남기지 않는다).
+const { cleanAudio, cleanText, HINT } = require("./transcribe");
+const TRANSCRIBE_MODEL = "gpt-transcribe";
+
+exports.transcribe = onCall(
+  { region: "asia-northeast3", secrets: [OPENAI_API_KEY], timeoutSeconds: 30, maxInstances: 3 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+    let audio;
+    try {
+      audio = cleanAudio(request.data);
+    } catch (e) {
+      throw new HttpsError("invalid-argument", e.message);
+    }
+    const OpenAI = require("openai");
+    const client = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
+    try {
+      const result = await client.audio.transcriptions.create({
+        file: await OpenAI.toFile(audio, "voice.m4a", { type: "audio/mp4" }),
+        model: TRANSCRIBE_MODEL,
+        languages: ["ko"],
+        prompt: HINT,
+      });
+      const text = cleanText(result.text);
+      logger.info("transcribe", { bytes: audio.length, chars: text.length });
+      return { text };
+    } catch (e) {
+      logger.error("transcribe failed", { status: e?.status, code: e?.code });
+      throw new HttpsError("unavailable", "잘 못 들었어요. 다시 말해 주세요");
+    }
+  },
+);

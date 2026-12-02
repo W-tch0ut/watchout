@@ -40,15 +40,26 @@ service cloud.firestore {
     }
 
     // 사용자 모드(#66): role은 "patient"(본인) 또는 "guardian"(보호자)만
+    // name(#113): 앱에서 정한 이름 1~20자. 모드를 고르기 전에 이름부터 저장할 수 있어 둘 다 없어도 된다
     // request.resource.data = 저장한 뒤의 문서 전체 (merge로 저장해도 전체를 검사한다)
     function isValidProfile(d) {
-      return d.keys().hasOnly(['role', 'updatedAt'])
-        && d.role in ['patient', 'guardian']
+      return d.keys().hasOnly(['role', 'name', 'petName', 'petPhoto', 'updatedAt'])
+        && (!('role' in d) || d.role in ['patient', 'guardian'])
+        && (!('name' in d) || (d.name is string && d.name.size() >= 1 && d.name.size() <= 20))
+        // 로봇카 이름·사진(#113): 환자가 정하고 연결된 보호자도 본다. 사진은 256px JPEG, 120KB 이하
+        && (!('petName' in d) || (d.petName is string && d.petName.size() >= 1 && d.petName.size() <= 20))
+        && (!('petPhoto' in d) || (d.petPhoto is bytes && d.petPhoto.size() <= 120000))
         && d.updatedAt == request.time;
     }
 
+    // 나(로그인한 사람)와 연결된 보호자인가: users/{나}/links/{그 사람} 문서가 있으면 "예"
+    function isMyLinkedGuardian(guardianUid) {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)/links/$(guardianUid));
+    }
+
     match /users/{uid} {
-      allow read: if isOwner(uid);
+      // 본인 + 연결된 상대(보호자는 환자의, 환자는 보호자의 이름을 본다, #113)
+      allow read: if isOwner(uid) || isLinkedGuardian(uid) || isMyLinkedGuardian(uid);
       allow create, update: if isOwner(uid) && isValidProfile(request.resource.data);
     }
 
@@ -67,6 +78,25 @@ service cloud.firestore {
     match /users/{uid}/guardians/{guardianId} {
       allow read, delete: if isOwner(uid);
       allow create, update: if isOwner(uid) && isValidGuardian(request.resource.data);
+    }
+
+    // 보호자 → 환자 채팅 (#113): 보호자가 로봇카에게 가족 상태를 묻고, 환자 폰이 답을 쓴다.
+    // 연결된 보호자만 만들고, 만든 보호자와 환자만 읽는다. 환자는 답(reply)만 한 번 쓴다.
+    match /users/{patientUid}/guardianChats/{chatId} {
+      allow create: if isLinkedGuardian(patientUid)
+        && request.resource.data.keys().hasOnly(['guardianUid', 'guardianName', 'text', 'createdAt'])
+        && request.resource.data.guardianUid == request.auth.uid
+        && isShortName(request.resource.data.guardianName)
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 200
+        && request.resource.data.createdAt == request.time;
+      allow read: if isOwner(patientUid) || (isSignedIn() && resource.data.guardianUid == request.auth.uid);
+      allow update: if isOwner(patientUid)
+        && !('reply' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reply', 'repliedAt'])
+        && request.resource.data.reply is string && request.resource.data.reply.size() <= 500
+        && request.resource.data.repliedAt == request.time;
+      allow delete: if isOwner(patientUid);
     }
 
     // ── 환자 ↔ 보호자 연결 (#50) ─────────────────────────────
