@@ -1,0 +1,155 @@
+' 물건 앞에 가기 (car/object_approach.py, #117)
+' 가져오기 2단계: 물건 위치 → 팔이 잡을 수 있는 자리(팔 받침 앞 24cm, 좌우 가운데)에 서기
+' 모터·카메라에 접근하지 않는다. 물건 위치를 주는 쪽(1단계 찾기)과 노드 연결은 나중에 붙인다.
+@startuml
+skinparam classAttributeIconSize 0
+
+class ObjectSighting <<data>> {
+    + x_m: float
+    + y_m: float
+    + stamp: float
+    + bearing_rad: float
+}
+
+class ObjectApproachConfig <<data>> {
+    + lens_x_m: float
+    + arm_base_x_m: float
+    + target_from_base_m: float
+    + measure_remaining_m: float
+    + drive_mps: float
+    + final_mps: float
+    + max_angular_radps: float
+    + turn_gain: float
+    + turn_in_place_rad: float
+    + aligned_rad: float
+    + lateral_tolerance_m: float
+    + forward_tolerance_m: float
+    + settle_s: float
+    + max_final_forward_m: float
+    + max_final_backward_m: float
+    + max_final_side_m: float
+    + sighting_max_age_s: float
+    + lost_timeout_s: float
+    + obstacle_max_age_s: float
+    + obstacle_margin_m: float
+    + obstacle_stop_m: float
+    + max_run_s: float
+    + stop_x_m: float
+    + measure_from_lens_m: float
+}
+
+enum ObjectApproachState {
+    IDLE
+    ALIGN
+    DRIVE
+    SETTLE
+    FINAL
+    ARRIVED
+    LOST
+    BLOCKED
+    TIME_LIMIT
+}
+
+class ObjectCommand <<data>> {
+    + linear_mps: float
+    + side_mps: float
+    + angular_radps: float
+    + reason: str
+    + is_stop: bool
+}
+
+class _Segment <<data>> {
+    + linear_mps: float
+    + side_mps: float
+    + duration_s: float
+    + reason: str
+}
+
+class ObjectApproach {
+    - _cfg: ObjectApproachConfig
+    - _state: ObjectApproachState
+    - _segments: tuple[_Segment, ...]
+    - _settle_from: float
+    - _final_from: float
+    + state: ObjectApproachState
+    + finish_reason: str
+    + start(now: float): None
+    + stop(): None
+    + update(sighting: ObjectSighting | None, obstacle: ObstacleReading | None, now: float): ObjectCommand
+    - _plan(forward_m: float, side_m: float): tuple[_Segment, ...] | None
+    - _blocking_obstacle(sighting: ObjectSighting, obstacle: ObstacleReading | None, now: float): ObjectCommand | None
+}
+
+class "object_approach" as object_approach_module <<module>> {
+    + is_in_reach(sighting: ObjectSighting, config: ObjectApproachConfig): bool
+}
+
+class ObstacleReading <<data>>
+
+ObjectApproach *-- ObjectApproachConfig
+ObjectApproach --> ObjectApproachState
+ObjectApproach --> ObjectSighting : 받음
+ObjectApproach --> ObstacleReading : 받음
+ObjectApproach --> ObjectCommand : 만듦
+ObjectApproach *-- _Segment : 마지막 구간
+object_approach_module --> ObjectSighting
+object_approach_module --> ObjectApproachConfig
+note bottom of ObjectApproach
+  깊이 카메라는 15~20cm 안을 못 잰다. 그래서 남은 거리 25cm에서 멈추고
+  다시 잰 뒤, 옆걸음 → 앞으로를 0.05m/s "시간 × 속도"로 간다.
+  도착하면 3단계(잡기)로 넘긴다. 잡는 동안 위치 고치기는 3단계(성완님)가 맡는다.
+end note
+@enduml
+
+' 판단 순서
+@startuml
+start
+if (시작 전 / 멈춤 / 도착 / 놓침 / 막힘 / 시간 초과?) then (예)
+  :멈춤;
+  stop
+endif
+if (최대 주행 시간(40초) 지남?) then (예)
+  :멈춤 (time_limit);
+  stop
+endif
+if (마지막 구간(보지 않고 가기) 중?) then (예)
+  if (구간이 남음?) then (예)
+    :옆걸음 또는 앞뒤로 0.05m/s (final_side / final_forward);
+  else
+    :도착, 멈춤 (arrived)\n→ 팔에 grab을 보낼 차례;
+  endif
+  stop
+endif
+if (물건 위치가 0.5초 안에 들어옴?) then (아니오)
+  if (1.5초 넘게 안 보임?) then (예)
+    :멈춤 (lost);
+  else
+    :서서 기다림 (wait);
+  endif
+  stop
+endif
+if (다시 재는 중(settle)?) then (예)
+  if (멈춘 지 0.5초 지나 잰 위치?) then (예)
+    if (옆 15cm·앞 35cm·뒤 10cm 안?) then (예)
+      :마지막 구간 계획: 좌우 2cm 넘게 어긋나면 옆걸음 → 남은 앞뒤;
+    else
+      :멈춤 (out_of_range);
+    endif
+  else
+    :서서 기다림 (settle);
+  endif
+  stop
+endif
+if (남은 거리 25cm 안?) then (예)
+  :멈추고 다시 재기 시작 (settle);
+elseif (방향이 10도보다 틀어짐\n또는 아직 3도 안으로 안 맞춤?) then (예)
+  :제자리에서 돌기 (turn);
+elseif (장애물 값 없음?) then (예)
+  :서서 기다림 (no_data);
+elseif (물건보다 10cm 이상 가까운 장애물이 40cm 안?) then (예)
+  :멈춤 (obstacle)\n비켜 가기는 나중에;
+else
+  :0.15m/s로 다가가기 (approach);
+endif
+stop
+@enduml
