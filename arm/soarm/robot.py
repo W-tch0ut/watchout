@@ -218,6 +218,13 @@ class Robot:
         t = window_fraction(self.driver.get_position(6), JOINT_LIMITS.get(6))
         return None if t is None else round(t * 100, 1)
 
+    def gripper_load(self, samples: int = 5) -> float | None:
+        """그리퍼 모터가 지금 쓰는 힘 (0 ~ 1000, 클수록 세게 누름). 여러 번 읽어 크기 평균.
+        물체를 물고 있으면 모터가 계속 밀어서 크고, 빈손으로 닫혀 있으면 작다 (말랑한 물체 판단용)"""
+        vals = [self.driver.get_load(6) for _ in range(samples)]
+        vals = [abs(v) for v in vals if v is not None]  # 방향(+/-)은 상관없이 크기만
+        return round(sum(vals) / len(vals), 1) if vals else None
+
     def status(self) -> dict[int, dict]:
         return {sid: s.to_dict() for sid, s in self.driver.get_all_status().items()}
 

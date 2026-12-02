@@ -56,9 +56,12 @@ def find_color(frame, min_area=1500):
     import numpy as np
 
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)  # 색을 '색상 · 진하기 · 밝기' 로
-    mask = cv2.inRange(hsv, (0, 120, 80), (22, 255, 255)) | cv2.inRange(
-        hsv, (165, 120, 80), (180, 255, 255)
-    )
+    if "--blue" in sys.argv:  # 파란 물체 (파란 스펀지 공 등)
+        mask = cv2.inRange(hsv, (95, 120, 50), (130, 255, 255))  # 색상 95~130 = 파랑
+    else:  # 기본: 주황 · 빨강
+        mask = cv2.inRange(hsv, (0, 120, 80), (22, 255, 255)) | cv2.inRange(
+            hsv, (165, 120, 80), (180, 255, 255)
+        )
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))  # 작은 점(잡음) 지우기
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
@@ -118,7 +121,7 @@ try:
     skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, "물체 자리 위")
     skills.reach((X0, 0.0, Z_OBJ), SLOW, "바닥 근처")
     input(f"① '{name}' 을 벌린 집게 사이 '정중앙' 에 놓고, 손을 뺀 뒤 Enter: ")
-    skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, "6cm 위로")
+    skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, f"{ABOVE * 100:.0f}cm 위로")
 
     print("② 정중앙 위치 보기")
     pc = where()

@@ -11,6 +11,7 @@
 """
 
 import math
+import os
 import time
 
 import numpy as np
@@ -20,9 +21,13 @@ from arm_ik import check_reach, plan_reach
 from soarm import RobotError
 
 OPEN, CLOSE = 70, 0  # 그리퍼 % (0 = 닫힘). CLOSE 는 '끝까지 닫으려 함' → 물체에 막혀 멈춤
-GRASP_MIN = 4.0  # 닫은 뒤 이 % 보다 더 닫혔으면 = 아무것도 안 잡힘
+GRASP_MIN = 4.0  # 닫은 뒤 이 % 보다 덜 닫혔으면 = 무언가 끼어 있음 (단단한 물체)
+GRASP_LOAD = 58  # 끝까지 닫혔어도 그리퍼 모터 힘이 이보다 크면 = 말랑한 물체를 쥐고 있음. 2026-12-02 차 위 실측: 빈손 40, 스펀지 공 76~84 → 가운데
+SQUEEZE = 3.0  # 단단한 물체에 막힌 뒤 '멈춘 자리보다 이만큼(%) 더 닫힌 곳' 을 목표로 = 적당히 쥐기 (실물로 조정)
 FAST, SLOW = 200, 70  # 서보 속도 (틱/초). 물체 · 사람 가까이에서는 SLOW
-ABOVE = 0.06  # 물체 위 6cm 에서 내려감
+# 물체 위 이 높이(잡는 높이 기준)에서 위치를 맞추고 내려감. 키 큰 물체는 MOBILE_ARM_ABOVE=0.10 처럼 높여야
+# 손가락이 물체 윗면을 치지 않음 (2026-12-02 높이 7.5cm 막대가 6cm 에서 쓰러짐). 16 보정도 같은 값으로 할 것
+ABOVE = float(os.environ.get("MOBILE_ARM_ABOVE", "0.06"))
 ARRIVE_DEG = 2.0  # 목표와 이만큼 안이면 도착
 ALIGN_TRIES = 4  # 손목 카메라 위치 맞춤: 최대 몇 번 고치나
 ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉뚱한 것을 보고 있음 → 그만
@@ -210,6 +215,33 @@ class ArmSkills:
         self.bot.wait_until_settled(timeout=4)
         time.sleep(0.2)
 
+    def _ease_grip(self):
+        """단단한 물체에 막혀 멈췄으면 목표를 '멈춘 자리 - SQUEEZE %' 로 바꿔 적당한 힘으로 쥔다.
+        2026-12-02: 목표 0% 인 채 11% 에서 막혀 힘 500(최대)으로 계속 밀다가 그리퍼 모터가
+        과부하 보호로 스스로 토크를 꺼서 들어 올리는 중에 물체를 놓침"""
+        if self.sim:
+            return
+        pct = self.bot.gripper_percent()
+        if pct is None or pct <= GRASP_MIN:  # 끝까지 닫힘 = 빈손이거나 말랑한 물체 → 그대로
+            return
+        self.bot.gripper(max(pct - SQUEEZE, 0.0), speed=300)
+        time.sleep(0.4)  # 힘이 줄어들 시간
+        self.log(
+            f"  그리퍼 {pct:.0f}% 에서 막힘 → 목표 {max(pct - SQUEEZE, 0):.0f}% 로 (힘 {self.bot.gripper_load()})"
+        )
+
+    def _holding(self, when=""):
+        """그리퍼에 무언가 있나: ① 덜 닫힘(단단한 물체) 또는 ② 끝까지 닫혔어도 모터가 세게 누르는 중(말랑한 물체).
+        반환: (잡았나, 그리퍼 %). 2026-12-01 스펀지 공을 들고도 1% 까지 닫혀 '빈손' 으로 놓아 버린 일 때문"""
+        pct = self.bot.gripper_percent() or 0.0
+        load = getattr(self.bot, "gripper_load", lambda: None)()  # 가짜 팔 등 못 읽으면 None
+        held = pct > GRASP_MIN or (load is not None and load > GRASP_LOAD)
+        self.log(
+            f"  그리퍼 {when}: {pct:.0f}% 닫힘 정도, 모터 힘 {load if load is not None else '?'} "
+            f"(기준 {GRASP_LOAD}) → {'잡음' if held else '빈손'}"
+        )
+        return held, pct
+
     # ── 기술 ─────────────────────────────────────────────────────────────
     def align(self, x, y, z, names):
         """손목 카메라로 물체가 집게 정중앙 아래에 오게 고친다 (물체 위 ABOVE 높이에서).
@@ -256,14 +288,14 @@ class ArmSkills:
             xyz = (x, y, z)
         self.reach((x, y, z), SLOW, "물체 높이")
         self.grip(CLOSE)
-        pct = self.bot.gripper_percent() or 0.0
-        self.holding = pct > GRASP_MIN  # 끝까지 닫혔으면 = 빈손
+        self._ease_grip()  # 단단한 물체면 '꽉 짜기' 를 풀어 모터 과부하 꺼짐 막기
+        self.holding, pct = self._holding("닫은 뒤")
         if self.sim:  # 가짜 팔: 가상 세계가 잡혔는지 정함
             self.holding = self.sim.grasp(xyz)
             pct = 30.0 if self.holding else 0.0
         self.reach((x, y, z + ABOVE), SLOW, "들어 올림")
         if self.holding and not self.sim:  # 들어 올린 뒤에도 쥐고 있나 다시 확인
-            self.holding = (self.bot.gripper_percent() or 0.0) > GRASP_MIN
+            self.holding, _ = self._holding("들어 올린 뒤")
         self.log(f"  {'✓ 잡았음' if self.holding else '✗ 못 잡음'} (그리퍼 {pct:.0f}%)")
         if not self.holding:
             self.grip(OPEN)
