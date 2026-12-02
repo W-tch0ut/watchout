@@ -15,6 +15,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + MSG_FALL_RESULT: String
         + MSG_REG: String
         + MSG_REG_STATE: String
+        + MSG_BEACON: String
         + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
         + parseStatus(text: String): WatchStatus?
         + gestureList(gestures: List<GestureSummary>): String
@@ -25,6 +26,8 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + parseRegRequest(text: String): RegRequest?
         + regState(state: RegState): String
         + parseRegState(text: String): RegState?
+        + beaconNotice(commandJson: String, sentToCar: Boolean): String?
+        + parseBeaconNotice(text: String): String?
     }
     class CarScanner <<object>> {
         + scan(durationMs: Long, port: Int): List<CarInfo>
@@ -85,8 +88,11 @@ package "com.watchout.mobile (폰)" {
         - fallHandler: RobotFallHandler
         + {static} connect(context: Context, car: CarInfo): Unit
         + {static} disconnect(context: Context): Unit
-        + {static} forwardCommand(json: String): Boolean
-        + {static} forwardFall(json: String): Boolean
+        + {static} forwardCommand(json: String): ForwardResult
+        + {static} forwardFall(json: String): ForwardResult
+    }
+    class PhoneCarCommands <<object>> {
+        + send(context: Context, json: String): ForwardResult
     }
     class CarLink {
         + connect(): Unit
@@ -116,6 +122,7 @@ package "com.watchout.mobile (폰)" {
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
         + testFall(): Boolean
+        + sendCommand(cmd: CarCommand): Boolean
     }
     class ServiceCarSession
     interface CarFinder {
@@ -128,6 +135,8 @@ package "com.watchout.mobile (폰)" {
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
         + testFall(): Unit
+        + callCar(): Unit
+        + stopCar(): Unit
     }
     class GestureViewModel {
         + state: StateFlow<GestureUiState>
@@ -197,6 +206,10 @@ DataLayerWatchRepository --> CarHub
 DataLayerWatchRepository --> WatchBridge
 CarSession <|.. ServiceCarSession
 ServiceCarSession --> CarConnectionService
+ServiceCarSession --> PhoneCarCommands : 📣 이리 와 · ✋ 멈춰 버튼 (#124)
+PhoneCarCommands --> CarConnectionService : forwardCommand
+PhoneCarCommands --> WatchBridge : MSG_BEACON (#125)
+PhoneCarCommands --> WatchLink : beaconNotice
 CarFinder <|.. WifiCarFinder
 WifiCarFinder --> CarScanner
 CarViewModel o-- CarFinder
@@ -212,6 +225,8 @@ PatientHome --> SmsViewModel
 PhoneLinkListener --> PhoneLink
 PhoneLinkListener --> RemoteRegistrar
 PhoneLinkListener --> WatchOutService
+note right of PhoneLinkListener : MSG_BEACON → Beacon.onCommandSent (#125)
+클래스는 watch-beacon.puml
 PhoneLink --> WatchOutService : 연결되면 시작·끊기면 멈춤
 WatchOutService *-- FallFlow
 WatchOutService --> PhoneCommands

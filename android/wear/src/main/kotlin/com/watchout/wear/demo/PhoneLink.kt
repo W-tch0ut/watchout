@@ -29,6 +29,7 @@ import org.json.JSONArray
  * - 폰이 알려준 로봇카 연결 상태를 받아 화면에 보여주고, 연결되면 감지 서비스([WatchOutService])를 켠다.
  * - 알아들은 명령·낙상 의심을 폰에 보낸다([sendToPhone]). 폰이 로봇카에 전달한다.
  * - 폰이 시작한 제스처 등록을 [RemoteRegistrar]에 넘기고, 내 제스처 목록을 폰에 올린다.
+ * - 폰에서 보낸 "이리 와"·"멈춰"를 듣고 빛 신호를 켜고 끈다 ([WatchLink.MSG_BEACON], #125).
  *
  * Data Layer는 폰 앱과 워치 앱의 applicationId와 서명이 같아야 서로 보인다 (wear/build.gradle.kts 참고).
  */
@@ -257,6 +258,9 @@ class PhoneLinkListener : WearableListenerService() {
                 }
             }
             WatchLink.MSG_GESTURES_IMPORT -> PhoneLink.importGestures(applicationContext, text)
+            // 폰(채팅·버튼)이 로봇카에 명령을 보냈다 (#125). 워치에서 보낼 때와 같은 규칙으로 빛을 켜고 끈다.
+            // 그래서 로봇카가 도착하면 끄기(#105, applyStatus → Beacon.onCarState)도 그대로 동작한다
+            WatchLink.MSG_BEACON -> WatchLink.parseBeaconNotice(text)?.let { Beacon.onCommandSent(applicationContext, it) }
         }
     }
 }

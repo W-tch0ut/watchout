@@ -21,6 +21,7 @@ package com.watchout.gesture
  * | [MSG_FALL_RESULT] | 메시지 | 폰 → 워치 | 로봇카가 보낸 낙상 확인 결과 그대로 |
  * | [MSG_REG] | 메시지 | 폰 → 워치 | 제스처 등록 조작 ([regStart], [regAction], [regDelete]) |
  * | [MSG_REG_STATE] | 메시지 | 워치 → 폰 | 제스처 등록 진행 상황 ([regState]) |
+ * | [MSG_BEACON] | 메시지 | 폰 → 워치 | 폰(채팅·버튼)이 로봇카에 보낸 명령 이름 `{"cmd":"approach"}` → 워치 빛 신호 켜기/끄기 ([beaconNotice], #125) |
  *
  * 데이터 항목은 내용이 같으면 다시 전달되지 않는다. 그래서 상태에는 매번 ts를 넣는다.
  * 데이터 항목 안에는 글자 하나를 [KEY_JSON]으로 넣고, 메시지는 UTF-8 글자를 그대로 보낸다.
@@ -33,6 +34,9 @@ object WatchLink {
     const val MSG_FALL_RESULT = "/watchout/msg/fall_result"
     const val MSG_REG = "/watchout/msg/reg"
     const val MSG_REG_STATE = "/watchout/msg/reg_state"
+
+    /** 폰 → 워치: 폰에서 로봇카로 명령을 보냈다 (빛 신호 켜기/끄기, #125). 내용은 [beaconNotice] */
+    const val MSG_BEACON = "/watchout/msg/beacon"
 
     // 제스처 백업·옮기기 (#110). 내용은 워치 제스처 파일(JSON) 그대로라 폰은 열어 보지 않는다
     /** 폰 → 워치: 제스처 전체를 보내 줘 (내용 없음) */
@@ -95,6 +99,29 @@ object WatchLink {
         val state = LinkState.fromId(m["state"] as? String ?: return null) ?: return null
         return WatchStatus(state, m["car"] as? String, m["msg"] as? String ?: "", m["car_state"] as? String)
     }
+
+    // ---------- 폰에서 보낸 명령 → 워치 빛 신호 (폰 → 워치, #125) ----------
+
+    /**
+     * 폰(채팅·버튼·음성)이 로봇카에 [commandJson]을 보냈을 때 워치에 알릴 내용. 알릴 필요가 없으면 null.
+     *
+     * 워치 빛 신호(#102)는 워치에서 보낸 명령일 때만 켜졌다. 폰에서 보낸 "이리 와"도 워치가 깜빡여야
+     * 로봇카가 빛으로 주인을 찾을 수 있어서, 폰이 이 메시지로 워치에 알려 준다.
+     * 켤지 끌지는 워치에서 보낼 때와 같은 규칙([BeaconBlinker.startsFor]·[BeaconBlinker.stopsFor])을 워치가 다시 쓴다.
+     *
+     * - "이리 와"는 로봇카에 **실제로 보냈을 때만**([sentToCar]) 알린다. 로봇카가 안 오는데 깜빡이면 안 되기 때문이다.
+     * - 다른 명령(멈춰 등)은 못 보냈어도 알린다. 빛을 끄는 쪽은 언제 해도 안전하다.
+     * - 명령 형식이 아니면 null.
+     * - 내용은 명령 이름만 담는다 (시각·출처 등은 워치에 필요 없다).
+     */
+    fun beaconNotice(commandJson: String, sentToCar: Boolean): String? {
+        val wireCmd = BeaconBlinker.wireCmdOf(commandJson) ?: return null
+        if (BeaconBlinker.startsFor(wireCmd) && !sentToCar) return null
+        return Json.obj(linkedMapOf("cmd" to wireCmd))
+    }
+
+    /** 워치: [MSG_BEACON] 내용에서 명령 이름을 꺼낸다. 형식이 틀리면 null → 아무것도 안 한다 */
+    fun parseBeaconNotice(text: String): String? = BeaconBlinker.wireCmdOf(text)
 
     // ---------- 내 제스처 목록 (워치 → 폰) ----------
 

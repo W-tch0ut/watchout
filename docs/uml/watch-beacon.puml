@@ -1,5 +1,6 @@
 ' 워치 빛 신호 (#102) — "이리 와"를 보내면 워치 화면을 깜빡여 로봇카(팔 카메라)가 사용자를 찾게 한다
-' 1) 클래스 구조  2) 흐름
+' 폰(채팅·버튼)에서 보낸 "이리 와"도 워치가 깜빡인다 (#124·#125)
+' 1) 클래스 구조  2) 흐름 (워치에서 부르기)  3) 흐름 (폰에서 부르기)
 @startuml
 skinparam classAttributeIconSize 0
 title 워치 빛 신호 — 클래스 구조
@@ -77,13 +78,20 @@ package "com.watchout.wear (:wear)" {
         + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean, timeoutMs: Long?)
         + applyStatus(context: Context, json: String)
     }
+    class PhoneLinkListener {
+        + onMessageReceived(event: MessageEvent): Unit
+    }
 }
 
 package "com.watchout.gesture (:gesture) — 폰 ↔ 워치 규약" {
     class WatchLink <<object>> {
+        + MSG_BEACON: String
         + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
         + parseStatus(text: String): WatchStatus?
+        + beaconNotice(commandJson: String, sentToCar: Boolean): String?
+        + parseBeaconNotice(text: String): String?
     }
+    WatchLink --> BeaconBlinker : startsFor·wireCmdOf
     class WatchStatus <<data>> {
         + state: LinkState
         + carName: String?
@@ -106,6 +114,24 @@ package "com.watchout.mobile (:mobile, 폰)" {
     }
     CarConnectionService --> CarLinkState : 로봇카 status의 state를 담는다
     CarConnectionService --> WatchLink : WatchBridge.publishStatus
+    class PhoneCarCommands <<object>> {
+        + send(context: Context, json: String): ForwardResult
+    }
+    class ChatHub <<object>> {
+        - sendToCar(context: Context, cmd: RobotCommand): Boolean
+    }
+    class ServiceCarSession {
+        + sendCommand(cmd: CarCommand): Boolean
+    }
+    class CarViewModel {
+        + callCar(): Unit
+        + stopCar(): Unit
+    }
+    CarViewModel --> ServiceCarSession : 📣 이리 와 · ✋ 멈춰 (#124)
+    ServiceCarSession --> PhoneCarCommands : source "button"
+    ChatHub --> PhoneCarCommands : source "chat"
+    PhoneCarCommands --> CarConnectionService : forwardCommand → 로봇카
+    PhoneCarCommands --> WatchLink : beaconNotice → MSG_BEACON (#125)
 }
 
 Beacon *-- BeaconBlinker
@@ -120,6 +146,8 @@ MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
 MainActivity --> Beacon : 빛 신호 테스트 / 눌러서 끄기
 PhoneLink --> Beacon : onCarState (#105)
 PhoneLink --> WatchLink : parseStatus
+PhoneLinkListener --> Beacon : MSG_BEACON → onCommandSent (#125)
+PhoneLinkListener --> WatchLink : parseBeaconNotice
 @enduml
 
 @startuml
@@ -157,5 +185,44 @@ end
 note over svc, beacon
   "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
   워치 쪽 받는 곳은 PhoneLink.applyStatus
+end note
+@enduml
+
+@startuml
+title 워치 빛 신호 — 폰에서 부르기 (#124·#125)
+actor 사용자
+participant "폰 🚗 버튼 / 💬 채팅
+(CarViewModel·ChatHub)" as ui
+participant "PhoneCarCommands
+(폰)" as pcc
+participant "로봇카" as car
+participant "워치
+(PhoneLinkListener·PhoneLink)" as watch
+participant "Beacon
++ BeaconBlinker" as beacon
+
+사용자 -> ui : 📣 이리 와 (또는 채팅 "이리 와")
+ui -> pcc : send({"cmd":"approach","target":"user","source":"button"|"chat",...})
+pcc -> car : forwardCommand → watchout/cars/{id}/cmd
+(명령 형식 #34 그대로)
+alt 로봇카로 보냄
+    pcc -> watch : /watchout/msg/beacon {"cmd":"approach"}
+(beaconNotice, 워치 연결 안 됐으면 사라짐)
+    watch -> beacon : onCommandSent("approach") → 깜빡임 시작
+else 로봇카 연결 안 됨
+    pcc -> pcc : beaconNotice = null → 워치에 안 알림
+end
+car -> ui : status moving → arrived (폰이 car_state를 워치에 넘김)
+watch -> beacon : onCarState("moving") → onCarState("arrived") → 끔 (#105 그대로)
+== 멈춰 ==
+사용자 -> ui : ✋ 멈춰 (또는 채팅 "멈춰")
+ui -> pcc : send({"cmd":"stop","source":...})
+pcc -> car : forwardCommand (멈춤은 가장 먼저)
+pcc -> watch : /watchout/msg/beacon {"cmd":"stop"}
+(로봇카에 못 갔어도 보냄)
+watch -> beacon : onCommandSent("stop") → stopsFor → 끔
+note over pcc, watch
+  워치 제스처로 온 명령(WatchMessageListener)은 이 길을 쓰지 않는다.
+  워치가 이미 켠 빛을 다시 시작해 "움직였다가 멈추면 끄기"가 꼬이지 않게.
 end note
 @enduml

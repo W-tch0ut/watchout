@@ -11,9 +11,9 @@ import com.watchout.command.RobotCommand
 import com.watchout.command.VoiceCommandParser
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.WatchLink
-import com.watchout.mobile.car.CarConnectionService
 import com.watchout.mobile.car.CarHub
 import com.watchout.mobile.car.ForwardResult
+import com.watchout.mobile.car.PhoneCarCommands
 import com.watchout.mobile.car.WatchBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +88,7 @@ object ChatHub {
 
     private fun engine(context: Context) = engine ?: ChatEngine(
         brain = CloudPetBrain(context.applicationContext),
-        send = ::sendToCar,
+        send = { cmd -> sendToCar(context, cmd) },
     ).also { engine = it }
 
     // ── 계정 ──────────────────────────────────────────
@@ -158,7 +158,7 @@ object ChatHub {
         }
         // 멈춤은 가장 먼저 (CLAUDE.md): 앞의 말이 서버 AI를 기다리며 줄을 잡고 있어도 기다리지 않고 바로 보낸다.
         // 대화 기록은 아래에서 평소처럼 남는다 (멈춤을 두 번 보내도 로봇카는 그냥 멈춰 있다)
-        if (VoiceCommandParser.isStop(text)) sendToCar(RobotCommand.Stop)
+        if (VoiceCommandParser.isStop(text)) sendToCar(app, RobotCommand.Stop)
         val conv = current
         scope.launch {
             lock.withLock {
@@ -266,9 +266,10 @@ object ChatHub {
         withContext(Dispatchers.IO) { runCatching { conv.store.save(lines) } }
     }
 
-    private fun sendToCar(cmd: RobotCommand): Boolean {
+    /** 폰 채팅(워치에서 한 말 포함)이 알아들은 명령을 로봇카로. 워치 빛 신호도 함께 맞춘다 (#125) */
+    private fun sendToCar(context: Context, cmd: RobotCommand): Boolean {
         val json = CarProtocol.withSource(cmd.toJson(), "chat", System.currentTimeMillis())
-        return CarConnectionService.forwardCommand(json) == ForwardResult.SENT
+        return PhoneCarCommands.send(context, json) == ForwardResult.SENT
     }
 
     // ── 지우기·내보내기·워치 ───────────────────────────

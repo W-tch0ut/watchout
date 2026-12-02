@@ -24,6 +24,45 @@ class WatchLinkTest {
     }
 
     @Test
+    fun `폰이 이리 와를 로봇카에 보냈으면 워치에 빛 켜기를 알린다 (#125)`() {
+        val button = CarProtocol.command(CarCommand.APPROACH, "button", null, ts = 1)
+        val chat = """{"cmd":"approach","target":"user","source":"chat","ts":2}"""
+
+        assertEquals("""{"cmd":"approach"}""", WatchLink.beaconNotice(button, sentToCar = true))
+        assertEquals("""{"cmd":"approach"}""", WatchLink.beaconNotice(chat, sentToCar = true))
+        // 워치는 받은 명령 이름을 워치에서 보낼 때와 같은 규칙으로 쓴다 → 켠다
+        assertTrue(BeaconBlinker.startsFor(WatchLink.parseBeaconNotice(WatchLink.beaconNotice(button, true)!!)))
+    }
+
+    @Test
+    fun `이리 와를 로봇카에 못 보냈으면 워치를 깜빡이지 않는다 (#125)`() {
+        val button = CarProtocol.command(CarCommand.APPROACH, "button", null, ts = 1)
+
+        assertNull(WatchLink.beaconNotice(button, sentToCar = false))
+    }
+
+    @Test
+    fun `멈춰 등 다른 명령은 못 보냈어도 워치 빛을 끄라고 알린다 (#125)`() {
+        val stop = CarProtocol.command(CarCommand.STOP, "button", null, ts = 1)
+        val turn = """{"cmd":"turn","angle_deg":90,"source":"chat","ts":3}"""
+
+        for (sent in listOf(true, false)) {
+            val notice = WatchLink.beaconNotice(stop, sent)
+            assertEquals("""{"cmd":"stop"}""", notice)
+            assertTrue(BeaconBlinker.stopsFor(WatchLink.parseBeaconNotice(notice!!)))
+        }
+        assertEquals("""{"cmd":"turn"}""", WatchLink.beaconNotice(turn, sentToCar = true))
+    }
+
+    @Test
+    fun `명령 형식이 아니면 알리지 않고, 틀린 알림은 무시한다 (#125)`() {
+        assertNull(WatchLink.beaconNotice("not json", sentToCar = true))
+        assertNull(WatchLink.beaconNotice("""{"event":"fall_suspected"}""", sentToCar = true))
+        assertNull(WatchLink.parseBeaconNotice("broken"))
+        assertNull(WatchLink.parseBeaconNotice("""{"state":"moving"}"""))
+    }
+
+    @Test
     fun `로봇카가 하는 일 상태(car_state)도 함께 보낸다 (#105)`() {
         val text = WatchLink.status(LinkState.CONNECTED, "WatchOut 로봇카", "사용자 앞에 왔어요", ts = 7, carState = "idle")
 

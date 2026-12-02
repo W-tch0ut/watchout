@@ -22,7 +22,10 @@ object Beacon {
     private var blinker = BeaconBlinker()
     private var test = false
 
-    /** 명령을 보냈을 때 부른다. "이리 와"면 켜고, 다른 명령이면 끈다 */
+    /**
+     * 명령을 보냈을 때 부른다. "이리 와"면 켜고, 다른 명령이면 끈다.
+     * 워치가 보낸 명령([PhoneCommands])과 폰이 보낸 명령([com.watchout.gesture.WatchLink.MSG_BEACON], #125) 둘 다 여기로 온다.
+     */
     fun onCommandSent(context: Context, wireCmd: String?) {
         when {
             BeaconBlinker.startsFor(wireCmd) -> start(context, test = false)

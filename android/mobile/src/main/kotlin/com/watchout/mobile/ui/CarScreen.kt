@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,6 +79,12 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             if (!connected) {
                 Text("로봇카 연결은 ⚙️ 설정 → 🚗 로봇카에서 해요.", style = MaterialTheme.typography.bodyMedium)
             }
+            CommandButtons(
+                enabled = state.canCommand,
+                message = state.commandMessage,
+                onCall = vm::callCar,
+                onStop = vm::stopCar,
+            )
             if (isDebuggable()) {
                 // 개발용(debug 빌드에서만 보임): 워치 없이 #78 흐름 확인. 실제 사용자 화면에는 나오지 않는다
                 OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
@@ -115,6 +122,28 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 📣 이리 와 · ✋ 멈춰 (#124). 워치 제스처나 채팅 없이 바로 부르고 멈춘다 (데모 진행자, 워치를 안 쓰는 사용자).
+ * 로봇카에 연결되지 않았으면 흐리게 두고 이유를 알려 준다.
+ * 멈춰는 실수로 못 누르는 일이 없게 이리 와와 같은 크기로 나란히 둔다.
+ */
+@Composable
+private fun CommandButtons(enabled: Boolean, message: String?, onCall: () -> Unit, onStop: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onCall, enabled = enabled, modifier = Modifier.weight(1f)) { Text("📣 이리 와") }
+        Button(
+            onClick = onStop,
+            enabled = enabled,
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.weight(1f),
+        ) { Text("✋ 멈춰") }
+    }
+    when {
+        !enabled -> Text("로봇카에 연결되면 눌러서 부르거나 멈출 수 있어요", style = MaterialTheme.typography.bodySmall)
+        message != null -> Text(message, style = MaterialTheme.typography.bodySmall)
     }
 }
 

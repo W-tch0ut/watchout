@@ -1,5 +1,6 @@
 package com.watchout.mobile.car
 
+import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.MainDispatcherExtension
@@ -28,6 +29,14 @@ private class FakeSession : CarSession {
     override fun testFall(): Boolean {
         testFalls++
         return true
+    }
+
+    /** 버튼으로 보낸 명령들. [sendOk]가 false면 로봇카에 못 간 것처럼 한다 */
+    val commands = mutableListOf<CarCommand>()
+    var sendOk = true
+    override fun sendCommand(cmd: CarCommand): Boolean {
+        commands += cmd
+        return sendOk
     }
 }
 
@@ -96,5 +105,66 @@ class CarViewModelTest {
 
         assertEquals(1, session.testFalls)
         assertTrue(vm.state.value.testFallMessage!!.startsWith("🆘 낙상 의심을 보냈어요"))
+    }
+
+    // ---------- 📣 이리 와 · ✋ 멈춰 버튼 (#124) ----------
+
+    @Test
+    fun `연결되면 이리 와 버튼이 approach를 보낸다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+        assertTrue(vm.state.value.canCommand)
+
+        vm.callCar()
+
+        assertEquals(listOf(CarCommand.APPROACH), session.commands)
+        assertTrue(vm.state.value.commandMessage!!.startsWith("📣"))
+    }
+
+    @Test
+    fun `연결 안 됐으면 이리 와는 보내지 않고 안내만 한다`() {
+        assertFalse(vm.state.value.canCommand)
+
+        vm.callCar()
+
+        assertTrue(session.commands.isEmpty())
+        assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `연결 중이거나 끊긴 동안에도 버튼은 쓸 수 없다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTING, car, "연결 중…")
+        assertFalse(vm.state.value.canCommand)
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+        assertFalse(vm.state.value.canCommand)
+    }
+
+    @Test
+    fun `멈춰 버튼은 stop을 보낸다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "다가가는 중")
+
+        vm.stopCar()
+
+        assertEquals(listOf(CarCommand.STOP), session.commands)
+        assertTrue(vm.state.value.commandMessage!!.startsWith("✋"))
+    }
+
+    @Test
+    fun `멈춤은 가장 먼저 - 연결 상태를 따지기 전에 일단 보낸다 (워치 빛도 끄게)`() {
+        session.sendOk = false // 로봇카에는 못 감
+
+        vm.stopCar()
+
+        assertEquals(listOf(CarCommand.STOP), session.commands)
+        assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `연결됐는데 보내지 못하면 확인하라고 알려준다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+        session.sendOk = false
+
+        vm.callCar()
+
+        assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
     }
 }
