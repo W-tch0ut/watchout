@@ -17,6 +17,7 @@ import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
 import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.WatchOutService
+import com.watchout.wear.ui.ChatScreen
 import com.watchout.wear.ui.BeaconOverlay
 import com.watchout.wear.ui.CarScreen
 import com.watchout.wear.ui.CollectScreen
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
                                 onGestures = { nav.navigate("gestures") },
                                 onFall = { nav.navigate("fall") },
                                 onVoice = { nav.navigate("voice") },
+                                onChat = { nav.navigate("chat") },
                                 onBeaconTest = { Beacon.start(this@MainActivity, test = true) },
                                 gestureCount = demo.gestures.size,
                                 devMode = demo.devMode,
@@ -98,6 +100,7 @@ class MainActivity : ComponentActivity() {
                             RegisterGestureScreen(demo, name, cmd, onDone = { nav.popBackStack("gestures", false) })
                         }
                         composable("voice") { VoiceScreen(viewModel<VoiceViewModel>()) }
+                        composable("chat") { ChatScreen() }
                         composable("fall") { FallScreen(demo) }
                         composable("samsung") { SamsungCollectScreen(vm) }
                         composable("recognize") { RecognizeScreen(vm) }

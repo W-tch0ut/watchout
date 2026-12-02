@@ -30,7 +30,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import com.watchout.mobile.backup.SettingsViewModel
+import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.onboarding.OnboardingFacts
 import com.watchout.mobile.onboarding.OnboardingRules
 import com.watchout.mobile.onboarding.OnboardingStep
@@ -44,13 +47,18 @@ import com.watchout.mobile.onboarding.OnboardingStep
 fun OnboardingScreen(
     facts: OnboardingFacts,
     settingsVm: SettingsViewModel,
+    watch: WatchRepository,
+    onChooseWatch: (Boolean) -> Unit,
     onFinish: () -> Unit,
+    linkContent: @Composable () -> Unit,
+    carSetup: @Composable () -> Unit,
     content: @Composable (PatientTab) -> Unit,
 ) {
     var stepName by rememberSaveable { mutableStateOf(OnboardingStep.WELCOME.name) }
     val step = OnboardingStep.valueOf(stepName)
     val blocker = OnboardingRules.blocker(step, facts)
-    val next = OnboardingRules.next(step)
+    val next = OnboardingRules.next(step, facts.usesWatch)
+    val (pos, total) = OnboardingRules.position(step, facts.usesWatch)
     val alreadySetUp = OnboardingRules.blocker(OnboardingStep.GUARDIANS, facts) == null &&
         OnboardingRules.blocker(OnboardingStep.SMS, facts) == null
 
@@ -62,10 +70,10 @@ fun OnboardingScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     LinearProgressIndicator(
-                        progress = { (step.ordinal + 1f) / OnboardingStep.entries.size },
+                        progress = { pos.toFloat() / total },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text(step.title, style = MaterialTheme.typography.titleLarge)
+                    Text("$pos/$total · ${step.title}", style = MaterialTheme.typography.titleLarge)
                     Text(step.guide, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -77,7 +85,7 @@ fun OnboardingScreen(
                         Text("⚠ $blocker", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OnboardingRules.previous(step)?.let { prev ->
+                        OnboardingRules.previous(step, facts.usesWatch)?.let { prev ->
                             TextButton(onClick = { stepName = prev.name }) { Text("이전") }
                         }
                         Spacer(Modifier.weight(1f))
@@ -97,10 +105,13 @@ fun OnboardingScreen(
         Box(Modifier.padding(inner).consumeWindowInsets(inner)) {
             when (step) {
                 OnboardingStep.WELCOME -> WelcomeStep(settingsVm, alreadySetUp, onFinish)
+                OnboardingStep.WATCH -> WatchStep(facts.usesWatch, watch, onChooseWatch)
                 OnboardingStep.GUARDIANS -> content(PatientTab.GUARDIANS)
+                OnboardingStep.LINK -> linkContent()
                 OnboardingStep.SMS -> content(PatientTab.SMS)
-                OnboardingStep.CAR -> content(PatientTab.CAR)
+                OnboardingStep.CAR -> carSetup()
                 OnboardingStep.GESTURES -> content(PatientTab.GESTURES)
+                OnboardingStep.CHAT -> content(PatientTab.CHAT)
             }
         }
     }
@@ -114,7 +125,8 @@ private fun WelcomeStep(settingsVm: SettingsViewModel, alreadySetUp: Boolean, on
     ) {
         Text("이렇게 진행해요", style = MaterialTheme.typography.titleMedium)
         Text(
-            "1. 👪 보호자 등록 (필수)\n2. ✉️ 응급 문자 (필수)\n3. 🚗 로봇카 연결 (건너뛰기 가능)\n4. ✋ 내 제스처 (건너뛰기 가능)\n\n" +
+            "• ⌚ 워치를 쓰는지 고르기\n• 👪 보호자 등록 (필수)\n• 🔗 보호자 앱 연결 (초대 코드)\n• ✉ 응급 문자 (필수)\n• 🚗 로봇카 연결 (건너뛰기 가능)\n" +
+                "• ✋ 내 제스처 (워치를 쓰면, 건너뛰기 가능)\n• 💬 멍멍이와 대화\n\n" +
                 "각 단계에서 실제 화면이 열려요. 직접 등록하고 [다음]을 눌러 주세요.",
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -135,6 +147,69 @@ private fun WelcomeStep(settingsVm: SettingsViewModel, alreadySetUp: Boolean, on
                 )
                 BackupButtons(settingsVm, allowExport = false)
             }
+        }
+    }
+}
+
+/**
+ * 워치를 쓰는지 고르기 (#113). 쓴다면 워치 앱 설치 방법과 **지금 연결·설치 상태**를 3초마다 확인해 보여준다.
+ * 설치가 안 돼 있어도 넘어갈 수는 있다 (나중에 설치해도 된다). 고르는 것만 필수.
+ */
+@Composable
+private fun WatchStep(usesWatch: Boolean?, watch: WatchRepository, onChoose: (Boolean) -> Unit) {
+    var connected by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var installed by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(usesWatch) {
+        while (usesWatch == true) {
+            connected = watch.isWatchConnected()
+            installed = connected == true && watch.isWatchAppInstalled()
+            delay(3_000)
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(true to "⌚ 워치를 써요", false to "워치 없이 쓸게요").forEach { (value, label) ->
+                if (usesWatch == value) {
+                    Button(onClick = { onChoose(value) }, modifier = Modifier.weight(1f)) { Text("✓ $label") }
+                } else {
+                    OutlinedButton(onClick = { onChoose(value) }, modifier = Modifier.weight(1f)) { Text(label) }
+                }
+            }
+        }
+        when (usesWatch) {
+            true -> Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("워치 앱 설치하기", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "1. Galaxy Wearable 앱으로 워치를 이 폰과 연결해요.\n" +
+                            "2. 워치에 WatchOut 앱을 설치해요. (지금은 개발용이라 팀 PC에서 설치해요)\n" +
+                            "3. 워치에서 WatchOut 앱을 한 번 열고, 권한을 허용해요.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        when (connected) {
+                            null -> "확인 중…"
+                            false -> "⚠ 연결된 워치가 없어요"
+                            true -> "✅ 워치 연결됨"
+                        },
+                    )
+                    if (connected == true) {
+                        Text(if (installed == true) "✅ 워치 앱 설치됨" else "⚠ 워치에 WatchOut 앱이 아직 없어요 (나중에 설치해도 돼요)")
+                    }
+                }
+            }
+            false -> Card(Modifier.fillMaxWidth()) {
+                Text(
+                    "괜찮아요! 💬 채팅 탭에서 글자나 🎤 목소리로 '이리 와', '휴대폰 가져다줘'처럼 말하면 로봇카가 움직여요.\n" +
+                        "워치 넘어짐 감지는 쓸 수 없으니, 넘어지면 채팅으로 '도와줘'라고 말해 주세요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            null -> Unit
         }
     }
 }

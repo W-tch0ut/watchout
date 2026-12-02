@@ -46,6 +46,33 @@ object WatchLink {
 
     /** 메시지 하나의 크기 한도(약 100KB)보다 조금 작게. 제스처 6~8개쯤 */
     const val MAX_GESTURES_BYTES = 90_000
+
+    // 펫 채팅 (#113)
+    /** 폰 → 워치: 최근 대화 (DataItem, JSON 배열 [{"r":"u"|"p","t":글,"c":명령,"w":워치에서}]) */
+    const val PATH_CHAT = "/watchout/chat"
+
+    /** 워치 → 폰: 사용자가 워치로 한 말 (글자) */
+    const val MSG_CHAT = "/watchout/msg/chat"
+
+    /** 워치 → 폰: 워치로 녹음한 짧은 말 (m4a 바이트). 폰이 서버 음성 인식으로 글자로 바꿔 채팅에 넣는다 */
+    const val MSG_VOICE = "/watchout/msg/voice"
+
+    /** 워치 → 폰: 받아쓰기만 해 줘 (m4a 바이트). 워치가 글자를 확인한 뒤 [MSG_CHAT]으로 보낸다 (메시지 앱처럼) */
+    const val MSG_VOICE_PREVIEW = "/watchout/msg/voice_preview"
+
+    /** 폰 → 워치: [MSG_VOICE_PREVIEW]를 받아쓴 글자. 못 알아들었으면 빈 글자 */
+    const val MSG_VOICE_TEXT = "/watchout/msg/voice_text"
+
+    /** 폰 → 워치: 폰 앱 모드 ("patient" / "guardian" / ""). 보호자 모드면 워치는 감지를 끄고 안내만 */
+    const val PATH_ROLE = "/watchout/role"
+
+    /** 폰 → 워치: 로봇카 프로필 사진 (DataItem, [KEY_IMAGE]에 96px JPEG. 빈 배열이면 기본 그림) */
+    const val PATH_PET_AVATAR = "/watchout/pet_avatar"
+    const val KEY_IMAGE = "image"
+    const val KEY_NAME = "name"
+
+    /** 워치 앱이 설치돼 있으면 알리는 이름 (wear/res/values/wear.xml). 폰이 튜토리얼에서 설치 여부를 본다 */
+    const val WATCH_APP_CAPABILITY = "watchout_watch_app"
     const val GESTURES_TOO_BIG = "too_big"
     const val KEY_JSON = "json"
 

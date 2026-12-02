@@ -111,6 +111,7 @@ class SettingsViewModel(
     companion object {
         fun describe(r: RestoreResult): String = buildString {
             append("불러왔어요 ✅\n")
+            if (r.nameRestored) append("• 이름: 불러옴\n")
             append("• 응급 문자: ${if (r.smsRestored) "불러옴" else "백업에 없음"}\n")
             append("• 보호자: ${r.guardiansAdded}명 추가")
             if (r.guardiansSkipped > 0) append(" (이미 있거나 넘쳐서 ${r.guardiansSkipped}명 건너뜀)")
@@ -126,6 +127,7 @@ class SettingsViewModel(
 
         fun summary(d: BackupData): String = buildString {
             append("만든 날: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(d.createdAtMs))}\n")
+            d.name?.let { append("• 이름: $it\n") }
             append("• 응급 문자: ${d.sms.name.ifBlank { "(비어 있음)" }}\n")
             append("• 보호자: ${d.guardians.size}명\n")
             append("• 제스처: ${if (d.gesturesJson == null) "없음" else "있음"}")

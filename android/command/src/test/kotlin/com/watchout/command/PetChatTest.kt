@@ -1,0 +1,88 @@
+package com.watchout.command
+
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class PetChatTest {
+
+    private val sent = mutableListOf<RobotCommand>()
+    private var asked = 0
+
+    private fun engine(answer: PetAnswer? = null, carConnected: Boolean = true, fail: Boolean = false) = ChatEngine(
+        brain = PetBrain { _, _ ->
+            asked++
+            if (fail) error("offline")
+            answer ?: PetAnswer("멍?", null)
+        },
+        send = { sent += it; carConnected },
+        now = { 0L },
+    )
+
+    @Test
+    fun `정해진 말은 AI에게 묻지 않고 바로 보낸다`() = runTest {
+        val lines = engine().handle("이리 와", emptyList())
+
+        assertEquals(listOf(RobotCommand.Approach), sent)
+        assertEquals(0, asked)
+        assertEquals(ChatRole.USER, lines[0].role)
+        assertEquals("지금 갈게요.", lines[1].text)
+        assertEquals("이리 와", lines[1].commandLabel)
+    }
+
+    @Test
+    fun `낱말 해석기가 모르는 자연스러운 말은 AI에게 묻는다`() = runTest {
+        val e = engine(PetAnswer("폰 가져올게요 🦴", RobotCommand.Grab(GrabTarget.PHONE)))
+
+        val lines = e.handle("핸드폰 어디 있는지 모르겠네 좀 줄래", emptyList())
+
+        assertEquals(1, asked)
+        assertEquals(listOf<RobotCommand>(RobotCommand.Grab(GrabTarget.PHONE)), sent)
+        assertEquals("휴대폰 가져오기", lines[1].commandLabel)
+    }
+
+    @Test
+    fun `가져다줘만 하면 물건을 묻고, 다음 말에서 물건 이름만 들어도 된다`() = runTest {
+        val e = engine()
+        val ask = e.handle("가져다줘", emptyList())
+        assertTrue("무엇을" in ask[1].text)
+        assertTrue(sent.isEmpty())
+
+        e.handle("안경", ask)
+
+        assertEquals(listOf<RobotCommand>(RobotCommand.Grab(GrabTarget.GLASSES)), sent)
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun `인터넷이 없으면 낱말로 말해 달라고 안내한다`() = runTest {
+        val lines = engine(fail = true).handle("오늘 기분이 어때", emptyList())
+
+        assertTrue("이리 와" in lines[1].text)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `로봇카가 연결돼 있지 않으면 답장에 알린다`() = runTest {
+        val lines = engine(carConnected = false).handle("멈춰", emptyList())
+
+        assertTrue("연결돼 있지 않아서" in lines[1].text)
+    }
+
+    @Test
+    fun `서버 명령은 정해진 것만 받고 숫자 범위를 제한한다`() {
+        assertEquals(RobotCommand.Grab(GrabTarget.CUP), RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "cup")))
+        assertNull(RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "knife")))
+        assertNull(RobotCommand.fromWire(mapOf("cmd" to "call_119")))
+        assertEquals(RobotCommand.Move(100), RobotCommand.fromWire(mapOf("cmd" to "move", "dist_cm" to 5000)))
+        assertEquals(RobotCommand.Turn(-90), RobotCommand.fromWire(mapOf("cmd" to "turn", "angle_deg" to -90.0)))
+        assertNull(RobotCommand.fromWire(mapOf("cmd" to "turn", "angle_deg" to "왼쪽")))
+    }
+
+    @Test
+    fun `빈 말은 무시한다`() = runTest {
+        assertTrue(engine().handle("   ", emptyList()).isEmpty())
+    }
+}

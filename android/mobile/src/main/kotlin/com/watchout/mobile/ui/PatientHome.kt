@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 /** 본인(환자) 모드의 탭 */
 enum class PatientTab(val icon: String, val label: String) {
     CAR("🚗", "로봇카"),
+    CHAT("💬", "채팅"),
     GESTURES("✋", "제스처"),
     GUARDIANS("👪", "보호자"),
     SMS("✉️", "문자"),
@@ -28,15 +29,16 @@ enum class PatientTab(val icon: String, val label: String) {
  * 각 탭의 내용은 [content]가 그린다 (ViewModel을 MainActivity에서 만들어 넘기려고).
  */
 @Composable
-fun PatientHome(content: @Composable (PatientTab) -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(PatientTab.CAR) }
+fun PatientHome(tabs: List<PatientTab> = PatientTab.entries, content: @Composable (PatientTab) -> Unit) {
+    var saved by rememberSaveable { mutableStateOf(PatientTab.CAR) }
+    val tab = saved.takeIf { it in tabs } ?: tabs.first() // 워치를 안 쓰면 제스처 탭이 빠진다 (#113)
     Scaffold(
         bottomBar = {
             NavigationBar {
-                PatientTab.entries.forEach { t ->
+                tabs.forEach { t ->
                     NavigationBarItem(
                         selected = t == tab,
-                        onClick = { tab = t },
+                        onClick = { saved = t },
                         icon = { Text(t.icon) },
                         label = { Text(t.label) },
                     )

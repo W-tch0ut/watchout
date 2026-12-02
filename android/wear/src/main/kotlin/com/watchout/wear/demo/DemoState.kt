@@ -42,6 +42,24 @@ object DemoState {
     /** 내 제스처를 등록하는 동안에는 백그라운드 인식을 잠시 멈춘다 */
     var registering by mutableStateOf(false)
 
+    /** 펫 채팅 최근 대화 (#113). 폰이 보내 준다. 오래된 것이 앞 */
+    var chat by mutableStateOf<List<ChatLine>>(emptyList())
+
+    /** 채팅 🎤: 받아쓰기 단계 (#113). 메시지 앱처럼 ✈ → 말하기 → ✈ → 글 확인 → ✈ 보내기 */
+    var voicePhase by mutableStateOf(VoicePhase.IDLE)
+
+    /** 받아쓴 글 (보내기 전 확인용) */
+    var voiceDraft by mutableStateOf<String?>(null)
+
+    /** 로봇카 프로필 사진 (폰 설정에서 정한 것, 96px). 없으면 기본 그림 (#113) */
+    var petAvatar by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
+    /** 워치에서 보냈는데 폰 답을 아직 못 받은 말 */
+    var chatPending by mutableStateOf<String?>(null)
+
+    /** 폰 앱 모드 ("patient" / "guardian" / ""). 보호자면 감지를 끄고 안내만 (#113) */
+    var role by mutableStateOf("")
+
     /** 내 제스처 목록이 바뀌면 올린다. 서비스가 보고 다시 읽는다 */
     var gesturesVersion by mutableIntStateOf(0)
 
@@ -74,3 +92,9 @@ data class BeaconUi(val bright: Boolean, val secondsLeft: Int, val test: Boolean
 data class FallUi(val phase: Phase, val secondsLeft: Int, val message: String) {
     enum class Phase { ASKING, SENT, CONFIRMED, NOT_CONFIRMED, CANCELLED }
 }
+
+/** 펫 채팅 한 줄 (#113). [user]가 false면 펫(멍멍이)의 답장 */
+data class ChatLine(val user: Boolean, val text: String, val command: String?, val fromWatch: Boolean, val timeMs: Long = 0)
+
+/** 워치 채팅 🎤 받아쓰기 단계 */
+enum class VoicePhase { IDLE, RECORDING, TRANSCRIBING, CONFIRM }

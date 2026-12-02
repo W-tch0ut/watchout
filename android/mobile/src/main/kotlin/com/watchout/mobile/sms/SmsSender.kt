@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 
 /**
@@ -41,12 +43,24 @@ class AndroidSmsSender(context: Context) : SmsSender {
         ) {
             throw SecurityException("SEND_SMS 권한이 없어요")
         }
-        val manager: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            appContext.getSystemService(SmsManager::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            SmsManager.getDefault()
+        // 듀얼 심 폰은 "기본 문자 유심"이 빈 슬롯으로 잡혀 있으면 보내기가 실패한다 (S24+에서 실제로 생긴 문제).
+        // 그래서 기본 문자 유심 → 기본 통화 유심 → 기본 데이터 유심 순서로, 처음 성공하는 것으로 보낸다.
+        // (유심 목록을 직접 보려면 전화 상태 권한이 더 필요해서, 권한 없이 알 수 있는 기본값들만 쓴다)
+        var last: Exception? = null
+        for (manager in candidateManagers()) {
+            try {
+                sendWith(manager, phone, text)
+                return
+            } catch (e: Exception) {
+                last = e
+                // 번호·내용은 남기지 않고 오류 종류만 남긴다
+                Log.w(TAG, "문자 보내기 실패 (${e.javaClass.simpleName}), 다른 유심으로 다시 시도")
+            }
         }
+        throw last ?: IllegalStateException("문자를 보낼 유심이 없어요")
+    }
+
+    private fun sendWith(manager: SmsManager, phone: String, text: String) {
         // 한글 문자는 70자가 넘으면 여러 개로 나눠 보낸다 (받는 폰에서는 하나로 합쳐 보인다)
         val parts = manager.divideMessage(text)
         if (parts.size == 1) {
@@ -54,5 +68,34 @@ class AndroidSmsSender(context: Context) : SmsSender {
         } else {
             manager.sendMultipartTextMessage(phone, null, parts, null, null)
         }
+    }
+
+    /** 보내 볼 유심 순서: 기본(문자) → 기본 통화 → 기본 데이터. 같은 유심은 한 번만 */
+    private fun candidateManagers(): List<SmsManager> {
+        val default: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appContext.getSystemService(SmsManager::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+        val subIds = listOf(
+            SubscriptionManager.getDefaultVoiceSubscriptionId(),
+            SubscriptionManager.getDefaultDataSubscriptionId(),
+            SubscriptionManager.getDefaultSubscriptionId(),
+        ).filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it != SubscriptionManager.getDefaultSmsSubscriptionId() }
+            .distinct()
+        val others = subIds.map { id ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                appContext.getSystemService(SmsManager::class.java).createForSubscriptionId(id)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getSmsManagerForSubscriptionId(id)
+            }
+        }
+        return listOf(default) + others
+    }
+
+    private companion object {
+        const val TAG = "SmsSender"
     }
 }

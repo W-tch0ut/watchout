@@ -1,5 +1,7 @@
 package com.watchout.mobile.car
 
+import com.watchout.mobile.chat.ChatHub
+
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -42,6 +44,9 @@ class WatchMessageListener : WearableListenerService() {
             }
             WatchLink.MSG_REG_STATE -> WatchLink.parseRegState(text)?.let { CarHub.reg.value = it }
             WatchLink.MSG_GESTURES_DATA -> CarHub.gestureExport.value = text
+            WatchLink.MSG_CHAT -> ChatHub.say(applicationContext, text, fromWatch = true)
+            WatchLink.MSG_VOICE -> ChatHub.hear(applicationContext, event.data, fromWatch = true)
+            WatchLink.MSG_VOICE_PREVIEW -> ChatHub.transcribeForWatch(applicationContext, event.data)
         }
     }
 

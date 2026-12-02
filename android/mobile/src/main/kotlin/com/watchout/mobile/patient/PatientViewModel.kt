@@ -164,6 +164,11 @@ class PatientViewModel(
         }
     }
 
+    /** 보호자 연락처를 지운 뒤, 그 보호자에게 언제 지웠는지 문자로 알린다 (#113 삭제 안전장치) */
+    fun notifyRemoved(guardian: Guardian) {
+        trySms(guardian.phone, SmsMessages.guardianRemoved(patientName, guardian.name, clock()))
+    }
+
     fun dismissInvite() = _state.update { it.copy(invite = null) }
 
     fun dismissEmergency() = _state.update { it.copy(emergency = null) }
