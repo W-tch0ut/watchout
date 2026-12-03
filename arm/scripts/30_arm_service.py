@@ -21,11 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
 from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
-from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped  # noqa: E402
-from arm_skills import ArmSkills  # noqa: E402
+from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_speeds  # noqa: E402
+from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from grab_service import camera_names  # noqa: E402
-from soarm import Robot  # noqa: E402
+from soarm import Robot, RobotError  # noqa: E402
 from soarm.robot import deg_to_pos  # noqa: E402
 
 WRIST_TOPIC = "/arm/wrist_cam/image/compressed"
@@ -35,9 +35,17 @@ CAMERA_FPS = 10  # 손목 카메라 화면을 보내는 빠르기 (보기용이�
 FOLD_SPEED = 300
 # high 자세: 손목 카메라를 가장 높이 들고 정면(위아래 0°)을 보는 관절 값 (서보값, 관절 2·3·4).
 # 2026-12-02 이 팔의 calibration.json 범위 안에서 기구학으로 찾음: 카메라 약 바닥 48cm, 받침 앞 23cm.
-# 팔이 35cm보다 높아지므로 차가 서 있을 때만 쓴다. 천천히(SLOW) 움직인다.
+# 팔이 35cm보다 높아지므로 차가 서 있을 때만 쓴다.
 HIGH_LOOK = {2: 1881, 3: 1212, 4: 3052}
-HIGH_SPEED = 70
+# 펼치기 속도 (가장 많이 움직이는 관절 기준). 70(SLOW)은 접힌 자세에서 약 29초 걸려 너무
+# 느렸다 (2026-12-03 실물). 250이면 약 8초.
+HIGH_SPEED = 250
+# high·high_wide에서 펴고 접을 때는 관절마다 속도를 나눠 모두 같이 도착하게 한다 (synced_speeds).
+# 계산상 팔이 늘 받침보다 약 7cm 앞 (성완님 접기 순서로는 받침 뒤 19cm까지 가서 차가 넘어질 뻔함).
+# 구간을 나눠 멈췄다 가는 방식은 계단처럼 덜컥거려서(2026-12-03 실물) 한 번에 움직인다.
+MIN_JOINT_SPEED = 20  # 조금만 움직이는 관절도 이 속도 이상 (0은 서보가 최고 속도로 해석)
+# 어깨·팔꿈치가 HIGH_LOOK에서 이 각도 안이면 high로 보고 위처럼 접는다
+RAISED_TOL_DEG = 20.0
 # high 자세의 손목 비틀기 = 가르친 look 자세 값 + 이 각도. look 값 그대로면 화면이 약 11° 기울었다
 # (2026-12-02 실물, 문틀 세로선으로 재서 +12°에서 0°).
 HIGH_ROLL_OFFSET_DEG = 12.0
@@ -146,17 +154,63 @@ class RealActions:
             self._running.clear()
 
     def pose(self, name):
-        if name == "fold":
+        if name == "fold" and self._is_raised():
+            self._act(self._move_synced, fold_goals(self.bot), "접기", FOLD_SPEED)
+        elif name == "fold":
             self._act(self.skills.fold, FOLD_SPEED)
         elif name in ("high", "high_wide"):
             # 손목 비틀기: 화면이 수평이 되는 값 (가르친 look 값 + 자세별 보정)
             offset = WIDE_ROLL_DEG if name == "high_wide" else HIGH_ROLL_OFFSET_DEG
             roll = self._taught_roll("look") + round(offset * TICKS_PER_DEG)
             goals = {**HIGH_LOOK, 5: roll}
-            self._act(lambda: self.skills._move(goals, name, HIGH_SPEED))
+            self._act(self._move_synced, goals, name, HIGH_SPEED)
         else:
             self._act(self.skills.pose, name)
         self.stream.set_upright(name != "high_wide")
+
+    def _is_raised(self):
+        """어깨·팔꿈치가 high 자세 근처인가. 기억하지 않고 지금 값으로 본다
+        (서비스를 다시 켰을 때도 맞게. pan·tilt·twist는 어깨·팔꿈치를 바꾸지 않는다)"""
+        near = round(RAISED_TOL_DEG * TICKS_PER_DEG)
+        return all(abs(self._present(sid) - HIGH_LOOK[sid]) <= near for sid in (2, 3))
+
+    def _move_synced(self, goals, label, speed):
+        """관절마다 움직일 양에 맞춰 속도를 나눠, 모두 같이 출발해 같이 도착한다 (멈춤 없이 한 번에).
+        ArmSkills._move는 모든 관절에 같은 속도를 주므로, 기다리는 부분만 같은 규칙으로 따로 한다."""
+        start = {sid: self._present(sid) for sid in goals}
+        speeds = synced_speeds(start, goals, speed, MIN_JOINT_SPEED)
+        self.skills._check_quit()
+        for sid, sp in speeds.items():
+            self.bot._set_speed(sid, sp)
+        goals = {sid: self.bot._clamp(sid, pos) for sid, pos in goals.items()}
+        self.bot._goals = goals
+        self.bot.driver.set_all_positions(goals)
+        far = max(abs(goals[sid] - start[sid]) for sid in goals)
+        deadline = time.time() + 8.0 + far / speed * 1.5
+        prev, still_since = None, None
+        while True:
+            self.skills._check_quit()  # stop이 오면 그 자리에 멈추고 Stopped
+            pos = self.bot.positions()
+            err = max(abs(pos[sid] - g) for sid, g in goals.items() if pos.get(sid) is not None)
+            if err / TICKS_PER_DEG <= ARRIVE_DEG:
+                break
+            if prev is not None and all(
+                pos.get(sid) is not None
+                and prev.get(sid) is not None
+                and abs(pos[sid] - prev[sid]) <= 2
+                for sid in goals
+            ):
+                still_since = still_since or time.time()
+                if time.time() - still_since > 0.7:  # 막혀서 안 움직임
+                    break
+            else:
+                still_since = None
+            prev = pos
+            if time.time() > deadline:
+                self.log(f"  ⚠ {label}: 시간 초과 (남은 차이 {err / TICKS_PER_DEG:.1f}°)")
+                break
+            time.sleep(0.05)
+        self.log(f"  → {label}")
 
     def _taught_roll(self, name):
         """가르친 자세의 손목 비틀기 서보값 (카메라가 수평으로 보이는 값)"""
@@ -168,15 +222,29 @@ class RealActions:
     def look(self, pan_deg):
         def go():
             self.skills.look()
-            # 받침(관절 1)만 돌린다. 관절 각도는 +가 차의 오른쪽이라(2026-12-02 실물 확인:
-            # -30°가 차 뒤에서 볼 때 왼쪽) 팀 규칙(pan_deg +가 왼쪽)에 맞춰 부호를 뒤집는다.
-            self.skills._move({1: deg_to_pos(-pan_deg)}, f"둘러보기 {pan_deg:+.0f}°")
+            self._pan_base(pan_deg)
 
         self._act(go)
 
+    def pan(self, pan_deg):
+        """지금 자세 그대로 받침만 돌린다 (high_wide로 둘러보며 물건 찾기)"""
+        self._act(self._pan_base, pan_deg)
+
+    def _pan_base(self, pan_deg):
+        # 받침(관절 1)만 돌린다. 관절 각도는 +가 차의 오른쪽이라(2026-12-02 실물 확인:
+        # -30°가 차 뒤에서 볼 때 왼쪽) 팀 규칙(pan_deg +가 왼쪽)에 맞춰 부호를 뒤집는다.
+        self.skills._move({1: deg_to_pos(-pan_deg)}, f"받침 {pan_deg:+.0f}°")
+
+    def _present(self, sid):
+        """서보 지금 값. 못 읽으면(모터 전원·선 문제) 알아보기 쉬운 오류로 멈춘다"""
+        value = self.bot.positions().get(sid)
+        if value is None:
+            raise RobotError(f"관절 {sid} 값을 못 읽었어요 (팔 12V 전원선·3핀 케이블 확인)")
+        return value
+
     def tilt(self, deg):
         def go():
-            now = self.bot.positions()[4]
+            now = self._present(4)
             goal = round(now + WRIST_UP_SIGN * deg * TICKS_PER_DEG)
             self.skills._move({4: goal}, f"손목 {deg:+.0f}°")
 
@@ -184,7 +252,7 @@ class RealActions:
 
     def twist(self, deg):
         def go():
-            now = self.bot.positions()[5]
+            now = self._present(5)
             self.skills._move({5: round(now + deg * TICKS_PER_DEG)}, f"손목 비틀기 {deg:+.0f}°")
 
         self._act(go)
