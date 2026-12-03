@@ -28,6 +28,9 @@ FAST, SLOW = 200, 70  # 서보 속도 (틱/초). 물체 · 사람 가까이에�
 # 물체 위 이 높이(잡는 높이 기준)에서 위치를 맞추고 내려감. 키 큰 물체는 MOBILE_ARM_ABOVE=0.10 처럼 높여야
 # 손가락이 물체 윗면을 치지 않음 (2026-12-02 높이 7.5cm 막대가 6cm 에서 쓰러짐). 16 보정도 같은 값으로 할 것
 ABOVE = float(os.environ.get("MOBILE_ARM_ABOVE", "0.06"))
+# 위치 맞춤 뒤 내려가기 직전에 옆으로 더 옮기는 거리 (cm, 팔 왼쪽 + = 차 앞에서 볼 때 오른쪽).
+# 2026-12-03 ㄴ자 주황 막대: 손가락이 기둥 왼쪽에 반쯤 걸려 아슬아슬 → 1.0 으로 5번 연속 성공
+GRIP_DY = float(os.environ.get("MOBILE_ARM_GRIP_DY", "0")) / 100
 ARRIVE_DEG = 2.0  # 목표와 이만큼 안이면 도착
 ALIGN_TRIES = 4  # 손목 카메라 위치 맞춤: 최대 몇 번 고치나
 ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉뚱한 것을 보고 있음 → 그만
@@ -293,6 +296,9 @@ class ArmSkills:
             if fixed is None:
                 return False
             x, y = fixed
+            if GRIP_DY:  # 옆으로 조금 옮겨 손가락이 기둥 가운데를 쥐게
+                y += GRIP_DY
+                self.reach((x, y, z + ABOVE), SLOW, f"옆으로 {GRIP_DY * 100:+.1f}cm")
             xyz = (x, y, z)
         self.reach((x, y, z), SLOW, "물체 높이")
         self.grip(CLOSE)

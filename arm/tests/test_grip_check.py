@@ -141,3 +141,25 @@ def test_success_has_no_reason(monkeypatch):
     s = picker(30.0, 200, moves=[(0.0, 0.0)])
     assert s.pick_at((0.24, 0.0, -0.09), names=["orange"])
     assert s.fail_reason == "" and s.align_cm == 0.0
+
+
+def _grab_heights(monkeypatch, grip_dy):
+    """GRIP_DY 를 정해 집기를 흉내 내고, 팔이 '물체 높이' 로 내려간 자리 (x, y) 를 돌려줌"""
+    import arm_skills
+
+    no_wait(monkeypatch)
+    monkeypatch.setattr(arm_skills, "GRIP_DY", grip_dy)
+    s = picker(30.0, 200, moves=[(0.0, 0.0)])
+    went = []
+    s.reach = lambda xyz, _speed, label: went.append((label, xyz))  # 어디로 갔는지 적기
+    assert s.pick_at((0.24, 0.0, -0.09), names=["orange"])
+    return [xyz[:2] for label, xyz in went if label == "물체 높이"][0]
+
+
+def test_grip_dy_zero_goes_straight_down(monkeypatch):
+    assert _grab_heights(monkeypatch, 0.0) == (0.24, 0.0)  # 기본: 맞춘 자리 그대로 내려감
+
+
+def test_grip_dy_shifts_sideways(monkeypatch):
+    x, y = _grab_heights(monkeypatch, 0.01)  # 1cm (팔 왼쪽 + = 차 앞에서 볼 때 오른쪽)
+    assert x == 0.24 and abs(y - 0.01) < 1e-9

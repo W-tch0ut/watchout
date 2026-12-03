@@ -123,6 +123,9 @@ opt 물건 이름이 있고 손목 카메라 보정됨
             Skills -> Bot : 고친 위치로 이동 (천천히)
         end
     end
+    opt GRIP_DY ≠ 0 (MOBILE_ARM_GRIP_DY, cm)
+        Skills -> Bot : 옆으로 GRIP_DY 옮기기 (팔 왼쪽 + = 차 앞에서 볼 때 오른쪽)
+    end
 end
 
 Skills -> Bot : 물체 높이로 내려가기 (천천히)
