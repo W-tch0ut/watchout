@@ -57,15 +57,21 @@ def hailo_ready():
 
 class MultiDetector:
     """인식기 여러 개의 결과를 합침. 첫 번째 = 사람 감지(안전)용 기본 모델, 다음 = 내 물체 모델.
+    기본 모델은 80가지를 다 알지만 여기서는 '사람' 만 남긴다
+    (안 그러면 기본 모델의 cell phone · suitcase · cup 같은 상자가 섞여서 팔이 엉뚱한 것을 집으러 감).
     하나라도 오류가 나면 오류를 그대로 올려 보냄 → watcher 가 '위험' 으로 보고 팔을 멈춤"""
+
+    BASE_KEEP = ("person",)  # 기본 모델에서 남길 이름
 
     def __init__(self, detectors):
         self.detectors = detectors
-        self.names = [n for d in detectors for n in d.names]
+        self.names = list(self.BASE_KEEP) + [n for d in detectors[1:] for n in d.names]
 
     def detect(self, frame):
-        found = []
-        for d in self.detectors:
+        found = [
+            f for f in self.detectors[0].detect(frame) if f["name"] in self.BASE_KEEP
+        ]  # 기본 모델: 사람만
+        for d in self.detectors[1:]:  # 내 모델: 전부
             found += d.detect(frame)
         return found
 

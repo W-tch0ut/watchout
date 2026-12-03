@@ -77,6 +77,8 @@ MY_BASE_PT = MODELS_DIR / f"{MY_BASE_NAME}.pt"  # 학습 출발점 (공식 모�
 MY_MODEL_PT = MODELS_DIR / "my_best.pt"  # 13_train.py 결과 (PC · CPU 용)
 MY_MODEL_HEF = MODELS_DIR / "my_best.hef"  # Hailo 용으로 바꾼 것 (14_export_for_hailo.py → 변환)
 MY_LABELS = MODELS_DIR / "my_best.labels.json"  # 내 모델의 이름 목록 (순서 중요, 13 이 만듦)
+# GPU 서버 학습 (28_gpu_train_ui.py). 접속은 SSH 열쇠로만 — 비밀번호는 여기 적지 않기
+GPU_HOST = os.environ.get("MOBILE_ARM_GPU_HOST", "")  # 공개 저장소 → 주소는 각자 PC 환경변수로만
 
 # ── 집을 물체 ───────────────────────────────────────────────────────────
 TARGET_CLASSES = ["cup", "bottle", "sports ball"]  # 기본 모델이 아는 이름 중 집을 것

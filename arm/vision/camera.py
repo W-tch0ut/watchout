@@ -17,8 +17,12 @@ def open_capture(source, size=(640, 480)):
     src = int(source) if str(source).isdigit() else source
     if sys.platform.startswith("win") and isinstance(src, int):
         cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)  # 윈도우: 빨리 열리는 방식
-    elif sys.platform.startswith("linux") and isinstance(src, int):
-        cap = cv2.VideoCapture(src, cv2.CAP_V4L2)  # 라즈베리파이(USB 카메라)
+    elif sys.platform.startswith("linux") and (
+        isinstance(src, int) or str(src).startswith("/dev/")
+    ):
+        cap = cv2.VideoCapture(
+            src, cv2.CAP_V4L2
+        )  # 라즈베리파이(USB 카메라, 번호 · /dev 경로) — GStreamer 경고 없이 바로
     else:
         cap = cv2.VideoCapture(src)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])

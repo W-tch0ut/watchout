@@ -20,6 +20,14 @@ import numpy as np
 import config
 
 CALIB_FILE = config.DATA_DIR / "grip_cam.json"
+
+
+def calib_file(name):
+    """물건마다 보정 파일 따로 (보이는 자리가 물체 높이에 따라 달라서).
+    주황 막대 등 색('color') · 'any' 는 예전처럼 grip_cam.json, 우리 물건은 grip_cam_<이름>.json (예: grip_cam_remote.json)"""
+    return CALIB_FILE if name in ("color", "any") else config.DATA_DIR / f"grip_cam_{name}.json"
+
+
 DONE_PX = 6  # 목표와 이 픽셀 안이면 '맞음'
 MAX_STEP = 0.03  # 한 번에 최대 3cm 만 고침 (잘못 본 경우 크게 엇나가지 않게)
 GAIN = 0.8  # 계산한 양의 80% 만 움직임 (넘치지 않고 천천히 다가감)

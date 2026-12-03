@@ -28,8 +28,8 @@ from arm_port import arm_port  # noqa: E402
 from arm_skills import ABOVE, OPEN, SLOW, ArmSkills  # noqa: E402
 from soarm import Robot, RobotError  # noqa: E402
 from vision.camera import Camera  # noqa: E402
-from vision.detector import make_detector  # noqa: E402
-from vision.grip_align import CALIB_FILE, GripAligner, solve_calibration  # noqa: E402
+from vision.detector import Detector, load_my_labels, make_detector  # noqa: E402
+from vision.grip_align import GripAligner, calib_file, solve_calibration  # noqa: E402
 
 DELTA = 0.02  # 보정 때 옮기는 양 (2cm)
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -46,7 +46,14 @@ if "--conf" in sys.argv:  # 위에서 본 물체는 확신도가 낮게 나와�
     config.CONFIDENCE = float(sys.argv[sys.argv.index("--conf") + 1])  # 이 프로그램 안에서만 바뀜
 print("손목 카메라 · AI 준비 중...")
 cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
-det = make_detector()
+CALIB_FILE = calib_file(name)  # 물건마다 따로 저장 (예: data/grip_cam_remote.json)
+if name == "color":
+    det = None  # 색으로 찾음 → AI 안 씀
+elif config.MY_LABELS.exists() and name in load_my_labels():
+    # 우리 물건 (컵 · 안경 · 휴대폰 · 리모컨) → 내 모델, CPU
+    det = Detector(model_path=config.MY_MODEL_PT)
+else:  # (Hailo 는 차 프로그램과 같이 쓰므로 여기서는 잡지 않음)
+    det = make_detector()
 EDGE = 4  # 화면 테두리에서 이 픽셀 안에 닿은 상자 = 집게 일부일 수 있음
 
 
@@ -56,9 +63,12 @@ def find_color(frame, min_area=1500):
     import numpy as np
 
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)  # 색을 '색상 · 진하기 · 밝기' 로
-    mask = cv2.inRange(hsv, (0, 120, 80), (22, 255, 255)) | cv2.inRange(
-        hsv, (165, 120, 80), (180, 255, 255)
-    )
+    if "--blue" in sys.argv:  # 파란 물체 (파란 스펀지 공 등)
+        mask = cv2.inRange(hsv, (95, 120, 50), (130, 255, 255))  # 색상 95~130 = 파랑
+    else:  # 기본: 주황 · 빨강
+        mask = cv2.inRange(hsv, (0, 120, 80), (22, 255, 255)) | cv2.inRange(
+            hsv, (165, 120, 80), (180, 255, 255)
+        )
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))  # 작은 점(잡음) 지우기
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
@@ -118,7 +128,7 @@ try:
     skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, "물체 자리 위")
     skills.reach((X0, 0.0, Z_OBJ), SLOW, "바닥 근처")
     input(f"① '{name}' 을 벌린 집게 사이 '정중앙' 에 놓고, 손을 뺀 뒤 Enter: ")
-    skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, "6cm 위로")
+    skills.reach((X0, 0.0, Z_OBJ + ABOVE), SLOW, f"{ABOVE * 100:.0f}cm 위로")
 
     print("② 정중앙 위치 보기")
     pc = where()

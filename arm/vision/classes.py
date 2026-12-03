@@ -10,6 +10,8 @@ import re
 from pathlib import Path
 
 DEFAULT_KO = {"cup": "컵", "phone": "휴대폰", "remote": "리모컨", "glasses": "안경 케이스"}
+# 물체 이름이 아닌 '사진 묶음' 폴더 (dataset/images/<이름>/) — 물체 목록(classes.txt)에는 넣지 않음
+PHOTO_GROUPS = [("background", "∅ 물체 없음 (빈 바닥 · 모르는 물건)"), ("mixed", "★ 여러 개 함께")]
 NAME_RULE = re.compile(
     r"[a-z][a-z0-9_]{0,30}"
 )  # 영어 소문자로 시작, 영어 · 숫자 · _ (학습 프로그램 규칙)
@@ -42,6 +44,8 @@ def check_new(en: str, names: list):
         return "영어 소문자로 시작하고, 영어 · 숫자 · _ 만 쓸 수 있어요 (예: medicine, tv_remote)"
     if en in names:
         return f"'{en}' 은 이미 있는 물체예요"
+    if en in dict(PHOTO_GROUPS):
+        return f"'{en}' 은 사진 묶음 폴더 이름이라 물체 이름으로 쓸 수 없어요"
     if en == "person":
         return "'person'(사람)은 기본 모델이 이미 찾아서 따로 배울 필요가 없어요"
     return None
