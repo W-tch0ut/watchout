@@ -1,0 +1,40 @@
+' 바닥 위치 보정 (car/floor_map.py, #136)
+' 가져오기 1단계(물건 찾기)가 찾은 손목 카메라 화면 위치 → 차 중심 기준 바닥 위치 (앞 +, 왼쪽 +, m)
+' 카메라·모터에 접근하지 않는 계산만 있다. 보정값은 floor_map.json (차마다 다름, 차에만 둔다).
+@startuml
+skinparam classAttributeIconSize 0
+
+class FloorPoint <<data>> {
+    + u: float
+    + v: float
+    + x_m: float
+    + y_m: float
+}
+
+class FloorMaps {
+    + by_tilt: dict[float, ndarray]
+    + axis_x_m: float
+    + locate(box: tuple[float, float, float, float], pan_deg: float, tilt_deg: float): tuple[float, float] | None
+    + save(path: Path): None
+    + {static} load(path: Path): FloorMaps
+}
+
+class floor_map_module <<module>> {
+    + DEFAULT_ARM_AXIS_X_M: float = -0.03
+    + MIN_POINTS: int = 4
+    + fit_floor_map(points: Sequence[FloorPoint]): ndarray
+    + pixel_to_floor(h: ndarray, u: float, v: float): tuple[float, float] | None
+    + rotate_about_axis(x_m: float, y_m: float, pan_deg: float, axis_x_m: float): tuple[float, float]
+    + floor_contact(box: tuple[float, float, float, float]): tuple[float, float]
+}
+
+floor_map_module ..> FloorPoint : fit_floor_map()
+FloorMaps --> floor_map_module : floor_contact()\npixel_to_floor()\nrotate_about_axis()
+
+note right of FloorMaps
+  locate():
+  1. 숙임 각도(tilt_deg)의 3×3 행렬을 고른다 (없으면 None)
+  2. 상자 아래쪽 가운데 → 바닥 (지평선 위면 None)
+  3. 받침 각도(pan_deg)만큼 받침 축을 중심으로 돌린다
+end note
+@enduml
