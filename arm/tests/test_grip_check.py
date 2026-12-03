@@ -69,3 +69,75 @@ def test_gripper_load_none_when_unreadable():
     r = Robot.__new__(Robot)
     r.driver = FakeDriver([None] * 5)
     assert r.gripper_load() is None
+
+
+# ── 실패 이유 기록 (fail_reason · align_cm) ─────────────────────────────
+
+
+class FakeAligner:
+    """손목 카메라 위치 맞춤 흉내: 정해 둔 이동량을 차례로 돌려줌 (None = 안 보임)"""
+
+    ready = True
+
+    def __init__(self, moves):
+        self.moves = iter(moves)
+
+    def step(self, _names, _base_angle=0.0):
+        return next(self.moves)
+
+
+def picker(pct, load, moves=None):
+    s = skills(FakeBot(pct, load))
+    s.grip = lambda *_a, **_k: None  # 팔을 실제로 움직이는 부분은 흉내만
+    s.reach = lambda *_a, **_k: None
+    s._ease_grip = lambda: None  # 단단한 물체 힘 풀기도 흉내만
+    s.aligner = FakeAligner(moves) if moves is not None else None
+    s.sim = None
+    return s
+
+
+def no_wait(monkeypatch):
+    import arm_skills
+
+    monkeypatch.setattr(arm_skills.time, "sleep", lambda _s: None)  # 기다리는 시간 없애기
+    monkeypatch.setattr(arm_skills, "check_reach", lambda _xyz: (True, ""))
+
+
+def test_reason_out_of_reach(monkeypatch):
+    import arm_skills
+
+    monkeypatch.setattr(arm_skills, "check_reach", lambda _xyz: (False, "너무 멂"))
+    s = picker(1.0, 40)
+    assert not s.pick_at((0.5, 0.0, -0.09))
+    assert s.fail_reason == "닿지 않음: 너무 멂"
+
+
+def test_reason_not_seen(monkeypatch):
+    no_wait(monkeypatch)
+    s = picker(1.0, 40, moves=[None])
+    assert not s.pick_at((0.24, 0.0, -0.09), names=["orange"])
+    assert s.fail_reason.startswith("카메라에 안 보임")
+
+
+def test_reason_too_far(monkeypatch):
+    # 오전 시험 의심 경우: 한 번에 4cm 씩 두 번 고치려 함 → 처음 자리에서 8cm > 6cm → 그만
+    no_wait(monkeypatch)
+    s = picker(1.0, 40, moves=[(0.04, 0.0), (0.04, 0.0)])
+    assert not s.pick_at((0.24, 0.0, -0.09), names=["orange"])
+    assert s.fail_reason.startswith("위치 차이 8.0cm")
+    assert s.align_cm == 8.0
+
+
+def test_reason_closed_empty(monkeypatch):
+    no_wait(monkeypatch)
+    s = picker(1.0, 40, moves=[(0.01, 0.0), (0.0, 0.0)])
+    assert not s.pick_at((0.24, 0.0, -0.09), names=["orange"])
+    assert s.fail_reason.startswith("닫았는데 빈손")
+    assert s.align_cm == 1.0  # 1cm 고친 뒤 맞음
+
+
+def test_success_has_no_reason(monkeypatch):
+    no_wait(monkeypatch)
+    s = picker(30.0, 200, moves=[(0.0, 0.0)])
+    assert s.pick_at((0.24, 0.0, -0.09), names=["orange"])
+    assert s.fail_reason == "" and s.align_cm == 0.0

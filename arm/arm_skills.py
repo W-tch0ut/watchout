@@ -135,6 +135,8 @@ class ArmSkills:
         self.should_quit = should_quit  # True = 완전히 그만 (비상정지)
         self.log = log
         self.holding = False  # 지금 물건을 들고 있나
+        self.fail_reason = ""  # 마지막 pick_at 이 실패한 이유 (성공이면 "") — 시험 기록용
+        self.align_cm = None  # 마지막 위치 맞춤에서 처음 자리보다 고친 거리 (cm, 안 했으면 None)
 
     # ── 기본: 목표까지 안전하게 이동 ───────────────────────────────────────
     def _move(self, goals, label, speed=FAST, timeout=None):
@@ -252,15 +254,19 @@ class ArmSkills:
             move = self.aligner.step(names, math.atan2(y, x))
             if move is None:
                 self.log("  ✗ 손목 카메라에 물체가 안 보임")
+                self.fail_reason = f"카메라에 안 보임 ({i}번째 사진)"
                 return None
             if move == (0.0, 0.0):
-                self.log(
-                    f"  ✓ 위치 맞춤 끝 (처음 위치에서 {math.hypot(x - x0, y - y0) * 100:.1f}cm 고침)"
-                )
+                self.align_cm = round(math.hypot(x - x0, y - y0) * 100, 1)
+                self.log(f"  ✓ 위치 맞춤 끝 (처음 위치에서 {self.align_cm:.1f}cm 고침)")
                 return x, y
             x, y = x + move[0], y + move[1]
-            if math.hypot(x - x0, y - y0) > ALIGN_MAX:  # 너무 많이 고쳐야 함 = 다른 것을 보고 있음
+            self.align_cm = round(math.hypot(x - x0, y - y0) * 100, 1)
+            if self.align_cm > ALIGN_MAX * 100:  # 너무 많이 고쳐야 함 = 다른 것을 보고 있음
                 self.log(f"  ✗ 위치 차이가 {ALIGN_MAX * 100:.0f}cm 넘음 → 집지 않음")
+                self.fail_reason = (
+                    f"위치 차이 {self.align_cm:.1f}cm > {ALIGN_MAX * 100:.0f}cm ({i}번째)"
+                )
                 return None
             self.reach(
                 (x, y, z + ABOVE),
@@ -274,9 +280,11 @@ class ArmSkills:
         """물체 위치 xyz 에서 집기. 성공하면 True (실제로 무언가 잡혔는지 그리퍼로 확인).
         names 를 주고 손목 카메라 보정이 되어 있으면, 내려가기 전에 손목 카메라로 위치를 맞춘다"""
         x, y, z = xyz
+        self.fail_reason, self.align_cm = "", None  # 이번 시도 기록 새로
         ok, why = check_reach((x, y, z + ABOVE))
         if not ok:
             self.log(f"  ✗ 집기 불가: {why}")
+            self.fail_reason = f"닿지 않음: {why}"
             return False
         self.grip(OPEN)
         self.reach((x, y, z + ABOVE), FAST, "물체 위")
@@ -293,9 +301,13 @@ class ArmSkills:
         if self.sim:  # 가짜 팔: 가상 세계가 잡혔는지 정함
             self.holding = self.sim.grasp(xyz)
             pct = 30.0 if self.holding else 0.0
+        if not self.holding:
+            self.fail_reason = f"닫았는데 빈손 (그리퍼 {pct:.0f}%)"
         self.reach((x, y, z + ABOVE), SLOW, "들어 올림")
         if self.holding and not self.sim:  # 들어 올린 뒤에도 쥐고 있나 다시 확인
             self.holding, _ = self._holding("들어 올린 뒤")
+            if not self.holding:
+                self.fail_reason = "들어 올리다 놓침"
         self.log(f"  {'✓ 잡았음' if self.holding else '✗ 못 잡음'} (그리퍼 {pct:.0f}%)")
         if not self.holding:
             self.grip(OPEN)

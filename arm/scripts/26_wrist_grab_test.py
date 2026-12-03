@@ -111,6 +111,24 @@ NOTE = (
     sys.argv[sys.argv.index("--note") + 1] if "--note" in sys.argv else ""
 )  # 기록용 메모 (예: 패드없음)
 TRIALS = config.DATA_DIR / "grab_trials.csv"  # 시험마다 한 줄씩 쌓이는 기록 (엑셀로 열림)
+HEADER = "시각,회차,결과,그리퍼%,모터힘,걸린초,낮춤cm,메모,보는높이cm,맞춤cm,실패이유"
+
+
+def write_trial(values):
+    """기록 파일에 한 줄 더하기. 예전 파일(맞춤cm·실패이유 칸 없음)이면 제목 줄만 새로 바꾼다 (예전 줄은 그대로)"""
+    if TRIALS.exists():
+        lines = TRIALS.read_text(encoding="utf-8-sig").splitlines()
+        if lines and lines[0] != HEADER:
+            TRIALS.write_text("\n".join([HEADER] + lines[1:]) + "\n", encoding="utf-8-sig")
+    else:
+        TRIALS.write_text(HEADER + "\n", encoding="utf-8-sig")  # utf-8-sig = 엑셀에서 한글 안 깨짐
+    cells = [
+        "" if v is None else str(v).replace(",", " ") for v in values
+    ]  # 쉼표는 칸이 밀리므로 빈칸으로
+    with open(TRIALS, "a", encoding="utf-8") as f:  # 이어 쓸 때는 BOM(파일 맨 앞 표시) 없이
+        f.write(",".join(cells) + "\n")
+
+
 wins = done = 0
 try:
     if "--yes" not in sys.argv:
@@ -148,16 +166,24 @@ try:
         done += 1
         wins += ok
         sec = time.time() - t0
-        new = not TRIALS.exists()
-        with open(TRIALS, "a", encoding="utf-8-sig") as f:  # utf-8-sig = 엑셀에서 한글 안 깨짐
-            if new:
-                f.write("시각,회차,결과,그리퍼%,모터힘,걸린초,낮춤cm,메모\n")
-            f.write(
-                f"{time.strftime('%Y-%m-%d %H:%M:%S')},{n},{'성공' if ok else '실패'},"
-                f"{pct},{load},{sec:.0f},{DOWN_CM},{NOTE}\n"
-            )
+        write_trial(
+            [
+                time.strftime("%Y-%m-%d %H:%M:%S"),
+                n,
+                "성공" if ok else "실패",
+                pct,
+                load,
+                f"{sec:.0f}",
+                DOWN_CM,
+                NOTE,
+                round(ABOVE * 100, 1),
+                skills.align_cm,
+                skills.fail_reason,
+            ]
+        )
+        why = "" if ok else f" — {skills.fail_reason or '이유 모름'}"
         print(
-            f"\n[{n}/{REPEAT}] 결과: {'✓ 집기 성공' if ok else '✗ 집기 실패'}  ({sec:.0f}초) · 지금까지 {wins}/{done}"
+            f"\n[{n}/{REPEAT}] 결과: {'✓ 집기 성공' if ok else '✗ 집기 실패'}{why}  ({sec:.0f}초) · 지금까지 {wins}/{done}"
         )
     if done:
         goal = "✓ 목표 달성" if wins >= 0.7 * done else "✗ 목표(70%) 미달"
