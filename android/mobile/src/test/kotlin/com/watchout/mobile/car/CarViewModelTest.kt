@@ -49,6 +49,24 @@ class CarViewModelTest {
     private val vm by lazy { CarViewModel({ found ?: error("wifi off") }, session) }
 
     @Test
+    fun `연결이 끊겼을 때 다시 시도하면 같은 로봇카로 다시 연결한다`() {
+        session.link.value = CarLinkState(LinkState.ERROR, car, "연결 실패")
+
+        vm.retry()
+
+        assertEquals(listOf(car), session.connected)
+    }
+
+    @Test
+    fun `연결돼 있으면 다시 시도해도 아무것도 안 한다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+
+        vm.retry()
+
+        assertTrue(session.connected.isEmpty())
+    }
+
+    @Test
     fun `찾기를 누르면 로봇카 목록과 안내를 보여준다`() {
         vm.scan()
 
