@@ -86,7 +86,8 @@ note right of ArmSkills
 end note
 
 note bottom of GripAligner
-  data/grip_cam.json 보정값으로
+  calib_file(이름) 보정값으로 (물건마다 따로:
+  색 'color'·'any' = grip_cam.json, 그 밖 = grip_cam_<이름>.json)
   화면 픽셀 차이 → 팔 이동 거리(cm).
   한 번에 최대 3cm, 계산한 양의 80%만
 end note

@@ -15,6 +15,7 @@
 멈추기: Ctrl+C (그 자리에서 멈춤)
 """
 
+import json
 import sys
 import time
 from pathlib import Path
@@ -25,7 +26,7 @@ from arm_port import arm_port  # noqa: E402
 from arm_skills import ABOVE, OPEN, SLOW, ArmSkills  # noqa: E402
 from soarm import Robot, RobotError  # noqa: E402
 from vision.camera import Camera  # noqa: E402
-from vision.grip_align import GripAligner  # noqa: E402
+from vision.grip_align import GripAligner, calib_file  # noqa: E402
 from vision.imgio import save_image  # noqa: E402  (한글 경로에서도 저장)
 
 move = "--move" in sys.argv
@@ -43,6 +44,10 @@ if "--down" in sys.argv:
         f"잡는 높이: 바닥에서 약 {(config.GRASP_HEIGHT * 100 - DOWN_CM):.1f}cm (기본보다 {DOWN_CM}cm 낮게)"
     )
 NAME = "color"  # 16 보정 때 쓴 이름과 같아야 함
+# --target remote = 색 대신 내 모델로 리모컨 찾기 (16 을 같은 이름으로 먼저 보정: grip_cam_remote.json)
+if "--target" in sys.argv:
+    NAME = sys.argv[sys.argv.index("--target") + 1]
+CALIB = calib_file(NAME)
 
 
 def find_color(frame, min_area=1500):
@@ -71,32 +76,46 @@ def find_color(frame, min_area=1500):
 
 print(f"손목 카메라 켜는 중... ({config.CAMERA})")
 cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
-look = lambda: find_color(cam.latest()[0])  # noqa: E731  가장 최근 사진에서 주황색 찾기
+if NAME == "color":
+    find = find_color  # 주황/빨강 색 덩어리
+else:
+    from vision.detector import Detector  # noqa: E402  내 모델 (CPU, 사진 한 장 약 0.3초)
+
+    _det = Detector(model_path=config.MY_MODEL_PT)
+    if NAME not in _det.names:
+        cam.stop()
+        sys.exit(f"내 모델은 '{NAME}' 을 모릅니다. 아는 것: {_det.names}")
+    find = _det.detect  # 찾은 것 중 NAME 만 위치 맞춤이 고름
+look = lambda: find(cam.latest()[0])  # noqa: E731  가장 최근 사진에서 찾기
 
 if not move:  # ── 점검만: 사진 1장 저장 ──
     time.sleep(1.0)  # 카메라가 밝기를 맞출 시간
     frame, _ = cam.latest()
-    hits = find_color(frame)
+    hits = [h for h in find(frame) if h["name"] == NAME]
     out = config.DATA_DIR / "wrist_grab_check.jpg"
     save_image(out, frame)
     cam.stop()
     print(f"사진 크기 {frame.shape[1]}×{frame.shape[0]}, 저장: {out}")
     print(
-        "주황색:",
+        f"{NAME}:",
         f"보임 (화면 {hits[0]['box']})"
         if hits
         else "안 보임 (기본 자세에서는 앞을 보므로 정상일 수 있음)",
     )
     print(
-        "보정 파일:", "있음" if (config.DATA_DIR / "grip_cam.json").exists() else "없음 → 16 먼저"
+        "보정 파일:",
+        CALIB.name,
+        "있음" if CALIB.exists() else f"없음 → 16_grip_cam_calib.py {NAME} 먼저",
     )
     print("\n점검만 했습니다. 실제로 하려면 --move")
     sys.exit(0)
 
-aligner = GripAligner(look)
+aligner = GripAligner(
+    look, calib=json.loads(CALIB.read_text(encoding="utf-8")) if CALIB.exists() else None
+)
 if not aligner.ready:
     cam.stop()
-    sys.exit("손목 카메라 보정(data/grip_cam.json)이 없습니다 → 16_grip_cam_calib.py color 먼저")
+    sys.exit(f"손목 카메라 보정({CALIB.name})이 없습니다 → 16_grip_cam_calib.py {NAME} 먼저")
 
 try:
     bot = Robot(arm_port(), speed=SLOW)
@@ -133,7 +152,7 @@ wins = done = 0
 try:
     if "--yes" not in sys.argv:
         input(
-            f"주황 물체를 팔 앞 {X0 * 100:.0f}cm 바닥에 두고, 팔 주변 50cm 를 비운 뒤 Enter (Ctrl+C = 취소): "
+            f"{'주황 물체' if NAME == 'color' else NAME}를 팔 앞 {X0 * 100:.0f}cm 바닥에 두고, 팔 주변 50cm 를 비운 뒤 Enter (Ctrl+C = 취소): "
         )
     bot.torque(True)  # 지금 위치에서 잠금 (튀지 않음)
     for n in range(1, REPEAT + 1):
