@@ -188,6 +188,15 @@ enum class CarCommand(
     /** 제스처로만 보낸다 (펫 채팅·음성 명령 [com.watchout.command.RobotCommand]에는 없다) */
     GO_HOME("go_home", "제자리로", "go_home"),
     GRAB_PHONE("grab_phone", "로봇팔: 휴대폰 가져오기", "grab", mapOf("target" to "phone")),
+
+    // ↓ 버튼 판([CarButtons])에서 모든 명령을 시킬 수 있게 더한 것 (#137). id는 새 이름이라 저장된 제스처와 겹치지 않는다
+    /** 옆걸음은 카메라가 옆을 못 봐서 짧게 (차는 15cm까지만 받는다, CLAUDE.md "움직임 상한") */
+    STRAFE_LEFT("strafe_left", "왼쪽 옆걸음", "strafe", mapOf("dist_cm" to 10)),
+    STRAFE_RIGHT("strafe_right", "오른쪽 옆걸음", "strafe", mapOf("dist_cm" to -10)),
+    GRAB_MEDICINE("grab_medicine", "로봇팔: 약 가져오기", "grab", mapOf("target" to "medicine")),
+    GRAB_REMOTE("grab_remote", "로봇팔: 리모컨 가져오기", "grab", mapOf("target" to "remote")),
+    GRAB_GLASSES("grab_glasses", "로봇팔: 안경 가져오기", "grab", mapOf("target" to "glasses")),
+    GRAB_CUP("grab_cup", "로봇팔: 컵 가져오기", "grab", mapOf("target" to "cup")),
     ;
 
     companion object {

@@ -1,5 +1,5 @@
 ' 폰 ↔ 워치 ↔ 로봇카 (#42 데모): 폰이 로봇카와 연결하고, 워치는 센서만 맡는다
-' 코드: android/gesture/.../{WatchLink,CarScanner,CarProtocol}.kt
+' 코드: android/gesture/.../{WatchLink,CarScanner,CarProtocol,CarButtons}.kt
 '       android/mobile/.../{car,gesture,sms}/*, ui/{CarScreen,GestureScreen,SmsScreen,PatientHome}.kt
 '       android/wear/.../demo/{PhoneLink,RemoteRegistrar,WatchOutService,FallFlow,PhoneCommands}.kt
 @startuml phone-watch-link-classes
@@ -83,6 +83,32 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
     class GesturePresets <<object>> {
         + ALL: List<Pair<String, CarCommand>>
     }
+    enum CarCommand {
+        + id: String
+        + label: String
+        + wireCmd: String
+        + args: Map<String, Any>
+    }
+    class CarButton <<data>> {
+        + command: CarCommand
+        + icon: String
+        + text: String
+        + title: String
+    }
+    class CarButtonGroup <<data>> {
+        + title: String
+        + buttons: List<CarButton>
+    }
+    class CarButtons <<object>> {
+        + SOURCE: String
+        + CALL: CarButton
+        + STOP: CarButton
+        + GROUPS: List<CarButtonGroup>
+        + ALL: List<CarButton>
+        + WATCH_QUICK: List<CarButton>
+        + of(cmd: CarCommand): CarButton
+    }
+    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로
 }
 
 package "com.watchout.mobile (폰)" {
@@ -199,6 +225,7 @@ package "com.watchout.mobile (폰)" {
         + testFall(): Unit
         + callCar(): Unit
         + stopCar(): Unit
+        + press(button: CarButton): Unit
     }
     class GestureViewModel {
         + state: StateFlow<GestureUiState>
@@ -283,6 +310,11 @@ PhoneCarCommands --> WatchLink : beaconNotice
 CarFinder <|.. WifiCarFinder
 WifiCarFinder --> CarScanner
 CarScanner --> CarInfo : key로 한 번씩만
+CarButtons *-- CarButtonGroup
+CarButtonGroup *-- CarButton
+CarButton --> CarCommand
+CarViewModel --> CarButtons : press → 이리 와·멈춰는 callCar·stopCar로
+WatchOutService --> CarButtons : 워치 버튼 WATCH_QUICK, source
 CarViewModel o-- CarFinder
 CarViewModel o-- CarSession
 CarViewModel o-- WatchRepository

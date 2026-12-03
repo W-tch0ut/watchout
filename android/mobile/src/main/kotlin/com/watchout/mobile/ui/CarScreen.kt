@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,10 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.watchout.gesture.CarButton
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarViewModel
@@ -83,24 +88,48 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         }
 
         if (connected) {
-            CommandButtons(
-                enabled = state.canCommand,
-                message = state.commandMessage,
-                onCall = vm::callCar,
-                onStop = vm::stopCar,
-            )
-            if (dev) {
-                // 개발자 모드에서만 보임 (#139, 제목 7번 누르기): 워치 없이 #78 흐름 확인
-                OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
-                    Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
+            // 버튼·🎮 다른 명령·최근 일을 **한 목록**에 넣어 화면 전체가 같이 스크롤된다.
+            // (예전처럼 고정 Column 아래에 "최근 일" 목록만 weight(1f)로 두면, 다른 명령을 펼쳤을 때
+            //  그 목록이 0 높이로 눌리고 넘친 버튼은 화면 밖으로 잘려 스크롤할 수 없었다)
+            val stop = CarButtons.STOP
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CommandButtons(
+                            enabled = state.canCommand,
+                            message = state.commandMessage,
+                            onCall = vm::callCar,
+                            onStop = vm::stopCar,
+                        )
+                    }
                 }
-                state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-            Text("최근 일", style = MaterialTheme.typography.titleSmall)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MoreCommands(enabled = state.canCommand, onPress = vm::press)
+                    }
+                }
+                if (dev) {
+                    // 개발자 모드에서만 보임 (#139, 제목 7번 누르기): 워치 없이 #78 흐름 확인
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
+                                Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
+                            }
+                            state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
+                item { Text("최근 일", style = MaterialTheme.typography.titleSmall) }
                 if (state.events.isEmpty()) item { Text("워치로 손짓하면 여기에 기록돼요", style = MaterialTheme.typography.bodySmall) }
                 items(state.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
+            // 목록을 아래로 내려 봤어도 멈춰는 늘 화면에 있다 (멈춤 명령이 가장 먼저, CLAUDE.md)
+            Button(
+                onClick = vm::stopCar,
+                enabled = state.canCommand,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stop.title) }
         } else {
             Text("로봇카를 켜고 찾아서 연결해 주세요.", style = MaterialTheme.typography.bodyMedium)
             CarFinder(state, vm)
@@ -176,19 +205,55 @@ private fun ColumnScope.CarFinder(state: CarUiState, vm: CarViewModel) {
 @Composable
 private fun CommandButtons(enabled: Boolean, message: String?, onCall: () -> Unit, onStop: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        Button(onClick = onCall, enabled = enabled, modifier = Modifier.weight(1f)) { Text("📣 이리 와") }
+        Button(onClick = onCall, enabled = enabled, modifier = Modifier.weight(1f)) { Text(CarButtons.CALL.title) }
         Button(
             onClick = onStop,
             enabled = enabled,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.weight(1f),
-        ) { Text("✋ 멈춰") }
+        ) { Text(CarButtons.STOP.title) }
     }
     when {
         !enabled -> Text("로봇카에 연결되면 눌러서 부르거나 멈출 수 있어요", style = MaterialTheme.typography.bodySmall)
         message != null -> Text(message, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/**
+ * 🎮 다른 명령: [CarButtons.GROUPS]의 모든 버튼 (움직이기·함께하기·가져오기).
+ * 평소엔 접어 둬서 "최근 일" 칸을 가리지 않는다. 펼친 상태는 화면을 돌려도 남는다.
+ * 한 줄에 [PER_ROW]개씩 같은 너비로 둔다 (마지막 줄이 모자라면 빈칸으로 채워 너비를 맞춘다).
+ * 멈춰는 여기에 없고 늘 위에 크게 있다.
+ */
+@Composable
+private fun MoreCommands(enabled: Boolean, onPress: (CarButton) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (open) "🎮 다른 명령 접기 ▲" else "🎮 다른 명령 ▼")
+    }
+    if (!open) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CarButtons.GROUPS.forEach { group ->
+            Text(group.title, style = MaterialTheme.typography.labelMedium)
+            group.buttons.chunked(PER_ROW).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    row.forEach { b ->
+                        OutlinedButton(
+                            onClick = { onPress(b) },
+                            enabled = enabled,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text(b.title, maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    repeat(PER_ROW - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+/** 🎮 다른 명령 한 줄에 놓는 버튼 수. 버튼 글자는 6자 이하(CarButtonsTest)라 폰 세로 화면 3칸에 들어간다 */
+private const val PER_ROW = 3
 
 /** 폰 ↔ 로봇카 연결 상태 */
 @Composable

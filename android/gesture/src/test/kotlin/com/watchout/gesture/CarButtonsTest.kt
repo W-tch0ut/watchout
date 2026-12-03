@@ -1,0 +1,56 @@
+package com.watchout.gesture
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class CarButtonsTest {
+
+    @Test
+    fun `모든 명령에 버튼이 꼭 하나씩 있다 (새 명령을 만들면 버튼도 만들어야 한다)`() {
+        val commands = CarButtons.ALL.map { it.command }
+        assertEquals(CarCommand.entries.toSet(), commands.toSet(), "버튼이 없는 명령이 있다")
+        assertEquals(commands.size, commands.toSet().size, "같은 명령의 버튼이 두 개 있다")
+    }
+
+    @Test
+    fun `멈춰는 묶음 안에 숨지 않고 늘 따로 있다`() {
+        assertFalse(CarButtons.GROUPS.flatMap { it.buttons }.any { it.command == CarCommand.STOP })
+        assertEquals(CarCommand.STOP, CarButtons.STOP.command)
+        assertTrue(CarButtons.STOP in CarButtons.WATCH_QUICK)
+    }
+
+    @Test
+    fun `버튼 글자는 그림과 짧은 이름이다`() {
+        assertEquals("⬆ 앞으로", CarButtons.of(CarCommand.FORWARD).title)
+        assertTrue(CarButtons.ALL.all { it.text.length <= 6 }, "폰 한 줄 3칸에 들어가게 짧게")
+    }
+
+    @Test
+    fun `새로 더한 명령도 정해진 메시지 형식으로 나간다`() {
+        assertEquals(
+            """{"cmd":"strafe","dist_cm":10,"source":"button","gesture":null,"ts":1}""",
+            CarProtocol.command(CarCommand.STRAFE_LEFT, CarButtons.SOURCE, null, 1),
+        )
+        assertEquals(
+            """{"cmd":"grab","target":"medicine","source":"button","gesture":null,"ts":1}""",
+            CarProtocol.command(CarCommand.GRAB_MEDICINE, CarButtons.SOURCE, null, 1),
+        )
+    }
+
+    @Test
+    fun `옆걸음은 차가 받는 15cm 안이다`() {
+        listOf(CarCommand.STRAFE_LEFT, CarCommand.STRAFE_RIGHT).forEach {
+            val cm = it.args["dist_cm"] as Int
+            assertTrue(cm != 0 && kotlin.math.abs(cm) <= 15)
+        }
+    }
+
+    @Test
+    fun `가져오기 물건 이름은 명령 형식의 물건 목록 안이다`() {
+        val allowed = setOf("phone", "medicine", "remote", "glasses", "cup")
+        val targets = CarCommand.entries.filter { it.wireCmd == "grab" }.map { it.args["target"] }
+        assertEquals(allowed, targets.toSet())
+    }
+}
