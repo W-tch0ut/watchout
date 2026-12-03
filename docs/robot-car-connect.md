@@ -134,12 +134,44 @@ PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야
 | `approach`, `follow` | 앞으로 천천히 최대 `--approach-s`초. 70cm부터 느려지고 40cm 앞에서 멈춘다(#80). 1초 넘게 막혀 있으면 "사용자 앞에 왔어요" |
 | `move` | 앞 최대 100cm(장애물 판단), 뒤 최대 30cm(뒤에는 카메라 없음) |
 | `turn` | 제자리 회전 최대 180° (왼쪽 +) |
-| `grab`, `go_home` | 아직 못 함 → 폰에 안내 |
+| `grab` | 아직 못 함 → 폰에 안내 |
+| `go_home` | 하우스(집)로 돌아간다 (아래 "하우스" 참고). 이미 집 안이면 "이미 집에 있어요" |
 | 낙상 의심 | 다가가기 → 컬러 사진 → 쓰러짐 판단 → `fall/result`. 확정일 때만 움직임·사진(320×240) |
+| (자동) | 일이 끝나고 20초 동안 명령이 없으면 집으로 간다. 응급 확정·멈춤 뒤에는 다음 명령까지 안 간다 |
+| 집 안에서 아무 명령 | 먼저 뒤로 30cm 나와 180° 돌고, 그다음 명령을 한다 |
 
 안전: 모든 움직임은 몇 초 안에 끝나고, 브로커와 연결이 끊기면 바로 멈춘다. 노드를 끌 때 0 속도를 여러 번 보낸다.
 노드가 전원 차단 등으로 갑자기 죽으면 controller가 마지막 속도를 유지할 수 있으니, 처음 시험은 바퀴를 띄우고 한다.
 사진은 차에 저장하지 않는다. 문자는 차가 아니라 폰이 보낸다.
+
+### 하우스(집) 준비와 시험
+
+차는 "보낸 속도로 어림한 위치"로 집 앞까지 가고, 집 뒷벽의 마커를 보며 들어간다.
+기준값은 CLAUDE.md "로봇카 판단 기준값"의 하우스 줄에 있다.
+
+1. **집**: 가장 간단하게는 [`docs/home/home-marker-a4.pdf`](home/home-marker-a4.pdf) 한 장을 벽에 붙이면 그 앞이 집 자리다.
+   상자 집을 쓰려면 앞이 뚫린 상자의 뒷벽에 붙인다. 안쪽 폭은 차 폭(17.5cm) + 좌우 여유 5cm 이상, 높이는 팔 꼭대기(35cm)보다 높게(40cm 이상).
+   나올 때 뒤로 30cm만 가므로, 상자 앞면이 차 중심에서 15cm 넘게 뒤에 있으면 돌다가 부딪힌다.
+2. **마커 인쇄**: `home-marker-a4.pdf`를 **실제 크기(100%), '용지에 맞춤' 끄고** 인쇄 → 맨 위 선이 자로 8cm인지 확인 →
+   **종이 아래 가장자리를 바닥에 닿게**, 평평하게 붙인다 (마커 가운데가 바닥에서 9.3cm = 차 렌즈 높이). 흰 여백을 자르지 않는다.
+   다시 만들기: `python -m tools.make_home_marker_sheet docs/home/home-marker-a4.pdf` (OpenCV·Pillow 필요).
+3. **차 컨테이너에 aruco가 있는지**: 2026-12-03 확인함 (`h1-car` OpenCV 4.5.4에 `cv2.aruco.detectMarkers` 있음).
+   다시 볼 때 (PowerShell에서 따옴표가 깨지지 않게 따옴표 없는 형태로):
+   `ssh wo@<차 IP> "docker exec h1-car python3 -c 'import cv2; print(cv2.__version__); print(cv2.aruco.detectMarkers)'"`
+   → `<built-in function detectMarkers>`가 나오면 된다. `AttributeError`가 나면 노드가 `home marker off`를 띄우고 `go_home`은 "꺼져 있어요"라고 답한다.
+   팀 공용 컨테이너라 OpenCV를 다른 버전으로 덮어쓰지 말고 팀과 먼저 상의한다.
+4. **집 안에서 노드를 켠다** → 로그 `home learned: marker 0.28m ahead ...`가 나오면 그 자리를 집으로 배운 것이다.
+   (안 나오면 마커가 0.5m 안에 안 보인 것. 기본값 `--home-marker-x-m 0.30`을 쓴다)
+5. 시험 (처음은 바퀴를 띄우지 말고 바닥에서, 손은 `stop` 명령 위에):
+
+   ```
+   mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"move","dist_cm":60}'
+   mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"go_home"}'
+   ```
+
+   첫 줄: 뒤로 나와 돌고 60cm 간다. 둘째 줄: 집으로 간다 → `go_home finished: docked`.
+- `--lens-x-m`: 차 중심(앞뒤 바퀴 축 한가운데) → 컬러 렌즈 앞면까지 앞쪽 거리. 2026-12-03 줄자로 8~10cm → 기본 0.09. 자동 복귀를 끄려면 `--home-after-s 0`.
+- 위치 어림은 이 노드가 보낸 속도만 센다. 다른 노드(`approach_node` 등)가 바퀴를 움직이면 그만큼은 모른다 → 마커를 찾아 돈다.
 
 ### 폰의 "연결됨"이 진짜인지 확인 (#126)
 

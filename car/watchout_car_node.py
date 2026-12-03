@@ -13,6 +13,9 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
   명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
+- 하우스(집): go_home이나 "일이 끝나고 조용하면"(car/auto_home.py) 집으로 간다.
+  보낸 속도로 위치를 기억하고 집 뒷벽 마커로 고친다 (car/home_return.py, car/home_marker.py).
+  집 안에서 켜면 그 자리를 집으로 배운다. 집 안에서 움직일 때는 먼저 뒤로 나와 180° 돈다.
 
 안전
 - 멈춤 명령은 MQTT 메시지를 받은 그 자리에서 바로 0 속도를 보낸다 (0.1초 타이머를 기다리지 않는다).
@@ -30,6 +33,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import math
 import os
 import signal
 import socket
@@ -44,10 +49,12 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, Image
 
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
+from car.auto_home import DEFAULT_DELAY_S, AutoHome
 from car.car_driver import CarDriver, Finish, Tick
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
     DEFAULT_CAMERA_PITCH_DEG,
+    CameraIntrinsics,
     DepthObstacleConfig,
     DepthObstacleSensor,
 )
@@ -67,10 +74,22 @@ from car.fall_check import (
     encode_small_jpeg,
 )
 from car.fall_check import run_fall_check as run_check
+from car.home_marker import DEFAULT_MARKER_ID, DEFAULT_MARKER_SIZE_M, MarkerDetector
+from car.home_return import (
+    DEFAULT_DOCK_MARKER_X_M,
+    DEFAULT_ENTRY_M,
+    DEFAULT_EXIT_M,
+    HomeConfig,
+    HomeReturn,
+    HomeTracker,
+    exit_motions,
+    finish_message,
+)
 from car.motion import (
     DEFAULT_APPROACH_S,
     DEFAULT_LINEAR_SPEED_MPS,
     DEFAULT_TURN_SPEED_RAD_S,
+    Motion,
     MotionLimits,
     plan_motion,
     unsupported_message,
@@ -80,10 +99,16 @@ from demo import protocol
 
 CMD_VEL_TOPIC = "/controller/cmd_vel"
 COLOR_TOPIC = f"{CAMERA_NS}/rgb0/image"
+COLOR_INFO_TOPIC = f"{CAMERA_NS}/rgb0/camera_info"
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
 MAX_FRAME_AGE_S = 1.0  # 이보다 오래된 컬러 사진은 쓰지 않는다
 TEAM_DOMAIN_ID = "2"  # CLAUDE.md ROS2 설정
+MARKER_PERIOD_S = 0.1  # 집 마커는 0.1초에 한 번만, 필요할 때만 찾는다
+# 차 중심 → 컬러 카메라 렌즈 앞쪽 거리. 2026-12-03 줄자로 8~10cm → 가운데 9cm.
+# 다르면 --lens-x-m으로 바꾼다.
+DEFAULT_LENS_X_M = 0.09
+GO_HOME = protocol.Command(cmd="go_home", source="", gesture=None, ts=0)
 
 
 def log(node: Node, msg: str) -> None:
@@ -162,9 +187,22 @@ class WatchOutCarNode(Node):
         self._color_at = 0.0
         self._handoff = ArmHandoff()
         self._active_cmd: protocol.Command | None = None  # 지금 움직이는 명령 (끝난 뒤 id 답용)
+        self._queue: list[Motion] = []  # 지금 움직임 다음에 이어서 할 움직임 (집에서 나오기)
+        # 하우스(집)
+        self._home_cfg = HomeConfig(entry_m=args.home_entry_m, exit_m=args.home_exit_m)
+        self._tracker = HomeTracker(dock_marker_x_m=args.home_marker_x_m)
+        self._home = HomeReturn(self._home_cfg)
+        self._home_cmd: protocol.Command | None = None  # go_home 명령 (끝난 뒤 id 답용)
+        self._auto_home = AutoHome(args.home_after_s)
+        self._last_sent = (0.0, 0.0, 0.0)  # 마지막으로 보낸 속도 (위치 기억용)
+        self._last_sent_at = time.monotonic()
+        self._color_info: CameraIntrinsics | None = None
+        self._marker_at = 0.0
+        self._marker = self._make_marker_detector(args)
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
+        self.create_subscription(CameraInfo, COLOR_INFO_TOPIC, self._on_color_info, QUEUE_DEPTH)
         self.create_subscription(Image, DEPTH_TOPIC, self._on_depth, QUEUE_DEPTH)
         self.create_subscription(Image, COLOR_TOPIC, self._on_color, QUEUE_DEPTH)
         self.create_timer(CONTROL_PERIOD_S, self._on_timer)
@@ -173,6 +211,18 @@ class WatchOutCarNode(Node):
         self.mqtt.on_connect = self._on_mqtt_connect
         self.mqtt.on_disconnect = self._on_mqtt_disconnect
         self.mqtt.on_message = self._on_mqtt_message
+
+    def _make_marker_detector(self, args: argparse.Namespace) -> MarkerDetector | None:
+        try:
+            return MarkerDetector(
+                marker_id=args.home_marker_id,
+                marker_size_m=args.home_marker_size_m,
+                lens_x_m=args.lens_x_m,
+                camera_pitch_deg=args.camera_pitch_deg,
+            )
+        except (ImportError, RuntimeError, AttributeError) as err:
+            self.get_logger().warn(f"home marker off ({err}) → go_home unavailable")
+            return None
 
     # ---------- ROS ----------
 
@@ -191,26 +241,117 @@ class WatchOutCarNode(Node):
             if self._sensor.has_intrinsics:
                 self._sensor.update(depth, time.monotonic())
 
+    def _on_color_info(self, msg: CameraInfo) -> None:
+        if self._color_info is None:
+            self._color_info = intrinsics_from_info(msg)
+
     def _on_color(self, msg: Image) -> None:
-        # 변환은 사진이 필요할 때(낙상 확인)만 한다. 평소에는 마지막 메시지만 들고 있다.
+        # 변환은 사진이 필요할 때(낙상 확인, 집 마커 찾기)만 한다.
+        # 평소에는 마지막 메시지만 들고 있다.
+        now = time.monotonic()
         self._color_msg = msg
-        self._color_at = time.monotonic()
+        self._color_at = now
+        self._look_for_home(msg, now)
+
+    def _look_for_home(self, msg: Image, now: float) -> None:
+        """집에 가는 중이거나 켠 뒤 집 자리를 배우는 중일 때만 마커를 찾는다 (사진 저장 안 함)."""
+        if self._marker is None or self._color_info is None:
+            return
+        if now - self._marker_at < MARKER_PERIOD_S:
+            return
+        with self._lock:
+            needed = self._home.active or self._tracker.learning
+        if not needed:
+            return
+        self._marker_at = now
+        try:
+            frame = bgr_from_buffer(bytes(msg.data), msg.width, msg.height, msg.step, msg.encoding)
+            sighting = self._marker.detect(frame, self._color_info, now)
+        except Exception as err:  # 마커 찾기가 실패해도 주행 노드는 계속 돈다
+            self.get_logger().error(f"home marker skipped: {err}")
+            return
+        if sighting is None:
+            return
+        with self._lock:
+            was_learning = self._tracker.learning
+            self._tracker.observe(sighting)
+            learned = was_learning and self._tracker.learned
+            dock = self._tracker.dock_marker
+        if learned:
+            log(
+                self,
+                f"home learned: marker {dock.x:.2f}m ahead, {dock.y:+.2f}m left, "
+                f"{math.degrees(dock.theta):+.0f}deg → car is in the house",
+            )
 
     def _on_timer(self) -> None:
         now = time.monotonic()
+        tick: Tick | None = None
+        home_done: str | None = None
         with self._lock:
-            tick = self._driver.tick(self._sensor.latest(), now)
+            reading = self._sensor.latest()
+            if self._home.active:
+                cmd = self._home.update(self._tracker.pose, self._tracker.last_fix_at, reading, now)
+                out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
+                if not self._home.active:
+                    home_done = self._home.finish_reason
+            else:
+                tick = self._driver.tick(reading, now)
+                out = (tick.linear_x, tick.linear_y, tick.angular_z)
             arm_lost = self._handoff.check(now)
+            if not arm_lost:
+                self._record_sent(out, now)
+            busy = self._is_busy()
+            if busy:
+                self._auto_home.note_busy(now)
+            go_home = self._auto_home.should_go_home(
+                now,
+                idle=not busy,
+                docked=self._tracker.docked,
+                home_seen=self._tracker.ever_seen and self._marker is not None,
+            )
         if arm_lost:
             self.stop_now()
             self.get_logger().warn("arm working signal lost → stopped, car takes control back")
             self._status("idle", "팔 응답이 없어 멈췄어요")
             return
-        self._send(tick.linear_x, tick.linear_y, tick.angular_z)
-        if tick.finished is not None:
+        self._send(*out)
+        if home_done is not None:
+            self._on_home_finished(home_done)
+        elif tick is not None and tick.finished is not None:
             self._on_motion_finished(tick)
+        if go_home:
+            self._start_home(None, auto=True)
+
+    def _record_sent(self, out: tuple[float, float, float], now: float) -> None:
+        """lock 안에서 부른다. 지난번 속도로 지난 시간만큼 위치를 옮기고, 새 속도를 적는다."""
+        vx, vy, wz = self._last_sent
+        self._tracker.advance(vx, vy, wz, now - self._last_sent_at)
+        self._last_sent = out
+        self._last_sent_at = now
+
+    def _is_busy(self) -> bool:
+        """lock 안에서 부른다. 차가 무언가 하는 중이면 True (자동 복귀를 미룬다)."""
+        return (
+            self._driver.active is not None
+            or bool(self._queue)
+            or self._home.active
+            or self._handoff.active
+            or self._fall_busy.locked()
+        )
 
     def _on_motion_finished(self, tick: Tick) -> None:
+        # 집에서 나오는 중이면 다음 움직임을 바로 잇는다 (상태는 따로 보내지 않는다)
+        following: Motion | None = None
+        with self._lock:
+            if self._queue and tick.finished is Finish.TIME_UP:
+                following = self._queue.pop(0)
+                self._driver.start(following, time.monotonic())
+            else:
+                self._queue.clear()
+        if following is not None:
+            log(self, f"motion finished: {tick.finished.value} → next: {following.label}")
+            return
         # 로그를 먼저 남긴다: set()하면 낙상 흐름이 바로 깨어나 y/n 질문을 띄우므로,
         # 순서가 바뀌면 질문 뒤에 이 줄이 끼어들어 터미널이 헷갈린다.
         log(self, f"motion finished: {tick.finished.value} ({tick.reason})")
@@ -247,7 +388,11 @@ class WatchOutCarNode(Node):
     def stop_now(self) -> None:
         with self._lock:
             self._driver.stop()
+            self._queue.clear()
+            self._home.stop()
             self._active_cmd = None
+            self._home_cmd = None
+            self._record_sent((0.0, 0.0, 0.0), time.monotonic())
         self._motion_done.set()
         for _ in range(FINAL_STOP_REPEAT):
             self._send(0.0, 0.0, 0.0)
@@ -308,8 +453,11 @@ class WatchOutCarNode(Node):
             # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
             self.stop_now()
             log(self, f"STOP ({cmd.source or 'app'})")
-            if cmd.source != ARM_SOURCE and self._handoff.active:
-                self._stop_arm()
+            if cmd.source != ARM_SOURCE:
+                if self._handoff.active:
+                    self._stop_arm()
+                with self._lock:
+                    self._auto_home.hold("stopped")  # "여기 있어": 다음 명령까지 집에 안 간다
             self._status("idle", "멈췄어요", cmd_id)
             return
         if self._fall_busy.locked():
@@ -322,15 +470,71 @@ class WatchOutCarNode(Node):
             log(self, f"{cmd.cmd} ({cmd.source or 'app'}) refused: {gate.value}")
             self._status("idle", gate_message(gate), cmd_id)
             return
+        with self._lock:
+            self._auto_home.on_user_command(time.monotonic())
+        if cmd.cmd == "go_home":
+            self._start_home(cmd)
+            return
         motion = plan_motion(cmd, self._limits, skip_obstacle_check=skip)
         if motion is None:
             self._status("idle", unsupported_message(cmd), cmd_id)
             return
+        label, _ = self._start_motions(motion, cmd)
+        log(self, f"{cmd.cmd} ({cmd.source or 'app'}) → {label}")
+        self._status("moving", label, cmd_id)
+
+    def _start_motions(self, motion: Motion, cmd: protocol.Command | None) -> tuple[str, float]:
+        """움직임을 시작한다. 집 안이면 먼저 뒤로 나와 180° 돈다.
+
+        첫 움직임의 설명과, 나오기까지 합친 전체 시간(초)을 돌려준다.
+        """
         with self._lock:
-            self._driver.start(motion, time.monotonic())
+            self._home.stop()
+            self._home_cmd = None
+            plan = [motion]
+            if self._tracker.docked:
+                plan = exit_motions(self._home_cfg, self._limits.turn_speed_rad_s) + plan
+                self._tracker.leave_dock()
+            self._driver.start(plan[0], time.monotonic())
+            self._queue = plan[1:]
             self._active_cmd = cmd
-        log(self, f"{cmd.cmd} ({cmd.source or 'app'}) → {motion.label}")
-        self._status("moving", motion.label, cmd_id)
+        return plan[0].label, sum(m.duration_s for m in plan)
+
+    # ---------- 하우스(집) ----------
+
+    def _start_home(self, cmd: protocol.Command | None, *, auto: bool = False) -> None:
+        cmd_id = _cmd_id(cmd)
+        if self._marker is None:
+            self._status("idle", unsupported_message(GO_HOME), cmd_id)
+            return
+        with self._lock:
+            already = self._tracker.docked
+            if not already:
+                self._driver.stop()
+                self._queue.clear()
+                self._active_cmd = None
+                self._home.start(time.monotonic(), self._tracker.pose_known)
+                self._home_cmd = cmd
+                if auto:
+                    self._auto_home.on_departed()
+            first_step = self._home.state.value
+        if already:
+            self._status("idle", "이미 집에 있어요", cmd_id)
+            return
+        who = "auto" if cmd is None else (cmd.source or "app")
+        log(self, f"go_home ({who}) → {first_step}")
+        self._status("moving", "일이 끝나서 집으로 돌아가요" if auto else "집으로 돌아가요", cmd_id)
+
+    def _on_home_finished(self, reason: str) -> None:
+        with self._lock:
+            cmd, self._home_cmd = self._home_cmd, None
+            if reason == "docked":
+                self._tracker.set_docked()
+            elif reason != "stopped":
+                self._auto_home.hold(f"home_{reason}")  # 같은 실패를 되풀이하지 않는다
+        log(self, f"go_home finished: {reason}")
+        state = "stopped" if reason == "obstacle" else "idle"
+        self._status(state, finish_message(reason), _cmd_id(cmd))
 
     def _stop_arm(self) -> None:
         """잡는 중인 팔에도 멈춤을 넘긴다 (팔은 stop을 언제든 가장 먼저 처리한다)."""
@@ -353,7 +557,11 @@ class WatchOutCarNode(Node):
                 publish_result=self._publish_result,
                 encode_photo=encode_small_jpeg,
             )
-            log(self, f"fall result sent: {describe_result(run_check(event, self._judge, steps))}")
+            payload = run_check(event, self._judge, steps)
+            log(self, f"fall result sent: {describe_result(payload)}")
+            if json.loads(payload).get("confirmed"):
+                with self._lock:
+                    self._auto_home.hold("emergency")  # 응급이면 집에 가지 않고 곁에 남는다
         except Exception as err:  # 낙상 흐름이 죽어도 차는 멈춰 있어야 한다
             self.stop_now()
             self.get_logger().error(f"fall check failed: {err}")
@@ -365,11 +573,9 @@ class WatchOutCarNode(Node):
             protocol.Command(cmd="approach", source="fall", gesture=None, ts=0), self._limits
         )
         self._motion_done.clear()
-        with self._lock:
-            self._driver.start(motion, time.monotonic())
-            self._active_cmd = None
+        _, total_s = self._start_motions(motion, None)  # 집 안이면 먼저 나온다
         # 도착·시간 끝·멈춤 명령 중 하나가 오면 깬다. 혹시 몰라 시간 제한도 둔다.
-        if not self._motion_done.wait(motion.duration_s + 2.0):
+        if not self._motion_done.wait(total_s + 2.0):
             self.stop_now()
 
     def _capture(self):
@@ -419,6 +625,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
     p.add_argument("--camera-height-m", type=float, default=DEFAULT_CAMERA_HEIGHT_M)
     p.add_argument("--camera-pitch-deg", type=float, default=DEFAULT_CAMERA_PITCH_DEG)
+    p.add_argument(
+        "--lens-x-m", type=float, default=DEFAULT_LENS_X_M, help="차 중심 → 컬러 렌즈 앞 거리"
+    )
+    p.add_argument(
+        "--home-after-s",
+        type=float,
+        default=DEFAULT_DELAY_S,
+        help="일이 끝나고 이만큼 조용하면 집으로 (0 = 자동 복귀 끔)",
+    )
+    p.add_argument(
+        "--home-entry-m", type=float, default=DEFAULT_ENTRY_M, help="집 입구 앞 대기 지점 거리"
+    )
+    p.add_argument("--home-exit-m", type=float, default=DEFAULT_EXIT_M, help="나올 때 뒤로 갈 거리")
+    p.add_argument(
+        "--home-marker-x-m",
+        type=float,
+        default=DEFAULT_DOCK_MARKER_X_M,
+        help="집 안에서 차 중심 → 마커 거리 (켤 때 집 안이면 자동으로 배운다)",
+    )
+    p.add_argument("--home-marker-id", type=int, default=DEFAULT_MARKER_ID)
+    p.add_argument("--home-marker-size-m", type=float, default=DEFAULT_MARKER_SIZE_M)
     return p.parse_args(argv)
 
 

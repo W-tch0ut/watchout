@@ -1,0 +1,171 @@
+' 하우스(집)로 돌아가기 (car/home_marker.py, car/home_return.py, car/auto_home.py)
+' 방법 C "기억 + 마커": 보낸 속도로 위치를 기억하고, 집 뒷벽 ArUco 마커가 보이면 위치를 고친다.
+' 집 기준 좌표: 집 안에 서 있을 때의 차 자리 = 원점, 집 안쪽 +x, 왼쪽 +y.
+@startuml home-return-classes
+skinparam classAttributeIconSize 0
+
+class MarkerSighting <<data>> {
+    + x_m: float
+    + y_m: float
+    + heading_rad: float
+    + stamp: float
+    + distance_m: float
+}
+
+class MarkerDetector {
+    - _marker_id: int
+    - _corners_3d: ndarray
+    - _lens_x_m: float
+    - _pitch_deg: float
+    + detect(frame_bgr: ndarray, intrinsics: CameraIntrinsics, stamp: float): MarkerSighting | None
+}
+
+class "home_marker" as marker_mod <<module>> {
+    + sighting_from_camera(rotation: ndarray, translation: ndarray, lens_x_m: float, camera_pitch_deg: float, stamp: float): MarkerSighting
+    + marker_corners_3d(size_m: float): ndarray
+    + make_marker_image(path: str, marker_id: int, pixels: int): None
+}
+
+class Pose <<data>> {
+    + x: float
+    + y: float
+    + theta: float
+    + to_car(wx: float, wy: float): tuple[float, float]
+}
+
+class HomeTracker {
+    - _dock_marker: Pose
+    - _pose: Pose
+    - _pose_known: bool
+    - _docked: bool
+    - _ever_seen: bool
+    - _last_fix_at: float
+    - _fix_gain: float
+    + pose: Pose
+    + docked: bool
+    + learning: bool
+    + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float): None
+    + observe(sighting: MarkerSighting): None
+    + pose_from_marker(sighting: MarkerSighting): Pose
+    + set_docked(): None
+    + leave_dock(): None
+}
+
+class HomeConfig <<data>> {
+    + entry_m: float
+    + drive_mps: float
+    + dock_mps: float
+    + dock_side_mps: float
+    + lateral_tolerance_m: float
+    + max_blind_m: float
+    + settle_s: float
+    + search_radps: float
+    + obstacle_stop_m: float
+    + max_run_s: float
+    + exit_m: float
+}
+
+enum HomeState {
+    IDLE
+    TO_ENTRY
+    FACE_HOUSE
+    SETTLE
+    SEARCH
+    DOCK
+    DOCKED
+    LOST
+    BLOCKED
+    TIME_LIMIT
+}
+
+class HomeCommand <<data>> {
+    + linear_mps: float
+    + side_mps: float
+    + angular_radps: float
+    + reason: str
+}
+
+class HomeReturn {
+    - _cfg: HomeConfig
+    - _state: HomeState
+    - _rounds: int
+    + active: bool
+    + finish_reason: str
+    + start(now: float, pose_known: bool): None
+    + stop(): None
+    + update(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
+}
+
+class "home_return" as return_mod <<module>> {
+    + exit_motions(config: HomeConfig, turn_speed_rad_s: float): list[Motion]
+    + finish_message(reason: str): str
+}
+
+class AutoHome {
+    - _delay_s: float
+    - _last_busy_at: float | None
+    - _held: bool
+    + note_busy(now: float): None
+    + hold(reason: str): None
+    + on_user_command(now: float): None
+    + should_go_home(now: float, idle: bool, docked: bool, home_seen: bool): bool
+    + on_departed(): None
+}
+
+MarkerDetector --> MarkerSighting
+MarkerDetector --> marker_mod
+HomeTracker --> MarkerSighting
+HomeTracker *-- Pose
+HomeReturn *-- HomeConfig
+HomeReturn --> HomeState
+HomeReturn --> HomeCommand
+HomeReturn --> Pose
+return_mod --> HomeConfig
+
+note bottom of HomeReturn
+  입구 앞(entry_m) 가기 → 집 보기 → 서서 마커로 다시 재기
+  → 입구 줄에 맞으면 마커 보며 천천히 들어가기 (집 안은 장애물 판단 안 함)
+  마커가 안 보이면 집 있을 쪽으로 한 바퀴까지 돌며 찾기
+end note
+note bottom of AutoHome
+  바쁨이 끝나고 20초 조용하면 집으로.
+  잠금(hold): 응급 확정 · 멈춤 명령 · 집 가기 실패 → 다음 명령까지
+end note
+@enduml
+
+@startuml home-return-activity
+title 하우스로 돌아가기 흐름
+start
+if (go_home 명령?) then (예)
+elseif (일이 끝나고 20초 조용 & 잠금 없음 & 집 마커를 본 적 있음?) then (예)
+else (아니오)
+  stop
+endif
+if (이미 집 안?) then (예)
+  :"이미 집에 있어요";
+  stop
+endif
+if (위치를 아나?) then (예)
+  repeat
+    :입구 앞 지점으로 돌고 가기\n(보낸 속도로 위치 어림, 마커 보이면 고침);
+    if (앞 0.40m 안 장애물?) then (예)
+      :"앞이 막혀 집에 못 갔어요";
+      stop
+    endif
+    :집 쪽 보기 → 0.5초 서서 마커 재기;
+    if (마커 안 보임?) then (예)
+      :제자리에서 돌며 찾기 (최대 한 바퀴);
+      if (못 찾음?) then (예)
+        :"집을 못 찾았어요" + 자동 복귀 잠금;
+        stop
+      endif
+    endif
+  repeat while (입구 줄에서 좌우 4cm·각도 4° 밖? (최대 3번)) is (예)
+else (아니오)
+  :제자리에서 돌며 마커 찾기;
+endif
+:마커 보며 0.06m/s로 들어가기\n(옆걸음·회전으로 줄 맞추기, 마지막 12cm는 기억으로);
+:위치를 원점으로 (쌓인 오차 지움);
+:"집에 도착했어요";
+stop
+@enduml
