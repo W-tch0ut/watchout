@@ -12,7 +12,9 @@ car/watchout_car_node.py가 ROS2 /controller/cmd_vel로 보낸다.
 - 10cm 이하의 짧은 이동은 0.05m/s로 천천히 간다. 0.1초마다 2cm씩 가면 맞추기 어렵다 (#122).
 - 팔이 물건을 잡는 동안(3단계) 팔이 부탁한 짧은 앞 이동은 장애물 판단을 하지 않는다.
   집을 물건 자체가 장애물로 잡혀 0.40m 앞에서 멈추기 때문이다 (#122, skip_obstacle_check).
-- 로봇팔(grab), 제자리로(go_home)는 아직 차가 못 한다 → 계획 없음(None).
+- 로봇팔(grab)은 아직 차가 못 한다 → 계획 없음(None).
+- 집으로(go_home)는 한 번의 움직임이 아니라서 여기서 계획하지 않는다(None).
+  차 노드가 car/home_return.py로 처리한다.
 """
 
 from __future__ import annotations
@@ -183,5 +185,5 @@ def unsupported_message(cmd: Command) -> str:
     if cmd.cmd == "grab":
         return "로봇팔은 아직 연결되지 않았어요 (#48)"
     if cmd.cmd == "go_home":
-        return "제자리로 돌아가기는 아직 못 해요"
+        return "집 마커를 찾는 기능이 꺼져 있어 집으로 못 가요 (OpenCV aruco 확인)"
     return f"못 하는 명령이에요 ({cmd.cmd})"
