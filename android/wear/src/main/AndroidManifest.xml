@@ -39,6 +39,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 낙상 의심 때 화면이 꺼져 있어도 "괜찮으세요?" 팝업을 바로 띄우기 -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "다른 앱 위에 표시" (#138): 이게 허용돼야 감지 서비스가 "괜찮으세요?" 화면을 직접 앞으로 가져올 수 있다.
+         전체 화면 알림은 화면이 켜져 있으면(손바닥으로 덮었다 켜진 경우 등) 앱을 열지 않고 알림으로만 뜬다 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- health 종류 포그라운드 서비스는 BODY_SENSORS 또는 이 권한이 있어야 시작된다.
          이 권한은 설치할 때 자동으로 받아져서, 신체 센서 권한을 거절해도 서비스가 뜬다. -->
     <uses-permission

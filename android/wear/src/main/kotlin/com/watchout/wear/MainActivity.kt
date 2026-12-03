@@ -1,10 +1,12 @@
 package com.watchout.wear
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -17,6 +19,7 @@ import com.watchout.gesture.Gesture
 import com.watchout.wear.demo.Beacon
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
+import com.watchout.wear.demo.FallUi
 import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.WatchOutService
 import com.watchout.wear.ui.BeaconOverlay
@@ -55,7 +58,32 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun tools(): GestureToolViewModel = viewModel(viewModelStoreOwner = this)
 
+    /** 낙상을 묻는 동안만 잠금 화면 위에 보이고 화면을 켠다. 평소에는 보통 앱처럼 둔다 */
+    private fun showOverLockScreen(on: Boolean) {
+        setShowWhenLocked(on)
+        setTurnScreenOn(on)
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // 이미 만들어진 화면을 앞으로 가져올 때(전체 화면 알림·감지 서비스)도 잠금 화면 설정을 다시 맞춘다.
+    // Compose의 LaunchedEffect는 화면이 보이기 전에 늦게 돌 수 있어서 여기서 먼저 한다
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        showOverLockScreen(DemoState.fall?.phase == FallUi.Phase.ASKING)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        showOverLockScreen(DemoState.fall?.phase == FallUi.Phase.ASKING)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 낙상 알림의 전체 화면 팝업으로 열렸을 때, 첫 화면부터 잠금 화면 위에 보이게 (#138)
+        if (DemoState.fall?.phase == FallUi.Phase.ASKING) showOverLockScreen(true)
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
@@ -131,6 +159,9 @@ class MainActivity : ComponentActivity() {
                         })
                     }
                     DemoState.fall?.let { FallOverlay(it, onOk = demo::cancelFall) }
+                    // "괜찮으세요?"를 묻는 동안: 잠금 화면 위에 보이고, 화면을 켜고, 꺼지지 않게 (#138)
+                    val asking = DemoState.fall?.phase == FallUi.Phase.ASKING
+                    LaunchedEffect(asking) { showOverLockScreen(asking) }
                 }
             }
         }
