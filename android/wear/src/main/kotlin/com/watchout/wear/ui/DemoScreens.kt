@@ -41,6 +41,7 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegState
@@ -115,11 +116,12 @@ fun CarScreen(vm: DemoViewModel) {
         }
         if (vm.devMode) {
             // ----- 개발자 모드: 버튼으로 명령 보내기 (폰을 거쳐 로봇카로) -----
-            listOf(CarCommand.APPROACH, CarCommand.STOP, CarCommand.FOLLOW).forEach { cmd ->
+            // 버튼 목록은 폰과 같은 [CarButtons]. 모든 명령을 보이려면 WATCH_QUICK 대신 GROUPS를 그리면 된다
+            CarButtons.WATCH_QUICK.forEach { b ->
                 item {
                     CompactChip(
-                        onClick = { vm.send(cmd) },
-                        label = { Text(cmd.label) },
+                        onClick = { vm.send(b.command) },
+                        label = { Text(b.title) },
                         enabled = DemoState.connection == DemoState.Connection.CONNECTED,
                     )
                 }

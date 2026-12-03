@@ -46,6 +46,7 @@
 | `watchout/cars/{id}/ping/{폰 client id}` | 폰 → 폰 | `{"ts":...}` 폰이 5초마다 자기한테 보내는 확인 편지(QoS 0). 차는 듣지 않는다 (#126) |
 
 - **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `strafe` (`dist_cm`, 옆걸음 왼쪽 +, #122) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home`
+- **버튼 판** (#137): 폰 🚗 로봇카 탭(📣 이리 와 · ✋ 멈춰 + 🎮 다른 명령)과 워치 버튼은 `android/gesture/.../CarButtons.kt` 하나를 같이 쓴다(`source:"button"`). 위 명령마다 버튼이 하나씩 있고(옆걸음은 **10cm**, 가져오기는 물건 5개). 버튼 글자는 그림 + 6자 이하, 멈춰는 묶음에 넣지 않고 늘 따로 크게 둔다. 명령(`CarCommand`)을 새로 만들면 버튼도 넣는다(테스트가 확인)
 - `source`(`gesture`·`voice`·`button`·`chat`·`arm`), `gesture`, `ts`(epoch ms), `id`는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
 - `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
 - 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다. 예외: 폰의 확인 편지(`ping`)는 QoS 0 (지난 편지는 쓸모없다).

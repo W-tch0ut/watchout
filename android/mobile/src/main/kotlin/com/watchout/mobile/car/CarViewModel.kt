@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.watchout.gesture.CarButton
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
@@ -56,7 +58,7 @@ class ServiceCarSession(context: Context) : CarSession {
     }
 
     override fun sendCommand(cmd: CarCommand): Boolean {
-        val json = CarProtocol.command(cmd, BUTTON_SOURCE, gesture = null, ts = System.currentTimeMillis())
+        val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         val sent = PhoneCarCommands.send(app, json) == ForwardResult.SENT
         CarHub.log("📱 ${cmd.label}" + if (sent) "" else " (로봇카 연결 안 됨)")
         return sent
@@ -65,7 +67,6 @@ class ServiceCarSession(context: Context) : CarSession {
     private companion object {
         const val TEST_IMPACT_G = 3.0f
         const val TEST_SOURCE = "phone_test"
-        const val BUTTON_SOURCE = "button"
     }
 }
 
@@ -81,7 +82,7 @@ data class CarUiState(
     val events: List<String> = emptyList(),
     /** 개발용 낙상 테스트를 누른 결과 안내 (#78). 누르기 전에는 null */
     val testFallMessage: String? = null,
-    /** 📣 이리 와 · ✋ 멈춰 버튼을 누른 결과 안내 (#124). 누르기 전에는 null */
+    /** 로봇카 명령 버튼(📣 이리 와 · ✋ 멈춰 #124, 🎮 다른 명령)을 누른 결과 안내. 누르기 전에는 null */
     val commandMessage: String? = null,
 ) {
     /** 폰 버튼으로 로봇카에 명령을 보낼 수 있나 (연결됐을 때만) */
@@ -177,6 +178,24 @@ class CarViewModel(
             !_state.value.canCommand -> NOT_CONNECTED
             else -> SEND_FAILED
         }
+        _state.update { it.copy(commandMessage = message) }
+    }
+
+    /**
+     * 버튼 판의 아무 버튼 ([CarButtons], 🎮 다른 명령). 이리 와·멈춰는 위 두 함수로 보내서
+     * 멈춤 우선·워치 빛 안내 문구가 버튼 위치와 상관없이 같다.
+     */
+    fun press(button: CarButton) {
+        when (button.command) {
+            CarCommand.STOP -> return stopCar()
+            CarCommand.APPROACH -> return callCar()
+            else -> Unit
+        }
+        if (!_state.value.canCommand) {
+            _state.update { it.copy(commandMessage = NOT_CONNECTED) }
+            return
+        }
+        val message = if (session.sendCommand(button.command)) "${button.title} 보냈어요" else SEND_FAILED
         _state.update { it.copy(commandMessage = message) }
     }
 
