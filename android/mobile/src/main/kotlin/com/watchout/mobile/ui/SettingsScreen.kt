@@ -1,5 +1,6 @@
 package com.watchout.mobile.ui
 
+import com.watchout.mobile.dev.DevMode
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -86,10 +87,11 @@ fun SettingsScreen(
         SettingsRow(title = "🚗 로봇카", status = carStatus, warn = !carConnected, onClick = onOpenCar)
         HorizontalDivider()
 
+        // 스위치 = 워치를 쓰는가 = ✋ 제스처 탭을 보이는가 (#139: 워치 연결하기 화면에서 숨긴 탭을 여기서 다시 켠다)
         SettingsRow(
-            title = "⌚ 워치",
+            title = "⌚ 워치 · ✋ 제스처 탭",
             status = when {
-                !usesWatch -> "워치 없이 폰 채팅·음성으로 써요 (제스처 탭 숨김)"
+                !usesWatch -> "제스처 탭 숨김 · 켜면 다시 보여요 (지금은 폰 채팅·음성으로 써요)"
                 watchConnected == null -> "확인 중…"
                 watchConnected -> "워치 연결됨 · 손짓·넘어짐 감지·채팅"
                 else -> "⚠ 연결된 워치가 없어요. Galaxy Wearable 앱에서 연결해 주세요"
@@ -117,6 +119,17 @@ fun SettingsScreen(
 
         ChatHistoryRows(pet.name)
         HorizontalDivider()
+
+        // 개발자 모드 (#139): 켜져 있을 때만 보인다. 켜기는 맨 위 "Watch-out"을 7번 누르기
+        val dev by DevMode.on.collectAsStateWithLifecycle()
+        if (dev) {
+            SettingsRow(
+                title = "🛠 개발자 모드",
+                status = "켜짐 · 개발용 버튼(낙상 테스트 등)이 보여요. 눌러서 끄기",
+                onClick = { DevMode.set(context, false) },
+            )
+            HorizontalDivider()
+        }
 
         // 튜토리얼: 누르면 항목이 펼쳐진다
         SettingsRow(

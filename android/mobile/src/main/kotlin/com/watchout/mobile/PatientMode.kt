@@ -1,5 +1,8 @@
 package com.watchout.mobile
 
+import com.watchout.mobile.dev.DevMode
+import com.watchout.mobile.ui.CarRequiredScreen
+import com.watchout.mobile.ui.CarGate
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,6 +52,8 @@ import com.watchout.mobile.ui.PatientTab
 import com.watchout.mobile.ui.PetEditor
 import com.watchout.mobile.ui.SettingsScreen
 import com.watchout.mobile.ui.SmsScreen
+import com.watchout.mobile.ui.TabGate
+import com.watchout.mobile.ui.WatchConnectScreen
 import kotlinx.coroutines.delay
 
 /** ⚙️ 설정 안에서 여는 화면 (#113). 아래 탭을 줄이려고 설정 안에 넣었다 */
@@ -117,8 +123,20 @@ fun PatientMode(
 
     // 설정에 보일 로봇카·워치 상태, 로봇카 정보
     val carLink by CarHub.link.collectAsStateWithLifecycle()
+    // 로봇카를 고른 뒤 한 번이라도 연결됐나 (#139 CarGate). 연결을 끊으면(OFF) 처음부터
+    var carEverConnected by rememberSaveable { mutableStateOf(carLink.state == LinkState.CONNECTED) }
+    LaunchedEffect(carLink.state) {
+        when (carLink.state) {
+            LinkState.CONNECTED -> carEverConnected = true
+            LinkState.OFF -> carEverConnected = false
+            else -> Unit
+        }
+    }
+    val devMode by DevMode.on.collectAsStateWithLifecycle()
     var watchConnected by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(Unit) {
+    // 늘리면 바로 다시 확인한다 (워치 연결하기 화면의 [연결 다시 확인], #139)
+    var watchCheck by remember { mutableIntStateOf(0) }
+    LaunchedEffect(watchCheck) {
         while (true) {
             watchConnected = container.watchRepository.isWatchConnected()
             delay(5_000)
@@ -220,11 +238,27 @@ fun PatientMode(
             onFinish = { setOnboarded(true) },
             content = tabContent,
         )
+    } else if (CarGate.blocks(carLink.state, carEverConnected, devMode)) {
+        // 로봇카가 연결되기 전에는 탭 없이 이 화면만 (#139). 닫을 수 없다. 개발자 모드면 건너뛴다 (데모카).
+        // 단, ⚙️ 설정만은 원래 자리(아래 탭 맨 오른쪽)에서 들어갈 수 있다 (보호자 연락처·응급 문자·로그아웃 등).
+        // 🚗·💬·✋ 탭은 연결해야 보인다
+        PatientHome(tabs = listOf(PatientTab.CAR, PatientTab.SETTINGS)) { tab ->
+            if (tab == PatientTab.SETTINGS) tabContent(tab) else CarRequiredScreen(vm = carVm)
+        }
     } else {
         PatientHome(
             tabs = listOf(PatientTab.CAR, PatientTab.CHAT, PatientTab.GESTURES, PatientTab.SETTINGS)
                 .filter { it != PatientTab.GESTURES || usesWatch != false },
-            content = tabContent,
+            // ✋ 탭인데 워치가 없으면 워치 연결하기 화면 (#139). 튜토리얼 안에서는 막지 않는다 (단계마다 따로 안내)
+            content = { tab ->
+                when (TabGate.of(tab, watchConnected)) {
+                    TabGate.CONNECT_WATCH -> WatchConnectScreen(
+                        onCheck = { watchCheck++ },
+                        onHideTab = { setUsesWatch(false) },
+                    )
+                    TabGate.NONE -> tabContent(tab)
+                }
+            },
         )
     }
 }

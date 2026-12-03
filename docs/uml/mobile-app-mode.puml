@@ -63,6 +63,35 @@ package "com.watchout.mobile.ui" {
     class GuardianModeHome <<Composable>> {
         + GuardianModeHome(content: (GuardianTab) -> Unit): Unit
     }
+    class CarGate <<object>> {
+        + blocks(car: LinkState, everConnected: Boolean, devMode: Boolean): Boolean
+    }
+    enum TabGate {
+        NONE
+        CONNECT_WATCH
+        + {static} of(tab: PatientTab, watchConnected: Boolean?): TabGate
+    }
+    class CarRequiredScreen <<Composable>> {
+        + CarRequiredScreen(vm: CarViewModel): Unit
+    }
+    class WatchConnectScreen <<Composable>> {
+        + WatchConnectScreen(onCheck: () -> Unit, onHideTab: () -> Unit): Unit
+    }
+    class CarScreen <<Composable>> {
+        + CarScreen(vm: CarViewModel, manage: Boolean): Unit
+    }
+}
+
+package "com.watchout.mobile.dev" {
+    class DevMode <<object>> {
+        + {static} TAPS: Int = 7
+        + on: StateFlow<Boolean>
+        - taps: TapCounter
+        + load(context: Context): Unit
+        + set(context: Context, on: Boolean): Unit
+        + onTitleTap(context: Context, nowMs: Long): String?
+        + tapMessage(left: Int, onNow: Boolean): String?
+    }
 }
 
 package "com.watchout.mobile.safety" {
@@ -103,6 +132,15 @@ SIA --> GM : 보호자
 PM --> PatientHome
 GM --> GuardianModeHome
 TypedConfirmDialog --> SafetyPhrase
+RoleScreens --> DevMode : AppTitle 7번 누르기
+CarScreen --> DevMode : 낙상 테스트(개발용)는 켜졌을 때만
+PM --> CarGate
+PM --> CarRequiredScreen : 막으면 탭 없이 이 화면만
+PM --> TabGate
+PM --> WatchConnectScreen : CONNECT_WATCH (✋)
+note bottom of CarGate : 로봇카가 연결되기 전(OFF, 또는 한 번도 안 붙은 채 연결 중·실패)에는\n앱 전체를 로봇카 연결하기로 막는다. 닫을 수 없다. 개발자 모드면 막지 않는다 (데모카, #139)
+note bottom of TabGate : ✋ 탭인데 워치가 없으면 워치 연결하기 (#139). 튜토리얼 안에서는 막지 않는다
+note bottom of WatchConnectScreen : [제스처 탭 숨기기] → usesWatch=false\n⚙️ 설정 → ⌚ 워치 · ✋ 제스처 탭에서 다시 켠다
 note bottom of SIA : 로그아웃하면 GuardianRelay.stopInbox(), ChatHub.remote = null\n(같은 계정으로 다시 로그인해도 새로 시작)
 note bottom of TypedConfirmDialog : 보호자 삭제·로봇카 끊기·계정 초기화 (#113)\n문장을 똑같이 따라 써야 진행
 note bottom of PM : 탭: 🚗 로봇카 · 💬 채팅 · ✋ 제스처 · ⚙️ 설정\n보호자·문자·로봇카 연결은 ⚙️ 설정 안 (phone-watch-link.puml, mobile-onboarding-backup.puml)
@@ -127,6 +165,11 @@ if (role) then (GUARDIAN)
   :GuardianMode\n🔔 알림 · 💬 채팅 · ⚙️ 설정 (#50, #113);
 else (PATIENT)
   :PatientMode\n🚗 로봇카 · 💬 채팅 · ✋ 제스처 · ⚙️ 설정 (#42, #113);
+  if (CarGate: 로봇카 연결 전이고 개발자 모드 아님?) then (예)
+    :CarRequiredScreen\n🚗 로봇카 연결하기 (탭 없음, 닫을 수 없음, #139)\n아래 탭: 🚗(이 화면) · ⚙️ 설정만;
+    stop
+  endif
+  :✋ 탭인데 워치 없음 → 워치 연결하기 화면 (TabGate);
   :⚙️ 설정 안: 보호자 연락처(GuardianScreen, #49·#50)\n응급 문자 · 로봇카 연결;
 endif
 :⚙️ 설정 [모드 바꾸기] → 선택 화면 (취소하면 원래 화면);
