@@ -31,6 +31,12 @@ object InviteCode {
      */
     fun isExpired(createdAtMillis: Long?, nowMillis: Long): Boolean =
         createdAtMillis == null || nowMillis - createdAtMillis >= VALID_MILLIS
+
+    /**
+     * 같은 보호자 연락처에 새 코드를 만들 때, 예전 코드([oldGuardianId] 앞으로 만든 것)를 지워야 하나 (#138).
+     * 한 보호자에게는 가장 최근 코드 하나만 살아 있게 한다.
+     */
+    fun isReplaced(oldGuardianId: String?, newGuardianId: String): Boolean = oldGuardianId == newGuardianId
 }
 
 /** 보호자가 연결한 환자 한 명. Firestore: users/{보호자 uid}/patients/{환자 uid} */

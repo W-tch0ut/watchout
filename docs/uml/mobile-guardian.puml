@@ -13,6 +13,7 @@ package "com.watchout.mobile.link" {
         + generate(random: Random): String
         + normalize(raw: String): String?
         + isExpired(createdAtMillis: Long?, nowMillis: Long): Boolean
+        + isReplaced(oldGuardianId: String?, newGuardianId: String): Boolean
     }
     class LinkedPatient {
         + uid: String
@@ -294,6 +295,7 @@ participant "보호자 폰\nGuardianHomeViewModel" as G
 actor 보호자
 
 환자 -> P : 연락처의 [초대 코드]
+P -> DB : 같은 보호자 앞 예전 코드·만료된 코드 지우기 (#138)
 P -> DB : 트랜잭션: invites/{6자리} 비었나? → 만들기\n(patientUid, patientName, guardianId, createdAt=서버 시각)
 DB --> P : 코드
 P --> 환자 : 화면에 "123 456" 크게 표시 (문자는 보내지 않음, #114)
@@ -303,7 +305,7 @@ G -> DB : invites/123456 읽기
 alt 없음 / 10분 지남 / 내 코드
   G --> 보호자 : 이유 안내 (NOT_FOUND / EXPIRED / SELF)
 else 유효
-  G -> DB : 한 묶음(batch)\n① users/{환자}/links/{보호자} 만들기 (규칙: 유효한 코드가 있어야)\n② users/{보호자}/patients/{환자} 만들기\n③ invites/123456 지우기
+  G -> DB : 한 묶음(batch)\n① users/{환자}/links/{보호자} 만들기 (규칙: 유효한 코드가 있고, 같은 묶음에서 코드를 지워야 — 한 번만 쓰는 코드, #138)\n② users/{보호자}/patients/{환자} 만들기\n③ invites/123456 지우기
   DB --> G : 성공
   G --> 보호자 : "홍길동님과 연결됐어요"
   DB --> P : links 실시간 → 연락처에 "✅ 보호자 앱 연결됨"

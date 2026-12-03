@@ -46,4 +46,11 @@ class InviteCodeTest {
         assertTrue(InviteCode.isExpired(created, created + InviteCode.VALID_MILLIS))
         assertTrue(InviteCode.isExpired(null, created))
     }
+
+    @Test
+    fun `같은 보호자에게 새 코드를 만들면 예전 코드는 지운다`() {
+        assertTrue(InviteCode.isReplaced("g1", "g1"))
+        assertFalse(InviteCode.isReplaced("g2", "g1")) // 다른 보호자에게 보낸 코드는 남긴다
+        assertFalse(InviteCode.isReplaced(null, "g1"))
+    }
 }
