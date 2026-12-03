@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Test
 
 class VoiceConversationTest {
 
-    private val conv = VoiceConversation()
+    private var clock = 0L
+    private val conv = VoiceConversation(now = { clock })
 
     /** 버튼 한 번 누르고 말하는 과정을 흉내 낸다: partial 여러 개 → final */
     private fun speak(vararg partials: String, final: List<String>): Pair<List<RobotCommand>, VoiceResult?> {
@@ -95,6 +96,23 @@ class VoiceConversationTest {
         speak(final = listOf("가져다줘"))
         conv.reset()
 
+        assertFalse(conv.awaitingTarget)
+    }
+
+    @Test
+    fun `물은 지 1분이 지나면 물건 이름만으로는 가져오지 않는다`() {
+        speak(final = listOf("가져다줘"))
+        clock += VoiceConversation.ANSWER_WINDOW_MS + 1
+
+        assertFalse(conv.awaitingTarget)
+        assertEquals(VoiceResult.NotUnderstood, speak(final = listOf("안경")).second)
+    }
+
+    @Test
+    fun `물건을 물은 뒤 상관없는 말은 대답으로 보지 않는다`() {
+        speak(final = listOf("가져다줘"))
+
+        assertEquals(VoiceResult.NotUnderstood, speak(final = listOf("내일 약속 있어")).second)
         assertFalse(conv.awaitingTarget)
     }
 }

@@ -135,6 +135,13 @@ class CarViewModel(
 
     fun disconnect() = session.disconnect()
 
+    /** 연결이 안 될 때 [다시 시도] (#138): 같은 로봇카로 연결을 새로 만든다. 연결돼 있으면 아무것도 안 한다 */
+    fun retry() {
+        val link = _state.value.link
+        if (link.state == LinkState.CONNECTED) return
+        link.car?.let(session::connect)
+    }
+
     /** 개발용 낙상 테스트 (#78). 로봇카에 연결돼 있을 때만 보낸다 */
     fun testFall() {
         val message = when {

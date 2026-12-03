@@ -34,7 +34,7 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
     private class CodeTaken : Exception()
 
     override suspend fun createInvite(patientUid: String, patientName: String, guardianId: String): String {
-        deleteExpiredInvites(patientUid)
+        deleteOldInvites(patientUid, guardianId)
         val data = mapOf(
             "patientUid" to patientUid,
             "patientName" to patientName,
@@ -61,14 +61,18 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
     }
 
     /**
-     * 내가 만든 초대 코드 중 **만료된 것만** 지운다 (#78). 아직 유효한 코드(다른 보호자에게 보낸 것)는 남긴다.
+     * 내가 만든 초대 코드 중 **만료된 것**(#78)과 **같은 보호자에게 전에 만든 것**(#138)을 지운다.
+     * 새 코드를 만들면 그 보호자의 예전 코드는 더 못 쓴다. 다른 보호자에게 보낸 유효한 코드는 남긴다.
      * 정리는 덤이라 실패해도 초대는 계속한다.
      */
-    private suspend fun deleteExpiredInvites(patientUid: String) {
+    private suspend fun deleteOldInvites(patientUid: String, guardianId: String) {
         try {
             val now = System.currentTimeMillis()
             db.collection("invites").whereEqualTo("patientUid", patientUid).get().await().documents
-                .filter { InviteCode.isExpired(it.getTimestamp("createdAt")?.toDate()?.time, now) }
+                .filter {
+                    InviteCode.isReplaced(it.getString("guardianId"), guardianId) ||
+                        InviteCode.isExpired(it.getTimestamp("createdAt")?.toDate()?.time, now)
+                }
                 .forEach { it.reference.delete().await() }
         } catch (ce: CancellationException) {
             throw ce

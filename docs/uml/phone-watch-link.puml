@@ -99,6 +99,9 @@ package "com.watchout.mobile (폰)" {
         - carState: String?
         - carOnline: Boolean?
         - fallHandler: RobotFallHandler
+        - trouble: LinkTrouble
+        - onTrouble(ask: LinkTrouble.(Long) -> Action): Unit
+        - troubleNotification(): Notification
         + onCarOnline(online: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + {static} connect(context: Context, car: CarInfo): Unit
@@ -130,6 +133,17 @@ package "com.watchout.mobile (폰)" {
         + onFallResult(json: String): Unit
         + onSendFailed(reason: String): Unit
     }
+    class LinkTrouble {
+        - graceMs: Long
+        - troubleSince: Long?
+        - shown: Boolean
+        + onState(state: LinkState, nowMs: Long): Action
+        + check(nowMs: Long): Action
+        + onRetry(nowMs: Long): Action
+        + {static} GRACE_MS: Long = 20000
+    }
+    note bottom of LinkTrouble : 20초 넘게 연결이 안 되면 한 번만
+"연결하지 못했어요 · [다시 시도]" 알림 (#138)
     class LinkWatchdog {
         - timeoutMs: Long
         - heardAt: Long?
@@ -181,6 +195,7 @@ package "com.watchout.mobile (폰)" {
         + scan(): Unit
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
+        + retry(): Unit
         + testFall(): Unit
         + callCar(): Unit
         + stopCar(): Unit
@@ -243,6 +258,7 @@ WatchLink --> LinkState
 RegState --> RegPhase
 
 CarConnectionService *-- CarLink
+CarConnectionService *-- LinkTrouble
 CarLinkListener <|.. CarConnectionService
 CarLink --> CarLinkListener : 연결·끊김·상태를 알림
 CarLink *-- LinkWatchdog

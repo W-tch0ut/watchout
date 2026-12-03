@@ -143,4 +143,20 @@ class VoiceCommandParserTest {
         assertEquals(VoiceCommandParser.parse("이리와"), VoiceCommandParser.parse(" 이리,  와!! "))
         assertEquals("이리와abc1", VoiceCommandParser.normalize("이리 와. ABC 1"))
     }
+
+    @Test
+    fun `짧은 대답에서 물건을 찾는다`() {
+        assertEquals(GrabTarget.PHONE, VoiceCommandParser.answerTarget("휴대폰"))
+        assertEquals(GrabTarget.MEDICINE, VoiceCommandParser.answerTarget("약이요."))
+        assertEquals(GrabTarget.GLASSES, VoiceCommandParser.answerTarget("안경 좀 줘"))
+        assertEquals(GrabTarget.MEDICINE, VoiceCommandParser.answerTarget("약통을"))
+    }
+
+    @Test
+    fun `물건 이름이 다른 낱말 안에 있거나 말이 길면 대답이 아니다`() {
+        assertNull(VoiceCommandParser.answerTarget("내일 약속 있어")) // 약속 ≠ 약
+        assertNull(VoiceCommandParser.answerTarget("오늘 컵라면 먹을까")) // 컵라면 ≠ 컵
+        assertNull(VoiceCommandParser.answerTarget("아니 그게 아니고 휴대폰 말고 다른 거"))
+        assertNull(VoiceCommandParser.answerTarget(""))
+    }
 }

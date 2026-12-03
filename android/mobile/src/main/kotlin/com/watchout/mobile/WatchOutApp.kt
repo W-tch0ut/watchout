@@ -1,5 +1,6 @@
 package com.watchout.mobile
 
+import com.watchout.mobile.dev.DevMode
 import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
@@ -104,5 +105,6 @@ class WatchOutApp : Application() {
         val uid = container.authRepository.currentUser.value?.uid
         ChatHub.useAccount(this, uid)
         PetProfile.useAccount(this, uid)
+        DevMode.load(this) // 개발자 모드 켜짐 여부 (#139)
     }
 }

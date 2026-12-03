@@ -2,6 +2,8 @@ package com.watchout.wear.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,7 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +34,7 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CompactButton
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
@@ -42,6 +49,7 @@ import com.watchout.gesture.WatchLink
 import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.DemoViewModel
 import com.watchout.wear.demo.DemoViewModel.RegPhase as LocalRegPhase
+import com.watchout.wear.demo.FallFlow
 import com.watchout.wear.demo.FallUi
 import com.watchout.wear.demo.SamsungFallListener
 import com.watchout.wear.demo.connectionSummary
@@ -280,6 +288,30 @@ fun FallScreen(vm: DemoViewModel) {
             )
         }
         item {
+            // "다른 앱 위에 표시" (#138): 허용돼야 시계 화면·꺼진 화면에서도 "괜찮으세요?"가 앞으로 나온다
+            val context = LocalContext.current
+            var canFront by remember { mutableStateOf(FallFlow.canBringToFront(context)) }
+            LifecycleResumeEffect(Unit) {
+                canFront = FallFlow.canBringToFront(context)
+                onPauseOrDispose { }
+            }
+            if (canFront) {
+                Text("✅ 낙상 때 화면 띄우기 허용됨", style = MaterialTheme.typography.caption2, color = Blue, textAlign = TextAlign.Center)
+            } else {
+                CompactChip(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    label = { Text("⚠ 낙상 때 화면 띄우기 허용") },
+                )
+            }
+        }
+        item {
             // 삼성 안전 앱의 낙상 감지 설정 화면을 바로 연다 (켜기·긴급 연락처 확인)
             val context = LocalContext.current
             CompactChip(
@@ -339,7 +371,11 @@ fun FallOverlay(fall: FallUi, onOk: () -> Unit) {
                         colors = ButtonDefaults.buttonColors(backgroundColor = Color.White, contentColor = Color.Black),
                     ) { Text("괜찮아요") }
                 }
-                FallUi.Phase.SENT -> Text("잠시만 기다려 주세요", color = Color.White, style = MaterialTheme.typography.caption1)
+                FallUi.Phase.SENT -> {
+                    Text("잠시만 기다려 주세요", color = Color.White, style = MaterialTheme.typography.caption1)
+                    // 화면만 닫는다. 로봇카 확인은 계속된다 (#138: 답이 안 오면 화면이 영영 남던 문제)
+                    CompactButton(onClick = onOk) { Text("닫기", style = MaterialTheme.typography.caption2) }
+                }
                 FallUi.Phase.CANCELLED -> Unit
                 else -> Button(onClick = onOk) { Text("닫기") }
             }

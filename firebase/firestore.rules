@@ -136,7 +136,7 @@ service cloud.firestore {
     }
 
     // 연결 허락증: "이 보호자(guardianUid)는 내 응급 알림을 봐도 돼요"
-    // 보호자가 아직 유효한 초대 코드를 가지고 있을 때만 만들 수 있다.
+    // 보호자가 아직 유효한 초대 코드를 가지고 있을 때만 만들 수 있고, 그 코드는 같이 지워진다 (#138).
     match /users/{patientUid}/links/{guardianUid} {
       allow read: if isOwner(patientUid) || isOwner(guardianUid);
       allow create: if isOwner(guardianUid)
@@ -154,7 +154,10 @@ service cloud.firestore {
         && d.linkedAt == request.time
         && invite.patientUid == patientUid
         && invite.guardianId == d.guardianId
-        && request.time < invite.createdAt + duration.value(10, 'm');
+        && request.time < invite.createdAt + duration.value(10, 'm')
+        // 한 번만 쓰는 코드 (#138): 연결하는 같은 묶음(batch)에서 초대 코드를 지워야만 연결된다.
+        // 그래서 코드를 남겨 두고 다른 사람이 또 쓰는 일이 서버에서 막힌다
+        && !existsAfter(/databases/$(database)/documents/invites/$(d.inviteCode));
     }
 
     // 보호자가 연결한 환자 목록 (보호자 화면용). 환자 쪽 허락증이 있어야 만들 수 있다.

@@ -11,6 +11,8 @@ class PetChatTest {
     private val sent = mutableListOf<RobotCommand>()
     private var asked = 0
 
+    private var clock = 0L
+
     private fun engine(answer: PetAnswer? = null, carConnected: Boolean = true, fail: Boolean = false) = ChatEngine(
         brain = PetBrain { _, _ ->
             asked++
@@ -18,7 +20,7 @@ class PetChatTest {
             answer ?: PetAnswer("멍?", null)
         },
         send = { sent += it; carConnected },
-        now = { 0L },
+        now = { clock },
     )
 
     @Test
@@ -91,5 +93,28 @@ class PetChatTest {
     @Test
     fun `빈 말은 무시한다`() = runTest {
         assertTrue(engine().handle("   ", emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `물건을 물은 뒤 상관없는 말은 AI가 앞 대화를 보고 판단한다`() = runTest {
+        val e = engine()
+        val ask = e.handle("가져다줘", emptyList())
+
+        e.handle("내일 약속이 몇 시였지", ask)
+
+        assertTrue(sent.isEmpty()) // "약속"의 "약"으로 약을 가져오지 않는다
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `물건을 물은 지 오래되면 물건 이름만으로는 가져오지 않는다`() = runTest {
+        val e = engine()
+        val ask = e.handle("가져다줘", emptyList())
+        clock += VoiceConversation.ANSWER_WINDOW_MS + 1
+
+        e.handle("안경", ask)
+
+        assertTrue(sent.isEmpty())
+        assertEquals(1, asked) // 낱말로는 명령이 아니니 AI에게 묻는다
     }
 }

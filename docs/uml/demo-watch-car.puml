@@ -58,6 +58,11 @@ package "com.watchout.wear.demo" {
         + cancel(): Unit
         + showResult(json: String): Unit
         + release(): Unit
+        - closeLater(phase: FallUi.Phase, delayMs: Long): Unit
+        - wakeScreen(): Unit
+        - bringToFront(): Unit
+        - watchScreenOn(on: Boolean): Unit
+        + {static} canBringToFront(context: Context): Boolean
     }
     class ServiceNotifications {
         + createChannels(): Unit
@@ -271,6 +276,10 @@ FallFlow --> PhoneLink : 낙상 의심을 폰으로
 FallFlow --> CarProtocol
 FallFlow --> DemoState
 FallFlow --> Haptics
+note bottom of FallFlow : 물을 때: 전체 화면 알림 → 앱 앞으로(다른 앱 위에 표시 허용 시) → 1초 뒤 화면 켜기(15초).
+묻는 동안 화면이 켜질 때마다 앱을 다시 앞으로 (손바닥으로 덮으면 시계 화면으로 가서).
+"확인하러 가는 중"은 3분, "낙상 아님"은 30초 뒤 저절로 닫힌다.
+감지가 꺼지면 카운트다운 화면·알림도 정리한다 (#138)
 ServiceNotifications --> Notifications
 PhoneCommands --> PhoneLink : 명령을 폰으로
 PhoneCommands --> CarProtocol

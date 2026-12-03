@@ -29,6 +29,11 @@
         allowBackup="false": Android 11 이하 / dataExtractionRules: Android 12 이상
         (Android 11 이하는 allowBackup="false"로 이미 백업이 꺼져서 fullBackupContent가 필요 없다 → lint 경고 무시)
     -->
+    <!-- 워치 연결하기 화면의 [Galaxy Wearable 열기] (#139). 안드로이드 11+는 다른 앱을 찾으려면 적어 둬야 한다 -->
+    <queries>
+        <package android:name="com.samsung.android.app.watchmanager" />
+    </queries>
+
     <application
         android:name=".WatchOutApp"
         android:allowBackup="false"

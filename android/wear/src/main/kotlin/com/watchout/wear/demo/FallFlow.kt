@@ -1,12 +1,18 @@
 package com.watchout.wear.demo
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.FallAlertTimer
 import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
+import com.watchout.wear.MainActivity
 
 /**
  * 감지 서비스의 낙상 쪽 ([WatchOutService]). 모두 메인 스레드에서 부른다.
@@ -15,6 +21,13 @@ import com.watchout.gesture.WatchLink
  *   (→ 로봇카가 카메라로 확인)
  * - "쿵!"·갤럭시 낙상 감지 → 로봇카가 바로 보러 온다 (source "check", 같은 넘어짐은 한 번만)
  * - 로봇카의 확인 결과(폰이 전달)를 화면·알림으로 보여준다
+ *
+ * 화면 (#138): 진동만 오고 화면(또는 시계 화면)만 보이던 문제.
+ * - 알림(전체 화면 팝업)을 **먼저** 올리고, 잠시 뒤 꺼진 화면을 켠다([wakeScreen]). 화면을 먼저 켜면
+ *   시스템이 "사용 중"으로 보고 팝업 대신 알림으로만 띄운다 (2026-12-03 워치 로그로 확인).
+ * - 물어보는 동안 화면이 켜질 때마다 앱을 앞으로 가져온다([bringToFront]). 손바닥으로 덮으면 워치가 앱을 뒤로 보내고
+ *   시계 화면으로 돌아가기 때문이다. 이것은 "다른 앱 위에 표시" 권한이 있어야 된다([canBringToFront]).
+ * 화면은 저절로 닫히거나([SENT_TIMEOUT_MS], [RESULT_CLOSE_MS]) 버튼으로 닫을 수 있어서, 앱을 열어 지울 일이 없다.
  */
 class FallFlow(private val context: Context, private val notifications: ServiceNotifications) {
 
@@ -53,7 +66,11 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         DemoState.fall = FallUi(FallUi.Phase.ASKING, 10, "괜찮으세요?")
         DemoState.log("⚠ 낙상 의심 (${"%.1f".format(impactG)}g)")
         Haptics.pulse(context, longArrayOf(0, 500, 300, 500, 300, 500))
+        // 순서가 중요하다: 팝업 알림 → 앱 앞으로 → (잠시 뒤) 화면 켜기
         notifications.notifyFall("괜찮으세요?", "10초 안에 '괜찮아요'를 누르지 않으면 로봇카가 확인하러 갑니다", withCancel = true)
+        bringToFront()
+        watchScreenOn(true)
+        main.postDelayed({ if (DemoState.fall?.phase == FallUi.Phase.ASKING) wakeScreen() }, WAKE_DELAY_MS)
         main.post(fallTick)
     }
 
@@ -67,6 +84,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
                     main.postDelayed(this, 250)
                 }
                 FallAlertTimer.Phase.SEND -> {
+                    watchScreenOn(false)
                     PhoneLink.sendToPhone(
                         context,
                         WatchLink.MSG_FALL,
@@ -75,6 +93,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
                     DemoState.fall = FallUi(FallUi.Phase.SENT, 0, "로봇카가 확인하러 가는 중…")
                     DemoState.log("🚗 폰 → 로봇카에 낙상 확인 요청")
                     notifications.notifyFall("로봇카가 확인하러 가는 중", "카메라로 상태를 확인합니다", withCancel = false)
+                    closeLater(FallUi.Phase.SENT, SENT_TIMEOUT_MS)
                 }
                 else -> Unit
             }
@@ -118,10 +137,12 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         DemoState.fall = FallUi(FallUi.Phase.SENT, 0, "갤럭시 낙상 감지 → 로봇카가 확인하러 가는 중…")
         DemoState.log("🆘 갤럭시 워치 낙상 감지 → 폰 → 로봇카에 확인 요청")
         notifications.notifyFall("로봇카가 확인하러 가는 중", "갤럭시 워치 낙상 감지에 응답이 없어 카메라로 확인합니다", withCancel = false)
+        closeLater(FallUi.Phase.SENT, SENT_TIMEOUT_MS)
     }
 
-    /** "괜찮아요": 카운트다운 중이면 취소, 결과 화면이면 닫기 */
+    /** "괜찮아요": 카운트다운 중이면 취소, 확인 중·결과 화면이면 닫기 (로봇카 확인은 계속된다) */
     fun cancel() {
+        watchScreenOn(false)
         if (fallTimer.cancel()) {
             main.removeCallbacks(fallTick)
             DemoState.fall = FallUi(FallUi.Phase.CANCELLED, 0, "괜찮다고 하셔서 알리지 않았어요")
@@ -150,20 +171,103 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
             r.message.ifEmpty { if (r.confirmed) "보호자에게 알렸어요" else "쓰러진 모습이 보이지 않았어요" },
         )
         DemoState.log(if (r.confirmed) "📨 낙상 확인 → 보호자 알림" else "👀 낙상 아님")
+        if (r.confirmed) wakeScreen() // 보호자에게 알렸다는 것은 꼭 보이게
         notifications.notifyFall(if (r.confirmed) "보호자에게 알렸어요" else "낙상이 아니었어요", r.message, withCancel = false)
+        // "낙상 아님"은 잠깐 보여 주고 닫는다. "알렸어요"는 사용자가 닫을 때까지 둔다
+        if (!r.confirmed) closeLater(FallUi.Phase.NOT_CONFIRMED, RESULT_CLOSE_MS)
     }
 
     /**
-     * 서비스가 끝날 때. 예약한 일(카운트다운 틱, 취소 화면 닫기)을 지운다.
-     * TODO: 카운트다운 중에 서비스가 끝나면 낙상 의심을 보내지 않고 화면도 "괜찮으세요?"에 남는다.
-     *  그때 바로 보낼지·취소할지는 팀에서 정한다 (지금은 예전 동작 그대로).
+     * [delayMs] 뒤에도 화면이 아직 [phase]면 닫는다. 로봇카 답이 안 와도(연결 끊김 등) 화면이 영영 남지 않게.
+     * 그사이 다음 단계로 넘어갔으면(결과가 왔으면) 아무것도 안 한다.
+     */
+    private fun closeLater(phase: FallUi.Phase, delayMs: Long) {
+        main.postDelayed({
+            if (DemoState.fall?.phase != phase) return@postDelayed
+            DemoState.fall = null
+            notifications.cancelFall()
+            if (phase == FallUi.Phase.SENT) DemoState.log("· 로봇카 확인 결과가 오지 않아 화면을 닫았어요 (폰·로봇카 연결을 확인해 주세요)")
+        }, delayMs)
+    }
+
+    /**
+     * 꺼진 워치 화면을 켠다 (#138). 알림의 전체 화면 팝업만으로는 화면이 꺼져 있을 때 진동만 오고 안 보이는 일이 있었다.
+     * 화면을 켜는 wake lock은 오래된(deprecated) 방법이지만 Wear OS에서 지금도 확실히 동작한다. [SCREEN_ON_MS] 뒤 저절로 풀린다.
+     */
+    /**
+     * 앱(낙상 화면)을 앞으로 가져온다. 백그라운드에서 화면을 여는 것은 안드로이드가 막는데,
+     * "다른 앱 위에 표시"가 허용된 앱은 예외다. 허용이 없으면 아무것도 안 한다 (전체 화면 알림에 맡긴다).
+     */
+    private fun bringToFront() {
+        if (!canBringToFront(context)) return
+        runCatching {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+        }
+    }
+
+    /** 물어보는 동안 화면이 켜지면(손목을 들거나 화면이 다시 켜짐) 앱을 다시 앞으로 */
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            if (DemoState.fall?.phase == FallUi.Phase.ASKING) bringToFront()
+        }
+    }
+    private var watchingScreen = false
+
+    private fun watchScreenOn(on: Boolean) {
+        if (on == watchingScreen) return
+        watchingScreen = on
+        if (on) {
+            context.registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        } else {
+            runCatching { context.unregisterReceiver(screenOn) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreen() {
+        runCatching {
+            context.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "watchout:fall")
+                .acquire(SCREEN_ON_MS)
+        }
+    }
+
+    /**
+     * 서비스가 끝날 때(감지를 끔). 예약한 일(카운트다운 틱, 화면 닫기)을 지운다.
+     * 카운트다운 중이었으면 **화면과 알림도 정리한다** (#138). 전에는 "괜찮으세요?" 화면이 멈춘 채 남아서
+     * 앱을 열어 지워야 했다. 감지를 끈 것이므로 낙상 의심은 보내지 않는다.
      */
     fun release() {
         main.removeCallbacksAndMessages(null)
+        watchScreenOn(false)
+        if (fallTimer.cancel() || DemoState.fall?.phase == FallUi.Phase.ASKING) {
+            DemoState.fall = null
+            notifications.cancelFall()
+            Haptics.stop(context)
+            DemoState.log("· 감지가 꺼져서 낙상 확인을 멈췄어요")
+        }
     }
 
     companion object {
         private const val CHECK_IN_WAIT_MS = 5 * 60 * 1000L
+
+        /** 낙상 의심·확정 때 화면을 켜 두는 시간. 10초 카운트다운 + 여유 */
+        private const val SCREEN_ON_MS = 15_000L
+
+        /** 알림을 올린 뒤 화면을 켜기까지 기다리는 시간. 전체 화면 팝업이 먼저 앱을 열 틈 */
+        private const val WAKE_DELAY_MS = 1_000L
+
+        /** "다른 앱 위에 표시"가 허용됐나. 허용돼야 꺼진·시계 화면에서 "괜찮으세요?"를 확실히 앞으로 가져온다 */
+        fun canBringToFront(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+        /** "로봇카가 확인하러 가는 중" 화면을 결과 없이 두는 최대 시간 */
+        private const val SENT_TIMEOUT_MS = 3 * 60 * 1000L
+
+        /** "낙상이 아니었어요" 화면을 보여 주는 시간 */
+        private const val RESULT_CLOSE_MS = 30_000L
 
         /** "쿵!" 보러 오기 뒤 이 시간 안에 갤럭시 낙상 감지가 오면 같은 넘어짐으로 본다 */
         private const val SAMSUNG_SAME_FALL_MS = 60_000L
