@@ -45,12 +45,16 @@ package "com.watchout.command (:command, 순수 Kotlin)" {
         + normalize(text: String): String
         + isStop(text: String): Boolean
         + findTarget(text: String): GrabTarget?
+        + answerTarget(text: String): GrabTarget?
         + parse(text: String): VoiceResult
     }
 
     class VoiceConversation {
+        - now: () -> Long
+        - askedAtMs: Long?
         + awaitingTarget: Boolean
         - stopSentThisTurn: Boolean
+        + {static} ANSWER_WINDOW_MS: Long = 60000
         + startTurn(): Unit
         + onPartial(text: String): RobotCommand?
         + onFinal(candidates: List<String>): VoiceResult?
@@ -106,6 +110,8 @@ VoiceResult <|.. NotUnderstood
 Understood --> RobotCommand
 VoiceCommandParser --> VoiceResult
 VoiceConversation --> VoiceCommandParser
+note right of VoiceConversation : "어떤 물건?" 뒤 1분 안의 짧은 대답(answerTarget)만
+물건으로 본다 ("내일 약속"의 "약"은 아님, #138)
 
 CommandSender <|.. PhoneCommandSender
 VoiceScreen --> VoiceViewModel

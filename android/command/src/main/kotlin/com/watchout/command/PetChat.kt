@@ -44,7 +44,8 @@ class ChatEngine(
     private val send: (RobotCommand) -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val conversation = VoiceConversation()
+    /** "무엇을 가져올까요?" 뒤 1분 안의 짧은 대답만 물건으로 본다. 그 밖의 말은 AI가 앞 대화(질문 포함)를 보고 판단한다 (#138) */
+    private val conversation = VoiceConversation(now)
 
     /**
      * 한 마디 처리. 사용자 말과 펫 답장 두 줄을 돌려준다.

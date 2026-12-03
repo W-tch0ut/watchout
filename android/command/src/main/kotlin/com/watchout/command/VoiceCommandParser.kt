@@ -64,6 +64,30 @@ object VoiceCommandParser {
         return TARGET_WORDS.firstOrNull { (word, _) -> word in t }?.second
     }
 
+    /**
+     * "무엇을 가져올까요?"에 대한 **짧은 대답**에서만 물건을 찾는다 (#138).
+     * [findTarget]은 글자가 들어 있기만 하면 찾아서 "내일 약속 있어"의 "약"도 약으로 본다.
+     * 여기서는 낱말이 [MAX_ANSWER_WORDS]개 이하이고, 물건 이름 뒤에 조사("이요"·"을"·"좀" 등)만 붙은 낱말이 있을 때만 대답으로 본다.
+     * 대답이 아니면 null → 보통 문장으로 해석한다 (채팅은 AI가 앞 대화를 보고 판단).
+     */
+    fun answerTarget(text: String): GrabTarget? {
+        val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.map { it.lowercase() }
+        if (words.isEmpty() || words.size > MAX_ANSWER_WORDS) return null
+        return words.firstNotNullOfOrNull { word ->
+            TARGET_WORDS.firstOrNull { (name, _) ->
+                word.startsWith(name) && word.removePrefix(name) in ANSWER_ENDINGS
+            }?.second
+        }
+    }
+
+    /** 대답으로 볼 최대 낱말 수 ("휴대폰 좀 줘" = 3) */
+    const val MAX_ANSWER_WORDS = 3
+
+    /** 물건 이름 뒤에 붙어도 되는 말. 이 밖의 글자가 붙으면("약속") 다른 낱말이다 */
+    private val ANSWER_ENDINGS = setOf(
+        "", "요", "이요", "이에요", "예요", "에요", "을", "를", "이", "가", "은", "는", "도", "좀", "이랑", "랑", "하고",
+    )
+
     /** 말 한 마디를 해석한다. 위 규칙 1~6을 차례로 본다. */
     fun parse(text: String): VoiceResult {
         val t = normalize(text)
