@@ -7,6 +7,12 @@ title 폰 ↔ 워치 ↔ 로봇카 — 클래스 구조
 skinparam classAttributeIconSize 0
 
 package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
+    class BeaconBlinker {
+        + start(nowMs: Long): Unit
+        + onCarState(state: String?): Boolean
+        + tick(nowMs: Long): Light
+    }
+
     class WatchLink <<object>> {
         + PATH_STATUS: String
         + PATH_GESTURES: String
@@ -137,6 +143,24 @@ package "com.watchout.mobile (폰)" {
     }
     class PhoneCarCommands <<object>> {
         + send(context: Context, json: String): ForwardResult
+    }
+    class PhoneBeacon {
+        - now: () -> Long
+        - blinker: BeaconBlinker
+        + active: StateFlow<Boolean>
+        + onCommandSent(wireCmd: String?, watchGotIt: Boolean): Boolean
+        + onCarState(state: String?): Boolean
+        + stop(): Boolean
+        + frame(): PhoneBeaconFrame?
+        + {static} shared: PhoneBeacon
+    }
+    class PhoneBeaconFrame <<data>> {
+        + bright: Boolean
+        + secondsLeft: Int
+        + msUntilChange: Long
+    }
+    class PhoneBeaconOverlay <<Composable>> {
+        + PhoneBeaconOverlay(beacon: PhoneBeacon): Unit
     }
     class CarLink {
         - watchdog: LinkWatchdog
@@ -307,6 +331,15 @@ ServiceCarSession --> PhoneCarCommands : 📣 이리 와 · ✋ 멈춰 버튼 (#
 PhoneCarCommands --> CarConnectionService : forwardCommand
 PhoneCarCommands --> WatchBridge : MSG_BEACON (#125)
 PhoneCarCommands --> WatchLink : beaconNotice
+PhoneCarCommands --> PhoneBeacon : 워치가 못 받으면 폰이 깜빡 (#148)
+CarConnectionService --> PhoneBeacon : 로봇카 state → 도착하면 끔
+PhoneBeacon *-- BeaconBlinker
+PhoneBeacon --> PhoneBeaconFrame
+PhoneBeaconOverlay --> PhoneBeacon : active·frame
+PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop
+note bottom of PhoneBeacon : 워치 없는 사용자용 폰 빛 신호 (#148).
+깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker
+(자세한 것은 watch-beacon.puml)
 CarFinder <|.. WifiCarFinder
 WifiCarFinder --> CarScanner
 CarScanner --> CarInfo : key로 한 번씩만

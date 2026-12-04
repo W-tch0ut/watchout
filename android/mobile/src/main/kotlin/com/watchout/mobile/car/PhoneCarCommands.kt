@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
  * 로봇카에 보낸 뒤 워치에도 알려서([WatchLink.MSG_BEACON]) "이리 와"면 워치 빛 신호를 켜고,
  * 다른 명령(멈춰 등)이면 끈다. 워치에서 보낸 명령일 때 워치가 스스로 하는 일과 똑같게 만든 것이다.
  * 로봇카가 도착하면 끄는 일(#105)은 지금처럼 로봇카 상태(`car_state`)를 받은 워치가 한다.
+ * 알림을 받은 워치가 없으면 폰 화면이 대신 깜빡인다 ([PhoneBeacon], #148).
  *
  * 워치 제스처로 온 명령([WatchMessageListener])은 이 길을 쓰지 않는다. 워치가 이미 빛을 켰는데
  * 폰이 또 알리면 깜빡임이 처음부터 다시 시작돼 "움직였다가 멈추면 끄기"가 꼬일 수 있기 때문이다.
@@ -26,8 +27,11 @@ object PhoneCarCommands {
         val result = CarConnectionService.forwardCommand(json)
         WatchLink.beaconNotice(json, sentToCar = result == ForwardResult.SENT)?.let { notice ->
             val app = context.applicationContext
-            // 워치가 연결돼 있지 않으면 메시지는 그냥 사라진다 → 아무 일도 안 일어난다
-            scope.launch { WatchBridge.send(app, WatchLink.MSG_BEACON, notice) }
+            scope.launch {
+                // 워치가 받았으면 워치가 깜빡인다. 받은 워치가 없으면 폰 화면이 대신 깜빡인다 (#148)
+                val watchGotIt = WatchBridge.send(app, WatchLink.MSG_BEACON, notice)
+                PhoneBeacon.shared.onCommandSent(WatchLink.parseBeaconNotice(notice), watchGotIt)
+            }
         }
         return result
     }
