@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
@@ -24,9 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -35,7 +32,10 @@ import kotlinx.coroutines.launch
  * - 로봇카의 상태·낙상 확인 결과를 받아 [CarHub]와 워치에 알린다.
  * - 쓰러짐이 확정되면 [RobotFallHandler]가 보호자 앱 알림·문자·119 시뮬레이션을 한다 (#78).
  * - 워치가 보낸 명령·낙상 의심([WatchMessageListener])을 로봇카에 전달한다 ([forward]).
- * - 20초 넘게 연결이 안 되면 "연결하지 못했어요 · [다시 시도]" 알림을 띄운다 ([LinkTrouble], #138).
+ * - 연결 문제는 따로 알리지 않는다 (#164). 예전(#138) "연결하지 못했어요" 알림은 앱을 꺼 둬도 자꾸 떠서 없앴다.
+ *   연결 상태는 앱의 로봇카 탭에서 보고, 끊기면 [CarLink]가 스스로 다시 붙는다.
+ * - 상시 알림은 안드로이드 규칙(포그라운드 서비스)이라 없앨 수 없다. 대신 글자를 고정하고 조용히 둔다 (#164).
+ *   앱을 꺼도 이 서비스가 도는 이유: 워치의 낙상 의심을 폰이 받아 로봇카로 넘겨야 하기 때문이다.
  *
  * 워치는 로봇카와 직접 말하지 않는다. 로봇카와의 통신은 이 서비스 하나가 맡는다.
  */
@@ -53,8 +53,6 @@ class CarConnectionService : Service(), CarLink.Listener {
     private var carOnline: Boolean? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** 연결 실패 알림을 언제 띄울지 (#138). 통신 스레드·메인 스레드가 같이 부르므로 [onTrouble]로만 쓴다 */
-    private val trouble = LinkTrouble()
     private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -65,14 +63,9 @@ class CarConnectionService : Service(), CarLink.Listener {
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CH_ONGOING, "로봇카 연결", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CH_FALL, "낙상 알림", NotificationManager.IMPORTANCE_HIGH))
-            createNotificationChannel(NotificationChannel(CH_LINK, "로봇카 연결 문제", NotificationManager.IMPORTANCE_HIGH))
-        }
-        // 연결이 계속 안 되는지 5초마다 본다 (상태가 바뀌지 않아도 시간이 지나면 알려야 해서)
-        scope.launch {
-            while (isActive) {
-                delay(TROUBLE_CHECK_MS)
-                onTrouble { check(it) }
-            }
+            // 예전(#138) "로봇카 연결 문제" 알림과 채널은 지운다. 설정 화면에도 남지 않게 (#164)
+            deleteNotificationChannel(OLD_CH_LINK)
+            cancel(OLD_NOTIFY_LINK)
         }
     }
 
@@ -85,7 +78,7 @@ class CarConnectionService : Service(), CarLink.Listener {
                 it.getIntExtra(EXTRA_PORT, 1883),
             )
         }
-        val notification = ongoing("${info?.name ?: "로봇카"}에 연결 중…")
+        val notification = ongoing(info?.name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFY_ONGOING, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
@@ -95,8 +88,6 @@ class CarConnectionService : Service(), CarLink.Listener {
             stopSelf()
             return START_NOT_STICKY
         }
-        // 알림의 [다시 시도] (#138): 알림을 지우고 아래에서 연결을 새로 만든다
-        if (intent?.action == ACTION_RETRY) onTrouble { onRetry(it) }
         // 처음 연결하거나, 다른 로봇카로 바꿨거나(id가 같아도 주소가 다르면 다른 차),
         // 같은 차를 다시 눌렀는데 지금 통하지 않는다 (#126)
         if (car?.key != info.key || CarHub.link.value.state != LinkState.CONNECTED) {
@@ -204,24 +195,7 @@ class CarConnectionService : Service(), CarLink.Listener {
     private fun setState(state: LinkState, message: String, carState: String? = null) {
         CarHub.link.update { CarLinkState(state, car, message, carState) }
         WatchBridge.publishStatus(this, CarHub.link.value)
-        onTrouble { onState(state, it) }
-        val text = when (state) {
-            LinkState.CONNECTED -> "${car?.name} 연결됨 · $message"
-            LinkState.ERROR -> "연결 끊김: $message"
-            else -> message
-        }
-        getSystemService(NotificationManager::class.java).notify(NOTIFY_ONGOING, ongoing(text))
-    }
-
-    /** [LinkTrouble]에 묻고 그 답대로 연결 실패 알림을 띄우거나 지운다 */
-    @Synchronized
-    private fun onTrouble(ask: LinkTrouble.(Long) -> LinkTrouble.Action) {
-        val nm = getSystemService(NotificationManager::class.java)
-        when (trouble.ask(SystemClock.elapsedRealtime())) {
-            LinkTrouble.Action.SHOW -> nm.notify(NOTIFY_LINK, troubleNotification())
-            LinkTrouble.Action.HIDE -> nm.cancel(NOTIFY_LINK)
-            LinkTrouble.Action.NONE -> Unit
-        }
+        // 상시 알림은 고쳐 쓰지 않는다 (#164): 다시 연결을 시도할 때마다 바뀌어 시끄러웠다. 상태는 앱 화면에서 본다
     }
 
     override fun onDestroy() {
@@ -233,7 +207,6 @@ class CarConnectionService : Service(), CarLink.Listener {
         WatchBridge.publishStatus(this, CarHub.link.value)
         CarHub.log("⏹ 로봇카 연결 끊음")
         scope.cancel()
-        getSystemService(NotificationManager::class.java).cancel(NOTIFY_LINK) // 연결을 끊었으면 실패 알림도 필요 없다
         super.onDestroy()
     }
 
@@ -244,38 +217,18 @@ class CarConnectionService : Service(), CarLink.Listener {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun ongoing(text: String): Notification = Notification.Builder(this, CH_ONGOING)
+    /**
+     * 상시 알림 (포그라운드 서비스라 안드로이드가 꼭 띄우게 한다). 글자는 연결할 때 한 번만 정하고 고쳐 쓰지 않는다.
+     * 소리·진동 없음(IMPORTANCE_LOW), 다시 올려도 알리지 않음(setOnlyAlertOnce) (#164)
+     */
+    private fun ongoing(carName: String?): Notification = Notification.Builder(this, CH_ONGOING)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
         .setContentTitle("WatchOut 로봇카")
-        .setContentText(text)
+        .setContentText("${carName ?: "로봇카"} 연결을 지키는 중 · 자세한 상태는 앱에서")
         .setOngoing(true)
+        .setOnlyAlertOnce(true)
         .setContentIntent(openApp())
         .build()
-
-    /**
-     * "로봇카에 연결하지 못했어요" (#138). [다시 시도]를 누르면 같은 로봇카로 연결을 새로 만든다.
-     * 그동안에도 [CarLink]는 5초마다 스스로 다시 시도한다.
-     */
-    private fun troubleNotification(): Notification {
-        val c = car
-        val text = "로봇카${c?.let { "(${it.name})" }.orEmpty()}가 켜져 있고 폰과 같은 Wi-Fi인지 확인한 뒤 " +
-            "[다시 시도]를 눌러 주세요. (그동안에도 자동으로 다시 연결해 보고 있어요)"
-        val b = Notification.Builder(this, CH_LINK)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("로봇카에 연결하지 못했어요")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(openApp())
-            .setOnlyAlertOnce(true)
-        if (c != null) {
-            val retry = PendingIntent.getForegroundService(
-                this, REQ_RETRY, carIntent(this, c).setAction(ACTION_RETRY),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            b.addAction(Notification.Action.Builder(null, "다시 시도", retry).build())
-        }
-        return b.build()
-    }
 
     /** 낙상 의심·결과를 폰에도 알린다 (보호자 알림·문자는 폰이 보낸다, #78) */
     fun notifyFall(title: String, text: String) {
@@ -298,11 +251,9 @@ class CarConnectionService : Service(), CarLink.Listener {
         private const val CH_FALL = "fall"
         private const val NOTIFY_ONGOING = 1
         private const val NOTIFY_FALL = 2
-        private const val NOTIFY_LINK = 3
-        private const val CH_LINK = "car_trouble"
-        private const val REQ_RETRY = 1
-        private const val ACTION_RETRY = "com.watchout.mobile.car.RETRY"
-        private const val TROUBLE_CHECK_MS = 5_000L
+        /** 예전(#138) 연결 문제 알림. 기능은 없앴고, 폰에 남아 있으면 지운다 (#164) */
+        private const val OLD_NOTIFY_LINK = 3
+        private const val OLD_CH_LINK = "car_trouble"
         private const val EXTRA_ID = "id"
         private const val EXTRA_NAME = "name"
         private const val EXTRA_HOST = "host"
