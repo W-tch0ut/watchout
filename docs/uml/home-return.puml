@@ -17,7 +17,22 @@ class MarkerDetector {
     - _corners_3d: ndarray
     - _lens_x_m: float
     - _pitch_deg: float
+    + marker_id: int
+    + seen_ids: tuple[int, ...]
+    + seen_mirrored: bool
     + detect(frame_bgr: ndarray, intrinsics: CameraIntrinsics, stamp: float): MarkerSighting | None
+}
+
+class MarkerLookStats <<data>> {
+    + frames: int
+    + no_info: int
+    + errors: int
+    + last_error: str
+    + found: int
+    + mirrored: int
+    + other_ids: set[int]
+    + reset(): None
+    + summary(): str
 }
 
 class "home_marker" as marker_mod <<module>> {
@@ -120,6 +135,7 @@ class HomeReturn {
 
 class "home_return" as return_mod <<module>> {
     + wrap_angle(rad: float): float
+    + stage_message(state: HomeState): str | None
     + finish_message(reason: str): str
 }
 
@@ -135,6 +151,7 @@ class AutoHome {
 }
 
 MarkerDetector --> MarkerSighting
+MarkerLookStats ..> MarkerDetector : seen_ids·seen_mirrored를 센다
 MarkerDetector --> marker_mod
 HomeTracker --> MarkerSighting
 HomeTracker *-- Pose

@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from car.home_marker import marker_corners_3d, sighting_from_camera
+from car.depth_obstacle import CameraIntrinsics
+from car.home_marker import MarkerLookStats, marker_corners_3d, sighting_from_camera
 
 LENS_X = 0.10
 
@@ -61,3 +62,74 @@ def test_corners_are_a_square_of_the_given_size():
     assert corners.shape == (4, 3)
     assert np.linalg.norm(corners[1] - corners[0]) == pytest.approx(0.08)
     assert corners[0][0] < 0 < corners[0][1]  # aruco 순서: 왼쪽 위부터
+
+
+# ---------- 못 찾은 까닭 (MarkerLookStats) ----------
+
+
+@pytest.mark.parametrize(
+    ("stats", "expected"),
+    [
+        (MarkerLookStats(), "컬러 카메라 사진이 안 와요"),
+        (MarkerLookStats(no_info=12), "컬러 카메라 정보(camera_info)가 안 와요"),
+        (
+            MarkerLookStats(errors=5, last_error="unsupported color encoding: yuv422"),
+            "카메라 사진을 못 읽어요: unsupported color encoding: yuv422",
+        ),
+        (MarkerLookStats(frames=40, mirrored=3), "카메라 사진 좌우가 뒤집혀 있어요"),
+        (MarkerLookStats(frames=40, other_ids={7, 3}), "다른 마커(id 3, 7)만 보였어요"),
+        (MarkerLookStats(frames=40, found=2), "사진 40장 중 2장에서만 마커를 봤어요"),
+        (MarkerLookStats(frames=40), "사진 40장에서 마커가 안 보였어요"),
+    ],
+)
+def test_look_stats_summary(stats, expected):
+    assert stats.summary() == expected
+
+
+def test_look_stats_reset():
+    stats = MarkerLookStats(frames=3, errors=1, other_ids={2})
+    stats.reset()
+    assert stats == MarkerLookStats()
+
+
+# ---------- 실제 OpenCV로 (PC에 opencv가 있을 때만) ----------
+
+
+def _marker_frame(mirror: bool) -> np.ndarray:
+    cv2 = pytest.importorskip("cv2")
+    if not hasattr(cv2, "aruco"):
+        pytest.skip("no aruco")
+    from car.home_marker import MARKER_DICT
+
+    aruco = cv2.aruco
+    if hasattr(aruco, "generateImageMarker"):
+        marker = aruco.generateImageMarker(aruco.getPredefinedDictionary(aruco.DICT_4X4_50), 0, 200)
+    else:
+        marker = aruco.drawMarker(aruco.Dictionary_get(getattr(aruco, MARKER_DICT)), 0, 200)
+    gray = np.full((480, 640), 255, dtype=np.uint8)
+    gray[140:340, 220:420] = marker
+    if mirror:
+        gray = cv2.flip(gray, 1)
+    return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+
+
+INTRINSICS = CameraIntrinsics(width=640, height=480, fx=500.0, fy=500.0, cx=320.0, cy=240.0)
+
+
+def test_detector_finds_marker_in_plain_frame():
+    from car.home_marker import MarkerDetector
+
+    frame = _marker_frame(mirror=False)
+    detector = MarkerDetector(lens_x_m=LENS_X, camera_pitch_deg=0.0)
+    sighting = detector.detect(frame, INTRINSICS, 1.0)
+    assert sighting is not None and sighting.x_m > LENS_X
+    assert detector.seen_ids == (0,) and not detector.seen_mirrored
+
+
+def test_detector_reports_mirrored_frame():
+    from car.home_marker import MarkerDetector
+
+    frame = _marker_frame(mirror=True)
+    detector = MarkerDetector(lens_x_m=LENS_X, camera_pitch_deg=0.0)
+    assert detector.detect(frame, INTRINSICS, 1.0) is None
+    assert detector.seen_mirrored

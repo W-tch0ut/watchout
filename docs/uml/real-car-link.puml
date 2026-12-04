@@ -116,13 +116,16 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _tracker: HomeTracker
         - _gyro: GyroYaw | None
         - _home: HomeReturn
+        - _home_stage: HomeState | None
         - _auto_home: AutoHome
         - _marker: MarkerDetector | None
+        - _marker_stats: MarkerLookStats
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
         - _start_motion(motion: Motion, cmd: Command | None): None
         - _start_home(cmd: Command | None, auto: bool): None
+        - _on_home_stage(stage: HomeState): None
         - _on_home_finished(reason: str): None
         - _look_for_home(msg: Image, now: float): None
         - _on_imu(msg: Imu): None

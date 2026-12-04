@@ -16,6 +16,7 @@ from car.home_return import (
     HomeState,
     HomeTracker,
     finish_message,
+    stage_message,
     wrap_angle,
 )
 from car.obstacle_sensor import ObstacleReading
@@ -386,3 +387,19 @@ def test_backs_into_house_despite_wheel_slip(start, docked):
     assert abs(true.y) <= 0.03
     # 자이로 덕에 180° 돌기가 정확하다: 방 쪽을 보고 선다
     assert abs(math.degrees(wrap_angle(true.theta))) <= 5
+
+
+def test_every_moving_stage_has_a_phone_message():
+    finished = {
+        HomeState.IDLE,
+        HomeState.DOCKED,
+        HomeState.LOST,
+        HomeState.BLOCKED,
+        HomeState.TIME_LIMIT,
+    }
+    for state in HomeState:
+        if state in finished:
+            assert stage_message(state) is None  # 끝은 finish_message가 알린다
+        else:
+            assert stage_message(state)
+    assert stage_message(HomeState.BACK) == "뒤로 주차하는 중"
