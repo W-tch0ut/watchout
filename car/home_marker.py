@@ -152,6 +152,10 @@ class MarkerDetector:
         # 마지막 detect()에서 본 것 (못 찾은 까닭을 알려 주려고)
         self.seen_ids: tuple[int, ...] = ()
         self.seen_mirrored = False
+        # 네모처럼 생겼지만 마커로 못 읽은 것 수 (흐림·작음·다른 종류 마커), 사진 밝기(0~255)·크기
+        self.seen_rejected = 0
+        self.seen_brightness = 0.0
+        self.seen_size = (0, 0)
 
     @property
     def marker_id(self) -> int:
@@ -163,12 +167,15 @@ class MarkerDetector:
         """마커가 보이면 차 기준 위치·방향, 안 보이면 None."""
         cv2 = self._cv2
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-        corners, ids = self._find(gray)
+        corners, ids, rejected = self._find(gray)
+        self.seen_rejected = len(rejected) if rejected is not None else 0
+        self.seen_brightness = float(gray.mean())
+        self.seen_size = (int(gray.shape[1]), int(gray.shape[0]))
         self.seen_ids = () if ids is None else tuple(int(i) for i in np.asarray(ids).reshape(-1))
         self.seen_mirrored = False
         if self._marker_id not in self.seen_ids:
             # 카메라가 좌우 뒤집힌 사진을 보내면 마커를 못 읽는다 → 뒤집어 보고 알려만 준다
-            _, flipped = self._find(cv2.flip(gray, 1))
+            _, flipped, _ = self._find(cv2.flip(gray, 1))
             if flipped is not None:
                 self.seen_mirrored = self._marker_id in np.asarray(flipped).reshape(-1)
             return None
@@ -204,15 +211,14 @@ class MarkerDetector:
 
 
 def _make_finder(cv2: Any):
-    """OpenCV 버전에 맞는 마커 찾기 함수. 돌려주는 함수: gray → (corners, ids)."""
+    """OpenCV 버전에 맞는 마커 찾기 함수. 돌려주는 함수: gray → (corners, ids, rejected)."""
     aruco = cv2.aruco
     if hasattr(aruco, "ArucoDetector"):  # OpenCV 4.7 이상
         dictionary = aruco.getPredefinedDictionary(getattr(aruco, MARKER_DICT))
         detector = aruco.ArucoDetector(dictionary, aruco.DetectorParameters())
 
         def find_new(gray: np.ndarray):
-            corners, ids, _ = detector.detectMarkers(gray)
-            return corners, ids
+            return detector.detectMarkers(gray)
 
         return find_new
     # OpenCV 4.5.x (차 컨테이너)
@@ -220,8 +226,7 @@ def _make_finder(cv2: Any):
     params = aruco.DetectorParameters_create()
 
     def find_old(gray: np.ndarray):
-        corners, ids, _ = aruco.detectMarkers(gray, dictionary, parameters=params)
-        return corners, ids
+        return aruco.detectMarkers(gray, dictionary, parameters=params)
 
     return find_old
 

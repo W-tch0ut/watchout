@@ -87,10 +87,13 @@ from car.home_return import (
     DEFAULT_BACK_M,
     DEFAULT_DOCK_GAP_M,
     DEFAULT_ENTRY_M,
+    DEFAULT_HEADING_GAIN,
+    NO_GYRO_HEADING_GAIN,
     HomeConfig,
     HomeReturn,
     HomeState,
     HomeTracker,
+    align_detail,
     finish_message,
     stage_message,
 )
@@ -199,10 +202,13 @@ class WatchOutCarNode(Node):
         self._active_cmd: protocol.Command | None = None  # 지금 움직이는 명령 (끝난 뒤 id 답용)
         # 하우스(집)
         self._home_cfg = HomeConfig(entry_m=args.home_entry_m, back_m=args.home_back_m)
-        self._tracker = HomeTracker(
-            dock_gap_m=args.home_dock_gap_m, start_docked=args.home_start == "docked"
-        )
         self._gyro = GyroYaw(sign=args.imu_yaw_sign) if args.imu_yaw_sign else None
+        # 자이로가 있으면 방향은 자이로만 믿는다 (마커 각도는 ±8°씩 튐)
+        self._tracker = HomeTracker(
+            dock_gap_m=args.home_dock_gap_m,
+            start_docked=args.home_start == "docked",
+            heading_gain=DEFAULT_HEADING_GAIN if self._gyro else NO_GYRO_HEADING_GAIN,
+        )
         self._home = HomeReturn(self._home_cfg)
         # 폰에 마지막으로 알린 집 가기 단계 (바뀔 때만 status를 보낸다)
         self._home_stage: HomeState | None = None
@@ -360,7 +366,12 @@ class WatchOutCarNode(Node):
         """
         vx, vy, wz = self._last_sent
         moving = bool(vx or vy or wz)
-        yaw = None if self._gyro is None else self._gyro.rate(now, moving)
+        yaw = None
+        if self._gyro is not None:
+            was_flipped = self._gyro.flipped
+            yaw = self._gyro.rate(now, moving, commanded=wz)
+            if self._gyro.flipped and not was_flipped:
+                log(self, "imu yaw sign looked reversed → flipped (set --imu-yaw-sign -1)")
         self._tracker.advance(vx, vy, wz, now - self._last_sent_at, yaw_rate=yaw)
         self._last_sent = out
         self._last_sent_at = now
@@ -557,8 +568,13 @@ class WatchOutCarNode(Node):
             elif reason != "stopped":
                 self._auto_home.hold(f"home_{reason}")  # 같은 실패를 되풀이하지 않는다
         msg = finish_message(reason)
+        why = ""
         if reason in ("not_found", "marker_lost"):
             why = self._marker_stats.summary()
+        elif reason == "cannot_align":
+            with self._lock:
+                why = align_detail(self._home.align_error)
+        if why:
             msg = f"{msg} ({why})"
             log(self, f"go_home finished: {reason} — {why}")
         else:

@@ -51,6 +51,9 @@ DEFAULT_MAX_ALIGN_ROUNDS = 3
 DEFAULT_MAX_DOCK_LATERAL_M = 0.10
 DEFAULT_FORWARD_TOLERANCE_M = 0.01
 DEFAULT_SETTLE_S = 0.5
+# 흔들림이 멎은 뒤 이만큼 서서 마커 값을 모아 평균 낸 위치로 판단한다
+# (한 장만 보면 각도가 몇 도씩 흔들려 좌우가 몇 cm씩 틀린다)
+DEFAULT_MEASURE_S = 1.0
 DEFAULT_FIX_WAIT_S = 1.0  # 멈춘 뒤 이만큼 기다려도 마커가 안 보이면 돌며 찾는다
 DEFAULT_FIX_MAX_AGE_S = 0.5
 DEFAULT_LOST_TIMEOUT_S = 1.5
@@ -62,6 +65,11 @@ DEFAULT_MIN_CLEARANCE_M = 0.15
 DEFAULT_MAX_RUN_S = 90.0
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
 DEFAULT_FIX_GAIN = 0.4
+# 마커 방향(각도)을 믿는 비율. 8cm 마커는 각도 답이 둘로 갈라져 한 장마다 ±8°씩 튄다
+# (2026-12-04 실제 차: 70cm에서 -169°와 +173°를 오감). 각도가 틀리면 좌우가 수십 cm 틀리므로
+# 자이로가 있으면 방향은 자이로만 믿고(0), 마커로는 위치만 고친다. 자이로가 없으면 조금만 믿는다.
+DEFAULT_HEADING_GAIN = 0.0
+NO_GYRO_HEADING_GAIN = 0.1
 # 남은 거리가 이 안이면 속도를 줄이기 시작한다
 _SLOW_DOWN_M = 0.5
 
@@ -91,6 +99,7 @@ class HomeConfig:
     max_dock_lateral_m: float = DEFAULT_MAX_DOCK_LATERAL_M
     forward_tolerance_m: float = DEFAULT_FORWARD_TOLERANCE_M
     settle_s: float = DEFAULT_SETTLE_S
+    measure_s: float = DEFAULT_MEASURE_S
     fix_wait_s: float = DEFAULT_FIX_WAIT_S
     fix_max_age_s: float = DEFAULT_FIX_MAX_AGE_S
     lost_timeout_s: float = DEFAULT_LOST_TIMEOUT_S
@@ -117,6 +126,7 @@ class HomeConfig:
             self.max_dock_lateral_m,
             self.forward_tolerance_m,
             self.settle_s,
+            self.measure_s,
             self.fix_wait_s,
             self.fix_max_age_s,
             self.lost_timeout_s,
@@ -157,12 +167,16 @@ class HomeTracker:
         dock_gap_m: float = DEFAULT_DOCK_GAP_M,
         fix_gain: float = DEFAULT_FIX_GAIN,
         start_docked: bool = True,
+        heading_gain: float = DEFAULT_HEADING_GAIN,
     ) -> None:
         if dock_gap_m <= 0:
             raise ValueError("dock_gap_m must be positive")
         if not 0 < fix_gain <= 1:
             raise ValueError("fix_gain must be in (0, 1]")
+        if not 0 <= heading_gain <= 1:
+            raise ValueError("heading_gain must be in [0, 1]")
         self._fix_gain = fix_gain
+        self._heading_gain = heading_gain
         # 집 기준 마커 자리: 차 뒤 벽, 마커를 정면으로 보는 방향은 −x(π)
         self._dock_marker = Pose(-dock_gap_m, 0.0, math.pi)
         self._pose = Pose()
@@ -171,6 +185,7 @@ class HomeTracker:
         self._started_docked = start_docked
         self._ever_seen = False
         self._last_fix_at = -math.inf
+        self._still_fixes = 0  # 멈춘 뒤 본 마커 수 (움직이면 0)
 
     @property
     def pose(self) -> Pose:
@@ -213,6 +228,7 @@ class HomeTracker:
         turn = angular_radps if yaw_rate is None else yaw_rate
         if linear_mps or side_mps or angular_radps:
             self._docked = False
+            self._still_fixes = 0
         mid = self._pose.theta + turn * dt / 2
         c, s = math.cos(mid), math.sin(mid)
         self._pose = Pose(
@@ -236,19 +252,40 @@ class HomeTracker:
         y = m.y - (sighting.x_m * s + sighting.y_m * c)
         return Pose(x, y, theta)
 
+    def position_from_marker(self, sighting: MarkerSighting, theta: float) -> Pose:
+        """마커 한 장 + 이미 아는 차 방향(theta) → 집 기준 차 위치.
+
+        마커 각도는 쓰지 않고, 차에서 마커까지의 거리·방향(잘 맞음)만 쓴다.
+        """
+        m = self._dock_marker
+        c, s = math.cos(theta), math.sin(theta)
+        x = m.x - (sighting.x_m * c - sighting.y_m * s)
+        y = m.y - (sighting.x_m * s + sighting.y_m * c)
+        return Pose(x, y, theta)
+
     def observe(self, sighting: MarkerSighting) -> None:
-        """마커를 봤다 → 위치를 고친다. 위치를 모르던 때는 그대로 믿는다."""
+        """마커를 봤다 → 위치를 고친다.
+
+        위치를 모르던 때(처음)는 마커 각도까지 써서 그대로 믿는다. 그 뒤로는 방향은 기억(자이로)을
+        믿고, 그 방향으로 마커까지의 거리·방향에서 위치만 구해 당긴다 (heading_gain만큼만 각도도).
+        """
         self._ever_seen = True
-        measured = self.pose_from_marker(sighting)
         if not self._pose_known:
-            self._pose = measured
+            self._pose = self.pose_from_marker(sighting)
         else:
-            g = self._fix_gain
             p = self._pose
+            theta = p.theta
+            if self._heading_gain:
+                marker_theta = self.pose_from_marker(sighting).theta
+                theta = wrap_angle(theta + self._heading_gain * wrap_angle(marker_theta - theta))
+            measured = self.position_from_marker(sighting, theta)
+            # 서 있는 동안은 본 값을 고르게 평균 낸다 (n번째 값은 1/n만큼). 움직이는 중엔 fix_gain.
+            self._still_fixes += 1
+            g = min(self._fix_gain, 1.0 / self._still_fixes)
             self._pose = Pose(
                 x=p.x + g * (measured.x - p.x),
                 y=p.y + g * (measured.y - p.y),
-                theta=wrap_angle(p.theta + g * wrap_angle(measured.theta - p.theta)),
+                theta=theta,
             )
         self._pose_known = True
         self._last_fix_at = sighting.stamp
@@ -323,6 +360,7 @@ class HomeReturn:
         self._rounds = 0
         self._search_sign = 1.0
         self._finish_reason = "idle"
+        self._align_error: tuple[float, float] | None = None
 
     @property
     def state(self) -> HomeState:
@@ -343,11 +381,17 @@ class HomeReturn:
         time_limit, stopped)."""
         return self._finish_reason
 
+    @property
+    def align_error(self) -> tuple[float, float] | None:
+        """마지막으로 서서 잰 (좌우 어긋남 m, 각도 어긋남 rad). 못 맞춘 까닭을 알리는 데 쓴다."""
+        return self._align_error
+
     def start(self, now: float, pose_known: bool) -> None:
         """위치를 알면 입구로, 모르면 제자리에서 돌며 마커부터 찾는다."""
         self._started_at = now
         self._rounds = 0
         self._finish_reason = ""
+        self._align_error = None
         if pose_known:
             self._state = HomeState.TO_ENTRY
         else:
@@ -423,8 +467,11 @@ class HomeReturn:
                 self._begin_search(now, 1.0 if left >= 0 else -1.0)
                 return _stop("search")
             return _stop("wait_marker")
+        if waited < cfg.settle_s + cfg.measure_s:
+            return _stop("measure")  # 서서 마커 값을 더 모은다
         heading_error = abs(wrap_angle(pose.theta - _FACING_WALL))
         in_front = pose.x > cfg.back_m
+        self._align_error = (pose.y, heading_error)
         if abs(pose.y) <= cfg.lateral_tolerance_m and heading_error <= cfg.aligned_rad and in_front:
             self._state = HomeState.APPROACH
             return _stop("approach")
@@ -515,6 +562,19 @@ def stage_message(state: HomeState) -> str | None:
         HomeState.TURN: "뒤돌아서는 중",
         HomeState.BACK: "뒤로 주차하는 중",
     }.get(state)
+
+
+def align_detail(error: tuple[float, float] | None) -> str:
+    """cannot_align 때 폰에 붙일 숫자. 좌우는 벽(마커)을 바라보는 사람 기준이다.
+
+    집 기준 +y는 주차한 차의 왼쪽 = 벽을 바라볼 때 오른쪽.
+    """
+    if error is None:
+        return ""
+    lateral, heading = error
+    side = "오른쪽" if lateral > 0 else "왼쪽"
+    cm = abs(lateral) * 100
+    return f"마커 앞에서 {side}으로 {cm:.0f}cm 벗어남, 각도 {math.degrees(heading):.0f}°"
 
 
 def finish_message(reason: str) -> str:

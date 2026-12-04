@@ -5,9 +5,11 @@
 """
 
 import math
+import random
 
 import pytest
 
+from car.gyro_yaw import GyroYaw
 from car.home_marker import MarkerSighting
 from car.home_return import (
     DEFAULT_DOCK_GAP_M,
@@ -15,6 +17,7 @@ from car.home_return import (
     HomeReturn,
     HomeState,
     HomeTracker,
+    align_detail,
     finish_message,
     stage_message,
     wrap_angle,
@@ -234,7 +237,7 @@ def test_misaligned_after_settle_goes_back_to_entry():
     home = HomeReturn(cfg)
     home.start(0.0, pose_known=True)
     home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + 0.05
+    fix = cfg.settle_s + cfg.measure_s + 0.05
     # 마커로 다시 재 보니 옆으로 8cm 벗어나 있다 → 입구에 다시 간다
     home.update(Pose(cfg.entry_m, 0.08, FACING_WALL), fix, clear(fix), fix)
     assert home.state is HomeState.TO_ENTRY
@@ -245,7 +248,7 @@ def test_gives_up_when_it_cannot_align():
     home = HomeReturn(cfg)
     home.start(0.0, pose_known=True)
     home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + 0.05
+    fix = cfg.settle_s + cfg.measure_s + 0.05
     home.update(Pose(cfg.entry_m, 0.2, FACING_WALL), fix, clear(fix), fix)
     assert home.state is HomeState.LOST and home.finish_reason == "cannot_align"
 
@@ -256,7 +259,7 @@ def _home_in(state: HomeState, cfg: HomeConfig) -> HomeReturn:
     home.start(0.0, pose_known=True)
     at_entry = Pose(cfg.entry_m, 0.01, FACING_WALL)
     home.update(at_entry, NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + 0.05
+    fix = cfg.settle_s + cfg.measure_s + 0.05
     home.update(at_entry, fix, clear(fix), fix)
     assert home.state is HomeState.APPROACH
     if state is HomeState.TURN:
@@ -341,9 +344,9 @@ def _simulate(start: Pose, *, slip: float, turn_slip: float, docked: bool, steps
     tracker = HomeTracker(start_docked=docked)
     marker = tracker.dock_marker
     if docked:
-        # 집에서 나와 start까지 가는 동안 생긴 오차를 흉내: 기억은 15cm·10° 틀려 있다
+        # 집에서 나와 start까지 오며 생긴 오차: 위치 15cm, 방향은 자이로라 2°
         tracker.advance(0.1, 0.0, 0.0, DT)
-        tracker._pose = Pose(start.x + 0.15, start.y - 0.10, start.theta + math.radians(10))
+        tracker._pose = Pose(start.x + 0.15, start.y - 0.10, start.theta + math.radians(2))
     true = start
     home = HomeReturn()
     now = 100.0
@@ -403,3 +406,123 @@ def test_every_moving_stage_has_a_phone_message():
         else:
             assert stage_message(state)
     assert stage_message(HomeState.BACK) == "뒤로 주차하는 중"
+
+
+# ---------- 서서 평균 내기·못 맞춘 숫자 (2026-12-04 실제 차 "집 앞에 똑바로 못 섰어요") ----------
+
+
+def test_standing_still_averages_marker_noise():
+    tracker = HomeTracker()
+    tracker.advance(0.1, 0.0, 0.0, DT)  # 움직였다가
+    tracker.advance(0.0, 0.0, 0.0, DT)  # 섰다
+    true = Pose(0.5, 0.0, FACING_WALL)
+    # 한 장마다 좌우가 ±6cm 흔들린다 (각도 흔들림 때문). 앞 두 장은 위치를 처음 정하는 값
+    for i in range(20):
+        noisy = Pose(true.x, 0.06 if i % 2 else -0.06, true.theta)
+        tracker.observe(sighting_from_pose(noisy, tracker.dock_marker, i * DT))
+    assert abs(tracker.pose.y) <= 0.01
+
+
+def test_settle_measures_before_deciding():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True)
+    at_entry = Pose(cfg.entry_m, 0.0, FACING_WALL)
+    home.update(at_entry, NEVER, clear(0.0), 0.0)
+    t = cfg.settle_s + 0.1
+    cmd = home.update(at_entry, t, clear(t), t)
+    assert home.state is HomeState.SETTLE and cmd.reason == "measure"
+    t = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(at_entry, t, clear(t), t)
+    assert home.state is HomeState.APPROACH
+
+
+def test_cannot_align_keeps_numbers_for_phone():
+    cfg = HomeConfig(max_align_rounds=1)
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True)
+    home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
+    fix = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(Pose(cfg.entry_m, 0.12, FACING_WALL - 0.05), fix, clear(fix), fix)
+    assert home.finish_reason == "cannot_align"
+    lateral, heading = home.align_error
+    assert lateral == pytest.approx(0.12) and heading == pytest.approx(0.05)
+    assert align_detail(home.align_error) == "마커 앞에서 오른쪽으로 12cm 벗어남, 각도 3°"
+    assert align_detail(None) == ""
+
+
+def test_backs_in_with_reversed_gyro_and_noisy_marker():
+    """자이로가 거꾸로 붙었고(스스로 뒤집어야 함), 마커 각도가 실제 차처럼 ±8° 두 답 중
+    하나로 튄다 (2026-12-04 실측: 70cm에서 -169°·+173°). 위치는 1cm 안으로 흔들린다."""
+    rng = random.Random(7)
+    tracker = HomeTracker()
+    gyro = GyroYaw()
+    marker = tracker.dock_marker
+    true = Pose(1.2, 0.3, 0.0)  # 방 쪽으로 나가 있다 (앞으로 두 번 간 뒤)
+    tracker._pose = Pose(1.25, 0.25, math.radians(2))
+    tracker.advance(0.1, 0.0, 0.0, DT)
+    home = HomeReturn()
+    now = 100.0
+    home.start(now, tracker.pose_known)
+    for _ in range(2500):
+        x, y = true.to_car(marker.x, marker.y)
+        if home.needs_marker and 0.15 <= x <= 2.5 and abs(math.atan2(y, x)) <= math.radians(35):
+            s = sighting_from_pose(true, marker, now)
+            # 각도가 흔들리면 위치도 함께 틀린다 (마커 위치는 맞고, 마커 방향만 틀림)
+            flip = math.radians(rng.choice((-8.0, 8.0)))
+            tracker.observe(
+                MarkerSighting(
+                    s.x_m + rng.uniform(-0.01, 0.01),
+                    s.y_m + rng.uniform(-0.01, 0.01),
+                    s.heading_rad + flip,
+                    now,
+                )
+            )
+        cmd = home.update(tracker.pose, tracker.last_fix_at, clear(now), now)
+        if not home.active:
+            break
+        real_turn = cmd.angular_radps * 1.1
+        gyro.on_imu(-real_turn, now)  # 거꾸로 붙은 자이로
+        moving = bool(cmd.linear_mps or cmd.side_mps or cmd.angular_radps)
+        yaw = gyro.rate(now, moving, commanded=cmd.angular_radps)
+        tracker.advance(cmd.linear_mps, cmd.side_mps, cmd.angular_radps, DT, yaw_rate=yaw)
+        mid = true.theta + real_turn * DT / 2
+        c, s_ = math.cos(mid), math.sin(mid)
+        vx, vy = cmd.linear_mps * 0.9, cmd.side_mps * 0.9
+        true = Pose(
+            true.x + (vx * c - vy * s_) * DT,
+            true.y + (vx * s_ + vy * c) * DT,
+            wrap_angle(true.theta + real_turn * DT),
+        )
+        now += DT
+    assert gyro.flipped
+    assert home.state is HomeState.DOCKED, (home.finish_reason, home.align_error)
+    assert abs(true.x) <= 0.05
+    assert abs(true.y) <= 0.04
+    assert abs(math.degrees(wrap_angle(true.theta))) <= 5
+
+
+def test_marker_angle_ambiguity_does_not_move_position():
+    """마커 각도가 ±8° 튀어도(실측), 방향을 자이로로 알고 있으면 좌우가 틀리지 않는다."""
+    tracker = HomeTracker()  # 주차 자리에서 켬 → 방향을 안다
+    tracker.advance(0.0, 0.0, math.pi, 1.0)  # 벽 쪽으로 돌았다 (자이로)
+    true = Pose(0.5, 0.0, math.pi)
+    tracker._pose = Pose(0.5, 0.0, math.pi)
+    for i, flip in enumerate([8, -8, 8, 8, -8, 8]):
+        s = sighting_from_pose(true, tracker.dock_marker, i * DT)
+        tracker.observe(MarkerSighting(s.x_m, s.y_m, s.heading_rad + math.radians(flip), s.stamp))
+    assert abs(tracker.pose.y) < 0.005
+    assert tracker.pose.theta == pytest.approx(math.pi)
+    # 마커 각도까지 믿으면 (예전 방식) 한 장에 좌우가 약 10cm 틀린다
+    wrong = tracker.pose_from_marker(
+        MarkerSighting(s.x_m, s.y_m, s.heading_rad + math.radians(8), 0.0)
+    )
+    assert abs(wrong.y) > 0.08
+
+
+def test_without_gyro_marker_heading_is_trusted_a_little():
+    tracker = HomeTracker(heading_gain=0.1)
+    tracker._pose = Pose(0.5, 0.0, math.pi - 0.1)
+    s = sighting_from_pose(Pose(0.5, 0.0, math.pi), tracker.dock_marker, 0.0)
+    tracker.observe(s)
+    assert tracker.pose.theta == pytest.approx(math.pi - 0.09)
