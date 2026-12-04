@@ -538,7 +538,14 @@ class WatchOutCarNode(Node):
             if not already:
                 self._driver.stop()
                 self._active_cmd = None
-                self._home.start(time.monotonic(), self._tracker.pose_known)
+                self._home.start(
+                    time.monotonic(),
+                    self._tracker.pose_known,
+                    self._tracker.last_fix_at,
+                    self._tracker.pose,
+                )
+                if self._home.relocalize:
+                    self._tracker.relocalize()  # 기억이 오래됐다 → 둘러보고 마커로 다시 잡는다
                 self._home_stage = None  # 새로 갈 때는 첫 단계부터 다시 알린다
                 self._marker_stats.reset()
                 self._home_cmd = cmd
