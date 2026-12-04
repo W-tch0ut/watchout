@@ -17,7 +17,8 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   보낸 속도와 /imu 자이로로 위치를 기억하고 벽의 마커로 고친다 (car/home_return.py,
   car/home_marker.py, car/gyro_yaw.py). 마커 앞에서 180° 돌아 후면주차하므로
   쉬는 동안 카메라는 방을 본다.
-  주차 자리에서 켰다고 보고 시작한다 (--home-start unknown이면 처음에 마커부터 찾는다).
+  기본은 어디인지 모르고 켰다고 보고(켠 뒤 손으로 옮겨도 되게) 집에 갈 때 마커부터 찾는다.
+  주차 자리에서 켰으면 --home-start docked (더 정확).
 
 안전
 - 멈춤 명령은 MQTT 메시지를 받은 그 자리에서 바로 0 속도를 보낸다 (0.1초 타이머를 기다리지 않는다).
@@ -51,7 +52,7 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, Image, Imu
 
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
-from car.auto_home import DEFAULT_DELAY_S, AutoHome
+from car.auto_home import DEFAULT_DELAY_S, AutoHome, departure_message
 from car.car_driver import CarDriver, Finish, Tick
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
@@ -342,7 +343,7 @@ class WatchOutCarNode(Node):
                 now,
                 idle=not busy,
                 docked=self._tracker.docked,
-                home_seen=self._tracker.home_known and self._marker is not None,
+                marker_on=self._marker is not None,
             )
         if arm_lost:
             self.stop_now()
@@ -544,12 +545,16 @@ class WatchOutCarNode(Node):
                 if auto:
                     self._auto_home.on_departed()
             first_step = self._home.state.value
+            home_known = self._tracker.home_known
         if already:
             self._status("idle", "이미 집에 있어요", cmd_id)
             return
         who = "auto" if cmd is None else (cmd.source or "app")
         log(self, f"go_home ({who}) → {first_step}")
-        self._status("moving", "일이 끝나서 집으로 돌아가요" if auto else "집으로 돌아가요", cmd_id)
+        msg = departure_message(home_known) if auto else "집으로 돌아가요"
+        if auto and not home_known:
+            log(self, "auto home: marker not seen yet → searching for it")
+        self._status("moving", msg, cmd_id)
 
     def _on_home_stage(self, stage: HomeState) -> None:
         """집 가기 단계가 바뀌었다 → 폰에 지금 무엇을 하는지 보여 준다.
@@ -695,8 +700,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--home-start",
         choices=("docked", "unknown"),
-        default="docked",
-        help="켤 때 주차 자리에 있나 (unknown이면 집에 갈 때 마커부터 찾는다)",
+        default="unknown",
+        help="켤 때 어디 있나: unknown(기본, 집에 갈 때 마커부터 찾음) · docked(주차 자리에서 켬)",
     )
     p.add_argument(
         "--imu-yaw-sign",

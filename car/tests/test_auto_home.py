@@ -2,11 +2,11 @@
 
 import pytest
 
-from car.auto_home import AutoHome
+from car.auto_home import AUTO_HOME_MESSAGE, AUTO_SEARCH_MESSAGE, AutoHome, departure_message
 
 
 def ready(auto: AutoHome, now: float, **kw) -> bool:
-    args = {"idle": True, "docked": False, "home_seen": True} | kw
+    args = {"idle": True, "docked": False, "marker_on": True} | kw
     return auto.should_go_home(now, **args)
 
 
@@ -23,7 +23,7 @@ def test_not_before_any_work():
 
 
 @pytest.mark.parametrize(
-    "kw", [{"idle": False}, {"docked": True}, {"home_seen": False}], ids=["busy", "home", "nohouse"]
+    "kw", [{"idle": False}, {"docked": True}, {"marker_on": False}], ids=["busy", "home", "off"]
 )
 def test_conditions_block_return(kw):
     auto = AutoHome(delay_s=1)
@@ -61,3 +61,24 @@ def test_zero_delay_disables():
 def test_negative_delay_rejected():
     with pytest.raises(ValueError):
         AutoHome(delay_s=-1)
+
+
+def test_goes_even_before_marker_was_seen():
+    """어디인지 모르고 켰어도(마커를 아직 못 봄) 자동 복귀는 마커를 찾으러 간다."""
+    auto = AutoHome(delay_s=1)
+    auto.note_busy(0.0)
+    assert ready(auto, 5.0)  # 집을 아는지는 묻지 않는다
+    assert departure_message(home_known=False) == AUTO_SEARCH_MESSAGE
+    assert AUTO_SEARCH_MESSAGE == "자동 복귀를 위해 마커를 찾습니다"
+    assert departure_message(home_known=True) == AUTO_HOME_MESSAGE
+
+
+def test_search_failure_is_not_repeated():
+    """마커를 못 찾으면(not_found) 노드가 잠금을 건다 → 다음 명령까지 다시 찾으러 가지 않는다."""
+    auto = AutoHome(delay_s=1)
+    auto.note_busy(0.0)
+    assert ready(auto, 5.0)
+    auto.on_departed()
+    auto.note_busy(6.0)  # 찾으며 도는 동안 바쁨
+    auto.hold("home_not_found")
+    assert not ready(auto, 100.0)
