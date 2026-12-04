@@ -16,6 +16,7 @@ package "com.watchout.wear.demo" {
         + onFallSuspected(impactG: Float): Unit
         + onJolt(impactG: Float): Unit
         + onGesture(gesture: CustomGesture): Unit
+        + onTwistDismiss(): Unit
         + onDestroy(): Unit
         + {static} start(context: Context): Unit
         + {static} stop(context: Context): Unit
@@ -30,6 +31,7 @@ package "com.watchout.wear.demo" {
         + onFallSuspected(impactG: Float): Unit
         + onJolt(impactG: Float): Unit
         + onGesture(gesture: CustomGesture): Unit
+        + onTwistDismiss(): Unit
     }
     class DetectionPipeline {
         - streamer: SensorStreamer
@@ -39,6 +41,8 @@ package "com.watchout.wear.demo" {
         - fallDetector: FallDetector
         - joltDetector: JoltDetector
         - impactProbe: ImpactProbe
+        - motionProbe: MotionProbe
+        - twist: WristTwistDetector
         - gestures: List<CustomGesture>
         - lastHitMs: Long
         + running: Boolean
@@ -56,6 +60,7 @@ package "com.watchout.wear.demo" {
         + samsungCheckIn(): Unit
         + sendSamsungFall(): Unit
         + cancel(): Unit
+        + dismissByTwist(): Unit
         + showResult(json: String): Unit
         + release(): Unit
         - closeLater(phase: FallUi.Phase, delayMs: Long): Unit
@@ -230,6 +235,14 @@ package "com.watchout.gesture (:gesture)" {
         + {static} STRING_TYPE: String
         + {static} decode(values: FloatArray): Float?
     }
+    class WristTwistDetector {
+        - minRadS: Float
+        - dominance: Float
+        - requiredPeaks: Int
+        - windowMs: Long
+        + onSample(s: SensorSample): Boolean
+        + reset(): Unit
+    }
     class JoltDetector {
         - height: HeightTracker?
         - freeFallG: Float
@@ -261,14 +274,16 @@ WatchOutService --> Haptics
 DetectionPipeline --> PipelineListener : 메인으로 넘겨 알림
 DetectionPipeline --> DetectionSettings : 낙상 켜짐·개발자 모드
 DetectionPipeline --> HandPref : 시작할 때 찬 손
-DetectionPipeline *-- FallDetector
+DetectionPipeline *-- FallDetector : 자유낙하+충격+정지 (높이 안 씀, #141)
+DetectionPipeline *-- WristTwistDetector : "괜찮으세요?" 묻는 동안만 (#141)
 DetectionPipeline *-- JoltDetector : "쿵!" 보러 오기 (#45)
 DetectionPipeline *-- HeightTracker : 기압계 → 손목 높이
-FallDetector --> HeightTracker
 JoltDetector --> HeightTracker
 DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
 DetectionPipeline --> CustomGestureStore
 DetectionPipeline --> DemoState
+note right of DetectionPipeline : 개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
+1초마다 MotionProbe 움직임 요약(WatchOutMotion, #141)을 logcat에. 원본 값은 남기지 않음
 SensorStreamer --> Ppg : 심박 원시 값 풀기
 FallFlow *-- FallAlertTimer
 FallFlow --> ServiceNotifications

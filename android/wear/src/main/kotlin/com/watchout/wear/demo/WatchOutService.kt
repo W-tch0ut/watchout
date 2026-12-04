@@ -81,6 +81,8 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
 
     override fun onJolt(impactG: Float) = fallFlow.checkIn(impactG)
 
+    override fun onTwistDismiss() = fallFlow.dismissByTwist()
+
     override fun onGesture(gesture: CustomGesture) {
         Haptics.pulse(this, longArrayOf(0, 60, 80, 60))
         PhoneCommands.send(this, gesture.command, "gesture", gesture.name)

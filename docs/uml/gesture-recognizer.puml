@@ -19,6 +19,45 @@ class SensorSample <<data>> {
 }
 note right of SensorSample : accelG()는 낙상·쿵! 감지(FallDetector, JoltDetector, ImpactProbe)가 함께 쓴다
 
+class MotionProbe {
+    - windowMs: Long
+    - basePressure: Float?
+    + onSample(s: SensorSample): Summary?
+    + onPressure(hPa: Float): Unit
+    + reset(): Unit
+}
+class "MotionProbe.Summary" as MotionSummary {
+    + startMs: Long
+    + samples: Int
+    + accStdG: Float
+    + accMaxDevG: Float
+    + gyroMean: Float
+    + gyroMax: Float
+    + heightCm: Float?
+    + stillByFallRule: Boolean
+}
+MotionProbe --> SensorSample
+MotionProbe --> MotionSummary : 1초마다
+note bottom of MotionProbe : 개발자 모드 측정 도구 (#141). "가만히"·"큰 움직임" 기준을 재려고
+1초마다 움직임을 요약한다. 원본 값은 내보내지 않는다
+
+class WristTwistDetector {
+    - minRadS: Float
+    - turnRadS: Float
+    - meanRadS: Float
+    - dominance: Float
+    - requiredTurns: Int
+    - windowMs: Long
+    - onHalfTurn: ((Int, Boolean, Float) -> Unit)?
+    - turns: ArrayDeque<Turn>
+    + turnCount: Int
+    + onSample(s: SensorSample): Boolean
+    + reset(): Unit
+}
+WristTwistDetector --> SensorSample
+note bottom of WristTwistDetector : 손목 빠르게 두 번 돌리기 → "괜찮아요" (#141).
+한 축 70% 이상, 같은 축에서 번갈아 반 바퀴 4개가 1초 안. 하나하나 ≥ 7rad/s, 평균 ≥ 15rad/s
+
 enum WearingHand {
     LEFT
     RIGHT

@@ -67,7 +67,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         DemoState.log("⚠ 낙상 의심 (${"%.1f".format(impactG)}g)")
         Haptics.pulse(context, longArrayOf(0, 500, 300, 500, 300, 500))
         // 순서가 중요하다: 팝업 알림 → 앱 앞으로 → (잠시 뒤) 화면 켜기
-        notifications.notifyFall("괜찮으세요?", "10초 안에 '괜찮아요'를 누르지 않으면 로봇카가 확인하러 갑니다", withCancel = true)
+        notifications.notifyFall("괜찮으세요?", "10초 안에 '괜찮아요'를 누르거나 손목을 두 번 돌리지 않으면 로봇카가 확인하러 갑니다", withCancel = true)
         bringToFront()
         watchScreenOn(true)
         main.postDelayed({ if (DemoState.fall?.phase == FallUi.Phase.ASKING) wakeScreen() }, WAKE_DELAY_MS)
@@ -153,6 +153,19 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         }
         notifications.cancelFall()
         main.postDelayed({ if (DemoState.fall?.phase == FallUi.Phase.CANCELLED) DemoState.fall = null }, 3000)
+    }
+
+    /**
+     * "괜찮으세요?"를 묻는 동안 손목을 빠르게 두 번 돌렸다 (#141). [cancel]처럼 묻기를 끝내고 보호자에게 알리지 않는다.
+     * 다만 쓰러진 사람의 버둥거림이 우연히 잡혔을 수도 있으니, 로봇카가 **조용히 한 번 보러 오게** 한다("쿵!"과 같은 길).
+     * 쓰러져 있으면 카메라가 확인해 그때 알린다.
+     */
+    fun dismissByTwist() {
+        if (DemoState.fall?.phase != FallUi.Phase.ASKING) return
+        cancel()
+        Haptics.pulse(context, longArrayOf(0, 80))
+        DemoState.log("🙆 손목 두 번 돌려 괜찮아요")
+        checkIn(fallImpactG)
     }
 
     /** 로봇카의 낙상 확인 결과 (폰이 전달) */

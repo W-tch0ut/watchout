@@ -370,6 +370,8 @@ fun FallOverlay(fall: FallUi, onOk: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(0.7f),
                         colors = ButtonDefaults.buttonColors(backgroundColor = Color.White, contentColor = Color.Black),
                     ) { Text("괜찮아요") }
+                    // 화면을 누르기 어려울 때 (#141)
+                    Text("손목을 빠르게 두 번 돌려도 돼요", color = Color.White, style = MaterialTheme.typography.caption3, textAlign = TextAlign.Center)
                 }
                 FallUi.Phase.SENT -> {
                     Text("잠시만 기다려 주세요", color = Color.White, style = MaterialTheme.typography.caption1)
