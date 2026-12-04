@@ -1,19 +1,19 @@
-"""하우스(집)로 돌아가는 주행 판단 (하우스 복귀).
+"""하우스(집)로 돌아가 후면주차하는 주행 판단 (#142).
 
-방법 C "기억 + 마커":
-1. 기억: 차가 보낸 속도로 움직인 만큼을 더해 "집 기준 지금 위치"를 어림한다 (HomeTracker).
-   집 기준 좌표 = 집 안에 서 있을 때의 차 자리가 원점, 집 안쪽(뒷벽) 방향이 +x, 왼쪽 +y.
-2. 마커: 집 뒷벽 마커가 보일 때마다 그 값으로 위치를 고친다 (오차가 쌓이지 않게).
-3. 주행 (HomeReturn): 집 입구 앞 entry_m 지점까지 가서 집을 바라본다
-   → 멈춰서 마커로 위치를 다시 잰다 → 입구 줄에 맞으면 마커를 보면서 천천히 들어간다.
-   마커가 안 보이면 제자리에서 돌며 찾는다.
+방법 C "기억 + 마커" + 후면주차:
+1. 기억 (HomeTracker): 보낸 속도로 움직인 만큼 위치를 더한다.
+   회전은 /imu 자이로가 있으면 그것을 쓴다.
+2. 마커: 벽에 붙인 ArUco 마커가 보일 때마다 그 값으로 위치를 고친다 (오차가 쌓이지 않게).
+3. 주행 (HomeReturn):
+   입구 지점(벽 앞)까지 가서 벽을 본다 → 서서 마커로 다시 잰다 → 마커를 보며 돌기 지점까지 다가간다
+   → 자이로로 180° 돈다 → 뒤로 back_m(≤30cm) 들어가 선다. 마커가 안 보이면 제자리에서 돌며 찾는다.
+쉬는 동안 차 앞(카메라)은 방을 본다. 나갈 때는 그냥 앞으로 가면 된다.
+
+집 기준 좌표: 주차한 차의 중심 = 원점, 차 앞(방 쪽) = +x, 왼쪽 = +y, 회전 왼쪽 +.
+마커는 차 뒤 벽에 있다: (−dock_gap_m, 0), 마커를 정면으로 보는 방향 = π (−x 쪽).
 
 모터·카메라에 접근하지 않는다. 위치(Pose)·마커를 본 시각·장애물 거리를 받아
 "앞 속도, 옆 속도, 회전 속도, 이유"만 돌려준다. 그래서 차 없이 테스트한다.
-좌표는 ROS 규칙(앞 +x, 왼쪽 +y, 반시계 회전 +)이다.
-
-나갈 때: 집 안에서는 앞이 벽이라 바로 앞으로 가면 안 된다. exit_motions()가
-"뒤로 exit_m → 180° 돌기"를 만든다 (뒤로 가기는 car/motion.py 상한 30cm 안).
 """
 
 from __future__ import annotations
@@ -23,40 +23,35 @@ from dataclasses import dataclass
 from enum import Enum
 
 from car.home_marker import MarkerSighting
-from car.motion import MAX_BACKWARD_CM, Motion, MotionKind
+from car.motion import MAX_BACKWARD_CM
 from car.obstacle_sensor import ObstacleReading
 from car.overhead_memory import Pose
 
-# 집 안에 서 있을 때 마커까지 거리 기본값 (차 중심 → 마커). 켤 때 집 안에서 보이면 그 값을 배운다.
-DEFAULT_DOCK_MARKER_X_M = 0.30
-# 입구 앞 대기 지점: 집 안 자리에서 이만큼 앞(집 밖).
-# 마커가 화면에 잘 보이고, 집 앞면과 안 부딪히는 거리.
-DEFAULT_ENTRY_M = 0.70
-# 기억으로 가는 속도 (사람 다가가기 0.2보다 느리게).
-DEFAULT_DRIVE_MPS = 0.15
-# 집에 들어갈 때 속도. 느릴수록 마커 위치를 자주 고친다.
-DEFAULT_DOCK_MPS = 0.06
-# 들어가면서 좌우를 맞추는 옆걸음 상한 (옆은 카메라가 못 보니 아주 느리게).
-DEFAULT_DOCK_SIDE_MPS = 0.03
+# 주차했을 때 차 중심 → 벽(마커) 거리. 차 뒤 끝이 벽에서 몇 cm 떨어지게 둔다.
+DEFAULT_DOCK_GAP_M = 0.20
+# 입구 지점: 주차 자리에서 방 쪽으로 이만큼 (벽에서 0.70m).
+# 마커가 잘 보이고 앞 장애물 판단과 안 부딪힌다.
+DEFAULT_ENTRY_M = 0.50
+# 돌기 지점: 주차 자리에서 이만큼 앞. 여기서 180° 돌고 이만큼 뒤로 간다 (뒤 상한 30cm 안).
+DEFAULT_BACK_M = 0.30
+DEFAULT_DRIVE_MPS = 0.15  # 입구까지 (사람 다가가기 0.2보다 느리게)
+DEFAULT_APPROACH_MPS = 0.06  # 마커를 보며 돌기 지점까지
+DEFAULT_BACK_MPS = 0.05  # 보지 않고 뒤로 (느릴수록 "시간 × 속도"가 정확)
+DEFAULT_SIDE_MPS = 0.03  # 좌우 맞추는 옆걸음 상한 (옆은 카메라가 못 본다)
 DEFAULT_MAX_ANGULAR_RADPS = 0.4
 DEFAULT_TURN_GAIN = 1.5
 DEFAULT_SIDE_GAIN = 1.0
 DEFAULT_TURN_IN_PLACE_RAD = math.radians(15)
 DEFAULT_ALIGNED_RAD = math.radians(4)
-# 입구 지점에 이만큼 가까우면 도착
+# 180° 돌기는 더 정확히 맞춘다 (30cm 뒤로 가면 2°는 옆 1cm)
+DEFAULT_TURN_DONE_RAD = math.radians(2)
 DEFAULT_POSITION_TOLERANCE_M = 0.05
-# 들어가기 전에 입구 줄에서 좌우가 이 안이어야 한다
 DEFAULT_LATERAL_TOLERANCE_M = 0.04
-# 입구 맞추기를 이만큼 다시 해도 안 맞으면, 이 좌우 차이까지는 들어가면서 옆걸음으로 맞춘다
 DEFAULT_MAX_ALIGN_ROUNDS = 3
 DEFAULT_MAX_DOCK_LATERAL_M = 0.10
-# 남은 거리가 이 안이면 도착
 DEFAULT_FORWARD_TOLERANCE_M = 0.01
-# 집 안 자리에서 이만큼 남았으면 마커가 안 보여도(너무 가까움) 기억으로 마저 간다
-DEFAULT_MAX_BLIND_M = 0.12
 DEFAULT_SETTLE_S = 0.5
-# 멈춘 뒤 이만큼 기다려도 마커가 안 보이면 돌면서 찾는다
-DEFAULT_FIX_WAIT_S = 1.0
+DEFAULT_FIX_WAIT_S = 1.0  # 멈춘 뒤 이만큼 기다려도 마커가 안 보이면 돌며 찾는다
 DEFAULT_FIX_MAX_AGE_S = 0.5
 DEFAULT_LOST_TIMEOUT_S = 1.5
 DEFAULT_SEARCH_RADPS = 0.4
@@ -67,12 +62,8 @@ DEFAULT_MIN_CLEARANCE_M = 0.15
 DEFAULT_MAX_RUN_S = 90.0
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
 DEFAULT_FIX_GAIN = 0.4
-# 나갈 때 뒤로 가는 거리 (집 깊이 + 여유). motion.py 뒤 상한 30cm 안.
-DEFAULT_EXIT_M = 0.30
-EXIT_SPEED_MPS = 0.10
-# 켤 때 마커가 이보다 가까우면 "집 안에서 켜졌다"로 본다
-DOCKED_MAX_MARKER_X_M = 0.50
-LEARN_SAMPLES = 10
+# 남은 거리가 이 안이면 속도를 줄이기 시작한다
+_SLOW_DOWN_M = 0.5
 
 
 def wrap_angle(rad: float) -> float:
@@ -83,20 +74,22 @@ def wrap_angle(rad: float) -> float:
 @dataclass(frozen=True)
 class HomeConfig:
     entry_m: float = DEFAULT_ENTRY_M
+    back_m: float = DEFAULT_BACK_M
     drive_mps: float = DEFAULT_DRIVE_MPS
-    dock_mps: float = DEFAULT_DOCK_MPS
-    dock_side_mps: float = DEFAULT_DOCK_SIDE_MPS
+    approach_mps: float = DEFAULT_APPROACH_MPS
+    back_mps: float = DEFAULT_BACK_MPS
+    side_mps: float = DEFAULT_SIDE_MPS
     max_angular_radps: float = DEFAULT_MAX_ANGULAR_RADPS
     turn_gain: float = DEFAULT_TURN_GAIN
     side_gain: float = DEFAULT_SIDE_GAIN
     turn_in_place_rad: float = DEFAULT_TURN_IN_PLACE_RAD
     aligned_rad: float = DEFAULT_ALIGNED_RAD
+    turn_done_rad: float = DEFAULT_TURN_DONE_RAD
     position_tolerance_m: float = DEFAULT_POSITION_TOLERANCE_M
     lateral_tolerance_m: float = DEFAULT_LATERAL_TOLERANCE_M
     max_align_rounds: int = DEFAULT_MAX_ALIGN_ROUNDS
     max_dock_lateral_m: float = DEFAULT_MAX_DOCK_LATERAL_M
     forward_tolerance_m: float = DEFAULT_FORWARD_TOLERANCE_M
-    max_blind_m: float = DEFAULT_MAX_BLIND_M
     settle_s: float = DEFAULT_SETTLE_S
     fix_wait_s: float = DEFAULT_FIX_WAIT_S
     fix_max_age_s: float = DEFAULT_FIX_MAX_AGE_S
@@ -106,19 +99,22 @@ class HomeConfig:
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     min_clearance_m: float = DEFAULT_MIN_CLEARANCE_M
     max_run_s: float = DEFAULT_MAX_RUN_S
-    exit_m: float = DEFAULT_EXIT_M
 
     def __post_init__(self) -> None:
         positives = (
             self.entry_m,
+            self.back_m,
             self.drive_mps,
-            self.dock_mps,
-            self.dock_side_mps,
+            self.approach_mps,
+            self.back_mps,
+            self.side_mps,
             self.max_angular_radps,
             self.turn_gain,
             self.side_gain,
+            self.turn_done_rad,
             self.position_tolerance_m,
             self.lateral_tolerance_m,
+            self.max_dock_lateral_m,
             self.forward_tolerance_m,
             self.settle_s,
             self.fix_wait_s,
@@ -128,7 +124,6 @@ class HomeConfig:
             self.obstacle_max_age_s,
             self.obstacle_stop_m,
             self.max_run_s,
-            self.exit_m,
         )
         if any(v <= 0 for v in positives):
             raise ValueError("speeds, distances, gains and times must be positive")
@@ -136,10 +131,12 @@ class HomeConfig:
             raise ValueError("need 0 <= aligned_rad < turn_in_place_rad")
         if self.max_align_rounds < 1:
             raise ValueError("max_align_rounds must be at least 1")
-        if self.exit_m * 100 > MAX_BACKWARD_CM:
-            raise ValueError(f"exit_m must be at most {MAX_BACKWARD_CM / 100} m (no rear camera)")
-        if self.max_blind_m < 0 or self.min_clearance_m < 0:
-            raise ValueError("max_blind_m and min_clearance_m must not be negative")
+        if self.back_m * 100 > MAX_BACKWARD_CM:
+            raise ValueError(f"back_m must be at most {MAX_BACKWARD_CM / 100} m (no rear camera)")
+        if self.back_m >= self.entry_m:
+            raise ValueError("back_m must be smaller than entry_m")
+        if self.min_clearance_m < 0:
+            raise ValueError("min_clearance_m must not be negative")
 
 
 # ---------- 위치 기억 ----------
@@ -148,31 +145,32 @@ class HomeConfig:
 class HomeTracker:
     """집 기준 차 위치를 기억한다. 스레드 안전하지 않다 (노드에서 lock으로 감싼다).
 
-    - advance(): 0.1초마다 보낸 속도로 위치를 옮긴다 (바퀴 엔코더가 없어 미끄러진 만큼 틀린다).
-    - fix(): 마커가 보이면 그 값 쪽으로 위치를 당긴다 (fix_gain 비율).
-    - 집 안 마커 위치(dock_marker)는 켤 때 집 안에서 본 값을 배운다. 못 배우면 기본값을 쓴다.
+    - advance(): 0.1초마다 보낸 속도로 위치를 옮긴다.
+      yaw_rate(자이로)가 있으면 회전은 그것을 쓴다.
+    - observe(): 마커가 보이면 그 값 쪽으로 위치를 당긴다 (fix_gain 비율).
+    - start_docked: 주차 자리에서 켰다고 보고 원점에서 시작한다.
+      (쉬는 동안 마커는 등 뒤라 안 보인다)
     """
 
     def __init__(
         self,
-        dock_marker_x_m: float = DEFAULT_DOCK_MARKER_X_M,
+        dock_gap_m: float = DEFAULT_DOCK_GAP_M,
         fix_gain: float = DEFAULT_FIX_GAIN,
+        start_docked: bool = True,
     ) -> None:
-        if dock_marker_x_m <= 0:
-            raise ValueError("dock_marker_x_m must be positive")
+        if dock_gap_m <= 0:
+            raise ValueError("dock_gap_m must be positive")
         if not 0 < fix_gain <= 1:
             raise ValueError("fix_gain must be in (0, 1]")
         self._fix_gain = fix_gain
-        # 집 안 자리에서 본 마커 (집 기준 좌표의 마커 위치·방향)
-        self._dock_marker = Pose(dock_marker_x_m, 0.0, 0.0)
+        # 집 기준 마커 자리: 차 뒤 벽, 마커를 정면으로 보는 방향은 −x(π)
+        self._dock_marker = Pose(-dock_gap_m, 0.0, math.pi)
         self._pose = Pose()
-        self._pose_known = False
-        self._docked = False
-        self._moved = False
+        self._pose_known = start_docked
+        self._docked = start_docked
+        self._started_docked = start_docked
         self._ever_seen = False
         self._last_fix_at = -math.inf
-        self._learn: list[MarkerSighting] = []
-        self._learned = False
 
     @property
     def pose(self) -> Pose:
@@ -180,22 +178,18 @@ class HomeTracker:
 
     @property
     def pose_known(self) -> bool:
-        """마커를 본 적이 있거나 집 안에서 켜졌으면 True. 아니면 위치는 모르는 것이다."""
+        """주차 자리에서 켰거나 마커를 본 적이 있으면 True."""
         return self._pose_known
 
     @property
     def docked(self) -> bool:
-        """집 안에 서 있다 (나갈 때 exit_motions가 필요하다)."""
+        """주차 자리에 서 있다."""
         return self._docked
 
     @property
-    def ever_seen(self) -> bool:
-        """한 번이라도 마커를 봤다 (집이 있는 곳에서만 자동 복귀하려고 쓴다)."""
-        return self._ever_seen
-
-    @property
-    def learned(self) -> bool:
-        return self._learned
+    def home_known(self) -> bool:
+        """집이 있는 곳이라고 믿을 만하다 (주차 자리에서 켰거나 마커를 봤다). 자동 복귀 조건."""
+        return self._started_docked or self._ever_seen
 
     @property
     def last_fix_at(self) -> float:
@@ -205,32 +199,30 @@ class HomeTracker:
     def dock_marker(self) -> Pose:
         return self._dock_marker
 
-    @property
-    def learning(self) -> bool:
-        """켠 뒤 아직 안 움직였고 집 안 마커를 다 배우지 않았다 (이때만 마커를 찾는다)."""
-        return not self._moved and not self._learned
-
-    def advance(self, linear_mps: float, side_mps: float, angular_radps: float, dt: float) -> None:
+    def advance(
+        self,
+        linear_mps: float,
+        side_mps: float,
+        angular_radps: float,
+        dt: float,
+        yaw_rate: float | None = None,
+    ) -> None:
+        """dt초 동안 보낸 속도로 움직였다. yaw_rate가 있으면 회전은 자이로 값을 쓴다."""
         if dt <= 0:
             return
+        turn = angular_radps if yaw_rate is None else yaw_rate
         if linear_mps or side_mps or angular_radps:
-            self._moved = True
             self._docked = False
-        mid = self._pose.theta + angular_radps * dt / 2
+        mid = self._pose.theta + turn * dt / 2
         c, s = math.cos(mid), math.sin(mid)
         self._pose = Pose(
             x=self._pose.x + (linear_mps * c - side_mps * s) * dt,
             y=self._pose.y + (linear_mps * s + side_mps * c) * dt,
-            theta=wrap_angle(self._pose.theta + angular_radps * dt),
+            theta=wrap_angle(self._pose.theta + turn * dt),
         )
 
-    def leave_dock(self) -> None:
-        """나가기 시작했다 (이제 집 안이 아니다)."""
-        self._docked = False
-        self._moved = True
-
     def set_docked(self) -> None:
-        """집에 들어왔다 → 위치를 원점으로 (쌓인 오차를 지운다)."""
+        """주차했다 → 위치를 원점으로 (쌓인 오차를 지운다)."""
         self._pose = Pose()
         self._pose_known = True
         self._docked = True
@@ -245,14 +237,11 @@ class HomeTracker:
         return Pose(x, y, theta)
 
     def observe(self, sighting: MarkerSighting) -> None:
-        """마커를 봤다. 켤 때 집 안이면 배우고, 아니면 위치를 고친다."""
+        """마커를 봤다 → 위치를 고친다. 위치를 모르던 때는 그대로 믿는다."""
         self._ever_seen = True
-        if self.learning:
-            self._learn_step(sighting)
-            return
         measured = self.pose_from_marker(sighting)
         if not self._pose_known:
-            self._pose = measured  # 처음 본 값은 그대로 믿는다
+            self._pose = measured
         else:
             g = self._fix_gain
             p = self._pose
@@ -264,27 +253,6 @@ class HomeTracker:
         self._pose_known = True
         self._last_fix_at = sighting.stamp
 
-    def _learn_step(self, sighting: MarkerSighting) -> None:
-        if sighting.x_m > DOCKED_MAX_MARKER_X_M:
-            return  # 멀리 있는 마커 = 집 밖에서 켜졌다. 배우지 않는다.
-        self._learn.append(sighting)
-        if len(self._learn) < LEARN_SAMPLES:
-            return
-        n = len(self._learn)
-        heading = math.atan2(
-            sum(math.sin(s.heading_rad) for s in self._learn) / n,
-            sum(math.cos(s.heading_rad) for s in self._learn) / n,
-        )
-        self._dock_marker = Pose(
-            sum(s.x_m for s in self._learn) / n,
-            sum(s.y_m for s in self._learn) / n,
-            heading,
-        )
-        self._learn = []
-        self._learned = True
-        self._last_fix_at = sighting.stamp
-        self.set_docked()
-
 
 # ---------- 돌아가기 판단 ----------
 
@@ -292,10 +260,12 @@ class HomeTracker:
 class HomeState(Enum):
     IDLE = "idle"
     TO_ENTRY = "to_entry"
-    FACE_HOUSE = "face_house"
+    FACE_WALL = "face_wall"
     SETTLE = "settle"
     SEARCH = "search"
-    DOCK = "dock"
+    APPROACH = "approach"
+    TURN = "turn"
+    BACK = "back"
     DOCKED = "docked"
     LOST = "lost"
     BLOCKED = "blocked"
@@ -309,6 +279,9 @@ _FINISHED = (
     HomeState.BLOCKED,
     HomeState.TIME_LIMIT,
 )
+
+# 벽을 바라보는 방향 (집 기준)
+_FACING_WALL = math.pi
 
 
 @dataclass(frozen=True)
@@ -333,8 +306,14 @@ def _clip(value: float, limit: float) -> float:
     return max(-limit, min(limit, value))
 
 
+def _to_car(pose: Pose, wx: float, wy: float) -> tuple[float, float]:
+    """집 기준 방향(속도) → 차 기준 (앞, 왼쪽)."""
+    c, s = math.cos(pose.theta), math.sin(pose.theta)
+    return wx * c + wy * s, -wx * s + wy * c
+
+
 class HomeReturn:
-    """집으로 돌아가는 판단. update()를 0.1초마다 부른다. 스레드 안전하지 않다."""
+    """집으로 돌아가 후면주차하는 판단. update()를 0.1초마다 부른다. 스레드 안전하지 않다."""
 
     def __init__(self, config: HomeConfig | None = None) -> None:
         self._cfg = config or HomeConfig()
@@ -354,13 +333,18 @@ class HomeReturn:
         return self._state not in _FINISHED
 
     @property
+    def needs_marker(self) -> bool:
+        """지금 마커를 찾아야 하는 단계 (돌고 뒤로 가는 동안은 마커가 등 뒤라 안 찾는다)."""
+        return self.active and self._state not in (HomeState.TURN, HomeState.BACK)
+
+    @property
     def finish_reason(self) -> str:
         """끝난 이유 (docked, not_found, marker_lost, cannot_align, obstacle, no_data,
         time_limit, stopped)."""
         return self._finish_reason
 
     def start(self, now: float, pose_known: bool) -> None:
-        """위치를 알면 입구 앞으로, 모르면 제자리에서 돌며 마커부터 찾는다."""
+        """위치를 알면 입구로, 모르면 제자리에서 돌며 마커부터 찾는다."""
         self._started_at = now
         self._rounds = 0
         self._finish_reason = ""
@@ -380,25 +364,26 @@ class HomeReturn:
             return _stop(self._state.value)
         if now - self._started_at >= self._cfg.max_run_s:
             return self._finish(HomeState.TIME_LIMIT, "time_limit")
-        if self._state is HomeState.TO_ENTRY:
-            return self._to_entry(pose, obstacle, now)
-        if self._state is HomeState.FACE_HOUSE:
-            return self._face_house(pose, now)
-        if self._state is HomeState.SETTLE:
-            return self._settle(pose, last_fix_at, now)
-        if self._state is HomeState.SEARCH:
-            return self._search(pose, last_fix_at, now)
-        return self._dock(pose, last_fix_at, now)
+        step = {
+            HomeState.TO_ENTRY: lambda: self._to_entry(pose, obstacle, now),
+            HomeState.FACE_WALL: lambda: self._face_wall(pose, now),
+            HomeState.SETTLE: lambda: self._settle(pose, last_fix_at, now),
+            HomeState.SEARCH: lambda: self._search(pose, last_fix_at, now),
+            HomeState.APPROACH: lambda: self._approach(pose, last_fix_at, now),
+            HomeState.TURN: lambda: self._turn_around(pose),
+            HomeState.BACK: lambda: self._back(pose),
+        }
+        return step[self._state]()
 
     # ---------- 단계별 ----------
 
     def _to_entry(self, pose: Pose, obstacle: ObstacleReading | None, now: float) -> HomeCommand:
         cfg = self._cfg
-        forward, left = pose.to_car(-cfg.entry_m, 0.0)
+        forward, left = pose.to_car(cfg.entry_m, 0.0)
         distance = math.hypot(forward, left)
         if distance <= cfg.position_tolerance_m:
-            self._state = HomeState.FACE_HOUSE
-            return self._face_house(pose, now)
+            self._state = HomeState.FACE_WALL
+            return self._face_wall(pose, now)
         bearing = math.atan2(left, forward)
         if abs(bearing) > cfg.turn_in_place_rad:
             return HomeCommand(0.0, 0.0, self._turn(bearing), "turn_to_entry")
@@ -412,16 +397,16 @@ class HomeReturn:
         ):
             return self._finish(HomeState.BLOCKED, "obstacle")
         angular = 0.0 if abs(bearing) <= cfg.aligned_rad else self._turn(bearing)
-        speed = min(cfg.drive_mps, max(distance, cfg.dock_mps))  # 다 와 가면 늦춘다
+        speed = min(cfg.drive_mps, max(distance, cfg.approach_mps))  # 다 와 가면 늦춘다
         return HomeCommand(speed, 0.0, angular, "to_entry")
 
-    def _face_house(self, pose: Pose, now: float) -> HomeCommand:
-        error = wrap_angle(0.0 - pose.theta)
+    def _face_wall(self, pose: Pose, now: float) -> HomeCommand:
+        error = wrap_angle(_FACING_WALL - pose.theta)
         if abs(error) <= self._cfg.aligned_rad:
             self._state = HomeState.SETTLE
             self._phase_from = now
             return _stop("settle")
-        return HomeCommand(0.0, 0.0, self._turn(error), "face_house")
+        return HomeCommand(0.0, 0.0, self._turn(error), "face_wall")
 
     def _settle(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
         # 멈추고 settle_s가 지난 뒤에 본 마커만 믿는다 (흔들리는 동안의 값은 버린다)
@@ -431,27 +416,25 @@ class HomeReturn:
             return _stop("settle")
         if last_fix_at < self._phase_from + cfg.settle_s:
             if waited >= cfg.settle_s + cfg.fix_wait_s:
-                # 집 쪽을 보는데 마커가 안 보인다 → 기억이 틀렸다.
-                # 집이 있을 것 같은 쪽부터 돌며 찾는다.
-                _, left = pose.to_car(0.0, 0.0)
+                # 벽 쪽을 보는데 마커가 안 보인다 → 기억이 틀렸다.
+                # 벽이 있을 것 같은 쪽부터 돌며 찾는다.
+                marker = self._search_target()
+                _, left = pose.to_car(marker.x, marker.y)
                 self._begin_search(now, 1.0 if left >= 0 else -1.0)
                 return _stop("search")
             return _stop("wait_marker")
-        lined_up = (
-            abs(pose.y) <= cfg.lateral_tolerance_m
-            and abs(wrap_angle(pose.theta)) <= cfg.aligned_rad
-            and pose.x < 0
-        )
-        if lined_up:
-            self._state = HomeState.DOCK
-            return _stop("dock")
+        heading_error = abs(wrap_angle(pose.theta - _FACING_WALL))
+        in_front = pose.x > cfg.back_m
+        if abs(pose.y) <= cfg.lateral_tolerance_m and heading_error <= cfg.aligned_rad and in_front:
+            self._state = HomeState.APPROACH
+            return _stop("approach")
         self._rounds += 1
         if self._rounds < cfg.max_align_rounds:
-            self._state = HomeState.TO_ENTRY  # 고친 위치로 입구 앞에 다시 간다
+            self._state = HomeState.TO_ENTRY  # 고친 위치로 입구에 다시 간다
             return _stop("realign")
-        if abs(pose.y) <= cfg.max_dock_lateral_m and pose.x < 0:
-            self._state = HomeState.DOCK  # 남은 좌우는 들어가면서 옆걸음으로 맞춘다
-            return _stop("dock")
+        if abs(pose.y) <= cfg.max_dock_lateral_m and in_front:
+            self._state = HomeState.APPROACH  # 남은 좌우는 다가가면서 옆걸음으로 맞춘다
+            return _stop("approach")
         return self._finish(HomeState.LOST, "cannot_align")
 
     def _search(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
@@ -464,25 +447,48 @@ class HomeReturn:
             return self._finish(HomeState.LOST, "not_found")
         return HomeCommand(0.0, 0.0, self._search_sign * cfg.search_radps, "search")
 
-    def _dock(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
-        # 집 안쪽은 벽이라 장애물 판단을 하지 않는다. 대신 아주 천천히, 마커를 보면서 간다.
+    def _approach(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
+        # 벽을 향해 가므로 장애물 판단 대신 마커를 보면서 아주 천천히 간다.
         cfg = self._cfg
-        remaining = -pose.x
+        remaining = pose.x - cfg.back_m
+        if remaining <= cfg.forward_tolerance_m:
+            self._state = HomeState.TURN
+            return self._turn_around(pose)
+        fix_age = now - last_fix_at
+        if fix_age > cfg.lost_timeout_s:
+            return self._finish(HomeState.LOST, "marker_lost")
+        if fix_age > cfg.fix_max_age_s:
+            return _stop("wait_marker")
+        speed = max(min(cfg.approach_mps, remaining / _SLOW_DOWN_M), cfg.forward_tolerance_m)
+        forward, side = _to_car(pose, -speed, -cfg.side_gain * pose.y)
+        heading_error = wrap_angle(_FACING_WALL - pose.theta)
+        angular = _clip(cfg.turn_gain * heading_error, cfg.max_angular_radps)
+        return HomeCommand(forward, _clip(side, cfg.side_mps), angular, "approach")
+
+    def _turn_around(self, pose: Pose) -> HomeCommand:
+        # 자이로로 잰 각도로 방 쪽(0)을 볼 때까지 제자리에서 돈다
+        error = wrap_angle(0.0 - pose.theta)
+        if abs(error) <= self._cfg.turn_done_rad:
+            self._state = HomeState.BACK
+            return self._back(pose)
+        return HomeCommand(0.0, 0.0, self._turn(error), "turn_around")
+
+    def _back(self, pose: Pose) -> HomeCommand:
+        # 뒤에는 카메라가 없다: 기억(보낸 속도 + 자이로)으로만 back_m 들어간다
+        cfg = self._cfg
+        remaining = pose.x
         if remaining <= cfg.forward_tolerance_m:
             return self._finish(HomeState.DOCKED, "docked")
-        fix_age = now - last_fix_at
-        if remaining > cfg.max_blind_m:
-            if fix_age > cfg.lost_timeout_s:
-                return self._finish(HomeState.LOST, "marker_lost")
-            if fix_age > cfg.fix_max_age_s:
-                return _stop("wait_marker")
-        side = _clip(-cfg.side_gain * pose.y, cfg.dock_side_mps)
-        angular = _clip(-cfg.turn_gain * wrap_angle(pose.theta), cfg.max_angular_radps)
-        speed = min(cfg.dock_mps, remaining / 0.5)  # 마지막 몇 cm는 더 천천히
-        speed = max(speed, cfg.forward_tolerance_m)
-        return HomeCommand(speed, side, angular, "dock")
+        speed = max(min(cfg.back_mps, remaining / _SLOW_DOWN_M), cfg.forward_tolerance_m)
+        forward, side = _to_car(pose, -speed, -cfg.side_gain * pose.y)
+        angular = _clip(cfg.turn_gain * wrap_angle(0.0 - pose.theta), cfg.max_angular_radps)
+        return HomeCommand(forward, _clip(side, cfg.side_mps), angular, "back")
 
     # ---------- 도움 함수 ----------
+
+    def _search_target(self) -> Pose:
+        """찾을 때 돌 방향을 정하는 기준점: 벽(마커)이 있을 자리 (집 기준 −x 쪽)."""
+        return Pose(-1.0, 0.0, 0.0)
 
     def _begin_search(self, now: float, sign: float) -> None:
         self._state = HomeState.SEARCH
@@ -490,28 +496,12 @@ class HomeReturn:
         self._search_sign = sign
 
     def _turn(self, angle_rad: float) -> float:
-        limit = self._cfg.max_angular_radps
-        return _clip(self._cfg.turn_gain * angle_rad, limit)
+        return _clip(self._cfg.turn_gain * angle_rad, self._cfg.max_angular_radps)
 
     def _finish(self, state: HomeState, reason: str) -> HomeCommand:
         self._state = state
         self._finish_reason = reason
         return _stop(reason)
-
-
-def exit_motions(config: HomeConfig, turn_speed_rad_s: float) -> list[Motion]:
-    """집에서 나오는 움직임: 뒤로 exit_m → 제자리 180° (앞이 방 쪽을 보게)."""
-    if turn_speed_rad_s <= 0:
-        raise ValueError("turn_speed_rad_s must be positive")
-    back = Motion(
-        MotionKind.BACKWARD,
-        -EXIT_SPEED_MPS,
-        0.0,
-        config.exit_m / EXIT_SPEED_MPS,
-        "집에서 나와요",
-    )
-    turn = Motion(MotionKind.TURN, 0.0, turn_speed_rad_s, math.pi / turn_speed_rad_s, "방을 봐요")
-    return [back, turn]
 
 
 def finish_message(reason: str) -> str:
@@ -520,7 +510,7 @@ def finish_message(reason: str) -> str:
         "docked": "집에 도착했어요",
         "not_found": "집을 못 찾았어요. 집 마커가 보이는지 확인해 주세요",
         "marker_lost": "집 마커를 놓쳐서 멈췄어요",
-        "cannot_align": "집 입구에 못 맞췄어요",
+        "cannot_align": "집 앞에 똑바로 못 섰어요",
         "obstacle": "앞이 막혀 집에 못 갔어요",
         "time_limit": "집에 가는 데 너무 오래 걸려 멈췄어요",
         "stopped": "멈췄어요",

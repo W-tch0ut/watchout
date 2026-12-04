@@ -113,23 +113,25 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _lock: Lock
         - _fall_busy: Lock
         - _motion_done: Event
-        - _queue: list[Motion]
         - _tracker: HomeTracker
+        - _gyro: GyroYaw | None
         - _home: HomeReturn
         - _auto_home: AutoHome
         - _marker: MarkerDetector | None
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
-        - _start_motions(motion: Motion, cmd: Command | None): tuple[str, float]
+        - _start_motion(motion: Motion, cmd: Command | None): None
         - _start_home(cmd: Command | None, auto: bool): None
         - _on_home_finished(reason: str): None
         - _look_for_home(msg: Image, now: float): None
+        - _on_imu(msg: Imu): None
         - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
         - _on_timer(): None
     }
     class HomeTracker
+    class GyroYaw
     class HomeReturn
     class AutoHome
     class MarkerDetector
@@ -154,6 +156,7 @@ WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod
 WatchOutCarNode --> fall_mod
 WatchOutCarNode *-- HomeTracker
+WatchOutCarNode *-- GyroYaw
 WatchOutCarNode *-- HomeReturn
 WatchOutCarNode *-- AutoHome
 WatchOutCarNode *-- MarkerDetector
