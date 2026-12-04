@@ -93,6 +93,7 @@ class HomeTracker {
     + pose_from_marker(sighting: MarkerSighting): Pose
     + position_from_marker(sighting: MarkerSighting, theta: float): Pose
     + set_docked(): None
+    + relocalize(): None
 }
 
 class HomeConfig <<data>> {
@@ -109,6 +110,9 @@ class HomeConfig <<data>> {
     + settle_s: float
     + measure_s: float
     + search_radps: float
+    + search_step_rad: float
+    + search_look_s: float
+    + fresh_fix_s: float
     + obstacle_stop_m: float
     + max_run_s: float
 }
@@ -140,11 +144,15 @@ class HomeReturn {
     - _cfg: HomeConfig
     - _state: HomeState
     - _rounds: int
+    - _search_fallback: bool
+    - _settle_counts: bool
+    - _relocalize: bool
     + active: bool
     + needs_marker: bool
     + finish_reason: str
     + align_error: tuple[float, float] | None
-    + start(now: float, pose_known: bool): None
+    + relocalize: bool
+    + start(now: float, pose_known: bool, last_fix_at: float, pose: Pose | None): None
     + stop(): None
     + update(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
 }
@@ -202,7 +210,8 @@ note bottom of HomeReturn
   입구 지점(주차 자리 앞 entry_m) 가기 → 벽 보기 → 서서 마커로 다시 재기
   → 마커 보며 돌기 지점(앞 back_m)까지 다가가기 → 자이로로 180° 돌기
   → 기억으로 뒤로 back_m(≤30cm) 들어가 주차. 돌고 뒤로 가는 동안은 마커를 안 찾는다.
-  마커가 안 보이면 벽 있을 쪽으로 한 바퀴까지 돌며 찾기
+  출발 전 3초 안에 본 마커가 없으면 먼저 둘러보기(기억은 손으로 옮기면 틀림).
+  찾기는 30° 돌고 0.8초 서서 보기를 한 바퀴 + 한 칸 (도는 동안 사진은 흐림)
 end note
 note right of HomeTracker
   방향을 아직 모르면(아무 데서나 켬) 마커 각도를 평균 내고,
@@ -235,7 +244,19 @@ if (이미 주차 자리?) then (예)
   :"이미 집에 있어요";
   stop
 endif
-if (위치를 아나? (주차 자리에서 켰거나 마커를 봄)) then (예)
+if (3초 안에 마커를 봤나?) then (아니오)
+  :기억을 믿지 않고(relocalize) 먼저 둘러보기
+30° 돌고 0.8초 서서 보기 × 한 바퀴 + 한 칸;
+  if (찾음?) then (예)
+    :서서 1초 재기 → 마커로 위치·방향 다시 잡기;
+  elseif (기억이 있음? (주차 자리에서 켰거나 마커를 봤음)) then (예)
+    :너무 멀어 안 보임 → 기억으로 입구 쪽으로 (가까워지면 보임);
+  else (아니오)
+    :"집을 못 찾았어요" + 자동 복귀 잠금;
+    stop
+  endif
+endif
+if (위치를 아나?) then (예)
   repeat
     :입구 지점(벽 앞 0.70m)으로 돌고 가기\n(보낸 속도·자이로로 위치 어림, 마커 보이면 고침);
     if (앞 0.40m 안 장애물?) then (예)
@@ -244,7 +265,7 @@ if (위치를 아나? (주차 자리에서 켰거나 마커를 봄)) then (예)
     endif
     :벽 쪽 보기 → 0.5초 서서 흔들림 멎기 → 1초 동안 마커 값 평균 내 재기;
     if (마커 안 보임?) then (예)
-      :제자리에서 돌며 찾기 (최대 한 바퀴);
+      :제자리에서 둘러보기 (30° 돌고 서서 보기, 한 바퀴 + 한 칸);
       if (못 찾음?) then (예)
         :"집을 못 찾았어요" + 자동 복귀 잠금;
         stop

@@ -58,11 +58,18 @@ DEFAULT_FIX_WAIT_S = 1.0  # 멈춘 뒤 이만큼 기다려도 마커가 안 보�
 DEFAULT_FIX_MAX_AGE_S = 0.5
 DEFAULT_LOST_TIMEOUT_S = 1.5
 DEFAULT_SEARCH_RADPS = 0.4
+# 찾기는 "조금 돌고 → 서서 보기"를 되풀이한다. 도는 동안 찍힌 사진은 흐려서 멀리 있는 작은 마커를
+# 못 읽는다 (2026-12-04 실제 차: 멀면 못 봄). 서 있는 동안은 또렷하다.
+DEFAULT_SEARCH_STEP_RAD = math.radians(30)  # 카메라 화면 폭(약 60°)의 절반씩 → 빈틈 없이 겹침
+DEFAULT_SEARCH_LOOK_S = 0.8  # 서서 보는 시간 (카메라 약 5장/초 → 4장쯤)
+# 출발 전에 이 안에 본 마커가 없으면, 기억을 믿기 전에 먼저 둘러본다 (손으로 옮겼거나 바퀴가
+# 미끄러져 기억이 틀렸을 수 있다). 한 바퀴 돌아도 못 찾을 때만 기억으로 간다.
+DEFAULT_FRESH_FIX_S = 3.0
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
 DEFAULT_OBSTACLE_STOP_M = 0.40
 # 목표 지점 너머 장애물은 무시한다: 도착했을 때 렌즈 앞에 이만큼은 남아야 한다
 DEFAULT_MIN_CLEARANCE_M = 0.15
-DEFAULT_MAX_RUN_S = 90.0
+DEFAULT_MAX_RUN_S = 120.0  # 먼저 둘러보기(약 25초) + 가는 길 + 한 번 더 찾기까지
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
 DEFAULT_FIX_GAIN = 0.4
 # 어디인지 모르고 켰을 때(--home-start unknown) 첫 방향은 마커 각도로 정할 수밖에 없다.
@@ -108,6 +115,9 @@ class HomeConfig:
     fix_max_age_s: float = DEFAULT_FIX_MAX_AGE_S
     lost_timeout_s: float = DEFAULT_LOST_TIMEOUT_S
     search_radps: float = DEFAULT_SEARCH_RADPS
+    search_step_rad: float = DEFAULT_SEARCH_STEP_RAD
+    search_look_s: float = DEFAULT_SEARCH_LOOK_S
+    fresh_fix_s: float = DEFAULT_FRESH_FIX_S
     obstacle_max_age_s: float = DEFAULT_OBSTACLE_MAX_AGE_S
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     min_clearance_m: float = DEFAULT_MIN_CLEARANCE_M
@@ -135,6 +145,9 @@ class HomeConfig:
             self.fix_max_age_s,
             self.lost_timeout_s,
             self.search_radps,
+            self.search_step_rad,
+            self.search_look_s,
+            self.fresh_fix_s,
             self.obstacle_max_age_s,
             self.obstacle_stop_m,
             self.max_run_s,
@@ -255,6 +268,16 @@ class HomeTracker:
         self._pose_known = True
         self._docked = True
         self._heading_anchored = True
+
+    def relocalize(self) -> None:
+        """기억을 믿지 않고 마커로 다시 잡는다 (손으로 옮겼거나 오래 마커를 못 봄).
+
+        다음에 본 마커로 위치·방향을 새로 정하고, 서서 평균 내 방향을 다시 안다.
+        그전까지는 기억 속 위치(숫자)를 그대로 둔다 (못 찾으면 기억으로 가야 하니까).
+        """
+        self._pose_known = False
+        self._heading_anchored = False
+        self._still_fixes = 0
 
     def pose_from_marker(self, sighting: MarkerSighting) -> Pose:
         """마커 한 장 → 집 기준 차 위치. 집 기준 마커 자세 ∘ (차 기준 마커 자세)⁻¹."""
@@ -391,6 +414,9 @@ class HomeReturn:
         self._phase_from = 0.0
         self._rounds = 0
         self._search_sign = 1.0
+        self._search_fallback = False  # 둘러봐도 못 찾으면 기억으로 입구에 간다
+        self._relocalize = False  # 이번 집 가기는 기억을 믿지 않고 마커로 다시 잡는다
+        self._settle_counts = True  # 이번 서서 재기를 "맞추기 시도"로 셀까 (찾은 직후는 안 셈)
         self._finish_reason = "idle"
         self._align_error: tuple[float, float] | None = None
 
@@ -408,6 +434,14 @@ class HomeReturn:
         return self.active and self._state not in (HomeState.TURN, HomeState.BACK)
 
     @property
+    def relocalize(self) -> bool:
+        """start()가 "기억을 믿지 말고 둘러보기"를 골랐다.
+
+        노드는 이때 HomeTracker.relocalize()를 부른다.
+        """
+        return self._relocalize
+
+    @property
     def finish_reason(self) -> str:
         """끝난 이유 (docked, not_found, marker_lost, cannot_align, obstacle, no_data,
         time_limit, stopped)."""
@@ -418,16 +452,29 @@ class HomeReturn:
         """마지막으로 서서 잰 (좌우 어긋남 m, 각도 어긋남 rad). 못 맞춘 까닭을 알리는 데 쓴다."""
         return self._align_error
 
-    def start(self, now: float, pose_known: bool) -> None:
-        """위치를 알면 입구로, 모르면 제자리에서 돌며 마커부터 찾는다."""
+    def start(
+        self, now: float, pose_known: bool, last_fix_at: float = -math.inf, pose: Pose | None = None
+    ) -> None:
+        """방금(fresh_fix_s 안) 마커를 봤으면 바로 입구로. 아니면 먼저 제자리에서 돌며 찾는다.
+
+        위치를 안다고 믿어도 기억이 틀렸을 수 있다 (손으로 옮김, 바퀴 미끄러짐). 먼저 둘러보고,
+        한 바퀴 돌아도 못 찾을 때만 기억(pose_known)으로 입구에 간다. 기억도 없으면 not_found.
+        pose를 주면 벽이 있을 것 같은 쪽부터 돈다.
+        """
         self._started_at = now
         self._rounds = 0
         self._finish_reason = ""
         self._align_error = None
-        if pose_known:
+        self._relocalize = False
+        if pose_known and now - last_fix_at <= self._cfg.fresh_fix_s:
             self._state = HomeState.TO_ENTRY
-        else:
-            self._begin_search(now, 1.0)
+            return
+        self._relocalize = pose_known
+        sign = 1.0
+        if pose_known and pose is not None:
+            _, left = pose.to_car(self._search_target().x, self._search_target().y)
+            sign = 1.0 if left >= 0 else -1.0
+        self._begin_search(now, sign, fallback=pose_known)
 
     def stop(self) -> None:
         """멈춤 명령. 다음 update()부터 바로 0을 낸다."""
@@ -496,7 +543,7 @@ class HomeReturn:
                 # 벽이 있을 것 같은 쪽부터 돌며 찾는다.
                 marker = self._search_target()
                 _, left = pose.to_car(marker.x, marker.y)
-                self._begin_search(now, 1.0 if left >= 0 else -1.0)
+                self._begin_search(now, 1.0 if left >= 0 else -1.0, fallback=False)
                 return _stop("search")
             return _stop("wait_marker")
         if waited < cfg.settle_s + cfg.measure_s:
@@ -507,6 +554,10 @@ class HomeReturn:
         if abs(pose.y) <= cfg.lateral_tolerance_m and heading_error <= cfg.aligned_rad and in_front:
             self._state = HomeState.APPROACH
             return _stop("approach")
+        if not self._settle_counts:
+            self._settle_counts = True
+            self._state = HomeState.TO_ENTRY  # 찾은 자리에서 고친 위치로 입구에 간다
+            return _stop("to_entry")
         self._rounds += 1
         if self._rounds < cfg.max_align_rounds:
             self._state = HomeState.TO_ENTRY  # 고친 위치로 입구에 다시 간다
@@ -521,10 +572,23 @@ class HomeReturn:
         if last_fix_at >= self._phase_from:
             self._state = HomeState.SETTLE  # 찾았다 → 서서 다시 잰다
             self._phase_from = now
+            self._settle_counts = False  # 입구가 아닌 데서 잰 것이라 맞추기 시도로 세지 않는다
             return _stop("found")
-        if (now - self._phase_from) * cfg.search_radps >= 2 * math.pi:
+        # 조금 돌고(step) → 서서 보기(look)를 되풀이. 한 바퀴 + 한 칸(바퀴가 덜 돌 수 있어 여유)
+        turn_s = cfg.search_step_rad / cfg.search_radps
+        cycle = turn_s + cfg.search_look_s
+        steps = math.ceil(2 * math.pi / cfg.search_step_rad) + 1
+        elapsed = now - self._phase_from
+        if elapsed >= steps * cycle:
+            if self._search_fallback:
+                # 둘러봐도 안 보인다 (너무 멀다) → 기억으로 입구 쪽으로 간다. 가까워지면 보인다.
+                self._search_fallback = False
+                self._state = HomeState.TO_ENTRY
+                return _stop("search_done")
             return self._finish(HomeState.LOST, "not_found")
-        return HomeCommand(0.0, 0.0, self._search_sign * cfg.search_radps, "search")
+        if elapsed % cycle < turn_s:
+            return HomeCommand(0.0, 0.0, self._search_sign * cfg.search_radps, "search")
+        return _stop("look")
 
     def _approach(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
         # 벽을 향해 가므로 장애물 판단 대신 마커를 보면서 아주 천천히 간다.
@@ -569,10 +633,11 @@ class HomeReturn:
         """찾을 때 돌 방향을 정하는 기준점: 벽(마커)이 있을 자리 (집 기준 −x 쪽)."""
         return Pose(-1.0, 0.0, 0.0)
 
-    def _begin_search(self, now: float, sign: float) -> None:
+    def _begin_search(self, now: float, sign: float, *, fallback: bool) -> None:
         self._state = HomeState.SEARCH
         self._phase_from = now
         self._search_sign = sign
+        self._search_fallback = fallback
 
     def _turn(self, angle_rad: float) -> float:
         return _clip(self._cfg.turn_gain * angle_rad, self._cfg.max_angular_radps)
