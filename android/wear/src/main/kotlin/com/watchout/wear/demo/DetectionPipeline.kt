@@ -11,9 +11,11 @@ import com.watchout.gesture.FallDetector
 import com.watchout.gesture.HeightTracker
 import com.watchout.gesture.ImpactProbe
 import com.watchout.gesture.JoltDetector
+import com.watchout.gesture.MotionProbe
 import com.watchout.gesture.MotionSegmenter
 import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WearingHand
+import com.watchout.gesture.WristTwistDetector
 import com.watchout.wear.HandPref
 import com.watchout.wear.SensorStreamer
 
@@ -41,6 +43,9 @@ class DetectionPipeline(
 
         /** 내 제스처를 알아들었을 때 */
         fun onGesture(gesture: CustomGesture)
+
+        /** "괜찮으세요?"를 묻는 동안 손목을 빠르게 두 번 돌렸을 때 (#141) */
+        fun onTwistDismiss()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -57,9 +62,19 @@ class DetectionPipeline(
 
     // 기압계로 손목 높이를 보면, 손목에 자유낙하가 없는 실제 넘어짐도 잡을 수 있다 (#45)
     private val height = HeightTracker()
-    private val fallDetector = FallDetector(height = height)
+    // 낙상(묻기)은 기압계 높이를 보지 않는다 (#141). 손목 기압계는 가만히 있어도 수십 cm씩 떠돌고 느려서,
+    // 타자 치다 팔을 내려놓는 1.8g에도 "0.5m 내려감"이 나와 "괜찮으세요?"가 떴다. 쿠션 낙상에서는 오히려 "올라감"으로 나와 도움이 안 됐다.
+    // 그래서 자유낙하 + 충격 + 정지만 본다 (2026-12-04 실측)
+    private val fallDetector = FallDetector()
+    // 개발자 모드: 반 바퀴마다 축·방향·가장 빠른 회전을 남긴다 (기준 맞추기용)
+    private val twist = WristTwistDetector(onHalfTurn = { axis, positive, maxRadS ->
+        if (settings.devMode) {
+            Log.i("WatchOutTwist", "반 바퀴 축=%s%s 최고 %.1frad/s".format("xyz"[axis], if (positive) "+" else "-", maxRadS))
+        }
+    })
     private val joltDetector = JoltDetector(height = height)
     private val impactProbe = ImpactProbe()
+    private val motionProbe = MotionProbe()
 
     // 아래는 센서 스레드에서만 쓴다
     private var gestures: List<CustomGesture> = emptyList()
@@ -73,11 +88,19 @@ class DetectionPipeline(
         running = true
         hand = HandPref.get(context)
         height.reset()
+        motionProbe.reset()
         val thread = HandlerThread("watchout-sensors").apply { start() }
         sensorThread = thread
         val h = Handler(thread.looper)
         sensorHandler = h
-        streamer.start(onPressure = { t, hPa -> height.onPressure(t, hPa) }, handler = h, onSample = ::onSample)
+        streamer.start(
+            onPressure = { t, hPa ->
+                height.onPressure(t, hPa)
+                if (settings.devMode) motionProbe.onPressure(hPa) // 1초 요약에 높이 변화도 (#141)
+            },
+            handler = h,
+            onSample = ::onSample,
+        )
     }
 
     /** 감지 멈춤 (메인 스레드). 센서와 스레드를 먼저 멈추고, 그다음 메인에 넘긴 일을 지운다 */
@@ -117,6 +140,18 @@ class DetectionPipeline(
                 Log.i("WatchOutImpact", line)
                 if (settings.devMode) postMain { DemoState.log("· 충격 $line") }
             }, PROBE_HEIGHT_DELAY_MS)
+        }
+        // 개발자 모드: 1초마다 움직임 요약을 logcat에 남긴다 ("가만히"·"큰 움직임" 기준 재기, #141). 원본 값은 남기지 않음
+        // 껐다 켜면 끊긴 사이를 한 구간으로 묶지 않게 처음부터 다시 센다
+        if (settings.devMode) motionProbe.onSample(s)?.let { Log.i("WatchOutMotion", it.toString()) } else motionProbe.reset()
+        // "괜찮으세요?"를 묻는 동안만 손목 두 번 돌리기를 본다
+        if (DemoState.fall?.phase == FallUi.Phase.ASKING) {
+            if (twist.onSample(s)) {
+                if (settings.devMode) Log.i("WatchOutTwist", "두 번 돌리기 완료")
+                postMain { listener.onTwistDismiss() }
+            }
+        } else {
+            twist.reset()
         }
         if (DemoState.registering || DemoState.fall != null) return
         val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
