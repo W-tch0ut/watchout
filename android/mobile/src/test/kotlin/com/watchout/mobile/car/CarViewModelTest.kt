@@ -1,5 +1,6 @@
 package com.watchout.mobile.car
 
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.LinkState
@@ -182,6 +183,54 @@ class CarViewModelTest {
         session.sendOk = false
 
         vm.callCar()
+
+        assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
+    }
+
+    // ---------- 🎮 다른 명령 (CarButtons 버튼 판) ----------
+
+    @Test
+    fun `다른 명령 버튼은 그 명령을 보내고 무엇을 보냈는지 알려준다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+
+        vm.press(CarButtons.of(CarCommand.TURN_LEFT))
+        assertEquals("↺ 왼쪽 돌기 보냈어요", vm.state.value.commandMessage)
+        vm.press(CarButtons.of(CarCommand.GRAB_CUP))
+
+        assertEquals(listOf(CarCommand.TURN_LEFT, CarCommand.GRAB_CUP), session.commands)
+    }
+
+    @Test
+    fun `연결 안 됐으면 다른 명령은 보내지 않는다`() {
+        vm.press(CarButtons.of(CarCommand.FORWARD))
+
+        assertTrue(session.commands.isEmpty())
+        assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `버튼 판의 멈춰는 연결 상태를 따지지 않고 일단 보낸다`() {
+        vm.press(CarButtons.STOP)
+
+        assertEquals(listOf(CarCommand.STOP), session.commands)
+    }
+
+    @Test
+    fun `버튼 판의 이리 와는 위 이리 와 버튼과 같은 안내를 한다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+
+        vm.press(CarButtons.CALL)
+
+        assertEquals(listOf(CarCommand.APPROACH), session.commands)
+        assertTrue(vm.state.value.commandMessage!!.startsWith("📣 불렀어요"))
+    }
+
+    @Test
+    fun `연결됐는데 다른 명령을 못 보내면 확인하라고 알려준다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+        session.sendOk = false
+
+        vm.press(CarButtons.of(CarCommand.BACKWARD))
 
         assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
     }

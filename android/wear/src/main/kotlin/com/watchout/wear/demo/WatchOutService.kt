@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.CustomGesture
@@ -49,7 +50,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> start()
-            ACTION_SEND -> CarCommand.fromId(intent.getStringExtra(EXTRA_CMD) ?: "")?.let { PhoneCommands.send(this, it, "button", null) }
+            ACTION_SEND -> CarCommand.fromId(intent.getStringExtra(EXTRA_CMD) ?: "")?.let { PhoneCommands.send(this, it, CarButtons.SOURCE, null) }
             ACTION_TEST_FALL -> fallFlow.trigger(3.0f, "test_button")
             ACTION_CANCEL_FALL -> fallFlow.cancel()
             ACTION_FALL_RESULT -> intent.getStringExtra(EXTRA_JSON)?.let(fallFlow::showResult)
