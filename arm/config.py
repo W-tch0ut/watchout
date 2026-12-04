@@ -56,8 +56,20 @@ _HEF_CANDIDATES = [
     MODELS_DIR / "yolov8s_h8.hef",  # 이 폴더에 넣어 둔 것 (우선)
     Path("/home/ubuntu/shared/hailo/models/yolov8s_h8.hef"),  # 자동차 Pi 도커 공유 폴더의 예제 모델
 ]
+
+
+def path_exists(p: Path) -> bool:
+    """파일이 있나. 들어갈 권한이 없는 폴더(예: CI 컴퓨터의 /home/ubuntu)면 오류 대신 '없음'.
+    Python 3.12 의 Path.exists() 는 권한이 없으면 False 가 아니라 PermissionError 를 던져서,
+    이 파일을 불러오기만 해도 테스트가 멈췄다 (#150)"""
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
 HAILO_HEF = os.environ.get("MOBILE_ARM_HEF") or str(
-    next((p for p in _HEF_CANDIDATES if p.exists()), _HEF_CANDIDATES[0])
+    next((p for p in _HEF_CANDIDATES if path_exists(p)), _HEF_CANDIDATES[0])
 )
 # 자동차 프로그램과 Hailo 칩을 '동시에' 쓸 때만 1 (hailort 서비스가 켜져 있어야 함). 평소엔 0
 HAILO_SHARED = os.environ.get("MOBILE_ARM_HAILO_SHARED", "0") == "1"
