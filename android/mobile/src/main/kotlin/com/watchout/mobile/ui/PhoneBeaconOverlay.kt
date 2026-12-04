@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
  * - 깜빡이는 빠르기는 직접 정하지 않고 [PhoneBeacon.frame]이 주는 대로 그린다 (1초에 3번 넘지 않게 공용 코드가 막는다)
  * - 떠 있는 동안 화면 켜짐 유지 + 밝기 최대. 사라지면 원래대로
  * - **아무 데나 누르면** 끄고 로봇카에 멈춤을 보낸다 (워치 빛 신호와 같은 규칙, CLAUDE.md "워치 빛 신호")
+ * - 빛 신호 테스트(#153)일 때는 누르면 끄기만 한다. 로봇카에 아무것도 보내지 않았으니 멈출 것도 없다
  */
 @Composable
 fun PhoneBeaconOverlay(beacon: PhoneBeacon = PhoneBeacon.shared) {
@@ -59,7 +60,9 @@ fun PhoneBeaconOverlay(beacon: PhoneBeacon = PhoneBeacon.shared) {
 
     KeepScreenBright()
     BeaconFlash(frame) {
+        val test = frame?.test == true
         beacon.stop()
+        if (test) return@BeaconFlash
         val stop = CarProtocol.command(CarCommand.STOP, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         PhoneCarCommands.send(context, stop)
     }
@@ -80,7 +83,11 @@ private fun BeaconFlash(frame: PhoneBeaconFrame?, onTap: () -> Unit) {
     ) {
         if (!bright && frame != null) {
             Text(
-                "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n${frame.secondsLeft}초 · 눌러서 멈추기",
+                if (frame.test) {
+                    "💡 빛 신호 테스트\n로봇카에는 아무것도 보내지 않아요\n\n${frame.secondsLeft}초 · 눌러서 끄기"
+                } else {
+                    "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n${frame.secondsLeft}초 · 눌러서 멈추기"
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color(0xFF777777),
                 textAlign = TextAlign.Center,

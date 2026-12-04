@@ -44,6 +44,7 @@ import com.watchout.gesture.CarButtons
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarViewModel
+import com.watchout.mobile.car.PhoneBeacon
 import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.safety.SafetyPhrase
 
@@ -72,7 +73,15 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         AppTitle()
         // 끊기는 실수로 누르지 않게 문장을 따라 써야 한다 (#113, 보호자 삭제와 같은 안전장치)
         var confirmDisconnect by remember { mutableStateOf(false) }
-        LinkCard(state.link, onDisconnect = if (manage) ({ confirmDisconnect = true }) else null, onRetry = vm::retry)
+        // 개발자 모드에서는 문장 따라 쓰기 없이 바로 끊는다 (#155): 시험하면서 차를 자주 바꿔 연결하기 때문
+        val onDisconnect: () -> Unit = {
+            if (dev) {
+                vm.disconnect()
+            } else {
+                confirmDisconnect = true
+            }
+        }
+        LinkCard(state.link, onDisconnect = if (manage) onDisconnect else null, onRetry = vm::retry)
         if (confirmDisconnect) {
             TypedConfirmDialog(
                 title = "로봇카 연결을 끊을까요?",
@@ -85,6 +94,13 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                 },
                 onDismiss = { confirmDisconnect = false },
             )
+        }
+        if (dev) {
+            // 개발자 모드에서만 (#153): 로봇카에 명령 없이 폰 화면만 60초 깜빡인다. 로봇카 빛 찾기 시험용.
+            // 연결 안 돼 있어도 쓸 수 있게 연결 상자 바로 아래에 둔다 (워치 개발자 모드 "빛 신호 테스트"와 같음)
+            OutlinedButton(onClick = { PhoneBeacon.shared.startTest() }, modifier = Modifier.fillMaxWidth()) {
+                Text("💡 빛 신호 테스트 (60초 · 로봇카에 명령 안 보냄)")
+            }
         }
 
         if (connected) {

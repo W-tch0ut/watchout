@@ -5,8 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** 폰 빛 신호 화면이 지금 그릴 것. [bright]: 흰 화면인가, [secondsLeft]: 남은 초 */
-data class PhoneBeaconFrame(val bright: Boolean, val secondsLeft: Int, val msUntilChange: Long)
+/**
+ * 폰 빛 신호 화면이 지금 그릴 것. [bright]: 흰 화면인가, [secondsLeft]: 남은 초,
+ * [test]: 개발자 모드 "빛 신호 테스트"인가 (#153, 로봇카와 상관없이 깜빡이기만)
+ */
+data class PhoneBeaconFrame(val bright: Boolean, val secondsLeft: Int, val msUntilChange: Long, val test: Boolean = false)
 
 /**
  * **폰 빛 신호** (#148). 워치가 없는 사용자가 폰에서 📣 이리 와를 보내면, 워치 대신 폰 화면을 깜빡여서
@@ -17,6 +20,9 @@ data class PhoneBeaconFrame(val bright: Boolean, val secondsLeft: Int, val msUnt
  * 폰만 다른 점은 **언제 켜나** 하나다: 워치가 알림을 받았으면 워치가 깜빡이니 폰은 켜지 않는다
  * (빛이 두 개면 로봇카가 어느 쪽으로 갈지 헷갈린다).
  *
+ * **빛 신호 테스트** ([startTest], #153): 로봇카에 명령을 보내지 않고 폰 화면만 60초 깜빡인다.
+ * 로봇카 빛 찾기를 시험할 때 쓴다 (워치 개발자 모드 "빛 신호 테스트"와 같다). 로봇카 상태로는 꺼지지 않는다.
+ *
  * 이 클래스는 시간 계산만 한다. 화면(`PhoneBeaconOverlay`)이 [active]를 보고 떠서 [frame]을 불러 그린다.
  * 명령 보내기(통신 스레드)·로봇카 상태(MQTT 스레드)·화면(메인 스레드)이 함께 부르므로 함수마다 잠근다.
  *
@@ -24,6 +30,9 @@ data class PhoneBeaconFrame(val bright: Boolean, val secondsLeft: Int, val msUnt
  */
 class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
     private var blinker = BeaconBlinker()
+
+    /** 지금 깜빡임이 빛 신호 테스트인가 ([startTest]) */
+    private var test = false
     private val _active = MutableStateFlow(false)
 
     /** 깜빡이는 중인가. true인 동안 폰 화면 맨 위에 빛 신호 화면이 뜬다 */
@@ -44,6 +53,7 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         if (BeaconBlinker.startsFor(wireCmd) && !watchGotIt) {
             blinker = BeaconBlinker()
             blinker.start(now())
+            test = false
             _active.value = true
             return true
         }
@@ -51,10 +61,22 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         return false
     }
 
-    /** 로봇카 `status`의 `state`를 받았다. 움직였다가 서면(도착) 끈다. 이걸로 껐으면 true */
+    /**
+     * 빛 신호 테스트를 (다시) 시작한다 (#153). 로봇카에 아무것도 보내지 않고 폰 화면만 [BeaconBlinker.TEST_DURATION_MS](60초) 깜빡인다.
+     * 깜빡이는 중이면(이리 와 포함) 테스트로 바꿔 처음부터 센다.
+     */
+    @Synchronized
+    fun startTest() {
+        blinker = BeaconBlinker(maxDurationMs = BeaconBlinker.TEST_DURATION_MS)
+        blinker.start(now())
+        test = true
+        _active.value = true
+    }
+
+    /** 로봇카 `status`의 `state`를 받았다. 움직였다가 서면(도착) 끈다. 이걸로 껐으면 true. 테스트는 로봇카와 상관없어 무시한다 */
     @Synchronized
     fun onCarState(state: String?): Boolean {
-        if (!blinker.onCarState(state)) return false
+        if (test || !blinker.onCarState(state)) return false
         _active.value = false
         return true
     }
@@ -80,6 +102,7 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
             bright = light == BeaconBlinker.Light.BRIGHT,
             secondsLeft = blinker.secondsLeft(t),
             msUntilChange = blinker.msUntilChange(t) ?: 0,
+            test = test,
         )
     }
 
