@@ -13,6 +13,7 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
   {"cmd":"pose","name":"look"}      fold · look · carry · high → done pose_ok
                                      (high: 카메라를 가장 높이 들고 정면을 봄. 높이 35cm를 넘으니 서 있을 때만)
   {"cmd":"look","pan_deg":-30}      look 자세에서 좌우로 돌기 (+ 왼쪽) → done pose_ok
+  {"cmd":"pan","pan_deg":60}         지금 자세 그대로 받침만 돌리기 (+ 왼쪽, 물건 찾기 #136) → done pose_ok
   {"cmd":"tilt","deg":15}           손목만 위(+)·아래(-)로 기울이기 (지금 자세 기준) → done pose_ok
   {"cmd":"twist","deg":5}            손목 비틀기만 돌리기 (화면 수평 맞추기, 지금 자세 기준) → done pose_ok
   {"cmd":"camera","on":true}         손목 카메라 화면 보내기·멈추기 → done camera_on / camera_off
@@ -62,6 +63,8 @@ class ArmActions(Protocol):
     def pose(self, name: str) -> None: ...
 
     def look(self, pan_deg: float) -> None: ...
+
+    def pan(self, pan_deg: float) -> None: ...
 
     def tilt(self, deg: float) -> None: ...
 
@@ -176,10 +179,12 @@ class ArmService:
             if name not in POSES:
                 raise BadCommand(f"모르는 자세예요 ({name}). {', '.join(POSES)} 중 하나")
             return lambda: self._do_pose(name)
-        if cmd == "look":
+        if cmd in ("look", "pan"):
             pan = _number(data.get("pan_deg", 0.0))
             if pan is None or abs(pan) > MAX_PAN_DEG:
                 raise BadCommand(f"pan_deg는 -{MAX_PAN_DEG:g}~{MAX_PAN_DEG:g} 사이 숫자예요")
+            if cmd == "pan":
+                return lambda: self._do_pan(pan)
             return lambda: self._do_look(pan)
         if cmd in ("tilt", "twist"):
             deg = _number(data.get("deg"))
@@ -203,6 +208,10 @@ class ArmService:
     def _do_look(self, pan_deg: float) -> tuple[str, str, dict]:
         self._actions.look(pan_deg)
         return "pose_ok", f"look {pan_deg:+g}°", {}
+
+    def _do_pan(self, pan_deg: float) -> tuple[str, str, dict]:
+        self._actions.pan(pan_deg)
+        return "pose_ok", f"받침 {pan_deg:+g}°", {}
 
     def _do_wrist(self, cmd: str, deg: float) -> tuple[str, str, dict]:
         if cmd == "tilt":
@@ -268,6 +277,29 @@ class ArmService:
     def _send(self, cmd_id: str | None, state: str, **extra: object) -> None:
         message = {"id": cmd_id, "state": state, "ts": int(self._clock() * 1000), **extra}
         self._publish(message)
+
+
+def synced_speeds(
+    start: dict[int, int], goals: dict[int, int], speed: int, min_speed: int
+) -> dict[int, int]:
+    """관절마다 서보 속도: 가장 많이 움직이는 관절이 speed, 나머지는 움직일 양에 비례.
+
+    팔 보드에 모든 관절을 같은 속도로 보내면 적게 움직이는 관절(어깨)이 먼저 끝난다.
+    high에서 접을 때 어깨가 먼저 뒤로 눕고 팔꿈치는 펴진 채라 팔이 받침 뒤 약 19cm까지 넘어가
+    차가 뒤로 넘어질 뻔했다 (2026-12-03 실물). 속도를 나누면 모두 같이 도착한다.
+    min_speed 아래로는 주지 않는다 (서보는 0을 '최고 속도'로 본다). start 에 없는 관절은 speed.
+    """
+    if speed <= 0 or min_speed <= 0:
+        raise ValueError("speeds must be positive")
+    dist = {sid: abs(goal - start[sid]) for sid, goal in goals.items() if sid in start}
+    far = max(dist.values(), default=0)
+    out = {}
+    for sid in goals:
+        if sid not in dist or far == 0:
+            out[sid] = speed
+        else:
+            out[sid] = max(min_speed, round(speed * dist[sid] / far))
+    return out
 
 
 def _number(value: object) -> float | None:

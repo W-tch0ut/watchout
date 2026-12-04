@@ -13,6 +13,9 @@ class GrabResult <<data>> {
 interface ArmActions {
     + pose(name: str): None
     + look(pan_deg: float): None
+    + pan(pan_deg: float): None
+    + tilt(deg: float): None
+    + twist(deg: float): None
     + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
     + release(wait_s: float): bool
     + stop(): None
@@ -42,6 +45,10 @@ class ArmService {
 class Stopped <<exception>>
 class BadCommand <<exception>>
 
+class "arm_service" as arm_service_module <<module>> {
+    + synced_speeds(start: dict[int, int], goals: dict[int, int], speed: int, min_speed: int): dict[int, int]
+}
+
 package "scripts/30_arm_service.py (차에서만)" {
     class RealActions {
         - bot: Robot
@@ -49,10 +56,15 @@ package "scripts/30_arm_service.py (차에서만)" {
         - stream: WristStream
         + pose(name: str): None
         + look(pan_deg: float): None
+        + pan(pan_deg: float): None
+        + tilt(deg: float): None
+        + twist(deg: float): None
         + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
         + release(wait_s: float): bool
         + stop(): None
         + camera(on: bool): None
+        - _is_raised(): bool
+        - _move_synced(goals: dict[int, int], label: str, speed: int): None
     }
     class WristStream {
         - _cam: Camera
@@ -82,6 +94,7 @@ ArmService --> BadCommand
 RealActions *-- ArmSkills
 RealActions *-- WristStream
 RealActions --> Robot
+RealActions --> arm_service_module : synced_speeds()
 ArmSkills --> Robot
 WristStream *-- Camera
 note bottom of ArmService

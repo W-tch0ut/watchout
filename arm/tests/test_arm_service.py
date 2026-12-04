@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from arm_service import ArmService, GrabResult, Stopped  # noqa: E402
+from arm_service import ArmService, GrabResult, Stopped, synced_speeds  # noqa: E402
 
 WAIT = 2.0
 
@@ -34,6 +34,10 @@ class FakeActions:
 
     def look(self, pan_deg):
         self.calls.append(("look", pan_deg))
+        self._work()
+
+    def pan(self, pan_deg):
+        self.calls.append(("pan", pan_deg))
         self._work()
 
     def tilt(self, deg):
@@ -299,3 +303,36 @@ def test_twist_with_limit():
     assert actions.calls == [("twist", -10.0)]
     assert done(sent, "w1")[0]["msg"] == "손목 비틀기 -10°"
     assert done(sent, "w2")[0]["reason"] == "bad_command"
+
+
+def test_pan_keeps_pose_and_has_limit():
+    service, actions, sent = make()
+
+    service.handle({"cmd": "pan", "pan_deg": 60, "id": "n1"})
+    service.wait_idle(WAIT)
+    service.handle({"cmd": "pan", "pan_deg": -61, "id": "n2"})
+
+    assert actions.calls == [("pan", 60.0)]
+    assert done(sent, "n1")[0]["msg"] == "받침 +60°"
+    assert done(sent, "n2")[0]["reason"] == "bad_command"
+
+
+def test_synced_speeds_make_all_joints_arrive_together():
+    # high → 접기: 어깨 1087틱, 팔꿈치 2017틱, 손목 754틱
+    speeds = synced_speeds({2: 1881, 3: 1212, 4: 3052}, {2: 794, 3: 3229, 4: 2298}, 300, 20)
+
+    assert speeds[3] == 300  # 가장 많이 움직이는 팔꿈치가 기준 속도
+    assert speeds == {2: round(300 * 1087 / 2017), 3: 300, 4: round(300 * 754 / 2017)}
+    times = [d / speeds[s] for s, d in {2: 1087, 3: 2017, 4: 754}.items()]
+    assert max(times) - min(times) < 0.05  # 거의 같은 때 도착
+
+
+def test_synced_speeds_keep_minimum_and_handle_no_motion():
+    speeds = synced_speeds({1: 2048, 3: 1000}, {1: 2049, 3: 3000, 5: 1131}, 250, 20)
+    assert speeds == {1: 20, 3: 250, 5: 250}  # 1틱만 움직여도 0이 아니라 최소 속도
+    assert synced_speeds({2: 100}, {2: 100}, 250, 20) == {2: 250}
+
+
+def test_synced_speeds_need_positive_speeds():
+    with pytest.raises(ValueError):
+        synced_speeds({1: 0}, {1: 10}, 0, 20)
