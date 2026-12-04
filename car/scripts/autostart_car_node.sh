@@ -1,0 +1,91 @@
+#!/bin/sh
+# 차가 켜질 때 차 노드(#82)를 h1-car 컨테이너 안에서 켜서, 폰 앱에서 바로 쓸 수 있게 한다 (#165).
+#
+# 설치 (차 본체, 처음 한 번): docs/robot-car-connect.md "차 노드 자동 실행" 참고
+#   (crontab -l 2>/dev/null; echo "@reboot sh /home/wo/shared/watchout/car/scripts/autostart_car_node.sh") | crontab -
+#
+# 차 노드는 카메라·바퀴 런치가 있어야 일한다. 다른 스크립트가 이미 켰으면 그대로 쓰고, 없으면 켠다.
+# 켤 때 설정 (2026-12-04 결정):
+#   --vision deny      낙상 확인에 y/n을 칠 사람이 없다. 비전 AI(#46)를 붙이기 전까지는 "쓰러지지 않음"
+#   --home-after-s 0   자동 집 복귀 끔 (폰의 집 가기 버튼은 된다)
+
+CONTAINER=h1-car
+NODE=car.watchout_car_node
+WORKDIR=/home/ubuntu/shared/watchout
+WIFI_IF=${WIFI_IF:-wlan0}
+LOG="$(dirname "$0")/autostart_car_node.log"
+# 컨테이너·Wi-Fi가 준비될 때까지 기다리는 횟수와 간격 (5초 x 60번 = 최대 5분)
+TRIES=60
+WAIT_S=5
+# 다른 스크립트(차마다 다름)가 카메라·바퀴를 켤 시간을 준다. 그 안에 안 켜지면 여기서 켠다.
+LAUNCH_GRACE_TRIES=12
+# 런치를 켠 뒤 노드가 뜰 때까지 기다리는 시간
+LAUNCH_SETTLE_S=10
+
+say() {
+    echo "$(date -Is) $*" >>"$LOG"
+}
+
+running() {
+    docker exec "$CONTAINER" pgrep -f "$1" >/dev/null 2>&1
+}
+
+# zsh로 실행해야 .typerc를 읽어 ROS_DOMAIN_ID=2가 된다.
+start_in_container() {
+    docker exec -d -w "$WORKDIR" "$CONTAINER" zsh -ic "$1"
+}
+
+wifi_ip() {
+    ip -4 -o addr show "$WIFI_IF" 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}'
+}
+
+wait_until() {
+    i=0
+    while [ "$i" -lt "$2" ]; do
+        if eval "$1"; then
+            return 0
+        fi
+        i=$((i + 1))
+        sleep "$WAIT_S"
+    done
+    return 1
+}
+
+if ! wait_until 'docker exec "$CONTAINER" true 2>/dev/null' "$TRIES"; then
+    say "container $CONTAINER not ready after $((TRIES * WAIT_S))s"
+    exit 1
+fi
+if running "$NODE"; then
+    say "already running"
+    exit 0
+fi
+
+# 폰에 알려 줄 주소: 도커 주소(172.17.…)가 아니라 Wi-Fi 주소를 쓴다.
+if ! wait_until '[ -n "$(wifi_ip)" ]' "$TRIES"; then
+    say "no Wi-Fi address on $WIFI_IF after $((TRIES * WAIT_S))s"
+    exit 1
+fi
+HOST=$(wifi_ip)
+
+# 차 노드는 켜질 때 MQTT 브로커에 바로 접속하고, 실패하면 꺼진다.
+if ! wait_until 'systemctl is-active --quiet mosquitto' "$TRIES"; then
+    say "mosquitto not active after $((TRIES * WAIT_S))s"
+    exit 1
+fi
+
+started_launch=0
+for launch in "depth_camera.launch.py:peripherals" "controller.launch.py:controller"; do
+    file=${launch%%:*}
+    package=${launch##*:}
+    if ! wait_until 'running "$file"' "$LAUNCH_GRACE_TRIES"; then
+        start_in_container "ros2 launch $package $file > /tmp/autostart_$package.log 2>&1"
+        say "started $file"
+        started_launch=1
+    fi
+done
+if [ "$started_launch" -eq 1 ]; then
+    sleep "$LAUNCH_SETTLE_S"
+fi
+
+start_in_container "python3 -m $NODE --vision deny --home-after-s 0 --host $HOST > /tmp/car_node.log 2>&1"
+say "started car node, host $HOST"
