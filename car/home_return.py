@@ -65,6 +65,10 @@ DEFAULT_MIN_CLEARANCE_M = 0.15
 DEFAULT_MAX_RUN_S = 90.0
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
 DEFAULT_FIX_GAIN = 0.4
+# 어디인지 모르고 켰을 때(--home-start unknown) 첫 방향은 마커 각도로 정할 수밖에 없다.
+# 한 장은 ±8° 틀릴 수 있으니, 서서 이만큼(0.1초마다 → 약 1초) 본 각도를 평균 낸 뒤에야
+# "방향을 안다"고 보고 그 뒤로는 자이로만 믿는다.
+HEADING_ANCHOR_FIXES = 10
 # 마커 방향(각도)을 믿는 비율. 8cm 마커는 각도 답이 둘로 갈라져 한 장마다 ±8°씩 튄다
 # (2026-12-04 실제 차: 70cm에서 -169°와 +173°를 오감). 각도가 틀리면 좌우가 수십 cm 틀리므로
 # 자이로가 있으면 방향은 자이로만 믿고(0), 마커로는 위치만 고친다. 자이로가 없으면 조금만 믿는다.
@@ -186,6 +190,9 @@ class HomeTracker:
         self._ever_seen = False
         self._last_fix_at = -math.inf
         self._still_fixes = 0  # 멈춘 뒤 본 마커 수 (움직이면 0)
+        # 방향을 아나: 주차 자리에서 켰거나, 서서 마커 각도를 평균 냈거나, 주차를 마침
+        self._heading_anchored = start_docked
+        self._still_sum = (0.0, 0.0)  # 서서 본 마커의 차 기준 위치 합 (방향을 모를 때만 씀)
 
     @property
     def pose(self) -> Pose:
@@ -205,6 +212,11 @@ class HomeTracker:
     def home_known(self) -> bool:
         """집이 있는 곳이라고 믿을 만하다 (주차 자리에서 켰거나 마커를 봤다). 자동 복귀 조건."""
         return self._started_docked or self._ever_seen
+
+    @property
+    def heading_anchored(self) -> bool:
+        """방향을 안다 → 마커 각도는 heading_gain만큼만 쓴다. 아직 모르면 마커 각도를 평균 낸다."""
+        return self._heading_anchored
 
     @property
     def last_fix_at(self) -> float:
@@ -242,6 +254,7 @@ class HomeTracker:
         self._pose = Pose()
         self._pose_known = True
         self._docked = True
+        self._heading_anchored = True
 
     def pose_from_marker(self, sighting: MarkerSighting) -> Pose:
         """마커 한 장 → 집 기준 차 위치. 집 기준 마커 자세 ∘ (차 기준 마커 자세)⁻¹."""
@@ -266,27 +279,46 @@ class HomeTracker:
     def observe(self, sighting: MarkerSighting) -> None:
         """마커를 봤다 → 위치를 고친다.
 
-        위치를 모르던 때(처음)는 마커 각도까지 써서 그대로 믿는다. 그 뒤로는 방향은 기억(자이로)을
-        믿고, 그 방향으로 마커까지의 거리·방향에서 위치만 구해 당긴다 (heading_gain만큼만 각도도).
+        위치를 모르던 때(처음)는 마커 각도까지 써서 그대로 믿는다. 그 뒤로는 그 방향으로 마커까지의
+        거리·방향에서 위치만 구해 당긴다. 방향은
+        - 이미 알면(heading_anchored): 기억(자이로)을 믿고 heading_gain만큼만 마커 각도 쪽으로.
+        - 아직 모르면(아무 데서나 켬): 위치와 같은 비율로 마커 각도를 평균 낸다. 서서
+          HEADING_ANCHOR_FIXES장을 평균 내면 그때부터 방향을 안다고 본다.
         """
         self._ever_seen = True
         if not self._pose_known:
             self._pose = self.pose_from_marker(sighting)
+            self._still_fixes = 1
+            self._still_sum = (sighting.x_m, sighting.y_m)
         else:
             p = self._pose
-            theta = p.theta
-            if self._heading_gain:
-                marker_theta = self.pose_from_marker(sighting).theta
-                theta = wrap_angle(theta + self._heading_gain * wrap_angle(marker_theta - theta))
-            measured = self.position_from_marker(sighting, theta)
             # 서 있는 동안은 본 값을 고르게 평균 낸다 (n번째 값은 1/n만큼). 움직이는 중엔 fix_gain.
             self._still_fixes += 1
             g = min(self._fix_gain, 1.0 / self._still_fixes)
+            heading_gain = self._heading_gain if self._heading_anchored else g
+            theta = p.theta
+            if heading_gain:
+                marker_theta = self.pose_from_marker(sighting).theta
+                theta = wrap_angle(theta + heading_gain * wrap_angle(marker_theta - theta))
+            measured = self.position_from_marker(sighting, theta)
             self._pose = Pose(
                 x=p.x + g * (measured.x - p.x),
                 y=p.y + g * (measured.y - p.y),
                 theta=theta,
             )
+            if not self._heading_anchored:
+                # 방향을 아직 평균 내는 중: 앞서 본 위치들은 덜 맞은 방향으로 계산됐다.
+                # 서 있는 동안은 차 기준 마커 위치를 평균 내 두었다가 새 방향으로 다시 계산한다.
+                sx, sy = self._still_sum if self._still_fixes > 1 else (0.0, 0.0)
+                self._still_sum = (sx + sighting.x_m, sy + sighting.y_m)
+                if self._still_fixes > 1:
+                    n = self._still_fixes
+                    mean = MarkerSighting(
+                        self._still_sum[0] / n, self._still_sum[1] / n, 0.0, sighting.stamp
+                    )
+                    self._pose = self.position_from_marker(mean, theta)
+        if self._still_fixes >= HEADING_ANCHOR_FIXES:
+            self._heading_anchored = True
         self._pose_known = True
         self._last_fix_at = sighting.stamp
 

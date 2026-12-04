@@ -13,6 +13,7 @@ from car.gyro_yaw import GyroYaw
 from car.home_marker import MarkerSighting
 from car.home_return import (
     DEFAULT_DOCK_GAP_M,
+    HEADING_ANCHOR_FIXES,
     HomeConfig,
     HomeReturn,
     HomeState,
@@ -334,12 +335,21 @@ def test_finish_messages():
 # ---------- 가짜 차로 끝까지 ----------
 
 
-def _simulate(start: Pose, *, slip: float, turn_slip: float, docked: bool, steps: int = 2000):
+def _simulate(
+    start: Pose,
+    *,
+    slip: float,
+    turn_slip: float,
+    docked: bool,
+    steps: int = 2000,
+    rng: random.Random | None = None,
+):
     """바퀴가 미끄러지는 가짜 차.
 
     - 앞뒤·옆은 보낸 속도의 slip배만 실제로 간다 (기억은 보낸 속도로 더하니 틀린다).
     - 회전은 turn_slip배만 실제로 돈다. 자이로는 실제 회전을 재므로 기억도 그 값을 쓴다.
     - 카메라는 마커가 정면 ±35°, 0.15~2.5m 안에 있을 때만 본다.
+    - rng가 있으면 마커 각도가 실제 차처럼 ±8° 두 답 중 하나로 튀고, 위치는 1cm 안으로 흔들린다.
     """
     tracker = HomeTracker(start_docked=docked)
     marker = tracker.dock_marker
@@ -354,7 +364,15 @@ def _simulate(start: Pose, *, slip: float, turn_slip: float, docked: bool, steps
     for _ in range(steps):
         x, y = true.to_car(marker.x, marker.y)
         if home.needs_marker and 0.15 <= x <= 2.5 and abs(math.atan2(y, x)) <= math.radians(35):
-            tracker.observe(sighting_from_pose(true, marker, now))
+            s = sighting_from_pose(true, marker, now)
+            if rng is not None:
+                s = MarkerSighting(
+                    s.x_m + rng.uniform(-0.01, 0.01),
+                    s.y_m + rng.uniform(-0.01, 0.01),
+                    s.heading_rad + math.radians(rng.choice((-8.0, 8.0))),
+                    now,
+                )
+            tracker.observe(s)
         cmd = home.update(tracker.pose, tracker.last_fix_at, clear(now), now)
         if not home.active:
             break
@@ -526,3 +544,62 @@ def test_without_gyro_marker_heading_is_trusted_a_little():
     s = sighting_from_pose(Pose(0.5, 0.0, math.pi), tracker.dock_marker, 0.0)
     tracker.observe(s)
     assert tracker.pose.theta == pytest.approx(math.pi - 0.09)
+
+
+# ---------- 어디인지 모르고 켰을 때 첫 방향 (--home-start unknown) ----------
+
+
+def test_unknown_start_averages_first_heading_while_standing():
+    """처음 본 한 장의 각도는 ±8° 틀릴 수 있다 → 서 있는 동안 본 각도를 평균 낸다."""
+    tracker = HomeTracker(start_docked=False)
+    true = Pose(0.5, 0.0, FACING_WALL)
+    for i, flip in enumerate([8, -8, 8, -8, 8, -8, 8, -8, 8, -8]):
+        s = sighting_from_pose(true, tracker.dock_marker, i * DT)
+        tracker.observe(MarkerSighting(s.x_m, s.y_m, s.heading_rad + math.radians(flip), s.stamp))
+    assert abs(math.degrees(wrap_angle(tracker.pose.theta - true.theta))) <= 1.0
+    assert abs(tracker.pose.y) <= 0.01
+    assert tracker.heading_anchored  # 이만큼 봤으면 그 뒤로는 자이로만 믿는다
+
+
+def test_anchored_heading_is_kept_after_averaging():
+    tracker = HomeTracker(start_docked=False)
+    true = Pose(0.5, 0.0, FACING_WALL)
+    for i in range(HEADING_ANCHOR_FIXES):
+        tracker.observe(sighting_from_pose(true, tracker.dock_marker, i * DT))
+    assert tracker.heading_anchored
+    tracker.advance(0.05, 0.0, 0.0, DT)  # 움직였다가 다시 본 마커가 8° 틀려도
+    s = sighting_from_pose(true, tracker.dock_marker, 2.0)
+    tracker.observe(MarkerSighting(s.x_m, s.y_m, s.heading_rad + math.radians(8), s.stamp))
+    assert tracker.pose.theta == pytest.approx(true.theta)
+
+
+def test_docked_start_heading_is_anchored_from_the_beginning():
+    assert HomeTracker().heading_anchored
+    tracker = HomeTracker(start_docked=False)
+    assert not tracker.heading_anchored
+    tracker.set_docked()  # 주차를 마치면 방향도 정확히 안다
+    assert tracker.heading_anchored
+
+
+def test_moving_before_anchor_pulls_heading_partly():
+    """움직이는 중(찾기 회전 등)에는 아직 방향을 모르니 위치처럼 fix_gain만큼 당긴다."""
+    tracker = HomeTracker(start_docked=False, fix_gain=0.4)
+    true = Pose(0.8, 0.0, FACING_WALL)
+    tracker.observe(sighting_from_pose(true, tracker.dock_marker, 0.0))
+    tracker._pose = Pose(0.8, 0.0, FACING_WALL - 0.1)
+    tracker.advance(0.0, 0.0, 0.3, DT, yaw_rate=0.0)  # 도는 중 (자이로는 0이라 방향 그대로)
+    tracker.observe(sighting_from_pose(true, tracker.dock_marker, 0.1))
+    assert tracker.pose.theta == pytest.approx(FACING_WALL - 0.06)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_unknown_start_parks_with_noisy_marker_angle(seed):
+    """아무 데서나 켜고(--home-start unknown), 마커 각도가 ±8°씩 튀어도 집에 들어간다.
+    좌우는 조금 틀려도 된다(팀: 정확한 일직선 아니어도 됨)."""
+    home, true = _simulate(
+        Pose(1.3, -0.4, 2.0), slip=0.9, turn_slip=1.1, docked=False, rng=random.Random(seed)
+    )
+    assert home.state is HomeState.DOCKED, (home.finish_reason, home.align_error)
+    assert abs(true.x) <= 0.05
+    assert abs(true.y) <= 0.06
+    assert abs(math.degrees(wrap_angle(true.theta))) <= 6

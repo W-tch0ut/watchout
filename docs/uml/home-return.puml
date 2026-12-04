@@ -79,11 +79,14 @@ class HomeTracker {
     - _fix_gain: float
     - _heading_gain: float
     - _still_fixes: int
+    - _heading_anchored: bool
+    - _still_sum: tuple[float, float]
     + pose: Pose
     + pose_known: bool
     + docked: bool
     + home_known: bool
     + last_fix_at: float
+    + heading_anchored: bool
     + dock_marker: Pose
     + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float, yaw_rate: float | None): None
     + observe(sighting: MarkerSighting): None
@@ -167,6 +170,10 @@ class PoseWindow {
     + spread(now: float): PoseSpread | None
 }
 
+class "auto_home" as auto_mod <<module>> {
+    + departure_message(home_known: bool): str
+}
+
 class AutoHome {
     - _delay_s: float
     - _last_busy_at: float | None
@@ -174,7 +181,7 @@ class AutoHome {
     + note_busy(now: float): None
     + hold(reason: str): None
     + on_user_command(now: float): None
-    + should_go_home(now: float, idle: bool, docked: bool, home_seen: bool): bool
+    + should_go_home(now: float, idle: bool, docked: bool, marker_on: bool): bool
     + on_departed(): None
 }
 
@@ -197,12 +204,18 @@ note bottom of HomeReturn
   → 기억으로 뒤로 back_m(≤30cm) 들어가 주차. 돌고 뒤로 가는 동안은 마커를 안 찾는다.
   마커가 안 보이면 벽 있을 쪽으로 한 바퀴까지 돌며 찾기
 end note
+note right of HomeTracker
+  방향을 아직 모르면(아무 데서나 켬) 마커 각도를 평균 내고,
+  서서 10장 평균 내면 heading_anchored → 그 뒤로는 자이로만.
+  주차 자리에서 켰거나 주차를 마치면 처음부터 앎
+end note
 note bottom of GyroYaw
   멈춰 있을 때 치우침(bias)을 배우고 0을 돌려준다.
   0.2초보다 오래된 값이면 None → 보낸 회전 속도로 어림
 end note
 note bottom of AutoHome
   바쁨이 끝나고 20초 조용하면 집으로.
+  마커를 아직 못 봤으면 "자동 복귀를 위해 마커를 찾습니다" → 찾으며 돌기.
   잠금(hold): 응급 확정 · 멈춤 명령 · 집 가기 실패 → 다음 명령까지
 end note
 @enduml
@@ -211,7 +224,10 @@ end note
 title 하우스로 돌아가 후면주차하기
 start
 if (go_home 명령?) then (예)
-elseif (일이 끝나고 20초 조용 & 잠금 없음 & 집을 앎?) then (예)
+elseif (일이 끝나고 20초 조용 & 잠금 없음?) then (예)
+  if (집 마커를 아직 못 봄?) then (예)
+    :"자동 복귀를 위해 마커를 찾습니다";
+  endif
 else (아니오)
   stop
 endif
