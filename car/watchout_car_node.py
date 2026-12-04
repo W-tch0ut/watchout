@@ -77,15 +77,22 @@ from car.fall_check import (
 )
 from car.fall_check import run_fall_check as run_check
 from car.gyro_yaw import GyroYaw
-from car.home_marker import DEFAULT_MARKER_ID, DEFAULT_MARKER_SIZE_M, MarkerDetector
+from car.home_marker import (
+    DEFAULT_MARKER_ID,
+    DEFAULT_MARKER_SIZE_M,
+    MarkerDetector,
+    MarkerLookStats,
+)
 from car.home_return import (
     DEFAULT_BACK_M,
     DEFAULT_DOCK_GAP_M,
     DEFAULT_ENTRY_M,
     HomeConfig,
     HomeReturn,
+    HomeState,
     HomeTracker,
     finish_message,
+    stage_message,
 )
 from car.motion import (
     DEFAULT_APPROACH_S,
@@ -197,12 +204,15 @@ class WatchOutCarNode(Node):
         )
         self._gyro = GyroYaw(sign=args.imu_yaw_sign) if args.imu_yaw_sign else None
         self._home = HomeReturn(self._home_cfg)
+        # 폰에 마지막으로 알린 집 가기 단계 (바뀔 때만 status를 보낸다)
+        self._home_stage: HomeState | None = None
         self._home_cmd: protocol.Command | None = None  # go_home 명령 (끝난 뒤 id 답용)
         self._auto_home = AutoHome(args.home_after_s)
         self._last_sent = (0.0, 0.0, 0.0)  # 마지막으로 보낸 속도 (위치 기억용)
         self._last_sent_at = time.monotonic()
         self._color_info: CameraIntrinsics | None = None
         self._marker_at = 0.0
+        self._marker_stats = MarkerLookStats()  # 집에 한 번 가는 동안
         self._marker = self._make_marker_detector(args)
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
@@ -266,7 +276,7 @@ class WatchOutCarNode(Node):
 
     def _look_for_home(self, msg: Image, now: float) -> None:
         """집에 가는 중(마커를 볼 단계)일 때만 마커를 찾는다 (사진은 저장하지 않는다)."""
-        if self._marker is None or self._color_info is None:
+        if self._marker is None:
             return
         if now - self._marker_at < MARKER_PERIOD_S:
             return
@@ -275,14 +285,26 @@ class WatchOutCarNode(Node):
         if not needed:
             return
         self._marker_at = now
+        stats = self._marker_stats
+        if self._color_info is None:
+            stats.no_info += 1
+            return
         try:
             frame = bgr_from_buffer(bytes(msg.data), msg.width, msg.height, msg.step, msg.encoding)
             sighting = self._marker.detect(frame, self._color_info, now)
         except Exception as err:  # 마커 찾기가 실패해도 주행 노드는 계속 돈다
-            self.get_logger().error(f"home marker skipped: {err}")
+            if stats.errors == 0:
+                self.get_logger().error(f"home marker skipped: {err}")
+            stats.errors += 1
+            stats.last_error = str(err)
             return
+        stats.frames += 1
+        stats.other_ids.update(i for i in self._marker.seen_ids if i != self._marker.marker_id)
+        if self._marker.seen_mirrored:
+            stats.mirrored += 1
         if sighting is None:
             return
+        stats.found += 1
         with self._lock:
             self._tracker.observe(sighting)
 
@@ -290,6 +312,7 @@ class WatchOutCarNode(Node):
         now = time.monotonic()
         tick: Tick | None = None
         home_done: str | None = None
+        new_stage: HomeState | None = None
         with self._lock:
             reading = self._sensor.latest()
             if self._home.active:
@@ -297,6 +320,9 @@ class WatchOutCarNode(Node):
                 out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
                 if not self._home.active:
                     home_done = self._home.finish_reason
+                    self._home_stage = None
+                elif self._home.state is not self._home_stage:
+                    self._home_stage = new_stage = self._home.state
             else:
                 tick = self._driver.tick(reading, now)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
@@ -318,6 +344,8 @@ class WatchOutCarNode(Node):
             self._status("idle", "팔 응답이 없어 멈췄어요")
             return
         self._send(*out)
+        if new_stage is not None:
+            self._on_home_stage(new_stage)
         if home_done is not None:
             self._on_home_finished(home_done)
         elif tick is not None and tick.finished is not None:
@@ -499,6 +527,8 @@ class WatchOutCarNode(Node):
                 self._driver.stop()
                 self._active_cmd = None
                 self._home.start(time.monotonic(), self._tracker.pose_known)
+                self._home_stage = None  # 새로 갈 때는 첫 단계부터 다시 알린다
+                self._marker_stats.reset()
                 self._home_cmd = cmd
                 if auto:
                     self._auto_home.on_departed()
@@ -510,6 +540,15 @@ class WatchOutCarNode(Node):
         log(self, f"go_home ({who}) → {first_step}")
         self._status("moving", "일이 끝나서 집으로 돌아가요" if auto else "집으로 돌아가요", cmd_id)
 
+    def _on_home_stage(self, stage: HomeState) -> None:
+        """집 가기 단계가 바뀌었다 → 폰에 지금 무엇을 하는지 보여 준다.
+        id는 넣지 않는다 (명령의 답은 시작·끝 status).
+        state가 계속 moving이라 소리 안내는 반복되지 않는다."""
+        log(self, f"go_home stage: {stage.value}")
+        msg = stage_message(stage)
+        if msg is not None:
+            self._status("moving", msg)
+
     def _on_home_finished(self, reason: str) -> None:
         with self._lock:
             cmd, self._home_cmd = self._home_cmd, None
@@ -517,9 +556,15 @@ class WatchOutCarNode(Node):
                 self._tracker.set_docked()
             elif reason != "stopped":
                 self._auto_home.hold(f"home_{reason}")  # 같은 실패를 되풀이하지 않는다
-        log(self, f"go_home finished: {reason}")
+        msg = finish_message(reason)
+        if reason in ("not_found", "marker_lost"):
+            why = self._marker_stats.summary()
+            msg = f"{msg} ({why})"
+            log(self, f"go_home finished: {reason} — {why}")
+        else:
+            log(self, f"go_home finished: {reason}")
         state = "stopped" if reason == "obstacle" else "idle"
-        self._status(state, finish_message(reason), _cmd_id(cmd))
+        self._status(state, msg, _cmd_id(cmd))
 
     def _stop_arm(self) -> None:
         """잡는 중인 팔에도 멈춤을 넘긴다 (팔은 stop을 언제든 가장 먼저 처리한다)."""

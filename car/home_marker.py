@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import argparse
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -90,6 +90,42 @@ def marker_corners_3d(size_m: float) -> np.ndarray:
     return np.array([[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]], dtype=np.float64)
 
 
+@dataclass
+class MarkerLookStats:
+    """집에 한 번 가는 동안 마커를 어떻게 찾았는지 센다 → 못 찾았을 때 폰에 까닭을 보여 준다.
+
+    사진 내용은 담지 않고 숫자·마커 번호만 센다.
+    """
+
+    frames: int = 0  # 마커를 찾아본 사진 수
+    no_info: int = 0  # camera_info가 없어 못 찾아본 사진 수
+    errors: int = 0  # 사진을 못 읽은 수
+    last_error: str = ""
+    found: int = 0  # 집 마커를 찾은 사진 수
+    mirrored: int = 0  # 좌우를 뒤집어야 찾은 사진 수
+    other_ids: set[int] = field(default_factory=set)
+
+    def reset(self) -> None:
+        self.__init__()
+
+    def summary(self) -> str:
+        """못 찾은 까닭 한 줄 (폰·로그)."""
+        if self.frames == 0 and self.errors == 0:
+            if self.no_info:
+                return "컬러 카메라 정보(camera_info)가 안 와요"
+            return "컬러 카메라 사진이 안 와요"
+        if self.errors and self.frames == 0:
+            return f"카메라 사진을 못 읽어요: {self.last_error}"
+        if self.mirrored:
+            return "카메라 사진 좌우가 뒤집혀 있어요"
+        if self.other_ids:
+            ids = ", ".join(str(i) for i in sorted(self.other_ids))
+            return f"다른 마커(id {ids})만 보였어요"
+        if self.found:
+            return f"사진 {self.frames}장 중 {self.found}장에서만 마커를 봤어요"
+        return f"사진 {self.frames}장에서 마커가 안 보였어요"
+
+
 class MarkerDetector:
     """컬러 사진에서 집 마커를 찾는다 (차에서만 쓴다, OpenCV 필요)."""
 
@@ -113,6 +149,13 @@ class MarkerDetector:
         self._lens_x_m = lens_x_m
         self._pitch_deg = camera_pitch_deg
         self._find = _make_finder(cv2)
+        # 마지막 detect()에서 본 것 (못 찾은 까닭을 알려 주려고)
+        self.seen_ids: tuple[int, ...] = ()
+        self.seen_mirrored = False
+
+    @property
+    def marker_id(self) -> int:
+        return self._marker_id
 
     def detect(
         self, frame_bgr: np.ndarray, intrinsics: CameraIntrinsics, stamp: float
@@ -121,7 +164,13 @@ class MarkerDetector:
         cv2 = self._cv2
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         corners, ids = self._find(gray)
-        if ids is None:
+        self.seen_ids = () if ids is None else tuple(int(i) for i in np.asarray(ids).reshape(-1))
+        self.seen_mirrored = False
+        if self._marker_id not in self.seen_ids:
+            # 카메라가 좌우 뒤집힌 사진을 보내면 마커를 못 읽는다 → 뒤집어 보고 알려만 준다
+            _, flipped = self._find(cv2.flip(gray, 1))
+            if flipped is not None:
+                self.seen_mirrored = self._marker_id in np.asarray(flipped).reshape(-1)
             return None
         for found_corners, found_id in zip(corners, np.asarray(ids).reshape(-1), strict=False):
             if int(found_id) != self._marker_id:

@@ -504,6 +504,19 @@ class HomeReturn:
         return _stop(reason)
 
 
+def stage_message(state: HomeState) -> str | None:
+    """집에 가는 중 단계가 바뀌었을 때 폰에 보여 줄 말. 끝난 상태는 finish_message가 맡는다."""
+    return {
+        HomeState.TO_ENTRY: "집 앞으로 가는 중",
+        HomeState.FACE_WALL: "집 쪽으로 도는 중",
+        HomeState.SETTLE: "집 마커를 보는 중",
+        HomeState.SEARCH: "집 마커를 찾으며 도는 중",
+        HomeState.APPROACH: "마커를 보며 집에 다가가는 중",
+        HomeState.TURN: "뒤돌아서는 중",
+        HomeState.BACK: "뒤로 주차하는 중",
+    }.get(state)
+
+
 def finish_message(reason: str) -> str:
     """돌아가기가 끝났을 때 폰에 보여 줄 말."""
     return {
