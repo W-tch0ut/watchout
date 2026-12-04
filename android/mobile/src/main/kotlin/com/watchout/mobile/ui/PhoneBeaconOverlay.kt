@@ -48,7 +48,7 @@ fun PhoneBeaconOverlay(beacon: PhoneBeacon = PhoneBeacon.shared) {
     val context = LocalContext.current
     var frame by remember { mutableStateOf(beacon.frame()) }
 
-    // 밝기가 바뀌는 때(250ms)마다 다시 그린다. 시간이 끝나면 frame()이 null을 주고 active도 false가 돼 화면이 사라진다
+    // 밝기가 바뀌는 때(250ms)마다 다시 그린다. 꺼지면(누름·로봇카 도착·다른 명령) frame()이 null을 주고 화면이 사라진다
     LaunchedEffect(beacon) {
         while (true) {
             val f = beacon.frame() ?: break
@@ -84,9 +84,9 @@ private fun BeaconFlash(frame: PhoneBeaconFrame?, onTap: () -> Unit) {
         if (!bright && frame != null) {
             Text(
                 if (frame.test) {
-                    "💡 빛 신호 테스트\n로봇카에는 아무것도 보내지 않아요\n\n${frame.secondsLeft}초 · 눌러서 끄기"
+                    "💡 빛 신호 테스트\n로봇카에는 아무것도 보내지 않아요\n\n눌러서 끄기 · 로봇카가 오면 저절로 꺼져요"
                 } else {
-                    "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n${frame.secondsLeft}초 · 눌러서 멈추기"
+                    "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n눌러서 멈추기 · 로봇카가 오면 저절로 꺼져요"
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color(0xFF777777),

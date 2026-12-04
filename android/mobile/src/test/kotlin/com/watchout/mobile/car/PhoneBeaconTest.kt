@@ -47,14 +47,13 @@ class PhoneBeaconTest {
     }
 
     @Test
-    fun `20초 지나면 저절로 꺼진다`() {
+    fun `시간이 지나도 저절로 꺼지지 않는다 (#157, 워치는 20초)`() {
         beacon.onCommandSent("approach", watchGotIt = false)
-        clock += BeaconBlinker.MAX_DURATION_MS - 1
+        clock += 10 * 60 * 1000L // 10분
         assertNotNull(beacon.frame())
-        assertEquals(1, beacon.frame()?.secondsLeft)
-        clock += 1
-        assertNull(beacon.frame())
-        assertFalse(beacon.active.value)
+        assertTrue(beacon.active.value)
+        clock += 24 * 60 * 60 * 1000L // 하루
+        assertNotNull(beacon.frame())
     }
 
     @Test
@@ -76,11 +75,12 @@ class PhoneBeaconTest {
     }
 
     @Test
-    fun `다시 이리 와 하면 20초를 처음부터 센다`() {
+    fun `다시 이리 와 하면 도착 판단을 처음부터 다시 본다`() {
         beacon.onCommandSent("approach", watchGotIt = false)
-        clock += 15_000
-        beacon.onCommandSent("approach", watchGotIt = false)
-        assertEquals(20, beacon.frame()?.secondsLeft)
+        beacon.onCarState("moving")
+        beacon.onCommandSent("approach", watchGotIt = false) // 다시 부름
+        assertFalse(beacon.onCarState("idle")) // 새로 출발하기 전 상태는 무시
+        assertTrue(beacon.active.value)
     }
 
     @Test
@@ -94,32 +94,29 @@ class PhoneBeaconTest {
     // ---- 빛 신호 테스트 (#153): 로봇카 명령 없이 깜빡이기만 ----
 
     @Test
-    fun `빛 신호 테스트는 60초 동안 깜빡이고 테스트 표시가 붙는다`() {
+    fun `빛 신호 테스트는 테스트 표시가 붙고 시간이 지나도 꺼지지 않는다`() {
         beacon.startTest()
         assertTrue(beacon.active.value)
-        val frame = beacon.frame()!!
-        assertTrue(frame.test)
-        assertEquals(60, frame.secondsLeft)
-        clock += BeaconBlinker.TEST_DURATION_MS
-        assertNull(beacon.frame())
-        assertFalse(beacon.active.value)
+        assertTrue(beacon.frame()!!.test)
+        clock += BeaconBlinker.TEST_DURATION_MS * 10
+        assertNotNull(beacon.frame())
+        assertTrue(beacon.active.value)
     }
 
     @Test
-    fun `빛 신호 테스트는 로봇카 상태로 꺼지지 않는다`() {
+    fun `빛 신호 테스트도 로봇카가 다가와 서면 꺼진다 (#157)`() {
         beacon.startTest()
+        assertFalse(beacon.onCarState("idle")) // 아직 출발 전
         beacon.onCarState("moving")
-        assertFalse(beacon.onCarState("arrived"))
-        assertTrue(beacon.active.value)
+        assertTrue(beacon.onCarState("arrived"))
+        assertFalse(beacon.active.value)
     }
 
     @Test
     fun `빛 신호 테스트 중 이리 와를 보내면 보통 빛 신호로 바뀐다`() {
         beacon.startTest()
         beacon.onCommandSent("approach", watchGotIt = false)
-        val frame = beacon.frame()!!
-        assertFalse(frame.test)
-        assertEquals(20, frame.secondsLeft)
+        assertFalse(beacon.frame()!!.test)
     }
 
     @Test
