@@ -73,7 +73,15 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         AppTitle()
         // 끊기는 실수로 누르지 않게 문장을 따라 써야 한다 (#113, 보호자 삭제와 같은 안전장치)
         var confirmDisconnect by remember { mutableStateOf(false) }
-        LinkCard(state.link, onDisconnect = if (manage) ({ confirmDisconnect = true }) else null, onRetry = vm::retry)
+        // 개발자 모드에서는 문장 따라 쓰기 없이 바로 끊는다 (#155): 시험하면서 차를 자주 바꿔 연결하기 때문
+        val onDisconnect: () -> Unit = {
+            if (dev) {
+                vm.disconnect()
+            } else {
+                confirmDisconnect = true
+            }
+        }
+        LinkCard(state.link, onDisconnect = if (manage) onDisconnect else null, onRetry = vm::retry)
         if (confirmDisconnect) {
             TypedConfirmDialog(
                 title = "로봇카 연결을 끊을까요?",
