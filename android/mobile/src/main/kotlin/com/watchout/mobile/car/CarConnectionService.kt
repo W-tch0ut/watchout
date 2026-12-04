@@ -155,6 +155,7 @@ class CarConnectionService : Service(), CarLink.Listener {
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
         carState = status.state
+        PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
