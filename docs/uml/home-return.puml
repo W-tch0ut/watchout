@@ -1,6 +1,6 @@
-' 하우스(집)로 돌아가기 (car/home_marker.py, car/home_return.py, car/auto_home.py)
-' 방법 C "기억 + 마커": 보낸 속도로 위치를 기억하고, 집 뒷벽 ArUco 마커가 보이면 위치를 고친다.
-' 집 기준 좌표: 집 안에 서 있을 때의 차 자리 = 원점, 집 안쪽 +x, 왼쪽 +y.
+' 하우스(집)로 돌아가 후면주차하기 (car/home_marker.py, car/home_return.py, car/gyro_yaw.py, car/auto_home.py)
+' 방법 C "기억 + 마커": 보낸 속도와 /imu 자이로로 위치를 기억하고, 집 뒷벽 ArUco 마커가 보이면 위치를 고친다.
+' 집 기준 좌표: 주차한 차 중심 = 원점, 주차했을 때 차 앞(방 쪽) +x, 왼쪽 +y. 마커는 (-dock_gap_m, 0).
 @startuml home-return-classes
 skinparam classAttributeIconSize 0
 
@@ -26,6 +26,18 @@ class "home_marker" as marker_mod <<module>> {
     + make_marker_image(path: str, marker_id: int, pixels: int): None
 }
 
+class GyroYaw {
+    - _sign: float
+    - _max_age_s: float
+    - _alpha: float
+    - _raw: float | None
+    - _stamp: float
+    - _bias: float
+    + bias: float
+    + on_imu(z_rate: float, stamp: float): None
+    + rate(now: float, moving: bool): float | None
+}
+
 class Pose <<data>> {
     + x: float
     + y: float
@@ -38,40 +50,48 @@ class HomeTracker {
     - _pose: Pose
     - _pose_known: bool
     - _docked: bool
+    - _started_docked: bool
     - _ever_seen: bool
     - _last_fix_at: float
     - _fix_gain: float
     + pose: Pose
+    + pose_known: bool
     + docked: bool
-    + learning: bool
-    + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float): None
+    + home_known: bool
+    + last_fix_at: float
+    + dock_marker: Pose
+    + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float, yaw_rate: float | None): None
     + observe(sighting: MarkerSighting): None
     + pose_from_marker(sighting: MarkerSighting): Pose
     + set_docked(): None
-    + leave_dock(): None
 }
 
 class HomeConfig <<data>> {
     + entry_m: float
+    + back_m: float
     + drive_mps: float
-    + dock_mps: float
-    + dock_side_mps: float
+    + approach_mps: float
+    + back_mps: float
+    + side_mps: float
     + lateral_tolerance_m: float
-    + max_blind_m: float
+    + max_align_rounds: int
+    + max_dock_lateral_m: float
+    + turn_done_rad: float
     + settle_s: float
     + search_radps: float
     + obstacle_stop_m: float
     + max_run_s: float
-    + exit_m: float
 }
 
 enum HomeState {
     IDLE
     TO_ENTRY
-    FACE_HOUSE
+    FACE_WALL
     SETTLE
     SEARCH
-    DOCK
+    APPROACH
+    TURN
+    BACK
     DOCKED
     LOST
     BLOCKED
@@ -83,6 +103,7 @@ class HomeCommand <<data>> {
     + side_mps: float
     + angular_radps: float
     + reason: str
+    + is_stop: bool
 }
 
 class HomeReturn {
@@ -90,6 +111,7 @@ class HomeReturn {
     - _state: HomeState
     - _rounds: int
     + active: bool
+    + needs_marker: bool
     + finish_reason: str
     + start(now: float, pose_known: bool): None
     + stop(): None
@@ -97,7 +119,7 @@ class HomeReturn {
 }
 
 class "home_return" as return_mod <<module>> {
-    + exit_motions(config: HomeConfig, turn_speed_rad_s: float): list[Motion]
+    + wrap_angle(rad: float): float
     + finish_message(reason: str): str
 }
 
@@ -116,16 +138,21 @@ MarkerDetector --> MarkerSighting
 MarkerDetector --> marker_mod
 HomeTracker --> MarkerSighting
 HomeTracker *-- Pose
+HomeTracker ..> GyroYaw : yaw_rate (노드가 넘겨 줌)
 HomeReturn *-- HomeConfig
 HomeReturn --> HomeState
 HomeReturn --> HomeCommand
 HomeReturn --> Pose
-return_mod --> HomeConfig
 
 note bottom of HomeReturn
-  입구 앞(entry_m) 가기 → 집 보기 → 서서 마커로 다시 재기
-  → 입구 줄에 맞으면 마커 보며 천천히 들어가기 (집 안은 장애물 판단 안 함)
-  마커가 안 보이면 집 있을 쪽으로 한 바퀴까지 돌며 찾기
+  입구 지점(주차 자리 앞 entry_m) 가기 → 벽 보기 → 서서 마커로 다시 재기
+  → 마커 보며 돌기 지점(앞 back_m)까지 다가가기 → 자이로로 180° 돌기
+  → 기억으로 뒤로 back_m(≤30cm) 들어가 주차. 돌고 뒤로 가는 동안은 마커를 안 찾는다.
+  마커가 안 보이면 벽 있을 쪽으로 한 바퀴까지 돌며 찾기
+end note
+note bottom of GyroYaw
+  멈춰 있을 때 치우침(bias)을 배우고 0을 돌려준다.
+  0.2초보다 오래된 값이면 None → 보낸 회전 속도로 어림
 end note
 note bottom of AutoHome
   바쁨이 끝나고 20초 조용하면 집으로.
@@ -134,25 +161,25 @@ end note
 @enduml
 
 @startuml home-return-activity
-title 하우스로 돌아가기 흐름
+title 하우스로 돌아가 후면주차하기
 start
 if (go_home 명령?) then (예)
-elseif (일이 끝나고 20초 조용 & 잠금 없음 & 집 마커를 본 적 있음?) then (예)
+elseif (일이 끝나고 20초 조용 & 잠금 없음 & 집을 앎?) then (예)
 else (아니오)
   stop
 endif
-if (이미 집 안?) then (예)
+if (이미 주차 자리?) then (예)
   :"이미 집에 있어요";
   stop
 endif
-if (위치를 아나?) then (예)
+if (위치를 아나? (주차 자리에서 켰거나 마커를 봄)) then (예)
   repeat
-    :입구 앞 지점으로 돌고 가기\n(보낸 속도로 위치 어림, 마커 보이면 고침);
+    :입구 지점(벽 앞 0.70m)으로 돌고 가기\n(보낸 속도·자이로로 위치 어림, 마커 보이면 고침);
     if (앞 0.40m 안 장애물?) then (예)
       :"앞이 막혀 집에 못 갔어요";
       stop
     endif
-    :집 쪽 보기 → 0.5초 서서 마커 재기;
+    :벽 쪽 보기 → 0.5초 서서 마커 재기;
     if (마커 안 보임?) then (예)
       :제자리에서 돌며 찾기 (최대 한 바퀴);
       if (못 찾음?) then (예)
@@ -160,11 +187,13 @@ if (위치를 아나?) then (예)
         stop
       endif
     endif
-  repeat while (입구 줄에서 좌우 4cm·각도 4° 밖? (최대 3번)) is (예)
+  repeat while (좌우 4cm·각도 4° 밖? (최대 3번, 그 뒤엔 10cm까지 허용)) is (예)
 else (아니오)
   :제자리에서 돌며 마커 찾기;
 endif
-:마커 보며 0.06m/s로 들어가기\n(옆걸음·회전으로 줄 맞추기, 마지막 12cm는 기억으로);
+:마커 보며 0.06m/s로 돌기 지점(벽 앞 0.50m)까지\n(옆걸음·회전으로 줄 맞추기);
+:자이로로 잰 각도로 제자리 180° 돌기\n(카메라가 방을 봄, 2° 안까지);
+:기억으로 뒤로 0.05m/s, 0.30m 들어가기\n(뒤 카메라가 없어 장애물 판단 안 함);
 :위치를 원점으로 (쌓인 오차 지움);
 :"집에 도착했어요";
 stop
