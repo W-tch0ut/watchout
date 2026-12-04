@@ -102,6 +102,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         if (car?.key != info.key || CarHub.link.value.state != LinkState.CONNECTED) {
             link?.close()
             car = info
+            CarHub.resetCarStatus()
             setState(LinkState.CONNECTING, "연결 중…")
             link = CarLink(info, this).also { it.connect() }
         }
@@ -155,6 +156,7 @@ class CarConnectionService : Service(), CarLink.Listener {
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
         carState = status.state
+        CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
