@@ -48,5 +48,27 @@ object CarHub {
         events.update { (listOf("$time $message") + it).take(MAX_EVENTS) }
     }
 
-    private const val MAX_EVENTS = 10
+    /** 마지막으로 기록에 남긴 로봇카 status 문구 (같은 말이 되풀이되면 한 번만 남긴다) */
+    private var lastCarStatus: String? = null
+
+    /**
+     * 로봇카가 status로 보낸 문구도 기록에 남긴다 (#142).
+     * 위쪽 연결 줄은 새 문구로 덮어써서 지나간 단계(예: "집 앞으로 가는 중" → "뒤로 주차하는 중")가 안 보이기 때문.
+     * 빈 문구와 바로 전과 같은 문구는 건너뛴다. 남겼으면 true.
+     */
+    fun logCarStatus(message: String): Boolean {
+        val text = message.trim()
+        if (text.isEmpty() || text == lastCarStatus) return false
+        lastCarStatus = text
+        log("🚗 $text")
+        return true
+    }
+
+    /** 연결을 새로 만들 때 부른다: 다음 문구는 같은 말이어도 다시 남긴다 */
+    fun resetCarStatus() {
+        lastCarStatus = null
+    }
+
+    // 집 가기 한 번에 단계 문구가 7~8개라, 다른 기록이 바로 밀려나지 않게 넉넉히
+    private const val MAX_EVENTS = 20
 }
