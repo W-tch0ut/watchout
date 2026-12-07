@@ -6,8 +6,10 @@
 
 키보드 명령 (--sim): grab cup · grab phone · grab medicine · stop · reset(건넨 물체를 바닥에 되돌림) · q(끝)
 한 번 건네면 가상 물체는 사람 손에 있어서 바닥에 없다 → 다시 해 보려면 reset
-⚠ 메시지 형식은 이슈 W-tch0ut/watchout#92 초안 (config.ARM_CMD_TOPIC / ARM_STATUS_TOPIC). PM 확정 후 맞추기.
-실물(팔 + 깊이 카메라 + 차) 은 11 과 같은 준비(자세 · 보정 · 차 연결)가 끝나면 연다.
+⚠ 가상 세계 시험 전용. 실제 차의 팔은 팔 서비스(scripts/30_arm_service.py, #123)가 맡는다:
+   가져오기는 차가 1·2·4단계, 팔 서비스가 3 잡기 · 5 건네기 (CLAUDE.md "팔 서비스").
+   이 21 은 찾기부터 건네기까지 혼자 다 하는 예전 방식이라 30 과 같은 arm/cmd 토픽 · 팔 보드를 쓴다
+   → 차에서 --mqtt 로 30 과 함께 켜지 않는다. 팔 서비스 흐름의 가상 시험은 arm/sim_arm_actions.py.
 """
 
 import argparse
@@ -92,6 +94,10 @@ def explain(msg):
 link = None
 if args.mqtt:
     from grab_service import MqttGrabLink
+
+    print(
+        "⚠ 팔 서비스(30_arm_service.py)가 켜져 있으면 같은 arm/cmd 명령을 둘이 받아요 → 30을 끄고 시험"
+    )
 
     link = MqttGrabLink()
     publish = link.publish
