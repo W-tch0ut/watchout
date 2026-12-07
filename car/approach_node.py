@@ -36,6 +36,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Empty
 
 from car.approach_policy import (
+    DEFAULT_ARRIVE_DISTANCE_M,
     DEFAULT_MAX_ANGULAR_RADPS,
     DEFAULT_MAX_LINEAR_MPS,
     ApproachConfig,
@@ -90,7 +91,9 @@ class ApproachNode(Node):
         self._sensor = DepthObstacleSensor(DepthObstacleConfig(camera_height_m=camera_height))
         self._approach = PersonApproach(
             ApproachConfig(
-                arrive_distance_m=self.declare_parameter("arrive_distance_m", 0.6).value,
+                arrive_distance_m=self.declare_parameter(
+                    "arrive_distance_m", DEFAULT_ARRIVE_DISTANCE_M
+                ).value,
                 max_linear_mps=self.declare_parameter(
                     "max_linear_mps", DEFAULT_MAX_LINEAR_MPS
                 ).value,

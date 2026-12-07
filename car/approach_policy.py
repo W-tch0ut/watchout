@@ -34,7 +34,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from car.forward_drive import MAX_ALLOWED_SPEED_MPS
 from car.obstacle_sensor import ObstacleReading
 from car.overhead_memory import DeadReckoning, OverheadMemory
 from car.person_target import PersonTarget
@@ -43,12 +42,17 @@ from car.sidestep import Side, Sidestep
 from car.stop_policy import Reason, StopPolicy
 
 # 사람 앞 이 거리에서 멈춘다. 2단계 멈춤 거리(40cm)보다 멀어서 장애물 멈춤과 겹치지 않는다.
-DEFAULT_ARRIVE_DISTANCE_M = 0.60
-# 이 거리부터 속도를 줄인다.
-DEFAULT_SLOW_DISTANCE_M = 1.00
-DEFAULT_MIN_APPROACH_RATIO = 0.3
-# 2026-11-30 바닥 시험(#97): 0.30m/s에서 물병 옆걸음·사람 앞 도착 성공. 문제가 생기면 낮춘다.
-DEFAULT_MAX_LINEAR_MPS = 0.30
+# 0.60은 너무 멀다는 사용자 의견으로 0.50 (2026-12-04 실물, 빛 찾고 다가가기).
+DEFAULT_ARRIVE_DISTANCE_M = 0.50
+# 이 거리부터 속도를 줄인다 (카메라·멈춤이 늦어 사람 앞을 지나치지 않게). 1m부터 30%까지 줄이면
+# 빛을 찾은 뒤(사람이 보통 1~2m 앞) 거의 내내 느렸다 → 0.8m부터, 최소 50%.
+DEFAULT_SLOW_DISTANCE_M = 0.80
+DEFAULT_MIN_APPROACH_RATIO = 0.5
+# 2026-11-30 바닥 시험(#97): 0.30m/s에서 물병 옆걸음·사람 앞 도착 성공.
+# 2026-12-04 사용자 결정으로 0.40 (문제가 생기면 낮춘다).
+DEFAULT_MAX_LINEAR_MPS = 0.40
+# 사람 다가가기 속도 상한. 하드웨어 한계가 아니라 집 안 안전을 위해 우리가 정한 값이다.
+MAX_APPROACH_SPEED_MPS = 0.50
 # 집 안 시험용 회전 속도 상한 (약 34도/초)
 MAX_ALLOWED_ANGULAR_RADPS = 0.6
 DEFAULT_MAX_ANGULAR_RADPS = 0.6
@@ -123,8 +127,8 @@ class ApproachConfig:
             raise ValueError("need 0 < arrive_distance_m < slow_distance_m")
         if not 0 < self.min_approach_ratio <= 1:
             raise ValueError("min_approach_ratio must be in (0, 1]")
-        if not 0 < self.max_linear_mps <= MAX_ALLOWED_SPEED_MPS:
-            raise ValueError(f"max_linear_mps must be in (0, {MAX_ALLOWED_SPEED_MPS}]")
+        if not 0 < self.max_linear_mps <= MAX_APPROACH_SPEED_MPS:
+            raise ValueError(f"max_linear_mps must be in (0, {MAX_APPROACH_SPEED_MPS}]")
         if not 0 < self.max_angular_radps <= MAX_ALLOWED_ANGULAR_RADPS:
             raise ValueError(f"max_angular_radps must be in (0, {MAX_ALLOWED_ANGULAR_RADPS}]")
         if not 0 < self.search_angular_radps <= self.max_angular_radps:
