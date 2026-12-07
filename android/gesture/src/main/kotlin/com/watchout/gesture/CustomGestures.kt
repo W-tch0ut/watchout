@@ -62,6 +62,15 @@ object DtwMatcher {
      */
     const val STILL_RATIO = 0.75f
 
+    /**
+     * "화면 볼 때만"(손목을 들어 화면이 켜졌을 때만 비교)일 때 기준 거리를 넓히는 배율 (#141).
+     * 2026-12-07 시험 워치: 기준 4.7~4.9에 진짜 시도가 5.1~6.5로 아깝게 많이 빠졌다
+     */
+    const val SCREEN_ON_SLACK = 1.4f
+
+    /** 넓혀도 기준 거리는 "가만히 있음"까지 거리의 이 비율을 넘지 않는다 */
+    const val SLACK_STILL_LIMIT = 0.95f
+
     /** 새 동작의 세기(최대 회전 속도, 평균 움직임)가 시연 중 가장 약한 것의 이 비율은 넘어야 비교한다 */
     const val MIN_ENERGY_RATIO = 0.4f
 
@@ -144,28 +153,38 @@ object DtwMatcher {
      * 오인식을 막는 두 가지 검사를 거친다.
      * 1. 세기: 새 동작이 시연보다 훨씬 약하면(타자, 손목 살짝 돌림) 비교하지 않는다.
      * 2. 기준 거리 상한: 예전에 저장된 넓은 기준 거리도 [effectiveThreshold]로 줄여서 쓴다.
+     *
+     * @param slack 기준 거리를 이만큼 넓힌다. 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서
+     *   [SCREEN_ON_SLACK]을 쓴다 (#141). 그래도 "가만히 있음"까지 거리보다는 늘 가깝게 둔다.
      */
-    fun match(shape: FloatArray, gestures: List<CustomGesture>): CustomMatch? =
+    fun match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): CustomMatch? =
         gestures
             .filter { isStrongEnough(shape, it) }
             .map { g -> CustomMatch(g, g.templates.minOf { distance(shape, it) }) }
-            .filter { it.distance <= effectiveThreshold(it.gesture) }
-            .minByOrNull { it.distance / effectiveThreshold(it.gesture) }
+            .filter { it.distance <= effectiveThreshold(it.gesture, slack) }
+            .minByOrNull { it.distance / effectiveThreshold(it.gesture, slack) }
 
     /**
      * 기준과 상관없이 가장 가까운 제스처와 그 이유. 기준을 맞출 때(개발자 모드) 화면에 보여주려고 쓴다.
      * 예) "부르기 2.8/3.3 ✓", "부르기 4.1/3.3", "부르기 약함"
      */
-    fun explain(shape: FloatArray, gestures: List<CustomGesture>): String? {
-        val g = gestures.minByOrNull { g -> g.templates.minOf { distance(shape, it) } / effectiveThreshold(g) } ?: return null
+    fun explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): String? {
+        val g = gestures.minByOrNull { g -> g.templates.minOf { distance(shape, it) } / effectiveThreshold(g, slack) } ?: return null
         if (!isStrongEnough(shape, g)) return "${g.name} 약함"
         val d = g.templates.minOf { distance(shape, it) }
-        val t = effectiveThreshold(g)
+        val t = effectiveThreshold(g, slack)
         return "${g.name} %.1f/%.1f%s".format(d, t, if (d <= t) " ✓" else "")
     }
 
-    /** 실제로 쓰는 기준 거리: 저장된 값과 "가만히 있음" 상한 중 작은 값 */
-    fun effectiveThreshold(g: CustomGesture): Float = min(g.threshold, stillCap(g.templates))
+    /**
+     * 실제로 쓰는 기준 거리: 저장된 값과 "가만히 있음" 상한 중 작은 값에 [slack]을 곱한 것.
+     * 넓혀도 "가만히 있음"까지 거리의 [SLACK_STILL_LIMIT]은 넘지 않는다 (안 움직였는데 알아듣지 않게).
+     */
+    fun effectiveThreshold(g: CustomGesture, slack: Float = 1f): Float {
+        val base = min(g.threshold, stillCap(g.templates))
+        if (slack <= 1f) return base
+        return min(base * slack, SLACK_STILL_LIMIT * g.templates.minOf { stillDistance(it) })
+    }
 
     /** 모양이 "가만히 있음"(모든 값 0)에서 떨어진 거리 = 프레임마다 크기의 평균 */
     fun stillDistance(shape: FloatArray): Float {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
@@ -25,7 +26,8 @@ import com.watchout.wear.SensorStreamer
  *
  * - 낙상 의심([FallDetector]) → [Listener.onFallSuspected]
  * - "보러 오기"([JoltDetector]: 충격 뒤 15초 가만히, 또는 기압계로 크게 내려감) → 그때 낙상 처리 중이 아니면 [Listener.onJolt]
- * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture]
+ * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture].
+ *   [DetectionSettings.gestureScreenOnly]이면 화면이 켜져 있을 때(손목을 들어 화면을 볼 때)만 비교한다
  *
  * [stop] 뒤에는 이미 메인에 넘긴 일도 실행하지 않는다 ([running]으로 막는다).
  */
@@ -50,6 +52,7 @@ class DetectionPipeline(
 
     private val main = Handler(Looper.getMainLooper())
     private val streamer = SensorStreamer(context)
+    private val power = context.getSystemService(PowerManager::class.java)
     private var sensorThread: HandlerThread? = null
     private var sensorHandler: Handler? = null
 
@@ -165,19 +168,27 @@ class DetectionPipeline(
             gesturesVersion = DemoState.gesturesVersion
         }
         if (gestures.isEmpty()) return
+        // 손목을 들어 화면을 볼 때만 제스처를 받는다 (삼성 손 제스처처럼). 평소 손짓으로 로봇카를 잘못 부르는 일을 줄인다.
+        // 항상 켜진 화면(AOD)은 꺼진 것으로 본다
+        if (settings.gestureScreenOnly && !power.isInteractive) {
+            if (settings.devMode) Log.i("WatchOutGesture", "화면 꺼짐: 제스처 비교 안 함")
+            return
+        }
         // 한 번 알아들으면 잠깐 쉰다. 손짓 하나가 여러 번 잡히거나, 손을 내리는 동작이 또 잡히지 않게
         if (s.timestampMs - lastHitMs < HIT_COOLDOWN_MS) return
         val shape = DtwMatcher.shape(frames)
+        // 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서 기준을 넓힌다 (#141)
+        val slack = if (settings.gestureScreenOnly) DtwMatcher.SCREEN_ON_SLACK else 1f
         // 개발자 모드: 동작마다 가장 가까운 제스처와 거리/기준을 기록해서 기준을 맞출 수 있게 한다
         // 심박 광센서(PPG)가 동작 중 얼마나 변했는지도 같이 남긴다 (배율 맞추기용. "광 -"이면 PPG 값이 안 들어옴)
         if (settings.devMode) {
             val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f".format(DtwMatcher.peakPpg(shape))
-            DtwMatcher.explain(shape, gestures)?.let {
+            DtwMatcher.explain(shape, gestures, slack)?.let {
                 Log.i("WatchOutGesture", "$it $ppg")
                 postMain { DemoState.log("· $it $ppg") }
             }
         }
-        val hit = DtwMatcher.match(shape, gestures) ?: return
+        val hit = DtwMatcher.match(shape, gestures, slack) ?: return
         lastHitMs = s.timestampMs
         postMain { listener.onGesture(hit.gesture) }
     }
