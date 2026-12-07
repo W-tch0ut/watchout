@@ -46,10 +46,20 @@ class HeightTrackerTest {
     }
 
     @Test
-    fun `10초 지난 기압 값은 버린다`() {
+    fun `40초 지난 기압 값은 버린다`() {
         val h = HeightTracker()
         h.onPressure(0, 1013f)
-        h.onPressure(20_000, 1013f)
-        assertNull(h.dropSince(impactMs = 1000, nowMs = 20_000))
+        h.onPressure(50_000, 1013f)
+        assertNull(h.dropSince(impactMs = 1000, nowMs = 50_000))
+    }
+
+    @Test
+    fun `앞뒤 긴 구간 평균으로 크게 내려간 것을 본다`() {
+        // 0.8m에서 10초 → 1초 만에 0.1m로 → 20초 그대로
+        val tl = BaroTimeline(0.8f).apply { hold(12_000, 1f); hold(1000, 1f, toHeightM = 0.1f); hold(20_000, 1f) }
+        val h = feed(tl)
+
+        assertEquals(0.7f, h.dropBetween(0, 10_000, 18_000, 33_000)!!, 0.02f)
+        assertNull(h.dropBetween(0, 10_000, 40_000, 50_000)) // 뒤 구간 값이 없으면 모름
     }
 }

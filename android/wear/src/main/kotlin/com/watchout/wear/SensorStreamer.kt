@@ -18,6 +18,7 @@ import com.watchout.gesture.SensorSample
  * 18ms보다 가까운 샘플은 건너뛰어 대략 50Hz로 맞춘다.
  *
  * 기압계가 있으면 기압(hPa)도 따로 넘겨준다 (손목 높이 보기, [com.watchout.gesture.HeightTracker]).
+ * 착용 감지 센서가 있으면 찼는지/벗었는지도 넘겨준다 ("보러 오기"는 벗어 놓은 워치로 부르지 않는다, #141).
  *
  * 삼성 심박 광센서(PPG)가 있고 심박 권한이 있으면, 가장 최근 PPG 값을 샘플에 같이 붙인다 (제스처 인식용).
  * 권한이 없으면 등록이 조용히 실패하고 [SensorSample.ppg]는 NaN이 된다. 이때 제스처는 6축만으로 비교된다.
@@ -28,6 +29,7 @@ class SensorStreamer(context: Context) : SensorEventListener {
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroscope: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val barometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE)
+    private val offBody: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT)
     private val ppgSensor: Sensor? = sensorManager.getSensorList(Sensor.TYPE_ALL).firstOrNull { it.stringType == Ppg.STRING_TYPE }
 
     private val latestGyro = FloatArray(3)
@@ -37,16 +39,19 @@ class SensorStreamer(context: Context) : SensorEventListener {
     @Volatile private var latestPpg = Float.NaN
     @Volatile private var listener: ((SensorSample) -> Unit)? = null
     @Volatile private var pressureListener: ((Long, Float) -> Unit)? = null
+    @Volatile private var wornListener: ((Boolean) -> Unit)? = null
 
     val isAvailable: Boolean get() = accelerometer != null && gyroscope != null
 
     /**
      * @param onPressure (시각 ms, 기압 hPa). 기압계가 없으면 불리지 않는다
+     * @param onWorn 찼으면 true, 벗었으면 false. 바뀔 때마다 (등록하면 지금 상태가 한 번 온다). 센서가 없으면 불리지 않는다
      * @param handler 센서 값을 받을 스레드. null이면 화면(메인) 스레드. 감지 서비스는 전용 스레드를 넘겨 화면이 버벅이지 않게 한다 (#113)
      * @return 센서가 없으면 false
      */
     fun start(
         onPressure: ((Long, Float) -> Unit)? = null,
+        onWorn: ((Boolean) -> Unit)? = null,
         handler: Handler? = null,
         onSample: (SensorSample) -> Unit,
     ): Boolean {
@@ -54,6 +59,7 @@ class SensorStreamer(context: Context) : SensorEventListener {
         stop()
         listener = onSample
         pressureListener = onPressure
+        wornListener = onWorn
         rateLimiter.reset()
         latestPpg = Float.NaN
         // 가속도·자이로는 서로 짝을 맞춰야 해서 바로바로 받는다
@@ -64,6 +70,10 @@ class SensorStreamer(context: Context) : SensorEventListener {
         if (onPressure != null && barometer != null) {
             sensorManager.registerListener(this, barometer, SensorManager.SENSOR_DELAY_GAME, BATCH_US, handler)
         }
+        // 착용 감지는 바뀔 때만 온다 (배터리 부담 거의 없음)
+        if (onWorn != null && offBody != null) {
+            sensorManager.registerListener(this, offBody, SensorManager.SENSOR_DELAY_NORMAL, handler)
+        }
         // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
         if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, handler) }
         return true
@@ -73,12 +83,14 @@ class SensorStreamer(context: Context) : SensorEventListener {
         sensorManager.unregisterListener(this)
         listener = null
         pressureListener = null
+        wornListener = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> event.values.copyInto(latestGyro, endIndex = 3)
             Sensor.TYPE_PRESSURE -> pressureListener?.invoke(event.timestamp / 1_000_000, event.values[0])
+            Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT -> wornListener?.invoke(event.values[0] > 0.5f) // 1 = 찼음, 0 = 벗음
             ppgSensor?.type -> Ppg.decode(event.values)?.let { latestPpg = it }
             Sensor.TYPE_ACCELEROMETER -> {
                 val timestampMs = event.timestamp / 1_000_000 // ns → ms

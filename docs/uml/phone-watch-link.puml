@@ -131,7 +131,10 @@ package "com.watchout.mobile (폰)" {
         - carState: String?
         - carOnline: Boolean?
         - fallHandler: RobotFallHandler
+        - checkInQueue: CheckInQueue
         - ongoing(carName: String?): Notification
+        - holdCheckIn(json: String): Unit
+        - sendWaitingCheckIn(): Unit
         + onCarOnline(online: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + {static} connect(context: Context, car: CarInfo): Unit
@@ -141,6 +144,16 @@ package "com.watchout.mobile (폰)" {
     }
     note right of CarConnectionService : 연결 문제 알림은 없다 (#164, 예전 #138 알림 삭제).
 상시 알림은 포그라운드 서비스라 남기되 글자 고정·조용히
+    class CheckInQueue {
+        - waitMs: Long
+        + waiting: Boolean
+        + hold(checkIn: String, nowMs: Long): Unit
+        + onCarState(state: String?, nowMs: Long): String?
+        + expire(nowMs: Long): Boolean
+        + clear(): Unit
+    }
+    note right of CheckInQueue : 로봇카가 바쁠 때 온 "보러 오기"(source check)를
+2분까지 기다렸다가 한가해지면 보낸다 (#141)
     class PhoneCarCommands <<object>> {
         + send(context: Context, json: String): ForwardResult
     }
@@ -309,6 +322,7 @@ note right of LinkWatchdog : #126 Paho만 믿지 않는다.
 5초마다 자기한테 ping, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
 차 유언 online:false → CAR_OFFLINE
 CarConnectionService --> CarHub
+CarConnectionService *-- CheckInQueue : 바쁠 때 보러 오기 기다림 (#141)
 CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
 note right of CarConnectionService : 쓰러짐 확정 → RobotFallHandler (#78)\n클래스는 mobile-guardian.puml
 WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로

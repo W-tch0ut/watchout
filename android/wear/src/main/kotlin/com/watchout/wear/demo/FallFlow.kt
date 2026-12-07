@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.FallAlertTimer
+import com.watchout.gesture.JoltDetector
 import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
 import com.watchout.wear.MainActivity
@@ -40,12 +41,28 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
     private var fallSource = ""
 
     /**
-     * "쿵!" 감지 → 로봇카가 강아지처럼 무슨 일 있나 보러 와서 **카메라로 확인**한다 (#45).
-     * 낙상 확인과 같은 길(source "check")로 보낸다. 로봇카가 다른 일을 하고 있으면 폰이 보내지 않는다.
+     * "보러 오기" 감지([JoltDetector], #141) → 로봇카가 묻지 않고 조용히 와서 **카메라로 확인**한다.
+     * 방금(5분 안) 다른 일로 이미 불렀으면(손목 돌려 괜찮아요, 갤럭시 낙상 감지) 다시 부르지 않는다.
+     */
+    fun lookIn(jolt: JoltDetector.Jolt) {
+        if (checkInAt?.let { System.currentTimeMillis() - it < LOOK_SAME_EVENT_MS } == true) {
+            DemoState.log("· 보러 오기: 방금 이미 불렀어요")
+            return
+        }
+        val why = when (jolt.reason) {
+            JoltDetector.Reason.STILL -> "쿵! 뒤 15초 가만히"
+            JoltDetector.Reason.DROP -> "쿵! 뒤 손목이 크게 내려감"
+        }
+        checkIn(jolt.impactG, "🐶 $why (${"%.1f".format(jolt.impactG)}g) → 로봇카가 보러 와요")
+    }
+
+    /**
+     * 로봇카가 무슨 일 있나 보러 와서 **카메라로 확인**한다 (#45).
+     * 낙상 확인과 같은 길(source "check")로 보낸다. 로봇카가 다른 일을 하고 있으면 폰이 2분까지 기다렸다가 보낸다.
      * - 쓰러져 있으면: 낙상과 똑같이 보호자 앱 알림(사진)·문자
      * - 괜찮으면: 알림 없이 "무슨 소리가 들려서 와봤는데, 괜찮았어요" 기록만
      */
-    fun checkIn(impactG: Float) {
+    private fun checkIn(impactG: Float, logLine: String) {
         val now = System.currentTimeMillis()
         checkInAt = now
         PhoneLink.sendToPhone(
@@ -53,7 +70,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
             WatchLink.MSG_FALL,
             CarProtocol.fallSuspected(now, impactG, CarProtocol.SOURCE_CHECK),
         )
-        DemoState.log("🐶 쿵! (${"%.1f".format(impactG)}g) 로봇카가 보러 와요")
+        DemoState.log(logLine)
     }
 
     /** 낙상 의심 → "괜찮으세요?" 10초 카운트다운 */
@@ -165,7 +182,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         cancel()
         Haptics.pulse(context, longArrayOf(0, 80))
         DemoState.log("🙆 손목 두 번 돌려 괜찮아요")
-        checkIn(fallImpactG)
+        checkIn(fallImpactG, "🐶 그래도 로봇카가 한 번 보러 와요")
     }
 
     /** 로봇카의 낙상 확인 결과 (폰이 전달) */
@@ -284,5 +301,8 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
 
         /** "쿵!" 보러 오기 뒤 이 시간 안에 갤럭시 낙상 감지가 오면 같은 넘어짐으로 본다 */
         private const val SAMSUNG_SAME_FALL_MS = 60_000L
+
+        /** 보러 오기를 이미 부른 뒤 이 시간 안의 보러 오기는 같은 일로 본다 ([JoltDetector]의 쉬는 시간과 같음) */
+        private const val LOOK_SAME_EVENT_MS = 300_000L
     }
 }

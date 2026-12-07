@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,9 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 로봇카가 마지막으로 알려준 상태(state). "쿵!" 보러 오기를 보낼지 정할 때 쓴다 (#45) */
     @Volatile
     private var carState: String? = null
+
+    /** 로봇카가 바빠서 기다리는 "보러 오기" (#141). 워치 메시지·로봇카 메시지 스레드가 같이 쓰므로 [CheckInQueue]가 잠근다 */
+    private val checkInQueue = CheckInQueue()
 
     /** 차 프로그램이 살아 있나 (`online`, #126). 아직 모르면 null → 살아 있다고 본다 */
     @Volatile
@@ -149,6 +153,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         carState = status.state
         CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
+        sendWaitingCheckIn()
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
@@ -181,6 +186,23 @@ class CarConnectionService : Service(), CarLink.Listener {
             notifyFall(title, text)
             val forWatch = result.copy(message = title, photoB64 = null)
             WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, CarProtocol.fallResultForWatch(forWatch))
+        }
+    }
+
+    /** 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141) */
+    private fun sendWaitingCheckIn() {
+        val json = checkInQueue.onCarState(carState, System.currentTimeMillis()) ?: return
+        fallHandler.onFallForwarded(json)
+        val sent = send(CarProtocol::fallTopic, json)
+        CarHub.log(if (sent) "🐶 로봇카가 일을 마쳐서 이제 보러 가요" else "🐶 보러 오기를 보내지 못했어요 (로봇카 연결 안 됨)")
+    }
+
+    /** 로봇카가 바쁘면 "보러 오기"를 [CheckInQueue]에 넣고, 2분 뒤에도 남아 있으면 버렸다고 남긴다 */
+    private fun holdCheckIn(json: String) {
+        checkInQueue.hold(json, System.currentTimeMillis())
+        scope.launch {
+            delay(CHECK_IN_WAIT_MS + 500)
+            if (checkInQueue.expire(System.currentTimeMillis())) CarHub.log("🐶 로봇카가 2분 동안 바빠서 보러 가지 않았어요")
         }
     }
 
@@ -286,16 +308,23 @@ class CarConnectionService : Service(), CarLink.Listener {
         const val CAR_OFFLINE = "로봇카 프로그램이 꺼져 있어요 · 켜지면 자동으로 이어져요"
 
         /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
+        /** 로봇카가 바쁠 때 "보러 오기"를 기다리는 시간 ([CheckInQueue]) */
+        private const val CHECK_IN_WAIT_MS = 120_000L
+
         const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"
 
         /**
          * 워치가 보낸 낙상 의심을 로봇카로. 폰에도 알린다.
-         * "쿵!" 보러 오기(source "check", #45)는 로봇카가 한가할 때만 보내고, 폰 알림은 띄우지 않는다.
+         * "보러 오기"(source "check", #45·#141)는 로봇카가 한가할 때만 보낸다. 바쁘면 2분까지 기다렸다가 한가해지면 보낸다
+         * ([CheckInQueue]). 폰 알림은 띄우지 않는다.
          */
         fun forwardFall(json: String): ForwardResult {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
             if (CarProtocol.isCheckIn(json)) {
-                if (!CarProtocol.isCarFree(service.carState)) return ForwardResult.BUSY
+                if (!CarProtocol.isCarFree(service.carState)) {
+                    service.holdCheckIn(json)
+                    return ForwardResult.BUSY
+                }
                 service.fallHandler.onFallForwarded(json)
                 return if (service.send(CarProtocol::fallTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
             }
@@ -320,6 +349,6 @@ enum class ForwardResult {
     SENT,
     NOT_CONNECTED,
 
-    /** "쿵!" 보러 오기인데 로봇카가 하던 일이 있어서 보내지 않았다 */
+    /** "보러 오기"인데 로봇카가 하던 일이 있어서 아직 보내지 않았다 (2분까지 기다렸다가 한가해지면 보낸다) */
     BUSY,
 }
