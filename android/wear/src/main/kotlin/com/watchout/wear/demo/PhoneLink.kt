@@ -261,6 +261,8 @@ class PhoneLinkListener : WearableListenerService() {
             // 폰(채팅·버튼)이 로봇카에 명령을 보냈다 (#125). 워치에서 보낼 때와 같은 규칙으로 빛을 켜고 끈다.
             // 그래서 로봇카가 도착하면 끄기(#105, applyStatus → Beacon.onCarState)도 그대로 동작한다
             WatchLink.MSG_BEACON -> WatchLink.parseBeaconNotice(text)?.let { Beacon.onCommandSent(applicationContext, it) }
+            // 개발자 모드: 폰에서 누른 "갤럭시 낙상 알림 흉내" (#141)
+            WatchLink.MSG_SAMSUNG_SIM -> WatchLink.parseSamsungSim(text)?.let { SamsungFallSim.start(applicationContext, it) }
         }
     }
 }

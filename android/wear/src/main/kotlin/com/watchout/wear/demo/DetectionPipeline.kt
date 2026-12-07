@@ -24,7 +24,7 @@ import com.watchout.wear.SensorStreamer
  * 알아낸 일은 [Listener]로 알리고, 그 호출은 늘 메인 스레드에서 한다.
  *
  * - 낙상 의심([FallDetector]) → [Listener.onFallSuspected]
- * - "쿵!"([JoltDetector]) → 3초 뒤에도 낙상이 아니면 [Listener.onJolt]
+ * - "보러 오기"([JoltDetector]: 충격 뒤 15초 가만히, 또는 기압계로 크게 내려감) → 그때 낙상 처리 중이 아니면 [Listener.onJolt]
  * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture]
  *
  * [stop] 뒤에는 이미 메인에 넘긴 일도 실행하지 않는다 ([running]으로 막는다).
@@ -38,8 +38,8 @@ class DetectionPipeline(
         /** 낙상 의심 (충격 크기 g) */
         fun onFallSuspected(impactG: Float)
 
-        /** "쿵!" 뒤 3초가 지나도 낙상 처리 중이 아닐 때 */
-        fun onJolt(impactG: Float)
+        /** 로봇카가 조용히 보러 와야 할 때 (낙상 처리 중이 아닐 때만) */
+        fun onJolt(jolt: JoltDetector.Jolt)
 
         /** 내 제스처를 알아들었을 때 */
         fun onGesture(gesture: CustomGesture)
@@ -60,7 +60,7 @@ class DetectionPipeline(
 
     private val segmenter = MotionSegmenter()
 
-    // 기압계로 손목 높이를 보면, 손목에 자유낙하가 없는 실제 넘어짐도 잡을 수 있다 (#45)
+    // 기압계 손목 높이. "보러 오기"의 큰 변화(0.6m 넘게 내려감)와 충격 요약 로그에만 쓴다 (#141)
     private val height = HeightTracker()
     // 낙상(묻기)은 기압계 높이를 보지 않는다 (#141). 손목 기압계는 가만히 있어도 수십 cm씩 떠돌고 느려서,
     // 타자 치다 팔을 내려놓는 1.8g에도 "0.5m 내려감"이 나와 "괜찮으세요?"가 떴다. 쿠션 낙상에서는 오히려 "올라감"으로 나와 도움이 안 됐다.
@@ -88,6 +88,7 @@ class DetectionPipeline(
         running = true
         hand = HandPref.get(context)
         height.reset()
+        joltDetector.reset()
         motionProbe.reset()
         val thread = HandlerThread("watchout-sensors").apply { start() }
         sensorThread = thread
@@ -97,6 +98,10 @@ class DetectionPipeline(
             onPressure = { t, hPa ->
                 height.onPressure(t, hPa)
                 if (settings.devMode) motionProbe.onPressure(hPa) // 1초 요약에 높이 변화도 (#141)
+            },
+            onWorn = { worn ->
+                joltDetector.worn = worn
+                if (settings.devMode) Log.i("WatchOutJolt", if (worn) "워치 찼음" else "워치 벗음")
             },
             handler = h,
             onSample = ::onSample,
@@ -121,11 +126,11 @@ class DetectionPipeline(
     private fun onSample(s: SensorSample) {
         if (settings.fallOn) {
             fallDetector.onSample(s)?.let { g -> postMain { listener.onFallSuspected(g) } }
-            // "쿵!" → 로봇카가 하던 일이 없으면 강아지처럼 보러 온다 (#45). 낙상 처리 중이면 그쪽이 맡는다
-            // 넘어져서 가만히 있으면 2.5초 뒤 낙상("괜찮으세요?")이 시작되므로, 3초 기다렸다가 그때도 낙상이 아니면 보낸다
-            // (같은 넘어짐으로 로봇카에 두 번 요청하지 않게)
-            joltDetector.onSample(s)?.let { g ->
-                main.postDelayed({ if (running && DemoState.fall == null) listener.onJolt(g) }, CHECK_IN_DELAY_MS)
+            // "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다 (#45, #141). 충격 뒤 17초 이상 지나서 나오므로,
+            // 같은 넘어짐으로 이미 "괜찮으세요?"(2.5초 뒤 시작)가 떴으면 그쪽이 맡는다 (로봇카에 두 번 요청하지 않게)
+            joltDetector.onSample(s)?.let { jolt ->
+                if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 %s %.1fg".format(jolt.reason, jolt.impactG))
+                postMain { if (DemoState.fall == null) listener.onJolt(jolt) }
             }
         }
         // 큰 충격마다 요약(크기·가벼움·높이)을 logcat에 남긴다 (기준값 맞추기용, 원본 값은 남기지 않음)
@@ -179,7 +184,6 @@ class DetectionPipeline(
 
     companion object {
         private const val HIT_COOLDOWN_MS = 2000L
-        private const val CHECK_IN_DELAY_MS = 3000L
         private const val PROBE_HEIGHT_DELAY_MS = 2500L
     }
 }

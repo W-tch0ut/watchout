@@ -12,6 +12,7 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
+import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,12 @@ interface CarSession {
      * 워치 빛 신호도 함께 맞춘다 (#125). 로봇카로 보냈으면 true.
      */
     fun sendCommand(cmd: CarCommand): Boolean
+
+    /**
+     * 개발용 갤럭시 낙상 알림 흉내 (#141): 워치에 삼성 "넘어지셨나요?" 알림이 뜬 것처럼 시킨다.
+     * 워치가 받았으면 true (워치가 없으면 false).
+     */
+    suspend fun simulateSamsungFall(answerOk: Boolean): Boolean = false
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -64,6 +71,12 @@ class ServiceCarSession(context: Context) : CarSession {
         return sent
     }
 
+    override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
+        val got = WatchBridge.send(app, WatchLink.MSG_SAMSUNG_SIM, WatchLink.samsungSim(answerOk))
+        CarHub.log("🧪 갤럭시 낙상 알림 흉내 (" + (if (answerOk) "괜찮아요" else "응답 없음") + ")" + if (got) "" else " — 워치 없음")
+        return got
+    }
+
     private companion object {
         const val TEST_IMPACT_G = 3.0f
         const val TEST_SOURCE = "phone_test"
@@ -82,6 +95,8 @@ data class CarUiState(
     val events: List<String> = emptyList(),
     /** 개발용 낙상 테스트를 누른 결과 안내 (#78). 누르기 전에는 null */
     val testFallMessage: String? = null,
+    /** 갤럭시 낙상 알림 흉내를 누른 결과 안내 (#141). 누르기 전에는 null */
+    val samsungSimMessage: String? = null,
     /** 로봇카 명령 버튼(📣 이리 와 · ✋ 멈춰 #124, 🎮 다른 명령)을 누른 결과 안내. 누르기 전에는 null */
     val commandMessage: String? = null,
 ) {
@@ -151,6 +166,19 @@ class CarViewModel(
             else -> "보내지 못했어요. 로봇카 연결을 확인해 주세요"
         }
         _state.update { it.copy(testFallMessage = message) }
+    }
+
+    /** 개발용 갤럭시 낙상 알림 흉내 (#141). 로봇카가 연결돼 있어야 그 뒤 흐름(보러 오기·카메라 확인)까지 본다 */
+    fun simulateSamsungFall(answerOk: Boolean) {
+        viewModelScope.launch {
+            val got = session.simulateSamsungFall(answerOk)
+            val message = when {
+                !got -> "워치가 연결돼 있지 않아요. 워치 앱을 켜 주세요"
+                answerOk -> "⌚ 흉내 알림을 띄우고 2초 뒤 '괜찮아요'를 눌렀어요. 로봇카는 보러 오고, 쓰러진 모습이 보일 때만 알려요"
+                else -> "⌚ 흉내 알림을 띄웠어요. 로봇카가 바로 보러 오고, 5초 뒤 응답 없음으로 낙상 의심을 보내요"
+            }
+            _state.update { it.copy(samsungSimMessage = message) }
+        }
     }
 
     /** 📣 이리 와 (#124): 로봇카가 사용자에게 온다. 워치가 연결돼 있으면 워치도 깜빡인다 (#125) */

@@ -33,12 +33,12 @@ class WatchMessageListener : WearableListenerService() {
             }
             WatchLink.MSG_FALL -> {
                 val result = CarConnectionService.forwardFall(text)
-                val head = if (CarProtocol.isCheckIn(text)) "🐶 쿵! 무슨 일 있나 보러 가요" else "🆘 낙상 의심"
+                val head = if (CarProtocol.isCheckIn(text)) "🐶 무슨 일 있나 보러 가요" else "🆘 낙상 의심"
                 CarHub.log(
                     head + when (result) {
                         ForwardResult.SENT -> " → 로봇카 확인 요청"
                         ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
-                        ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+                        ForwardResult.BUSY -> " (로봇카가 하던 일을 마치면 갈게요, 2분까지 기다림)"
                     },
                 )
             }

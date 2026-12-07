@@ -12,6 +12,7 @@ import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.CustomGesture
+import com.watchout.gesture.JoltDetector
 import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
 
@@ -80,7 +81,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
 
     override fun onFallSuspected(impactG: Float) = fallFlow.trigger(impactG, "sensor")
 
-    override fun onJolt(impactG: Float) = fallFlow.checkIn(impactG)
+    override fun onJolt(jolt: JoltDetector.Jolt) = fallFlow.lookIn(jolt)
 
     override fun onTwistDismiss() = fallFlow.dismissByTwist()
 

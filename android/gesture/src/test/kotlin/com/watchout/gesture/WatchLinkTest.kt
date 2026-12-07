@@ -181,4 +181,12 @@ class WatchLinkTest {
         assertEquals(listOf("192.168.0.34", "192.168.0.68"), found.map { it.host })
         assertEquals(2, found.map { it.key }.toSet().size) // 목록 화면 key가 겹치지 않는다
     }
+
+    @Test
+    fun `갤럭시 낙상 알림 흉내 요청을 주고받는다`() {
+        assertEquals(true, WatchLink.parseSamsungSim(WatchLink.samsungSim(answerOk = true)))
+        assertEquals(false, WatchLink.parseSamsungSim(WatchLink.samsungSim(answerOk = false)))
+        assertNull(WatchLink.parseSamsungSim("""{"answer":"maybe"}"""))
+        assertNull(WatchLink.parseSamsungSim("not json"))
+    }
 }

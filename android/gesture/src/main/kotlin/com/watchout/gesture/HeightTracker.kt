@@ -53,6 +53,20 @@ class HeightTracker {
         return (after - before) * PA_PER_HPA / PA_PER_M
     }
 
+    /**
+     * [beforeFrom]~[beforeTo] 평균 높이보다 [afterFrom]~[afterTo] 평균 높이가 얼마나 낮은지(m). 올라갔으면 음수.
+     * 어느 한쪽에 기압 값이 없으면 null.
+     *
+     * "보러 오기"의 **큰 변화** 확인용이다 ([JoltDetector]). 손목 기압계는 1초에 ±5cm 떨리고 수십 초에 수십 cm씩 떠돌며,
+     * 충격 순간에는 30~40cm 튀고, 자세가 바뀌어도 5~10초 늦게 따라온다 (2026-12-04 실측). 그래서 짧은 구간을 보지 않고
+     * 충격 앞뒤를 비우고 긴 구간끼리 평균을 비교한다.
+     */
+    fun dropBetween(beforeFrom: Long, beforeTo: Long, afterFrom: Long, afterTo: Long): Float? {
+        val before = mean(beforeFrom, beforeTo) ?: return null
+        val after = mean(afterFrom, afterTo) ?: return null
+        return (after - before) * PA_PER_HPA / PA_PER_M
+    }
+
     fun reset() {
         times.clear()
         pressures.clear()
@@ -74,7 +88,8 @@ class HeightTracker {
         /** 땅 가까이에서 1m 내려갈 때 오르는 기압 (Pa) */
         const val PA_PER_M = 12f
         private const val PA_PER_HPA = 100f
-        const val KEEP_MS = 10_000L
+        /** 보러 오기가 충격 12초 전 ~ 20초 뒤를 보므로 그보다 넉넉히 기억한다 */
+        const val KEEP_MS = 40_000L
         const val BEFORE_MS = 4_000L
         const val AFTER_MS = 700L
         private const val BUCKET_MS = 500L

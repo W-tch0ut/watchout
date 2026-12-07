@@ -22,6 +22,7 @@ package com.watchout.gesture
  * | [MSG_REG] | 메시지 | 폰 → 워치 | 제스처 등록 조작 ([regStart], [regAction], [regDelete]) |
  * | [MSG_REG_STATE] | 메시지 | 워치 → 폰 | 제스처 등록 진행 상황 ([regState]) |
  * | [MSG_BEACON] | 메시지 | 폰 → 워치 | 폰(채팅·버튼)이 로봇카에 보낸 명령 이름 `{"cmd":"approach"}` → 워치 빛 신호 켜기/끄기 ([beaconNotice], #125) |
+ * | [MSG_SAMSUNG_SIM] | 메시지 | 폰 → 워치 | 개발자 모드: 갤럭시 낙상 알림 흉내 `{"answer":"none"}`·`{"answer":"ok"}` ([samsungSim], #141) |
  *
  * 데이터 항목은 내용이 같으면 다시 전달되지 않는다. 그래서 상태에는 매번 ts를 넣는다.
  * 데이터 항목 안에는 글자 하나를 [KEY_JSON]으로 넣고, 메시지는 UTF-8 글자를 그대로 보낸다.
@@ -37,6 +38,9 @@ object WatchLink {
 
     /** 폰 → 워치: 폰에서 로봇카로 명령을 보냈다 (빛 신호 켜기/끄기, #125). 내용은 [beaconNotice] */
     const val MSG_BEACON = "/watchout/msg/beacon"
+
+    /** 폰 → 워치: 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 내용은 [samsungSim] */
+    const val MSG_SAMSUNG_SIM = "/watchout/msg/samsung_sim"
 
     // 제스처 백업·옮기기 (#110). 내용은 워치 제스처 파일(JSON) 그대로라 폰은 열어 보지 않는다
     /** 폰 → 워치: 제스처 전체를 보내 줘 (내용 없음) */
@@ -122,6 +126,20 @@ object WatchLink {
 
     /** 워치: [MSG_BEACON] 내용에서 명령 이름을 꺼낸다. 형식이 틀리면 null → 아무것도 안 한다 */
     fun parseBeaconNotice(text: String): String? = BeaconBlinker.wireCmdOf(text)
+
+    /**
+     * 폰: 갤럭시 낙상 알림 흉내 요청 (#141).
+     * @param answerOk true면 흉내 알림이 뜬 뒤 "괜찮아요"를 누른 것처럼, false면 응답 없이 시간이 지난 것처럼
+     */
+    fun samsungSim(answerOk: Boolean): String = Json.obj(linkedMapOf("answer" to if (answerOk) "ok" else "none"))
+
+    /** 워치: [MSG_SAMSUNG_SIM] 내용 → "괜찮아요"면 true, 응답 없음이면 false, 형식이 틀리면 null */
+    fun parseSamsungSim(text: String): Boolean? =
+        when (runCatching { Json.parseFlat(text)["answer"] }.getOrNull()) {
+            "ok" -> true
+            "none" -> false
+            else -> null
+        }
 
     // ---------- 내 제스처 목록 (워치 → 폰) ----------
 

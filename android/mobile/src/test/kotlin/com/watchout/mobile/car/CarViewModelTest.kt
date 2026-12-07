@@ -39,6 +39,14 @@ private class FakeSession : CarSession {
         commands += cmd
         return sendOk
     }
+
+    /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
+    val samsungSims = mutableListOf<Boolean>()
+    var watchOk = true
+    override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
+        samsungSims += answerOk
+        return watchOk
+    }
 }
 
 @ExtendWith(MainDispatcherExtension::class)
@@ -233,5 +241,17 @@ class CarViewModelTest {
         vm.press(CarButtons.of(CarCommand.BACKWARD))
 
         assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `갤럭시 낙상 알림 흉내를 워치에 보내고 결과를 알려 준다`() {
+        vm.simulateSamsungFall(answerOk = false)
+        assertEquals(listOf(false), session.samsungSims)
+        assertTrue(vm.state.value.samsungSimMessage!!.contains("5초"))
+
+        session.watchOk = false
+        vm.simulateSamsungFall(answerOk = true)
+        assertEquals(listOf(false, true), session.samsungSims)
+        assertTrue(vm.state.value.samsungSimMessage!!.contains("워치가 연결돼 있지 않아요"))
     }
 }

@@ -133,6 +133,14 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                                 Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
                             }
                             state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            // 갤럭시 낙상 알림 흉내 (#141): 진짜로 넘어지지 않고 삼성 알림 뒤 흐름을 시험 (30초 대신 5초, 삼성 SOS 안 나감)
+                            OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = false) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("⌚ 갤럭시 낙상 알림 흉내 (응답 없음)")
+                            }
+                            OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = true) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("⌚ 갤럭시 낙상 알림 흉내 (괜찮아요)")
+                            }
+                            state.samsungSimMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
