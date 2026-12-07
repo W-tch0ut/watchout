@@ -84,6 +84,9 @@ class Motion:
     linear_y: float = 0.0
     obstacle_check: bool = True
     """False면 앞으로 가도 장애물 판단을 하지 않는다 (팔이 잡는 동안의 짧은 이동만)."""
+    angle_rad: float = 0.0
+    """회전(turn)에서 돌 각도 (왼쪽 +). 0이 아니면 car/car_driver.py가 실제로 돈 각도(자이로)로
+    멈춘다. duration_s는 보낸 속도로 셈한 예상 시간이다."""
 
     @property
     def uses_obstacle_check(self) -> bool:
@@ -176,7 +179,12 @@ def _plan_turn(angle_deg: object, lim: MotionLimits) -> Motion | None:
     duration = math.radians(deg) / lim.turn_speed_rad_s
     side = "왼쪽" if sign > 0 else "오른쪽"
     return Motion(
-        MotionKind.TURN, 0.0, sign * lim.turn_speed_rad_s, duration, f"{side}으로 {deg:g}° 돕니다"
+        MotionKind.TURN,
+        0.0,
+        sign * lim.turn_speed_rad_s,
+        duration,
+        f"{side}으로 {deg:g}° 돕니다",
+        angle_rad=sign * math.radians(deg),
     )
 
 

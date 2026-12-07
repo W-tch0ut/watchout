@@ -1,6 +1,7 @@
 ' 물건 앞에 가기 (car/object_approach.py, #117)
-' 가져오기 2단계: 물건 위치 → 팔이 잡을 수 있는 자리(팔 받침 앞 24cm, 좌우 가운데)에 서기
-' 모터·카메라에 접근하지 않는다. 물건 위치를 주는 쪽(1단계 찾기)과 노드 연결은 나중에 붙인다.
+' 가져오기 2단계: 물건 위치 → 팔이 잡을 수 있는 자리(팔 받침 앞 27cm, 좌우 가운데)에 서기
+' 모터·카메라에 접근하지 않는다. 차 노드(#169)가 approach target=object를 받으면 쓴다.
+' 물건 위치는 손목 카메라로 찾은 값을 /odom으로 기억해 넣는다 (object-memory.puml).
 @startuml
 skinparam classAttributeIconSize 0
 
@@ -72,6 +73,7 @@ class ObjectApproach {
     - _settle_from: float
     - _final_from: float
     + state: ObjectApproachState
+    + active: bool
     + finish_reason: str
     + start(now: float): None
     + stop(): None
@@ -82,6 +84,7 @@ class ObjectApproach {
 
 class "object_approach" as object_approach_module <<module>> {
     + is_in_reach(sighting: ObjectSighting, config: ObjectApproachConfig): bool
+    + finish_status(reason: str): tuple[str, str]
 }
 
 class ObstacleReading <<data>>

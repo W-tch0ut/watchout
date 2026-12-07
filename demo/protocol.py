@@ -67,6 +67,8 @@ def describe(cmd: str, args: dict) -> str:
     """명령 → 데모 로봇카가 화면에 보여줄 설명 (실제 차에서는 HW팀이 주행 코드로 바꾼다)"""
     if cmd == "stop":
         return "멈춥니다"
+    if cmd == "approach" and args.get("target") == "object":
+        return "물건 앞으로 갑니다"  # 가져오기 2단계 (#169), 차 쪽 도구만 보낸다
     if cmd == "approach":
         return "사용자 쪽으로 다가갑니다"
     if cmd == "follow":

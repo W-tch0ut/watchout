@@ -11,12 +11,22 @@ ROS 노드는 이 값을 그대로 /controller/cmd_vel로 보낸다.
 4. 앞으로 가는 중이면 장애물 판단(#80 StopPolicy)의 속도 배율을 곱한다.
    장애물·사각지대 때문에 HOLD_S 넘게 서 있으면 끝남(BLOCKED). '이리 와'에서는 "사용자 앞 도착"이다.
 
+회전(turn)은 돌 각도(Motion.angle_rad)가 있으면 시간이 아니라 실제로 돈 각도로 멈춘다 (2026-12-07).
+보낸 속도 × 시간만 믿으면 왼쪽 30° → 오른쪽 30°를 해도 덜 돌아 한쪽으로 틀어졌다 (바퀴 시험).
+- 노드가 tick마다 자이로로 잰 지난 0.1초의 회전 속도(yaw_rate)를 넣어 주면 그걸 쌓는다.
+  자이로가 없거나 오래됐으면(None) 그동안은 보낸 속도로 어림한다 (예전과 같음).
+- 남은 각도가 TURN_SLOW_RAD 안이면 천천히(최소 TURN_MIN_SPEED_RAD_S, 더 느리면 바퀴가 거의 안 돎),
+  TURN_TOLERANCE_RAD 안이면 멈춘다 (끝남 REACHED).
+- 바퀴가 미끄러지거나 멈춰도 끝나게 예상 시간 × TURN_TIME_MARGIN + TURN_TIME_EXTRA_S가 지나면
+  TIME_UP으로 끝낸다.
+
 장애물 판단은 SpeedGate 자리에 끼운다. 실제 차에서는 car/stop_policy.py의 StopPolicy(최소리, #80),
 테스트에서는 가짜 판단을 끼운다.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -28,6 +38,16 @@ from car.obstacle_sensor import ObstacleReading
 HOLD_S = 1.0
 # StopPolicy가 "앞에 무언가 있어서" 멈췄을 때의 이유. (no_data는 카메라 문제라 도착으로 보지 않는다)
 BLOCKING_REASONS = ("obstacle", "blind_spot")
+# 회전: 목표까지 이만큼 남으면 멈춘다 (멈출 때 조금 더 미끄러진다)
+TURN_TOLERANCE_RAD = math.radians(2.0)
+# 남은 각도가 이보다 작으면 남은 각도에 비례해 줄인다 (rad/s per rad)
+TURN_SLOW_RAD = math.radians(25.0)
+TURN_SLOW_GAIN = 2.5
+# 이보다 느리면 바퀴가 거의 안 돈다 (#169 실물, 0.22rad/s)
+TURN_MIN_SPEED_RAD_S = 0.4
+# 미끄러짐·바퀴 멈춤에도 끝나게: 예상 시간의 이만큼 + 여유
+TURN_TIME_MARGIN = 2.0
+TURN_TIME_EXTRA_S = 1.0
 
 
 class SpeedDecisionLike(Protocol):
@@ -46,6 +66,8 @@ class SpeedGate(Protocol):
 class Finish(Enum):
     TIME_UP = "time_up"
     BLOCKED = "blocked"
+    REACHED = "reached"
+    """회전이 목표 각도에 닿았다."""
 
 
 @dataclass(frozen=True)
@@ -86,6 +108,9 @@ class CarDriver:
         self._motion: Motion | None = None
         self._started_at = 0.0
         self._blocked_since: float | None = None
+        self._turned = 0.0
+        self._last_tick = 0.0
+        self._last_wz = 0.0
 
     @property
     def active(self) -> Motion | None:
@@ -99,6 +124,9 @@ class CarDriver:
         self._motion = motion
         self._started_at = now
         self._blocked_since = None
+        self._turned = 0.0
+        self._last_tick = now
+        self._last_wz = 0.0
 
     def stop(self) -> Motion | None:
         """멈춤. 진행 중이던 움직임을 돌려준다 (없으면 None)."""
@@ -106,10 +134,15 @@ class CarDriver:
         self._blocked_since = None
         return previous
 
-    def tick(self, reading: ObstacleReading | None, now: float) -> Tick:
+    def tick(
+        self, reading: ObstacleReading | None, now: float, yaw_rate: float | None = None
+    ) -> Tick:
+        """yaw_rate: 자이로로 잰 지난 tick 동안의 회전 속도 (rad/s, 왼쪽 +). 모르면 None."""
         motion = self._motion
         if motion is None:
             return IDLE
+        if motion.kind is MotionKind.TURN and motion.angle_rad:
+            return self._turn_tick(motion, now, yaw_rate)
         if now - self._started_at >= motion.duration_s:
             self.stop()
             return Tick(0.0, 0.0, Finish.TIME_UP.value, Finish.TIME_UP, motion)
@@ -130,3 +163,26 @@ class CarDriver:
         else:
             self._blocked_since = None
         return Tick(motion.linear_x * ratio, motion.angular_z, reason)
+
+    def _turn_tick(self, motion: Motion, now: float, yaw_rate: float | None) -> Tick:
+        rate = self._last_wz if yaw_rate is None else yaw_rate
+        self._turned += rate * (now - self._last_tick)
+        self._last_tick = now
+        sign = 1.0 if motion.angle_rad > 0 else -1.0
+        remaining = abs(motion.angle_rad) - sign * self._turned
+        if remaining <= TURN_TOLERANCE_RAD:
+            self.stop()
+            return Tick(0.0, 0.0, Finish.REACHED.value, Finish.REACHED, motion)
+        if now - self._started_at >= motion.duration_s * TURN_TIME_MARGIN + TURN_TIME_EXTRA_S:
+            self.stop()
+            return Tick(0.0, 0.0, Finish.TIME_UP.value, Finish.TIME_UP, motion)
+        speed = abs(motion.angular_z)
+        if remaining < TURN_SLOW_RAD:
+            speed = min(speed, max(TURN_MIN_SPEED_RAD_S, remaining * TURN_SLOW_GAIN))
+        self._last_wz = sign * speed
+        return Tick(0.0, self._last_wz, motion.kind.value)
+
+    @property
+    def turned_rad(self) -> float:
+        """지금 회전에서 지금까지 돈 각도 (왼쪽 +, 로그용)."""
+        return self._turned

@@ -72,11 +72,15 @@ def test_turn_left_positive_right_negative():
     assert left.angular_z > 0 and right.angular_z < 0
     assert left.duration_s == pytest.approx(math.pi / 2)
     assert "왼쪽" in left.label and "오른쪽" in right.label
+    # 각도도 넘겨서 차가 자이로로 실제 돈 각도를 맞춘다 (car_driver)
+    assert left.angle_rad == pytest.approx(math.pi / 2)
+    assert right.angle_rad == pytest.approx(-math.pi / 2)
 
 
 def test_turn_capped():
     m = plan_motion(cmd('{"cmd": "turn", "angle_deg": 720}'), LIM)
     assert m.duration_s == pytest.approx(math.radians(MAX_TURN_DEG))
+    assert m.angle_rad == pytest.approx(math.radians(MAX_TURN_DEG))
 
 
 @pytest.mark.parametrize(
