@@ -40,9 +40,10 @@ fun BeaconOverlay(beacon: BeaconUi, onTap: () -> Unit) {
         if (!beacon.bright) {
             Text(
                 if (beacon.test) {
-                    "💡 빛 신호 테스트\n${beacon.secondsLeft}초 · 눌러서 끄기"
+                    // 시간으로 꺼지지 않아서(#172) 남은 초 대신 끄는 방법을 보여 준다
+                    "💡 빛 신호 테스트\n눌러서 끄기"
                 } else {
-                    "💡 화면을 로봇카 쪽으로\n${beacon.secondsLeft}초 · 눌러서 그만"
+                    "💡 화면을 로봇카 쪽으로\n눌러서 그만 · 오면 꺼져요"
                 },
                 style = MaterialTheme.typography.caption2,
                 color = Color(0xFF555555),

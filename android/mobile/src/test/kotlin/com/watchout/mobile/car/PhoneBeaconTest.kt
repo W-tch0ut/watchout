@@ -47,7 +47,7 @@ class PhoneBeaconTest {
     }
 
     @Test
-    fun `시간이 지나도 저절로 꺼지지 않는다 (#157, 워치는 20초)`() {
+    fun `시간이 지나도 저절로 꺼지지 않는다 (#157, 워치도 #172부터 같음)`() {
         beacon.onCommandSent("approach", watchGotIt = false)
         clock += 10 * 60 * 1000L // 10분
         assertNotNull(beacon.frame())

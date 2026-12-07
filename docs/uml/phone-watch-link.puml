@@ -11,6 +11,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + start(nowMs: Long): Unit
         + onCarState(state: String?): Boolean
         + tick(nowMs: Long): Light
+        + {static} NO_TIMEOUT_MS: Long
     }
 
     class WatchLink <<object>> {
@@ -155,7 +156,6 @@ package "com.watchout.mobile (폰)" {
         + stop(): Boolean
         + frame(): PhoneBeaconFrame?
         + {static} shared: PhoneBeacon
-        + {static} NO_TIMEOUT_MS: Long
     }
     class PhoneBeaconFrame <<data>> {
         + bright: Boolean
@@ -329,7 +329,7 @@ PhoneBeacon --> PhoneBeaconFrame
 PhoneBeaconOverlay --> PhoneBeacon : active·frame
 PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop (테스트는 안 보냄)
 CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드, #153)
-note bottom of PhoneBeacon : 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157): 누름·로봇카 도착·다른 명령으로만 꺼짐.
+note bottom of PhoneBeacon : 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
 깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker
 (자세한 것은 watch-beacon.puml)
 CarFinder <|.. WifiCarFinder

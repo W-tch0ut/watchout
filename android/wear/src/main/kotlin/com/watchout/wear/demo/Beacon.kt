@@ -8,18 +8,19 @@ import com.watchout.gesture.BeaconBlinker
 /**
  * 워치 빛 신호 (#102). "이리 와"를 보내면 워치 화면을 깜빡여서 로봇카(팔 카메라)가 사용자를 찾게 한다.
  *
- * 언제 깜빡일지(밝음/어두움, 20초 끝)는 [BeaconBlinker]가 계산하고, 여기서는
+ * 언제 깜빡일지(밝음/어두움)는 [BeaconBlinker]가 계산하고, 여기서는
  * 그 시각마다 [DemoState.beacon]을 바꾼다. 화면([com.watchout.wear.ui.BeaconOverlay])은 그 값을 그리기만 한다.
  *
- * - 꺼지는 때: 로봇카가 도착함(움직였다가 멈춤, [onCarState], #105), 20초 지남(테스트는 60초),
- *   화면을 누름, "이리 와"가 아닌 다른 명령(멈춰 등)을 보냄.
+ * - **시간으로 꺼지지 않는다** (#172, 폰 #157과 같음). 로봇카가 빛을 찾는 데 오래 걸려도 계속 깜빡인다.
+ * - 꺼지는 때: 로봇카가 도착함(움직였다가 멈춤, [onCarState], #105), 화면을 누름,
+ *   "이리 와"가 아닌 다른 명령(멈춰 등)을 보냄. 빛 신호 테스트도 폰처럼 로봇카가 다가오면 꺼진다.
  * - 앱 화면이 꺼져 있으면 알림(전체 화면)으로 앱을 띄운다. 빛은 앱 화면 위에서만 보이기 때문이다.
- *   알림은 20초 뒤 저절로 사라지거나, 화면을 눌러 끌 때 지운다.
+ *   알림은 빛이 꺼질 때(도착·누름·다른 명령) 함께 지운다.
  * - 모든 상태 변경은 화면 스레드에서 한다 ([DemoState] 규칙). 그래서 공개 함수는 [main]으로 넘겨서 처리한다.
  */
 object Beacon {
     private val main = Handler(Looper.getMainLooper())
-    private var blinker = BeaconBlinker()
+    private var blinker = newBlinker()
     private var test = false
 
     /**
@@ -33,24 +34,22 @@ object Beacon {
         }
     }
 
-    /** 깜빡임을 (다시) 시작한다. [test]면 개발자 모드 실험용 (더 오래, 로봇카와 상관없음) */
+    /** 깜빡임을 (다시) 시작한다. [test]면 개발자 모드 실험용 (로봇카에 명령을 보내지 않고 깜빡이기만) */
     fun start(context: Context, test: Boolean) {
         val app = context.applicationContext
         main.post {
             main.removeCallbacks(tick)
-            blinker = BeaconBlinker(
-                maxDurationMs = if (test) BeaconBlinker.TEST_DURATION_MS else BeaconBlinker.MAX_DURATION_MS,
-            )
+            blinker = newBlinker()
             this.test = test
             blinker.start(System.currentTimeMillis())
             Haptics.pulse(app, longArrayOf(0, 80))
             DemoState.log(if (test) "💡 빛 신호 테스트 시작" else "💡 빛 신호 켬 (로봇카가 찾는 중)")
             if (!test) {
                 // 앱 화면이 꺼져 있거나 다른 앱이 떠 있으면 빛이 안 보인다 → 앱을 앞으로 띄운다.
-                // 알림은 깜빡임이 끝나는 20초 뒤에 저절로 사라진다 (Context를 붙잡아 두지 않으려고)
+                // 시간으로 사라지지 않고, 빛이 꺼질 때(onCarState·stop) 지운다 (#172)
                 PhoneLink.notify(
                     app, Notifications.ID_BEACON, "로봇카가 찾는 중", "화면을 로봇카 쪽으로 보여 주세요",
-                    fullScreen = true, timeoutMs = BeaconBlinker.MAX_DURATION_MS,
+                    fullScreen = true,
                 )
             }
             tick.run()
@@ -59,12 +58,12 @@ object Beacon {
 
     /**
      * 폰이 알려준 로봇카 상태(`car_state`)를 받았다 (#105). 로봇카가 움직였다가 멈추면(도착) 빛을 끈다.
-     * 개발자 모드 테스트는 로봇카와 상관없으니 무시한다.
+     * 빛 신호 테스트도 끈다 (#172, 폰 #157과 같음). 시간으로 꺼지지 않으니 로봇카가 다가왔으면 끝내야 한다.
      */
     fun onCarState(context: Context, carState: String?) {
         val app = context.applicationContext
         main.post {
-            if (!test && blinker.onCarState(carState)) {
+            if (blinker.onCarState(carState)) {
                 PhoneLink.cancelNotification(app, Notifications.ID_BEACON)
                 Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
                 finish("🚗 로봇카가 와서 빛 신호 끔")
@@ -88,11 +87,11 @@ object Beacon {
         override fun run() {
             val now = System.currentTimeMillis()
             val light = blinker.tick(now)
-            if (light == BeaconBlinker.Light.OFF) {
-                finish("💡 빛 신호 끝 (시간 다 됨)")
+            if (light == BeaconBlinker.Light.OFF) { // 시간으로 꺼지지 않으니 멈춘 뒤에만 온다
+                finish("💡 빛 신호 끔")
                 return
             }
-            DemoState.beacon = BeaconUi(light == BeaconBlinker.Light.BRIGHT, blinker.secondsLeft(now), test)
+            DemoState.beacon = BeaconUi(light == BeaconBlinker.Light.BRIGHT, test)
             blinker.msUntilChange(now)?.let { main.postDelayed(this, it.coerceAtLeast(1)) }
         }
     }
@@ -103,4 +102,7 @@ object Beacon {
         DemoState.beacon = null
         DemoState.log(message)
     }
+
+    /** 시간으로 꺼지지 않는 깜빡임 (#172) */
+    private fun newBlinker() = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
 }
