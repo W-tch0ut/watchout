@@ -26,6 +26,7 @@ package "car (하드웨어 없이 테스트)" {
         + label: str
         + linear_y: float
         + obstacle_check: bool
+        + angle_rad: float
         + uses_obstacle_check: bool
     }
     class "motion" as motion_mod <<module>> {
@@ -40,9 +41,12 @@ package "car (하드웨어 없이 테스트)" {
         - _gate: SpeedGate
         - _motion: Motion | None
         - _blocked_since: float | None
+        - _turned: float
+        + turned_rad: float
         + start(motion: Motion, now: float): None
         + stop(): Motion | None
-        + tick(reading: ObstacleReading | None, now: float): Tick
+        + tick(reading: ObstacleReading | None, now: float, yaw_rate: float | None): Tick
+        - _turn_tick(motion: Motion, now: float, yaw_rate: float | None): Tick
     }
     class Tick {
         + linear_x: float
@@ -55,6 +59,7 @@ package "car (하드웨어 없이 테스트)" {
     enum Finish {
         TIME_UP
         BLOCKED
+        REACHED
     }
     enum Gate {
         ACCEPT
@@ -120,6 +125,9 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _auto_home: AutoHome
         - _marker: MarkerDetector | None
         - _marker_stats: MarkerLookStats
+        - _odom: OdomPose | None
+        - _object: ObjectApproach
+        - _object_goal: RememberedObject | None
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
@@ -127,6 +135,9 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _start_home(cmd: Command | None, auto: bool): None
         - _on_home_stage(stage: HomeState): None
         - _on_home_finished(reason: str): None
+        - _start_object(cmd: Command): None
+        - _on_object_finished(reason: str): None
+        - _on_odom(msg: Odometry): None
         - _look_for_home(msg: Image, now: float): None
         - _on_imu(msg: Imu): None
         - _stop_arm(): None
@@ -138,6 +149,8 @@ package "차에서만 실행 (ROS2·MQTT)" {
     class HomeReturn
     class AutoHome
     class MarkerDetector
+    class ObjectApproach
+    class RememberedObject
 }
 
 Motion --> MotionKind
@@ -163,6 +176,8 @@ WatchOutCarNode *-- GyroYaw
 WatchOutCarNode *-- HomeReturn
 WatchOutCarNode *-- AutoHome
 WatchOutCarNode *-- MarkerDetector
+WatchOutCarNode *-- ObjectApproach
+WatchOutCarNode *-- RememberedObject
 
 note bottom of WatchOutCarNode
   MQTT: watchout/cars/{id}/cmd·fall·arm/status 받기, status·fall/result 보내기
@@ -170,7 +185,7 @@ note bottom of WatchOutCarNode
   online {"online":true}을 retained로 붙이고, 유언(Last Will)은 {"online":false} (#126)
   UDP 47474로 1초마다 알리기
   ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다 (linear.x·linear.y·angular.z),
-  ascamera depth0·rgb0 받기
+  ascamera depth0·rgb0, /odom(물건 앞에 가기 #169) 받기
 end note
 @enduml
 

@@ -1,0 +1,165 @@
+' 가져오기 1단계: 손목 카메라로 바닥 물건 찾기 (car/object_search.py, car/floor_map.py, #136)
+' "다음에 무엇을 할지"만 정한다. 팔·차·카메라·인식 모델에는 접근하지 않는다.
+' 실행하는 쪽(차 노드): next_action() 실행 → action_done() / 사진마다 update(인식 결과)
+@startuml object-search-classes
+skinparam classAttributeIconSize 0
+
+enum ActionKind {
+    ARM_POSE
+    ARM_TILT
+    ARM_PAN
+    CAR_TURN
+    ARM_FOLD
+    CAR_APPROACH
+    CAR_APPROACH_WATCHING
+}
+
+class Action <<data>> {
+    + kind: ActionKind
+    + value: float | str | None
+}
+
+class View <<data>> {
+    + car_heading_deg: float
+    + pan_deg: float
+    + tilt_deg: float
+}
+
+class Detection <<data>> {
+    + name: str
+    + score: float
+    + box: tuple[float, float, float, float]
+    + center: tuple[float, float]
+}
+
+class FoundObject <<data>> {
+    + name: str
+    + score: float
+    + center: tuple[float, float]
+    + box: tuple[float, float, float, float]
+    + view: View
+    + hits: int
+}
+
+enum SearchState {
+    IDLE
+    MOVING
+    SETTLING
+    OBSERVING
+    FOUND
+    NOT_FOUND
+    TIME_LIMIT
+    STOPPED
+}
+
+class SearchConfig <<data>> {
+    + min_score: float
+    + confirm_frames: int
+    + settle_s: float
+    + observe_s: float
+    + pans_deg: tuple[float, ...]
+    + near_tilt_deg: float
+    + far_tilt_deg: float
+    + car_turn_deg: float
+    + car_turns: int
+    + max_run_s: float
+    + views(): list[View]
+}
+
+class ObjectSearch {
+    - _targets: frozenset[str]
+    - _cfg: SearchConfig
+    - _state: SearchState
+    - _views: deque[View]
+    - _view: View | None
+    - _actions: deque[Action]
+    - _hits: list[Detection]
+    + state: SearchState
+    + found: FoundObject | None
+    + view: View | None
+    + start(now: float): None
+    + stop(): None
+    + next_action(): Action | None
+    + action_done(now: float): None
+    + update(detections: list[Detection], now: float): SearchState
+    + finish_actions(): list[Action]
+}
+
+class "object_search" as object_search_module <<module>> {
+    + plan_moves(before: View | None, after: View): list[Action]
+}
+ObjectSearch --> object_search_module : plan_moves()
+
+class FloorPoint <<data>> {
+    + u: float
+    + v: float
+    + x_m: float
+    + y_m: float
+}
+
+class FloorMaps {
+    + by_tilt: dict[float, ndarray]
+    + axis_x_m: float
+    + locate(box: tuple[float, float, float, float], pan_deg: float, tilt_deg: float): tuple[float, float] | None
+    + save(path: Path): None
+    + {static} load(path: Path): FloorMaps
+}
+
+class "floor_map" as floor_map_module <<module>> {
+    + fit_floor_map(points: Sequence[FloorPoint]): ndarray
+    + pixel_to_floor(h: ndarray, u: float, v: float): tuple[float, float] | None
+    + rotate_about_axis(x_m: float, y_m: float, pan_deg: float, axis_x_m: float): tuple[float, float]
+    + floor_contact(box: tuple[float, float, float, float]): tuple[float, float]
+}
+
+FloorMaps --> floor_map_module
+floor_map_module --> FloorPoint : 보정 (자로 잰 4곳 이상)
+FoundObject ..> FloorMaps : box · view(pan, tilt) → 차 기준 (x, y)
+note right of FloorMaps
+  바닥이 평평하다고 보고 화면 → 바닥 사영 변환(3×3)을 손목 각도마다 받침 0°에서 보정.
+  받침을 돌리면 받침 축 중심으로 돌린다. 물건 위치는 상자 아래쪽 가운데 (car/floor_map.py)
+end note
+
+ObjectSearch *-- SearchConfig
+ObjectSearch --> SearchState
+ObjectSearch --> Action : 만듦
+ObjectSearch --> Detection : 받음
+ObjectSearch --> FoundObject : 만듦
+SearchConfig --> View : 만듦
+Action --> ActionKind
+FoundObject --> View
+note bottom of ObjectSearch
+  보는 순서: 차 방향(0°, 120°, 240°)마다 받침 0° → +60° → -60°, 각각 가까운 곳(30° 숙임) → 먼 곳(15°)
+  움직인 뒤 0.5초 기다렸다 1.5초 동안 보고, 점수 0.4 넘게 3장 잡히면 찾음
+  팔이 35cm를 넘는 자세라 차는 제자리 회전만 한다. 차를 돌리기 전에 받침을 가운데로
+end note
+@enduml
+
+@startuml object-search-sequence
+title 1단계 물건 찾기: 실행하는 쪽과 ObjectSearch
+participant "차 노드\n(실행하는 쪽)" as Node
+participant "ObjectSearch" as Search
+participant "팔 서비스\n(arm/cmd)" as Arm
+participant "차 바퀴" as Wheels
+participant "손목 카메라 +\n인식 모델" as Cam
+
+Node -> Search : start(now)
+loop next_action()이 있는 동안
+    Search --> Node : ARM_POSE high_wide / ARM_TILT / ARM_PAN / CAR_TURN
+    Node -> Arm : pose · tilt · pan (끝날 때까지 기다림)
+    Node -> Wheels : 제자리 회전 (CAR_TURN일 때만)
+    Node -> Search : action_done(now)
+end
+loop 0.5초 기다린 뒤 1.5초 동안
+    Cam -> Node : 사진 → 인식 결과
+    Node -> Search : update(detections, now)
+end
+alt 3장 넘게 잡힘
+    Search --> Node : FOUND (화면 위치 + 본 방향)
+    Node -> Arm : fold (finish_actions)
+    note right of Node : FloorMaps.locate → 차 기준 위치 → 2단계 #117
+else 다 봐도 없음 / 시간 초과
+    Search --> Node : NOT_FOUND / TIME_LIMIT
+    Node -> Arm : fold
+end
+@enduml

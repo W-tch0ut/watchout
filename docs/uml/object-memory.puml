@@ -1,0 +1,58 @@
+' 물건 위치 기억 (car/object_memory.py, #169)
+' 손목 카메라로 찾은 물건 위치를 /odom(바퀴 + 자이로) 바닥 좌표로 기억하고,
+' 차가 움직인 만큼 옮겨 "지금 차에서 본 위치"로 ObjectApproach에 넣는다 (Hailo를 같이 쓰지 않음).
+@startuml
+skinparam classAttributeIconSize 0
+
+class OdomPose <<data>> {
+    + x_m: float
+    + y_m: float
+    + yaw_rad: float
+    + stamp: float
+}
+
+class RememberedObject {
+    - _world_x: float
+    - _world_y: float
+    + RememberedObject(x_m: float, y_m: float, seen_from: OdomPose)
+    + sighting(pose: OdomPose | None, now: float, max_age_s: float): ObjectSighting | None
+}
+
+class "object_memory" as object_memory_module <<module>> {
+    + yaw_from_quaternion(x: float, y: float, z: float, w: float): float
+    + parse_object_goal(args: dict): tuple[float, float] | None
+}
+
+class ObjectSighting <<data>>
+class ObjectApproach
+class WatchOutCarNode
+
+RememberedObject --> OdomPose : 받음
+RememberedObject --> ObjectSighting : 만듦
+WatchOutCarNode *-- RememberedObject
+WatchOutCarNode *-- ObjectApproach
+WatchOutCarNode --> object_memory_module
+ObjectApproach --> ObjectSighting : 받음
+note bottom of RememberedObject
+  /odom이 0.3초보다 오래되면 None → ObjectApproach가 1.5초 뒤 멈춘다 (lost).
+end note
+@enduml
+
+' 물건 앞에 가기 흐름
+@startuml
+participant "찾기 도구\n(손목 카메라)" as Search
+participant "차 노드" as Node
+participant RememberedObject as Memory
+participant ObjectApproach as Approach
+Search -> Node : cmd {"cmd":"approach","target":"object",\n"x_cm":..,"y_cm":..,"id":..}
+Node -> Memory : 지금 /odom으로 바닥 위치 기억
+Node -> Approach : start()
+Node --> Search : status moving "물건 앞으로 가요"
+loop 0.1초마다
+  Node -> Memory : sighting(지금 /odom)
+  Node -> Approach : update(물건 위치, 장애물 거리)
+  Approach --> Node : 속도 → /controller/cmd_vel
+end
+Node --> Search : status arrived "물건 앞에 왔어요" (같은 id)
+note over Node : stop 명령은 언제든 바로 멈춘다
+@enduml

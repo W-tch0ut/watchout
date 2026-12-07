@@ -1,0 +1,107 @@
+' 가져오기 지휘자: 찾기 → 물건 앞에 가기 → 잡기 → 주인한테 가기 → 건네기 (car/fetch_flow.py, #136)
+' "지금 어느 단계를 할지"와 실패 처리만 정한다. 각 단계는 실행하는 쪽(차 노드)이 하고 step_done()으로 알린다.
+@startuml fetch-flow-classes
+skinparam classAttributeIconSize 0
+
+enum StepKind {
+    SEARCH
+    APPROACH_OBJECT
+    GRAB
+    GO_TO_OWNER
+    RELEASE
+}
+
+enum FetchState {
+    RUNNING
+    DONE
+    FAILED
+    STOPPED
+}
+
+class Step <<data>> {
+    + kind: StepKind
+    + target: str
+    + object_xy_m: tuple[float, float] | None
+}
+
+class StepResult <<data>> {
+    + ok: bool
+    + reason: str
+    + object_xy_m: tuple[float, float] | None
+    + retry: bool
+}
+
+class FetchResult <<data>> {
+    + state: FetchState
+    + reason: str
+    + holding: bool
+    + msg: str
+}
+
+class FetchFlow {
+    - _max_attempts: int
+    - _max_release_tries: int
+    - _target: str
+    - _step: Step | None
+    - _state: FetchState
+    - _attempts: int
+    - _release_tries: int
+    - _holding: bool
+    + step: Step | None
+    + state: FetchState
+    + result: FetchResult | None
+    + holding: bool
+    + start(target: str): Step
+    + stop(): None
+    + status_msg(): str
+    + step_done(result: StepResult): Step | None
+}
+
+FetchFlow --> Step : 만듦
+FetchFlow --> StepResult : 받음
+FetchFlow --> FetchResult : 만듦
+FetchFlow --> FetchState
+Step --> StepKind
+FetchResult --> FetchState
+@enduml
+
+@startuml fetch-flow-activity
+title 워치 "리모컨 가져와" 뒤 (FetchFlow)
+start
+repeat
+  :1 찾기 (ObjectSearch);
+  if (찾음?) then (아니오)
+    :not_found "리모컨을 못 찾았어요";
+    stop
+  endif
+  if (차 기준 위치 셈?) then (아니오)
+    :cannot_locate;
+    stop
+  endif
+  :2 물건 앞에 가기 (ObjectApproach);
+  if (도착?) then (아니오)
+    :cannot_reach;
+    stop
+  endif
+  :3 잡기 (팔 서비스 grab, 성완님);
+repeat while (잡기 실패 + retry + 시도 2번 안?) is (처음부터 다시)
+if (잡음?) then (아니오)
+  :grab_failed;
+  stop
+endif
+:4 주인한테 가기 (물건 듦);
+if (주인 찾음?) then (아니오)
+  :owner_not_found (들고 있음);
+  stop
+endif
+repeat
+  :5 건네기 (팔 서비스 release, 성완님);
+repeat while (아무도 안 받음 + 한 번 더?) is (다시 기다림)
+if (받음?) then (예)
+  :done "리모컨 가져왔어요";
+else
+  :not_taken (들고 있음);
+endif
+stop
+note right: 멈춤 명령은 어느 단계에서든 바로 STOPPED
+@enduml

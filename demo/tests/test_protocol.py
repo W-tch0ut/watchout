@@ -235,3 +235,9 @@ def test_default_car_name_tells_two_demo_pcs_apart():
     assert protocol.default_car_name("192.168.0.68") == "데모 로봇카(PC .68)"
     assert protocol.default_car_name("192.168.0.68") != protocol.default_car_name("192.168.0.34")
     assert protocol.default_car_name("my-pc.local") == "데모 로봇카(PC my-pc.local)"
+
+
+def test_object_approach_is_described_as_going_to_the_object():
+    args = {"target": "object", "x_cm": 100, "y_cm": -11}
+    assert protocol.describe("approach", args) == "물건 앞으로 갑니다"
+    assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"

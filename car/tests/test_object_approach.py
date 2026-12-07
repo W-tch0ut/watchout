@@ -9,13 +9,15 @@ from car.object_approach import (
     ObjectApproachConfig,
     ObjectApproachState,
     ObjectSighting,
+    finish_status,
     is_in_reach,
 )
 from car.obstacle_sensor import ObstacleReading
 
-# 예시 차: 렌즈는 차 중심 앞 10cm, 팔 받침 앞면은 5cm. 서는 자리 = 물건이 차 중심 앞 29cm.
+# 예시 차: 렌즈는 차 중심 앞 10cm, 팔 받침 앞면은 5cm. 서는 자리 = 물건이 차 중심 앞 32cm
+# (받침 앞 27cm).
 CONFIG = ObjectApproachConfig(lens_x_m=0.10, arm_base_x_m=0.05)
-STOP_X = 0.29
+STOP_X = 0.32
 
 
 def seen(x: float, y: float = 0.0, stamp: float = 0.0) -> ObjectSighting:
@@ -47,7 +49,10 @@ def test_config_needs_object_far_enough_from_lens_when_measuring():
         {"final_mps": 0.0},
         {"aligned_rad": math.radians(20)},  # 제자리 회전 기준보다 큼
         {"settle_s": 0.0},
+        {"min_turn_radps": 0.0},
+        {"min_turn_radps": 0.5},  # 최대(0.4)보다 큼
         {"lens_x_m": -0.1},
+        {"lens_x_m": 0.40, "arm_base_x_m": 0.10},  # 서면 물건이 렌즈 뒤
     ],
 )
 def test_invalid_config_is_rejected(kwargs):
@@ -97,6 +102,19 @@ def test_keeps_turning_until_aligned_before_driving():
     assert first.reason == "turn"
     assert first.linear_mps == 0.0
     assert aligned.reason == "approach"
+
+
+def test_small_turn_in_place_is_fast_enough_to_move_the_wheels():
+    # 2026-12-04 실물: 8.5° 틀어짐 → 0.22rad/s로는 바퀴가 40초 동안 거의 안 돌았다
+    approach = started()
+    slightly_left = seen(1.0, 0.15, stamp=0.1)
+    slightly_right = seen(1.0, -0.06, stamp=0.2)
+
+    left = approach.update(slightly_left, clear(0.1), now=0.1)
+    right = approach.update(slightly_right, clear(0.2), now=0.2)
+
+    assert left.angular_radps == pytest.approx(CONFIG.min_turn_radps)
+    assert right.angular_radps == pytest.approx(-CONFIG.min_turn_radps)
 
 
 def test_full_approach_stops_measures_then_sidesteps_and_creeps_in():
@@ -245,3 +263,28 @@ def test_is_in_reach_uses_arm_base_box():
     assert is_in_reach(seen(0.05 + 0.33, 0.10), CONFIG)
     assert not is_in_reach(seen(0.05 + 0.34), CONFIG)
     assert not is_in_reach(seen(STOP_X, 0.11), CONFIG)
+
+
+def test_arm_base_behind_car_center_is_allowed():
+    # 실제 차: 팔 받침 축이 차 중심 뒤 3cm (#136 floor_map) → 물건은 차 중심 앞 24cm에 선다
+    config = ObjectApproachConfig(lens_x_m=0.09, arm_base_x_m=-0.03)
+
+    assert config.stop_x_m == pytest.approx(0.24)
+    assert config.measure_from_lens_m == pytest.approx(0.40)
+
+
+def test_active_only_between_start_and_finish():
+    approach = ObjectApproach(CONFIG)
+    assert not approach.active
+
+    approach.start(0.0)
+    assert approach.active
+
+    approach.stop()
+    assert not approach.active
+
+
+def test_finish_status_tells_phone_what_happened():
+    assert finish_status("arrived") == ("arrived", "물건 앞에 왔어요")
+    assert finish_status("obstacle")[0] == "stopped"
+    assert finish_status("something_new")[0] == "idle"

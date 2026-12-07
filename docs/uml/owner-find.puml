@@ -1,0 +1,115 @@
+' 가져오기 4단계: 물건을 든 채로 워치 빛 신호를 찾아 주인에게 다가가기 (car/owner_find.py, #136)
+' "다음에 무엇을 할지"만 정한다. 빛 찾기는 성완님 arm/vision/beacon.py find_beacon, 볼 곳 순서는 plan_moves.
+@startuml owner-find-classes
+skinparam classAttributeIconSize 0
+
+enum OwnerStage {
+    SCAN
+    VERIFY
+    APPROACH
+    DONE
+    STOPPED
+}
+
+class OwnerFindConfig <<data>> {
+    + pans_deg: tuple[float, ...]
+    + tilt_deg: float
+    + car_turn_deg: float
+    + car_turns: int
+    + settle_s: float
+    + observe_s: float
+    + min_turn_deg: float
+    + fallback_to_person: bool
+    + max_run_s: float
+    + max_rechecks: int
+    + views(): list[View]
+}
+
+class OwnerFindResult <<data>> {
+    + found: bool
+    + reason: str
+    + by_beacon: bool
+    + bearing_deg: float | None
+}
+
+class OwnerFind {
+    - _cfg: OwnerFindConfig
+    - _stage: OwnerStage
+    - _views: deque[View]
+    - _view: View | None
+    - _actions: deque[Action]
+    - _bearing: float | None
+    - _by_beacon: bool
+    - _rechecks: int
+    + stage: OwnerStage
+    + result: OwnerFindResult | None
+    + by_beacon: bool
+    + observing: bool
+    + observe_from: float
+    + observe_s: float
+    + start(now: float): None
+    + stop(): None
+    + next_action(): Action | None
+    + action_done(now: float): None
+    + action_failed(): None
+    + beacon_seen(angle_deg: float | None, now: float): OwnerStage
+    + check_time(now: float): OwnerStage
+    + finish_actions(): list[Action]
+    - _face_beacon(now: float): None
+    - _verify(angle_deg: float | None, now: float): None
+    - _next_view(now: float): None
+    - _go_to_owner(turn: float | None): None
+}
+
+class View <<data>>
+class Action <<data>>
+class "object_search" as object_search_module <<module>> {
+    + plan_moves(before: View | None, after: View): list[Action]
+}
+
+OwnerFind *-- OwnerFindConfig
+OwnerFind --> OwnerStage
+OwnerFind --> OwnerFindResult : 만듦
+OwnerFind --> Action : 만듦
+OwnerFind --> object_search_module : plan_moves()
+OwnerFindConfig --> View : 만듦
+@enduml
+
+@startuml owner-find-activity
+title 물건을 잡은 뒤 주인 찾기 (OwnerFind)
+start
+:팔 high_wide로 들기 (차는 제자리);
+repeat
+  :다음 곳으로 (차 방향 0°·120°·240° × 받침 0°·+60°·-60°, 15° 위);
+  :0.5초 기다린 뒤 1.2초 동안 사진 모으기 → find_beacon;
+  if (1초에 2번 깜빡이는 빛?) then (예)
+    :방향 = 받침 각도 + 화면 속 빛 각도;
+    :팔은 든 채 받침 가운데로 → 5°보다 틀어졌으면 차 돌리기
+    (이미 정면이면 움직이지 않고 그 자리에서);
+      repeat
+        :0.5초 기다린 뒤 다시 보기 (VERIFY);
+        if (처음 다시 봤는데 빛 없음?) then (예)
+          :잘못 본 것 (다른 깜빡임) → 남은 곳 계속 둘러보기;
+          detach
+        endif
+        if (빛이 5°보다 어긋남이고 다시 보기 2번 안 씀?) then (예)
+          :어긋난 만큼 차 더 돌기;
+        else
+          break
+        endif
+      repeat while (다시 보기)
+    :팔 carry (35cm 안) (3번째도 어긋났으면 그만큼 돌고);
+    :차 노드 approach (정면의 사람 앞 0.50m);
+    :beacon (주인 앞 도착);
+    stop
+  endif
+repeat while (아직 볼 곳이 남음?) is (다음 곳)
+if (fallback_to_person?) then (예)
+  :팔 carry → 가장 가까운 사람에게 approach;
+  :nearest_person (주인이 아닐 수 있음);
+else
+  :not_found;
+endif
+:팔은 carry로 둔다 (물건을 들고 있음);
+stop
+@enduml

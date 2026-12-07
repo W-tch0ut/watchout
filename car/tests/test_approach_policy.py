@@ -58,8 +58,8 @@ def test_drives_straight_to_far_person():
 def test_slows_down_near_person():
     approach = started()
 
-    far = approach.update([person(0.9)], obstacle(), NOW)
-    near = approach.update([person(0.7)], obstacle(), NOW)
+    far = approach.update([person(0.75)], obstacle(), NOW)  # 0.8m부터 감속
+    near = approach.update([person(0.6)], obstacle(), NOW)
 
     assert 0 < near.linear_mps < far.linear_mps < DEFAULT_MAX_LINEAR_MPS
 
@@ -67,7 +67,7 @@ def test_slows_down_near_person():
 def test_arrives_and_stays_stopped():
     approach = started()
 
-    arrived = approach.update([person(0.6)], obstacle(0.6), NOW)
+    arrived = approach.update([person(0.5)], obstacle(0.5), NOW)
     later = approach.update([person(1.5)], obstacle(1.5), NOW + 1)
 
     assert arrived.is_stop
@@ -364,11 +364,11 @@ def test_does_not_arrive_when_person_was_far():
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"close_arrive_m": 0.5},
+        {"close_arrive_m": 0.4},  # 도착 거리(0.5)보다 짧으면 안 된다
         {"behind_margin_m": -0.1},
         {"max_sidesteps": -1},
         {"arrive_distance_m": 1.0, "slow_distance_m": 1.0},
-        {"max_linear_mps": 0.5},
+        {"max_linear_mps": 0.6},  # 상한 0.5
         {"max_angular_radps": 1.0},
         {"search_angular_radps": 0.6, "max_angular_radps": 0.5},
         {"aligned_rad": 0.5, "turn_in_place_rad": 0.3},

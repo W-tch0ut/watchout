@@ -13,6 +13,9 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
   명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
+- 물건 앞에 가기 (#169): approach + target "object" + x_cm·y_cm(차 중심 기준 물건 위치)를 받으면
+  그 위치를 /odom으로 기억하며 다가가 팔이 잡을 자리에 선다 (car/object_memory.py,
+  car/object_approach.py). 물건보다 10cm 넘게 가까운 것만 장애물로 본다.
 - 하우스(집): go_home이나 "일이 끝나고 조용하면"(car/auto_home.py) 집으로 간다.
   보낸 속도와 /imu 자이로로 위치를 기억하고 벽의 마커로 고친다 (car/home_return.py,
   car/home_marker.py, car/gyro_yaw.py). 마커 앞에서 180° 돌아 후면주차하므로
@@ -37,6 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import signal
 import socket
@@ -46,6 +50,7 @@ import time
 import paho.mqtt.client as mqtt
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
@@ -107,12 +112,15 @@ from car.motion import (
     plan_motion,
     unsupported_message,
 )
+from car.object_approach import ObjectApproach, ObjectApproachConfig, finish_status
+from car.object_memory import OdomPose, RememberedObject, parse_object_goal, yaw_from_quaternion
 from car.stop_policy import StopPolicy
 from demo import protocol
 
 CMD_VEL_TOPIC = "/controller/cmd_vel"
 COLOR_TOPIC = f"{CAMERA_NS}/rgb0/image"
 COLOR_INFO_TOPIC = f"{CAMERA_NS}/rgb0/camera_info"
+ODOM_TOPIC = "/odom"  # nav_msgs/Odometry, 바퀴 + 자이로 (ekf, 약 68Hz)
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
@@ -122,6 +130,9 @@ MARKER_PERIOD_S = 0.1  # 집 마커는 0.1초에 한 번만, 필요할 때만 �
 # 차 중심 → 컬러 카메라 렌즈 앞쪽 거리. 2026-12-03 줄자로 8~10cm → 가운데 9cm.
 # 다르면 --lens-x-m으로 바꾼다.
 DEFAULT_LENS_X_M = 0.09
+# 차 중심 → 팔 받침 축. 받침 축은 차 중심 뒤 3cm (#136 floor_map 실물 보정).
+DEFAULT_ARM_BASE_X_M = -0.03
+OBJECT_TARGET = "object"  # approach의 target: 사람(user) 대신 바닥 물건 (#169)
 GO_HOME = protocol.Command(cmd="go_home", source="", gesture=None, ts=0)
 
 
@@ -217,16 +228,27 @@ class WatchOutCarNode(Node):
         self._auto_home = AutoHome(args.home_after_s)
         self._last_sent = (0.0, 0.0, 0.0)  # 마지막으로 보낸 속도 (위치 기억용)
         self._last_sent_at = time.monotonic()
+        # 자이로로 잰 지난 tick의 회전 속도 (회전을 각도로 멈추는 데 씀, 모르면 None)
+        self._yaw_rate: float | None = None
         self._color_info: CameraIntrinsics | None = None
         self._marker_at = 0.0
         self._marker_stats = MarkerLookStats()  # 집에 한 번 가는 동안
         self._marker = self._make_marker_detector(args)
+        # 물건 앞에 가기 (#169)
+        self._odom: OdomPose | None = None
+        self._object = ObjectApproach(
+            ObjectApproachConfig(lens_x_m=args.lens_x_m, arm_base_x_m=args.arm_base_x_m)
+        )
+        self._object_goal: RememberedObject | None = None
+        self._object_cmd: protocol.Command | None = None
+        self._object_reason = ""  # 마지막으로 로그에 남긴 판단 이유 (바뀔 때만 남긴다)
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
         self.create_subscription(CameraInfo, COLOR_INFO_TOPIC, self._on_color_info, QUEUE_DEPTH)
         self.create_subscription(Image, DEPTH_TOPIC, self._on_depth, QUEUE_DEPTH)
         self.create_subscription(Image, COLOR_TOPIC, self._on_color, QUEUE_DEPTH)
+        self.create_subscription(Odometry, ODOM_TOPIC, self._on_odom, QUEUE_DEPTH)
         if self._gyro is not None:
             self.create_subscription(Imu, IMU_TOPIC, self._on_imu, qos_profile_sensor_data)
         self.create_timer(CONTROL_PERIOD_S, self._on_timer)
@@ -268,6 +290,12 @@ class WatchOutCarNode(Node):
     def _on_imu(self, msg: Imu) -> None:
         with self._lock:
             self._gyro.on_imu(msg.angular_velocity.z, time.monotonic())
+
+    def _on_odom(self, msg: Odometry) -> None:
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        pose = OdomPose(p.x, p.y, yaw_from_quaternion(q.x, q.y, q.z, q.w), time.monotonic())
+        with self._lock:
+            self._odom = pose
 
     def _on_color_info(self, msg: CameraInfo) -> None:
         if self._color_info is None:
@@ -319,6 +347,8 @@ class WatchOutCarNode(Node):
         now = time.monotonic()
         tick: Tick | None = None
         home_done: str | None = None
+        object_done: str | None = None
+        object_step: str | None = None
         new_stage: HomeState | None = None
         with self._lock:
             reading = self._sensor.latest()
@@ -330,8 +360,17 @@ class WatchOutCarNode(Node):
                     self._home_stage = None
                 elif self._home.state is not self._home_stage:
                     self._home_stage = new_stage = self._home.state
+            elif self._object.active:
+                seen = self._object_goal.sighting(self._odom, now)
+                cmd = self._object.update(seen, reading, now)
+                out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
+                if not self._object.active:
+                    object_done = self._object.finish_reason
+                elif cmd.reason != self._object_reason:
+                    self._object_reason = cmd.reason
+                    object_step = _describe_object_step(cmd.reason, seen, reading)
             else:
-                tick = self._driver.tick(reading, now)
+                tick = self._driver.tick(reading, now, yaw_rate=self._yaw_rate)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
             arm_lost = self._handoff.check(now)
             if not arm_lost:
@@ -353,8 +392,12 @@ class WatchOutCarNode(Node):
         self._send(*out)
         if new_stage is not None:
             self._on_home_stage(new_stage)
+        if object_step is not None:
+            log(self, f"approach object: {object_step}")
         if home_done is not None:
             self._on_home_finished(home_done)
+        elif object_done is not None:
+            self._on_object_finished(object_done)
         elif tick is not None and tick.finished is not None:
             self._on_motion_finished(tick)
         if go_home:
@@ -374,6 +417,7 @@ class WatchOutCarNode(Node):
             if self._gyro.flipped and not was_flipped:
                 log(self, "imu yaw sign looked reversed → flipped (set --imu-yaw-sign -1)")
         self._tracker.advance(vx, vy, wz, now - self._last_sent_at, yaw_rate=yaw)
+        self._yaw_rate = yaw
         self._last_sent = out
         self._last_sent_at = now
 
@@ -382,6 +426,7 @@ class WatchOutCarNode(Node):
         return (
             self._driver.active is not None
             or self._home.active
+            or self._object.active
             or self._handoff.active
             or self._fall_busy.locked()
         )
@@ -389,7 +434,11 @@ class WatchOutCarNode(Node):
     def _on_motion_finished(self, tick: Tick) -> None:
         # 로그를 먼저 남긴다: set()하면 낙상 흐름이 바로 깨어나 y/n 질문을 띄우므로,
         # 순서가 바뀌면 질문 뒤에 이 줄이 끼어들어 터미널이 헷갈린다.
-        log(self, f"motion finished: {tick.finished.value} ({tick.reason})")
+        turned = ""
+        if tick.motion is not None and tick.motion.angle_rad:
+            with self._lock:
+                turned = f", turned {math.degrees(self._driver.turned_rad):+.1f}°"
+        log(self, f"motion finished: {tick.finished.value} ({tick.reason}{turned})")
         self._motion_done.set()
         if self._fall_busy.locked():
             return  # 낙상 확인 중에는 상태를 낙상 흐름이 보낸다
@@ -424,8 +473,10 @@ class WatchOutCarNode(Node):
         with self._lock:
             self._driver.stop()
             self._home.stop()
+            self._object.stop()
             self._active_cmd = None
             self._home_cmd = None
+            self._object_cmd = None
             self._record_sent((0.0, 0.0, 0.0), time.monotonic())
         self._motion_done.set()
         for _ in range(FINAL_STOP_REPEAT):
@@ -509,6 +560,9 @@ class WatchOutCarNode(Node):
         if cmd.cmd == "go_home":
             self._start_home(cmd)
             return
+        if cmd.cmd == "approach" and cmd.args.get("target") == OBJECT_TARGET:
+            self._start_object(cmd)
+            return
         motion = plan_motion(cmd, self._limits, skip_obstacle_check=skip)
         if motion is None:
             self._status("idle", unsupported_message(cmd), cmd_id)
@@ -523,8 +577,49 @@ class WatchOutCarNode(Node):
         with self._lock:
             self._home.stop()
             self._home_cmd = None
+            self._object.stop()
+            self._object_cmd = None
             self._driver.start(motion, time.monotonic())
             self._active_cmd = cmd
+
+    # ---------- 물건 앞에 가기 (#169) ----------
+
+    def _start_object(self, cmd: protocol.Command) -> None:
+        cmd_id = _cmd_id(cmd)
+        goal = parse_object_goal(cmd.args)
+        if goal is None:
+            self._status("idle", "물건 위치(x_cm·y_cm)가 없거나 너무 멀어요", cmd_id)
+            return
+        now = time.monotonic()
+        with self._lock:
+            odom = self._odom
+            remembered = None if odom is None else RememberedObject(*goal, odom)
+            started = remembered is not None and remembered.sighting(odom, now) is not None
+            if started:
+                self._driver.stop()
+                self._active_cmd = None
+                self._home.stop()
+                self._home_cmd = None
+                self._object_goal = remembered
+                self._object.start(now)
+                self._object_cmd = cmd
+                self._object_reason = ""
+        if not started:
+            self.get_logger().warn(f"no fresh {ODOM_TOPIC} → object approach refused")
+            self._status("idle", "차 위치 기록(/odom)이 없어 물건 앞에 못 가요", cmd_id)
+            return
+        x_m, y_m = goal
+        log(self, f"approach object ({cmd.source or 'app'}) → front {x_m:.2f} m, left {y_m:.2f} m")
+        self._status("moving", "물건 앞으로 가요", cmd_id)
+
+    def _on_object_finished(self, reason: str) -> None:
+        with self._lock:
+            cmd, self._object_cmd = self._object_cmd, None
+            seen = self._object_goal.sighting(self._odom, time.monotonic(), max_age_s=1.0)
+        where = "" if seen is None else f", object now front {seen.x_m:.2f} m left {seen.y_m:.2f} m"
+        log(self, f"approach object finished: {reason}{where}")
+        state, msg = finish_status(reason)
+        self._status(state, msg, _cmd_id(cmd))
 
     # ---------- 하우스(집) ----------
 
@@ -538,6 +633,8 @@ class WatchOutCarNode(Node):
             if not already:
                 self._driver.stop()
                 self._active_cmd = None
+                self._object.stop()
+                self._object_cmd = None
                 self._home.start(
                     time.monotonic(),
                     self._tracker.pose_known,
@@ -655,6 +752,13 @@ class WatchOutCarNode(Node):
         self.mqtt.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
 
 
+def _describe_object_step(reason: str, seen, reading) -> str:
+    """물건 앞에 가기 판단 이유가 바뀔 때 남길 한 줄 (왜 서 있는지 실물 시험에서 보려고)."""
+    where = "object unseen" if seen is None else f"object {seen.x_m:.2f}/{seen.y_m:+.2f} m"
+    ahead = "no depth" if reading is None else f"center {reading.center_m}"
+    return f"{reason} ({where}, {ahead})"
+
+
 def _cmd_id(cmd: protocol.Command | None) -> str | None:
     """명령에 붙은 id (끝났을 때 같은 id로 답한다). 없으면 None."""
     if cmd is None:
@@ -685,6 +789,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--camera-pitch-deg", type=float, default=DEFAULT_CAMERA_PITCH_DEG)
     p.add_argument(
         "--lens-x-m", type=float, default=DEFAULT_LENS_X_M, help="차 중심 → 컬러 렌즈 앞 거리"
+    )
+    p.add_argument(
+        "--arm-base-x-m",
+        type=float,
+        default=DEFAULT_ARM_BASE_X_M,
+        help="차 중심 → 팔 받침 축 앞 거리 (뒤면 음수). 물건 앞에 가기(#169)의 서는 자리",
     )
     p.add_argument(
         "--home-after-s",

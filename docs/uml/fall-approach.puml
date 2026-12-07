@@ -1,0 +1,99 @@
+' 낙상: 팔을 든 채 손목 카메라로 보며 쓰러진 사람에게 다가가기 (car/fall_approach.py, #46)
+' 모터·카메라에 접근하지 않는다. 사람 상자와 장애물 거리를 받아 속도만 돌려준다.
+@startuml fall-approach-classes
+skinparam classAttributeIconSize 0
+
+enum FallApproachState {
+    IDLE
+    DRIVING
+    ARRIVED
+    BLOCKED
+    DISTANCE_LIMIT
+    LOST
+    TIME_LIMIT
+    STOPPED
+}
+
+class FallApproachConfig <<data>> {
+    + image_width_px: int
+    + hfov_deg: float
+    + arrive_distance_m: float
+    + min_head_keypoint: float
+    + drive_mps: float
+    + max_distance_m: float
+    + max_angular_radps: float
+    + turn_gain: float
+    + turn_in_place_deg: float
+    + aligned_deg: float
+    + sighting_max_age_s: float
+    + lost_timeout_s: float
+    + obstacle_max_age_s: float
+    + obstacle_stop_m: float
+    + max_run_s: float
+}
+
+class FallApproachCommand <<data>> {
+    + linear_mps: float
+    + angular_radps: float
+    + reason: str
+    + is_stop: bool
+}
+
+class FallApproach {
+    - _cfg: FallApproachConfig
+    - _state: FallApproachState
+    - _driven_m: float
+    + state: FallApproachState
+    + finished: bool
+    + driven_m: float
+    + start(now: float): None
+    + stop(): FallApproachCommand
+    + update(person: PoseObservation | None, obstacle: ObstacleReading | None, now: float): FallApproachCommand
+    + bearing_deg(person: PoseObservation): float
+    + head_x(person: PoseObservation): float | None
+    + aim_x(person: PoseObservation): float
+}
+
+class PoseObservation <<data>>
+class ObstacleReading <<data>>
+
+FallApproach *-- FallApproachConfig
+FallApproach --> FallApproachState
+FallApproach --> FallApproachCommand : 만듦
+FallApproach --> PoseObservation : 받음
+FallApproach --> ObstacleReading : 받음
+@enduml
+
+@startuml fall-approach-activity
+title 사진·장애물 한 번마다 (FallApproach.update)
+start
+if (사람이 0.5초 안에 보였나?) then (아니오)
+  if (1.5초 넘게 못 봄?) then (예)
+    :LOST, 멈춤;
+    stop
+  endif
+  :서서 기다림;
+  stop
+endif
+if (머리(코·눈·귀) 보임?) then (예)
+  :겨냥 = 머리;
+else
+  :겨냥 = 몸 상자 가운데;
+endif
+if (겨냥한 곳이 화면 가운데에서 10°보다 틀어짐?) then (예)
+  :제자리에서 돌기;
+  stop
+endif
+if (깊이 카메라 앞 거리 1m 안?) then (예)
+  :ARRIVED, 멈춤 (사람 앞 1m);
+  stop
+elseif (위쪽 장애물 0.40m 안?) then (예)
+  :BLOCKED, 멈춤;
+  stop
+elseif (보낸 속도 × 시간 3m?) then (예)
+  :DISTANCE_LIMIT, 멈춤;
+  stop
+endif
+:0.15m/s로 앞으로 (3°보다 틀어졌으면 돌면서);
+stop
+@enduml

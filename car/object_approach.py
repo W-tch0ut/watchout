@@ -4,7 +4,7 @@
 3 잡기 · 5 건네기는 팔 쪽). 모터·카메라에 접근하지 않는다. 물건 위치(ObjectSighting)와
 장애물 거리(ObstacleReading)를 받아 "앞 속도, 옆 속도, 회전 속도, 이유"만 돌려준다.
 
-서는 자리 (성완님 값): 물건이 팔 받침 앞 24cm, 좌우 가운데.
+서는 자리: 물건이 팔 받침 앞 27cm, 좌우 가운데 (성완님이 정한 닿는 칸 15~33cm 안).
 깊이 카메라는 15~20cm 안을 못 재므로 끝까지 보면서 갈 수 없다. 그래서
 1. 물건 쪽으로 돌고 (align)
 2. 남은 거리가 measure_remaining_m이 될 때까지 다가간 뒤 멈추고 (drive)
@@ -25,8 +25,11 @@ from enum import Enum
 
 from car.obstacle_sensor import ObstacleReading
 
-# 성완님(팔) 값, 2026-12-02: 팔이 바닥에서 닿는 칸은 받침 앞 15~33cm, 좌우 ±10cm. 목표는 그 가운데.
-DEFAULT_TARGET_FROM_BASE_M = 0.24
+# 성완님(팔) 값, 2026-12-02: 팔이 바닥에서 닿는 칸은 받침 앞 15~33cm, 좌우 ±10cm.
+# 처음 목표는 그 가운데(24cm)였는데 인형 가운데가 렌즈 앞 15~16cm에 와서 너무 가까웠다 → 27cm
+# (2026-12-07 사용자 결정). 위치는 상자 아래쪽 가운데(바닥에 닿는 앞쪽 끝)로 재서, 물건 가운데는
+# 그보다 몇 cm 더 멀다: 앞쪽 끝이 렌즈 앞 15cm면 인형 가운데는 약 18~19cm(받침에서 약 31cm).
+DEFAULT_TARGET_FROM_BASE_M = 0.27
 REACH_MIN_FROM_BASE_M = 0.15
 REACH_MAX_FROM_BASE_M = 0.33
 REACH_HALF_WIDTH_M = 0.10
@@ -41,6 +44,9 @@ MAX_DRIVE_MPS = 0.20
 DEFAULT_FINAL_MPS = 0.05
 MAX_FINAL_MPS = 0.10
 DEFAULT_MAX_ANGULAR_RADPS = 0.4
+# 제자리에서 돌 때 이보다 느리면 바퀴가 거의 안 돈다 (2026-12-04 실물: 0.22rad/s로 40초 동안 약 1°).
+# 집 찾기 회전(0.4rad/s)은 잘 돈다.
+DEFAULT_MIN_TURN_RADPS = 0.4
 DEFAULT_TURN_GAIN = 1.5
 # 방향이 이보다 틀어지면 앞으로 가지 않고 제자리에서 돈다.
 DEFAULT_TURN_IN_PLACE_RAD = math.radians(10)
@@ -90,12 +96,13 @@ class ObjectApproachConfig:
     lens_x_m: float
     """차 중심에서 깊이 카메라 렌즈까지 앞쪽 거리."""
     arm_base_x_m: float
-    """차 중심에서 팔 받침 앞면까지 앞쪽 거리."""
+    """차 중심에서 팔 받침 축까지 앞쪽 거리. 받침이 중심보다 뒤면 음수 (실제 차 -0.03, #136)."""
     target_from_base_m: float = DEFAULT_TARGET_FROM_BASE_M
     measure_remaining_m: float = DEFAULT_MEASURE_REMAINING_M
     drive_mps: float = DEFAULT_DRIVE_MPS
     final_mps: float = DEFAULT_FINAL_MPS
     max_angular_radps: float = DEFAULT_MAX_ANGULAR_RADPS
+    min_turn_radps: float = DEFAULT_MIN_TURN_RADPS
     turn_gain: float = DEFAULT_TURN_GAIN
     turn_in_place_rad: float = DEFAULT_TURN_IN_PLACE_RAD
     aligned_rad: float = DEFAULT_ALIGNED_RAD
@@ -113,8 +120,10 @@ class ObjectApproachConfig:
     max_run_s: float = DEFAULT_MAX_RUN_S
 
     def __post_init__(self) -> None:
-        if self.lens_x_m < 0 or self.arm_base_x_m < 0:
-            raise ValueError("lens_x_m and arm_base_x_m must not be negative")
+        if self.lens_x_m < 0:
+            raise ValueError("lens_x_m must not be negative")
+        if self.stop_x_m <= self.lens_x_m:
+            raise ValueError("the object must stay in front of the lens when the car stops")
         if not REACH_MIN_FROM_BASE_M <= self.target_from_base_m <= REACH_MAX_FROM_BASE_M:
             raise ValueError("target_from_base_m must be inside the arm reach")
         if not 0 < self.measure_remaining_m <= self.max_final_forward_m:
@@ -127,6 +136,8 @@ class ObjectApproachConfig:
             raise ValueError(f"drive_mps must be in (0, {MAX_DRIVE_MPS}]")
         if not 0 < self.final_mps <= MAX_FINAL_MPS:
             raise ValueError(f"final_mps must be in (0, {MAX_FINAL_MPS}]")
+        if not 0 < self.min_turn_radps <= self.max_angular_radps:
+            raise ValueError("need 0 < min_turn_radps <= max_angular_radps")
         if not 0 <= self.aligned_rad < self.turn_in_place_rad:
             raise ValueError("need 0 <= aligned_rad < turn_in_place_rad")
         positives = (
@@ -226,6 +237,11 @@ class ObjectApproach:
         return self._state
 
     @property
+    def active(self) -> bool:
+        """다가가는 중이면 True (start() 뒤, 끝나거나 멈추기 전)."""
+        return self._state not in _FINISHED
+
+    @property
     def finish_reason(self) -> str:
         """끝난 이유 (arrived, lost, obstacle, too_close, too_far, time_limit, stopped 등)."""
         return self._finish_reason
@@ -276,9 +292,9 @@ class ObjectApproach:
             return _stop("settle")
         if abs(bearing) > cfg.turn_in_place_rad:
             self._state = ObjectApproachState.ALIGN
-            return ObjectCommand(0.0, 0.0, self._turn_speed(bearing), "turn")
+            return ObjectCommand(0.0, 0.0, self._turn_in_place_speed(bearing), "turn")
         if self._state is ObjectApproachState.ALIGN and abs(bearing) > cfg.aligned_rad:
-            return ObjectCommand(0.0, 0.0, self._turn_speed(bearing), "turn")
+            return ObjectCommand(0.0, 0.0, self._turn_in_place_speed(bearing), "turn")
         self._state = ObjectApproachState.DRIVE
 
         blocked = self._blocking_obstacle(sighting, obstacle, now)
@@ -351,6 +367,11 @@ class ObjectApproach:
         limit = self._cfg.max_angular_radps
         return max(-limit, min(limit, self._cfg.turn_gain * bearing_rad))
 
+    def _turn_in_place_speed(self, bearing_rad: float) -> float:
+        """제자리 회전: 바퀴가 실제로 돌 만큼은 빠르게 (min_turn_radps 이상)."""
+        speed = self._turn_speed(bearing_rad)
+        return math.copysign(max(abs(speed), self._cfg.min_turn_radps), bearing_rad)
+
     def _is_fresh(self, sighting: ObjectSighting | None, now: float) -> bool:
         return sighting is not None and now - sighting.stamp <= self._cfg.sighting_max_age_s
 
@@ -368,3 +389,19 @@ def is_in_reach(sighting: ObjectSighting, config: ObjectApproachConfig) -> bool:
         REACH_MIN_FROM_BASE_M <= from_base <= REACH_MAX_FROM_BASE_M
         and abs(sighting.y_m) <= REACH_HALF_WIDTH_M
     )
+
+
+# 끝난 이유 → 폰에 보낼 (state, msg). 차 노드가 쓴다 (#169).
+_FINISH_STATUS = {
+    "arrived": ("arrived", "물건 앞에 왔어요"),
+    "obstacle": ("stopped", "물건 앞에 다른 장애물이 있어 멈췄어요"),
+    "out_of_range": ("idle", "물건이 팔이 닿는 자리에서 너무 벗어나 멈췄어요"),
+    "lost": ("idle", "물건 위치를 놓쳐 멈췄어요"),
+    "time_limit": ("idle", "물건 앞에 가는 시간이 지나 멈췄어요"),
+    "stopped": ("idle", "멈췄어요"),
+}
+
+
+def finish_status(reason: str) -> tuple[str, str]:
+    """끝난 이유에 맞는 status의 state와 msg."""
+    return _FINISH_STATUS.get(reason, ("idle", f"물건 앞에 가기를 그만뒀어요 ({reason})"))

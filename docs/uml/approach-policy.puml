@@ -309,7 +309,7 @@ if (방향이 20도보다 틀어짐?) then (예)
   endif
 elseif (사람 거리 모름?) then (예)
   :방향만 맞추기 (no_distance);
-elseif (60cm 안?) then (예)
+elseif (50cm 안?) then (예)
   :도착, 멈춤 (arrived);
 elseif (앞 40cm 안이 막혔고 사람이 장애물보다 20cm 이상 뒤?) then (예)
   if (옆걸음 3번 다 씀 또는 양쪽 다 막힘?) then (예)
@@ -318,7 +318,7 @@ elseif (앞 40cm 안이 막혔고 사람이 장애물보다 20cm 이상 뒤?) th
     :더 빈 쪽으로 옆걸음 시작 (sidestep)\n비슷하면 사람 쪽, 차 옆에 장애물이 있는 쪽은 뺌;
   endif
 else
-  :다가가기 (approach)\n1m부터 감속, 앞 장애물은 StopPolicy로 감속·멈춤\n차 옆에 장애물이 있는 쪽으로는 꺾지 않음;
+  :다가가기 (approach)\n0.8m부터 감속(최소 50%), 앞 장애물은 StopPolicy로 감속·멈춤\n차 옆에 장애물이 있는 쪽으로는 꺾지 않음;
 endif
 stop
 @enduml

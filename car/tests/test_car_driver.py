@@ -1,5 +1,6 @@
 """움직임 → 바퀴 속도 테스트 (#82). 가짜 장애물 판단과 실제 StopPolicy(#80)로 확인한다."""
 
+import math
 from dataclasses import dataclass
 
 import pytest
@@ -137,3 +138,86 @@ def test_forward_without_obstacle_check_ignores_blocking():
 
     assert t.linear_x == pytest.approx(0.05)
     assert t.finished is None
+
+
+# ---------- 회전은 실제로 돈 각도로 멈춘다 (자이로, 2026-12-07) ----------
+
+LEFT_90 = Motion(MotionKind.TURN, 0.0, 1.0, math.pi / 2, "왼쪽으로 90°", angle_rad=math.pi / 2)
+
+
+def spin(driver, rate_for, start=0.0, step=0.1, until=10.0):
+    """0.1초마다 tick. rate_for(보낸 회전 속도) → 자이로가 잰 속도. 끝난 Tick과 보낸 속도들."""
+    sent, wz, now = [], 0.0, start
+    while now < until:
+        now = round(now + step, 6)
+        t = driver.tick(None, now, yaw_rate=rate_for(wz))
+        if t.finished is not None:
+            return t, sent
+        wz = t.angular_z
+        sent.append(wz)
+    raise AssertionError("turn did not finish")
+
+
+def test_turn_stops_when_gyro_says_the_angle_is_reached():
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+
+    t, sent = spin(d, lambda wz: wz)
+
+    assert t.finished is Finish.REACHED and t.is_stop
+    assert math.degrees(d.turned_rad) == pytest.approx(90.0, abs=2.5)
+    assert sent[0] == pytest.approx(1.0)
+    assert sent[-1] == pytest.approx(0.4)  # 끝에서 천천히 (최소 0.4)
+
+
+def test_slipping_wheels_turn_longer_instead_of_stopping_short():
+    # 바퀴가 미끄러져 보낸 속도의 70%만 돈다 → 시간만 보면 63°에서 멈췄을 것
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+
+    t, sent = spin(d, lambda wz: 0.7 * wz)
+
+    assert t.finished is Finish.REACHED
+    assert math.degrees(d.turned_rad) == pytest.approx(90.0, abs=2.5)
+    assert len(sent) * 0.1 > LEFT_90.duration_s
+
+
+def test_right_turn_uses_negative_angle():
+    right_30 = Motion(MotionKind.TURN, 0.0, -1.0, math.pi / 6, "오른쪽", angle_rad=-math.pi / 6)
+    d = CarDriver(FakeGate())
+    d.start(right_30, 0.0)
+
+    t, sent = spin(d, lambda wz: wz)
+
+    assert t.finished is Finish.REACHED
+    assert all(wz < 0 for wz in sent)
+    assert math.degrees(d.turned_rad) == pytest.approx(-30.0, abs=2.5)
+
+
+def test_without_gyro_turn_uses_the_sent_speed():
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+
+    t, _ = spin(d, lambda wz: None)
+
+    assert t.finished is Finish.REACHED
+    assert math.degrees(d.turned_rad) == pytest.approx(90.0, abs=2.5)
+
+
+def test_stalled_wheels_end_the_turn_by_time():
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+
+    t, sent = spin(d, lambda wz: 0.0)
+
+    assert t.finished is Finish.TIME_UP
+    assert len(sent) * 0.1 == pytest.approx(LEFT_90.duration_s * 2 + 1.0, abs=0.15)
+
+
+def test_stop_beats_a_gyro_turn():
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+    d.tick(None, 0.1, yaw_rate=0.0)
+    d.start(STOP, 0.2)
+
+    assert d.tick(None, 0.3, yaw_rate=1.0).is_stop
