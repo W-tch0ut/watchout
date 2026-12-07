@@ -1,6 +1,6 @@
 """하우스(집) 마커를 찾아 차 기준 위치·방향으로 바꾼다 (하우스 복귀).
 
-하우스 안쪽 뒷벽에 인쇄한 ArUco 마커(4x4_50, id 0, 한 변 8cm)를 붙인다.
+하우스 안쪽 뒷벽에 인쇄한 ArUco 마커(4x4_50, id 0, 한 변 17cm, A4 한 장)를 붙인다.
 차 앞 컬러 카메라 사진에서 마커 네 꼭짓점을 찾고(OpenCV aruco), 한 변 길이를 알고 있으니
 solvePnP로 "카메라에서 마커까지의 위치·기울기"를 구한다. 그 값을 차 기준
 (차 중심, x 앞 +, y 왼쪽 +, 회전 왼쪽 +)으로 바꿔 MarkerSighting으로 돌려준다.
@@ -28,8 +28,10 @@ from car.depth_obstacle import CameraIntrinsics
 
 MARKER_DICT = "DICT_4X4_50"
 DEFAULT_MARKER_ID = 0
-# 인쇄한 마커의 검은 테두리 바깥 한 변. 집 안 20cm 앞에서도 화면에 다 들어오는 크기.
-DEFAULT_MARKER_SIZE_M = 0.08
+# 인쇄한 마커의 검은 테두리 바깥 한 변. A4 한 장을 꽉 채운 크기(tools/make_home_marker_sheet.py).
+# 8cm는 약 1.5m까지만 읽혀(2026-12-04 실제 차) 4m × 4m 방 어디서든 보이게 키웠다
+# (가상 카메라 640×480 시험: 약 3~4m). 돌기 지점(렌즈에서 약 0.41m)에서도 화면에 다 들어온다.
+DEFAULT_MARKER_SIZE_M = 0.17
 
 
 @dataclass(frozen=True)

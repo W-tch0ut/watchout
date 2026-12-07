@@ -65,11 +65,20 @@ DEFAULT_SEARCH_LOOK_S = 0.8  # 서서 보는 시간 (카메라 약 5장/초 → 
 # 출발 전에 이 안에 본 마커가 없으면, 기억을 믿기 전에 먼저 둘러본다 (손으로 옮겼거나 바퀴가
 # 미끄러져 기억이 틀렸을 수 있다). 한 바퀴 돌아도 못 찾을 때만 기억으로 간다.
 DEFAULT_FRESH_FIX_S = 3.0
+# 둘러봐도 안 보이고 기억도 없으면, 둘러보며 잰 앞 거리 중 가장 넓게 빈 쪽으로 이만큼 가서 다시
+# 둘러본다 (4m × 4m 방 구석에서도 방 가운데 쪽으로 나오면 마커가 보인다). 최대 몇 번까지.
+DEFAULT_EXPLORE_M = 1.0
+DEFAULT_MAX_EXPLORES = 2
+DEFAULT_EXPLORE_MIN_OPEN_M = 0.9  # 이만큼도 안 비었으면 가지 않는다 (멈춤 거리 0.40m + 0.5m)
+# 앞에서 장애물을 못 찾았고(None) 모름 비율도 낮으면 "이만큼은 비었다"고 본다 (깊이 카메라 범위)
+_OPEN_FAR_M = 2.0
+_MAX_UNKNOWN_FOR_OPEN = 0.5
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
 DEFAULT_OBSTACLE_STOP_M = 0.40
 # 목표 지점 너머 장애물은 무시한다: 도착했을 때 렌즈 앞에 이만큼은 남아야 한다
 DEFAULT_MIN_CLEARANCE_M = 0.15
-DEFAULT_MAX_RUN_S = 120.0  # 먼저 둘러보기(약 25초) + 가는 길 + 한 번 더 찾기까지
+# 둘러보기(한 번 약 25초) × 최대 4번(처음·넓은 쪽 2번·입구) + 가는 길
+DEFAULT_MAX_RUN_S = 180.0
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
 DEFAULT_FIX_GAIN = 0.4
 # 어디인지 모르고 켰을 때(--home-start unknown) 첫 방향은 마커 각도로 정할 수밖에 없다.
@@ -118,6 +127,9 @@ class HomeConfig:
     search_step_rad: float = DEFAULT_SEARCH_STEP_RAD
     search_look_s: float = DEFAULT_SEARCH_LOOK_S
     fresh_fix_s: float = DEFAULT_FRESH_FIX_S
+    explore_m: float = DEFAULT_EXPLORE_M
+    max_explores: int = DEFAULT_MAX_EXPLORES
+    explore_min_open_m: float = DEFAULT_EXPLORE_MIN_OPEN_M
     obstacle_max_age_s: float = DEFAULT_OBSTACLE_MAX_AGE_S
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     min_clearance_m: float = DEFAULT_MIN_CLEARANCE_M
@@ -148,6 +160,8 @@ class HomeConfig:
             self.search_step_rad,
             self.search_look_s,
             self.fresh_fix_s,
+            self.explore_m,
+            self.explore_min_open_m,
             self.obstacle_max_age_s,
             self.obstacle_stop_m,
             self.max_run_s,
@@ -156,6 +170,10 @@ class HomeConfig:
             raise ValueError("speeds, distances, gains and times must be positive")
         if not 0 <= self.aligned_rad < self.turn_in_place_rad:
             raise ValueError("need 0 <= aligned_rad < turn_in_place_rad")
+        if self.max_explores < 0:
+            raise ValueError("max_explores must not be negative")
+        if self.explore_min_open_m <= self.obstacle_stop_m:
+            raise ValueError("explore_min_open_m must be larger than obstacle_stop_m")
         if self.max_align_rounds < 1:
             raise ValueError("max_align_rounds must be at least 1")
         if self.back_m * 100 > MAX_BACKWARD_CM:
@@ -355,6 +373,7 @@ class HomeState(Enum):
     FACE_WALL = "face_wall"
     SETTLE = "settle"
     SEARCH = "search"
+    EXPLORE = "explore"
     APPROACH = "approach"
     TURN = "turn"
     BACK = "back"
@@ -416,6 +435,11 @@ class HomeReturn:
         self._search_sign = 1.0
         self._search_fallback = False  # 둘러봐도 못 찾으면 기억으로 입구에 간다
         self._relocalize = False  # 이번 집 가기는 기억을 믿지 않고 마커로 다시 잡는다
+        self._explores = 0  # 넓은 쪽으로 가 본 횟수
+        self._openness: dict[int, tuple[float, float]] = {}  # 서서 본 칸 → (방향, 빈 거리)
+        self._explore_heading = 0.0
+        self._explore_from = (0.0, 0.0)
+        self._explore_dist = 0.0
         self._settle_counts = True  # 이번 서서 재기를 "맞추기 시도"로 셀까 (찾은 직후는 안 셈)
         self._finish_reason = "idle"
         self._align_error: tuple[float, float] | None = None
@@ -466,6 +490,7 @@ class HomeReturn:
         self._finish_reason = ""
         self._align_error = None
         self._relocalize = False
+        self._explores = 0
         if pose_known and now - last_fix_at <= self._cfg.fresh_fix_s:
             self._state = HomeState.TO_ENTRY
             return
@@ -491,7 +516,8 @@ class HomeReturn:
             HomeState.TO_ENTRY: lambda: self._to_entry(pose, obstacle, now),
             HomeState.FACE_WALL: lambda: self._face_wall(pose, now),
             HomeState.SETTLE: lambda: self._settle(pose, last_fix_at, now),
-            HomeState.SEARCH: lambda: self._search(pose, last_fix_at, now),
+            HomeState.SEARCH: lambda: self._search(pose, last_fix_at, obstacle, now),
+            HomeState.EXPLORE: lambda: self._explore(pose, last_fix_at, obstacle, now),
             HomeState.APPROACH: lambda: self._approach(pose, last_fix_at, now),
             HomeState.TURN: lambda: self._turn_around(pose),
             HomeState.BACK: lambda: self._back(pose),
@@ -567,13 +593,18 @@ class HomeReturn:
             return _stop("approach")
         return self._finish(HomeState.LOST, "cannot_align")
 
-    def _search(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
+    def _found(self, now: float) -> HomeCommand:
+        self._state = HomeState.SETTLE  # 찾았다 → 서서 다시 잰다
+        self._phase_from = now
+        self._settle_counts = False  # 입구가 아닌 데서 잰 것이라 맞추기 시도로 세지 않는다
+        return _stop("found")
+
+    def _search(
+        self, pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float
+    ) -> HomeCommand:
         cfg = self._cfg
         if last_fix_at >= self._phase_from:
-            self._state = HomeState.SETTLE  # 찾았다 → 서서 다시 잰다
-            self._phase_from = now
-            self._settle_counts = False  # 입구가 아닌 데서 잰 것이라 맞추기 시도로 세지 않는다
-            return _stop("found")
+            return self._found(now)
         # 조금 돌고(step) → 서서 보기(look)를 되풀이. 한 바퀴 + 한 칸(바퀴가 덜 돌 수 있어 여유)
         turn_s = cfg.search_step_rad / cfg.search_radps
         cycle = turn_s + cfg.search_look_s
@@ -585,10 +616,55 @@ class HomeReturn:
                 self._search_fallback = False
                 self._state = HomeState.TO_ENTRY
                 return _stop("search_done")
-            return self._finish(HomeState.LOST, "not_found")
+            return self._try_explore(pose, now)
         if elapsed % cycle < turn_s:
             return HomeCommand(0.0, 0.0, self._search_sign * cfg.search_radps, "search")
+        # 서서 보는 동안 앞이 얼마나 비었는지도 적어 둔다 (못 찾으면 넓은 쪽으로 가 보려고)
+        open_m = _openness(obstacle, now, cfg.obstacle_max_age_s)
+        if open_m is not None:
+            self._openness[int(elapsed // cycle)] = (pose.theta, open_m)
         return _stop("look")
+
+    def _try_explore(self, pose: Pose, now: float) -> HomeCommand:
+        """둘러봐도 없고 기억도 없다 → 가장 넓게 빈 쪽으로 explore_m 가서 다시 둘러본다."""
+        cfg = self._cfg
+        if self._explores >= cfg.max_explores or not self._openness:
+            return self._finish(HomeState.LOST, "not_found")
+        heading, open_m = _widest_heading(list(self._openness.values()))
+        if open_m < cfg.explore_min_open_m:
+            return self._finish(HomeState.LOST, "not_found")  # 사방이 막혔다
+        self._explores += 1
+        self._state = HomeState.EXPLORE
+        self._phase_from = now
+        self._explore_heading = heading
+        self._explore_from = (pose.x, pose.y)
+        self._explore_dist = min(cfg.explore_m, open_m - cfg.obstacle_stop_m)
+        return _stop("explore")
+
+    def _explore(
+        self, pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float
+    ) -> HomeCommand:
+        cfg = self._cfg
+        if last_fix_at >= self._phase_from:
+            return self._found(now)  # 가는 길에 보였다
+        moved = self._explore_moved(pose)
+        error = wrap_angle(self._explore_heading - pose.theta)
+        if moved == 0.0 and abs(error) > cfg.aligned_rad:
+            return HomeCommand(0.0, 0.0, self._turn(error), "explore_turn")
+        if moved >= self._explore_dist:
+            self._begin_search(now, 1.0, fallback=False)
+            return _stop("explore_done")
+        if obstacle is None or obstacle.age(now) > cfg.obstacle_max_age_s:
+            return _stop("no_data")  # 카메라가 끊겼으면 서서 기다린다
+        if obstacle.center_m is not None and obstacle.center_m <= cfg.obstacle_stop_m:
+            self._begin_search(now, 1.0, fallback=False)  # 막혔다 → 여기서 둘러본다
+            return _stop("explore_blocked")
+        angular = 0.0 if abs(error) <= cfg.aligned_rad / 2 else self._turn(error)
+        return HomeCommand(cfg.drive_mps, 0.0, angular, "explore")
+
+    def _explore_moved(self, pose: Pose) -> float:
+        moved = math.hypot(pose.x - self._explore_from[0], pose.y - self._explore_from[1])
+        return 0.0 if moved < 0.005 else moved
 
     def _approach(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
         # 벽을 향해 가므로 장애물 판단 대신 마커를 보면서 아주 천천히 간다.
@@ -638,6 +714,7 @@ class HomeReturn:
         self._phase_from = now
         self._search_sign = sign
         self._search_fallback = fallback
+        self._openness = {}
 
     def _turn(self, angle_rad: float) -> float:
         return _clip(self._cfg.turn_gain * angle_rad, self._cfg.max_angular_radps)
@@ -648,6 +725,29 @@ class HomeReturn:
         return _stop(reason)
 
 
+def _openness(obstacle: ObstacleReading | None, now: float, max_age_s: float) -> float | None:
+    """앞이 몇 m 비었나. 모르면 None (카메라 값이 없거나 오래됨, 또는 앞을 거의 못 봄)."""
+    if obstacle is None or obstacle.age(now) > max_age_s:
+        return None
+    if obstacle.center_m is not None:
+        return obstacle.center_m
+    if obstacle.unknown_ratio <= _MAX_UNKNOWN_FOR_OPEN:
+        return _OPEN_FAR_M
+    return None
+
+
+def _widest_heading(samples: list[tuple[float, float]]) -> tuple[float, float]:
+    """(방향, 빈 거리)들 → 갈 방향과 그 쪽 빈 거리.
+
+    가장 많이 빈 거리와 비슷한(0.1m 안) 방향이 여럿이면 그 가운데(원 평균)로 간다.
+    방 구석이면 방 가운데 쪽, 벽 가운데면 벽에서 곧장 멀어지는 쪽이 된다.
+    """
+    best = max(open_m for _, open_m in samples)
+    near = [theta for theta, open_m in samples if open_m >= best - 0.1]
+    heading = math.atan2(sum(math.sin(t) for t in near), sum(math.cos(t) for t in near))
+    return heading, best
+
+
 def stage_message(state: HomeState) -> str | None:
     """집에 가는 중 단계가 바뀌었을 때 폰에 보여 줄 말. 끝난 상태는 finish_message가 맡는다."""
     return {
@@ -655,6 +755,7 @@ def stage_message(state: HomeState) -> str | None:
         HomeState.FACE_WALL: "집 쪽으로 도는 중",
         HomeState.SETTLE: "집 마커를 보는 중",
         HomeState.SEARCH: "집 마커를 찾으며 도는 중",
+        HomeState.EXPLORE: "마커가 안 보여 넓은 쪽으로 가 보는 중",
         HomeState.APPROACH: "마커를 보며 집에 다가가는 중",
         HomeState.TURN: "뒤돌아서는 중",
         HomeState.BACK: "뒤로 주차하는 중",

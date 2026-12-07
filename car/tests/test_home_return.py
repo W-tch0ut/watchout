@@ -37,6 +37,30 @@ def clear(stamp: float, center: float | None = None) -> ObstacleReading:
     )
 
 
+# 4m × 4m 방: 마커 벽 x = -0.20 (주차 자리 뒤), 방은 x -0.20 ~ 3.80, y -2 ~ 2
+ROOM = (-DEFAULT_DOCK_GAP_M, 4.0 - DEFAULT_DOCK_GAP_M, -2.0, 2.0)
+LENS_X = 0.09
+DEPTH_RANGE_M = 2.0
+
+
+def room_reading(true: Pose, now: float) -> ObstacleReading:
+    """차 앞 방향으로 벽까지 거리 (렌즈 기준). 깊이 카메라 범위 밖이면 None(비었음)."""
+    x0, x1, y0, y1 = ROOM
+    c, s = math.cos(true.theta), math.sin(true.theta)
+    hits = []
+    if c > 1e-9:
+        hits.append((x1 - true.x) / c)
+    if c < -1e-9:
+        hits.append((x0 - true.x) / c)
+    if s > 1e-9:
+        hits.append((y1 - true.y) / s)
+    if s < -1e-9:
+        hits.append((y0 - true.y) / s)
+    ahead = min(hits) - LENS_X
+    center = ahead if ahead <= DEPTH_RANGE_M else None
+    return ObstacleReading(stamp=now, left_m=None, center_m=center, right_m=None, unknown_ratio=0.0)
+
+
 def sighting_from_pose(true_pose: Pose, marker: Pose, stamp: float) -> MarkerSighting:
     """집 기준 차 위치(true_pose)에서 보이는 마커 값 (카메라가 완벽하다고 칠 때)."""
     x, y = true_pose.to_car(marker.x, marker.y)
@@ -154,7 +178,7 @@ def test_unknown_pose_starts_by_searching():
 
 
 def test_search_gives_up_after_full_turn():
-    cfg = HomeConfig()
+    cfg = HomeConfig(max_explores=0)  # 넓은 쪽으로 가 보기 없이
     home = HomeReturn(cfg)
     home.start(0.0, pose_known=False)
     now = 0.0
@@ -348,6 +372,7 @@ def _simulate(
     rng: random.Random | None = None,
     believed: Pose | None = None,
     view_m: float = 2.5,
+    room: bool = False,
 ):
     """바퀴가 미끄러지는 가짜 차.
 
@@ -356,6 +381,7 @@ def _simulate(
     - 카메라는 마커가 정면 ±35°, 0.15~2.5m 안에 있을 때만 본다.
     - rng가 있으면 마커 각도가 실제 차처럼 ±8° 두 답 중 하나로 튀고, 위치는 1cm 안으로 흔들린다.
     - believed: 기억 속 위치 (손으로 옮겨서 실제와 다름). view_m: 마커가 보이는 거리.
+    - room: 4m × 4m 방(마커 벽 가운데)의 벽까지 앞 거리를 장애물 값으로 준다. 아니면 늘 비었음.
     """
     tracker = HomeTracker(start_docked=docked)
     marker = tracker.dock_marker
@@ -383,7 +409,8 @@ def _simulate(
                     now,
                 )
             tracker.observe(s)
-        cmd = home.update(tracker.pose, tracker.last_fix_at, clear(now), now)
+        reading = room_reading(true, now) if room else clear(now)
+        cmd = home.update(tracker.pose, tracker.last_fix_at, reading, now)
         if not home.active:
             break
         real_turn = cmd.angular_radps * turn_slip
@@ -710,5 +737,103 @@ def test_too_far_to_see_uses_memory_then_marker():
     """처음엔 너무 멀어 안 보인다(1.5m까지만 보임) → 둘러봐도 없음
     → 기억으로 다가가다 보이면 고친다."""
     home, true = _simulate(Pose(2.6, 0.5, 0.4), slip=0.9, turn_slip=1.1, docked=True, view_m=1.5)
+    assert home.state is HomeState.DOCKED, home.finish_reason
+    assert abs(true.x) <= 0.05 and abs(true.y) <= 0.03
+
+
+# ---------- 넓은 쪽으로 가 보고 다시 둘러보기 (4m × 4m 방 어디서든) ----------
+
+
+def _search_without_marker(home: HomeReturn, open_of, cfg: HomeConfig, pose: Pose) -> float:
+    """마커 없이 한 바퀴 둘러보게 한다. open_of(theta) = 그 방향 앞 빈 거리 (None이면 모름)."""
+    now = 0.0
+    theta = pose.theta
+    while home.state is HomeState.SEARCH and now < 60:
+        now += DT
+        open_m = open_of(theta)
+        reading = ObstacleReading(
+            stamp=now, left_m=None, center_m=open_m, right_m=None, unknown_ratio=0.0
+        )
+        cmd = home.update(Pose(pose.x, pose.y, theta), NEVER, reading, now)
+        theta = wrap_angle(theta + cmd.angular_radps * DT)
+    return now
+
+
+def test_not_found_without_memory_goes_toward_open_side():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=False)
+    # 왼쪽(+90°) 쪽만 1.5m 비었고 나머지는 0.5m에 벽
+    _search_without_marker(
+        home, lambda t: 1.5 if abs(wrap_angle(t - math.pi / 2)) < 0.3 else 0.5, cfg, Pose()
+    )
+    assert home.state is HomeState.EXPLORE
+    assert home._explore_heading == pytest.approx(math.pi / 2, abs=0.3)
+    assert home._explore_dist == pytest.approx(cfg.explore_m)
+
+
+def test_widest_heading_takes_the_middle_of_open_directions():
+    from car.home_return import _widest_heading
+
+    samples = [(math.radians(a), 2.0 if 0 <= a <= 90 else 0.6) for a in range(-180, 180, 30)]
+    heading, open_m = _widest_heading(samples)
+    assert math.degrees(heading) == pytest.approx(45, abs=1) and open_m == 2.0
+
+
+def test_boxed_in_gives_up():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=False)
+    _search_without_marker(home, lambda t: 0.6, cfg, Pose())  # 사방 0.6m에 벽
+    assert home.state is HomeState.LOST and home.finish_reason == "not_found"
+
+
+def test_explore_drives_then_looks_again_and_stops_at_obstacle():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=False)
+    _search_without_marker(home, lambda t: 2.0, cfg, Pose())
+    assert home.state is HomeState.EXPLORE
+    heading = home._explore_heading
+    at = Pose(0.0, 0.0, heading)
+    cmd = home.update(at, NEVER, clear(100.0), 100.0)
+    assert cmd.linear_mps > 0  # 그쪽을 보고 있으면 바로 간다
+    moved = Pose(0.3 * math.cos(heading), 0.3 * math.sin(heading), heading)
+    cmd = home.update(moved, NEVER, clear(100.1, center=0.35), 100.1)
+    assert cmd.is_stop and home.state is HomeState.SEARCH  # 막히면 거기서 다시 둘러본다
+
+
+def test_marker_seen_while_exploring_settles():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=False)
+    _search_without_marker(home, lambda t: 2.0, cfg, Pose())
+    t = 100.0
+    home.update(Pose(0.0, 0.0, home._explore_heading), NEVER, clear(t), t)
+    home.update(Pose(0.1, 0.0, home._explore_heading), t + 0.1, clear(t + 0.2), t + 0.2)
+    assert home.state is HomeState.SETTLE
+
+
+def test_explores_at_most_max_times():
+    cfg = HomeConfig(max_explores=1)
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=False)
+    _search_without_marker(home, lambda t: 2.0, cfg, Pose())
+    assert home.state is HomeState.EXPLORE
+    home._begin_search(0.0, 1.0, fallback=False)  # 가 봤는데
+    _search_without_marker(home, lambda t: 2.0, cfg, Pose())  # 또 안 보임
+    assert home.finish_reason == "not_found"
+
+
+@pytest.mark.parametrize(
+    "start",
+    [Pose(3.4, 1.6, 0.5), Pose(3.4, -1.6, -2.0), Pose(3.3, 0.0, 1.5)],
+    ids=["far-corner-left", "far-corner-right", "opposite-wall"],
+)
+def test_finds_home_from_far_side_of_room_without_memory(start):
+    """4m 방 반대편 구석에서 켰다(기억 없음). 마커가 3m까지만 보여도 넓은 쪽으로 나와 찾는다."""
+    home, true = _simulate(
+        start, slip=0.9, turn_slip=1.1, docked=False, view_m=3.0, room=True, steps=3000
+    )
     assert home.state is HomeState.DOCKED, home.finish_reason
     assert abs(true.x) <= 0.05 and abs(true.y) <= 0.03
