@@ -239,6 +239,7 @@ package "com.watchout.mobile (폰)" {
         + disconnect(): Unit
         + testFall(): Boolean
         + sendCommand(cmd: CarCommand): Boolean
+        + simulateSamsungFall(answerOk: Boolean): Boolean
     }
     class ServiceCarSession
     interface CarFinder {
@@ -252,6 +253,7 @@ package "com.watchout.mobile (폰)" {
         + disconnect(): Unit
         + retry(): Unit
         + testFall(): Unit
+        + simulateSamsungFall(answerOk: Boolean): Unit
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit

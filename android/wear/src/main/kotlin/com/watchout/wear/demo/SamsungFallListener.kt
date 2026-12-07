@@ -43,21 +43,7 @@ class SamsungFallListener : NotificationListenerService() {
         decide(decision)
     }
 
-    private fun decide(d: Decision) {
-        if (PhoneLink.isGuardian(applicationContext)) return // 보호자 워치는 낙상 흐름을 시작하지 않는다 (#113)
-        when (d) {
-            Decision.SEND -> {
-                Log.i(TAG, "삼성 낙상 감지: 30초간 응답 없음 → 로봇카 확인 요청")
-                WatchOutService.samsungFall(applicationContext)
-            }
-            Decision.CHECK -> {
-                Log.i(TAG, "삼성 낙상 감지 → 로봇카가 바로 보러 옴")
-                WatchOutService.samsungCheck(applicationContext)
-            }
-            Decision.CANCELLED -> main.post { DemoState.log("🙆 삼성 낙상 감지: 괜찮아요 (취소)") }
-            Decision.NONE -> Unit
-        }
-    }
+    private fun decide(d: Decision) = act(applicationContext, d)
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
@@ -73,6 +59,23 @@ class SamsungFallListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "SamsungFall"
+
+        /** [SamsungFallWatcher]의 결정대로 한다. 진짜 알림([SamsungFallListener])과 흉내([SamsungFallSim])가 같이 쓴다 */
+        fun act(context: Context, d: Decision) {
+            if (PhoneLink.isGuardian(context)) return // 보호자 워치는 낙상 흐름을 시작하지 않는다 (#113)
+            when (d) {
+                Decision.SEND -> {
+                    Log.i(TAG, "삼성 낙상 감지: 응답 없음 → 로봇카 확인 요청")
+                    WatchOutService.samsungFall(context)
+                }
+                Decision.CHECK -> {
+                    Log.i(TAG, "삼성 낙상 감지 → 로봇카가 바로 보러 옴")
+                    WatchOutService.samsungCheck(context)
+                }
+                Decision.CANCELLED -> Handler(Looper.getMainLooper()).post { DemoState.log("🙆 삼성 낙상 감지: 괜찮아요 (취소)") }
+                Decision.NONE -> Unit
+            }
+        }
 
         /** 사용자가 이 앱에 알림 접근을 허용했나 (허용하지 않으면 삼성 낙상 감지와 연동되지 않는다) */
         fun isAllowed(context: Context): Boolean {
