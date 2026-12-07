@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 감지 서비스가 센서 값마다 보는 설정 (낙상 감지 켜짐, 개발자 모드).
+ * 감지 서비스가 센서 값마다 보는 설정 (낙상 감지 켜짐, 개발자 모드, 화면 켜졌을 때만 제스처).
  * 샘플마다 SharedPreferences를 읽지 않도록 값을 들고 있다가, 설정이 바뀌면 다시 읽는다.
  * 센서 스레드가 읽고 메인 스레드가 바꾸므로 @Volatile.
  */
@@ -18,6 +18,11 @@ class DetectionSettings(context: Context) {
 
     @Volatile
     var devMode: Boolean = false
+        private set
+
+    /** 화면이 켜져 있을 때만 제스처를 받는다 (기본 켜짐). 낙상·보러 오기는 이 설정과 상관없이 늘 본다 */
+    @Volatile
+    var gestureScreenOnly: Boolean = true
         private set
 
     // SharedPreferences는 리스너를 약하게 붙잡으므로 필드로 들고 있어야 한다
@@ -34,5 +39,6 @@ class DetectionSettings(context: Context) {
     private fun refresh() {
         fallOn = prefs.getBoolean(WatchOutService.KEY_FALL_ON, true)
         devMode = prefs.getBoolean(WatchOutService.KEY_DEV_MODE, false)
+        gestureScreenOnly = prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true)
     }
 }
