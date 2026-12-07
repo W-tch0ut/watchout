@@ -34,6 +34,36 @@ class WristTwistDetectorTest {
         return hits
     }
 
+    /** 반 바퀴마다 (축 0=x·1=y·2=z, 부호와 크기) 사인 반 파형 [halfMs]씩. 끝에 멈춘 샘플 하나 */
+    private fun turns(detector: WristTwistDetector, list: List<Pair<Int, Float>>, halfMs: Long = 100): Int {
+        var hits = 0
+        var t = 0L
+        for ((axis, amp) in list) {
+            for (k in 0 until halfMs step 10) {
+                val w = FloatArray(3)
+                w[axis] = amp * abs(sin(PI * k / halfMs).toFloat())
+                if (detector.onSample(SensorSample(t + k, 0f, 0f, 9.81f, w[0], w[1], w[2]))) hits++
+            }
+            t += halfMs
+        }
+        if (detector.onSample(SensorSample(t, 0f, 0f, 9.81f, 0f, 0f, 0f))) hits++
+        return hits
+    }
+
+    @Test
+    fun `비트는 사이에 다른 축으로 약하게 흔들려도 알아챈다`() {
+        // 2026-12-07 실측: x축 33.5, 20.1, (z축 7.6), 25.2, 21.0 → 전에는 취소가 안 됐다
+        val seq = listOf(0 to -33.5f, 0 to 20.1f, 2 to -7.6f, 0 to -25.2f, 0 to 21.0f)
+        assertEquals(1, turns(WristTwistDetector(), seq))
+    }
+
+    @Test
+    fun `사이에 다른 축으로 세게 돌면 처음부터 센다`() {
+        // 넘어지며 휘두를 때처럼 다른 축 회전이 15rad/s를 넘으면 이어 주지 않는다
+        val seq = listOf(0 to -30f, 0 to 25f, 2 to -20f, 0 to -25f, 0 to 21f)
+        assertEquals(0, turns(WristTwistDetector(), seq))
+    }
+
     @Test
     fun `세게 빠르게 두 번 비틀면 한 번 알아챈다`() {
         assertEquals(1, twist(WristTwistDetector(), listOf(25f, 25f, 25f, 25f)))

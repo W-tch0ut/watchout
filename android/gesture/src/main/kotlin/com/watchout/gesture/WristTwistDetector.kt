@@ -12,7 +12,8 @@ import kotlin.math.max
  *   (손목 비틀기는 팔뚝 축 하나로 돈다. 팔을 휘두르거나 넘어지면 여러 축이 섞인다)
  * - 같은 축에서 방향이 번갈아 바뀌는 반 바퀴 [requiredTurns]개가 [windowMs] 안에 있고,
  *   하나하나가 [turnRadS]보다 빠르고, 넷의 최고 회전 평균이 [meanRadS]보다 빨라야 한다.
- *   약한 반 바퀴가 끼면 처음부터 다시 센다
+ *   약한 반 바퀴가 끼면 처음부터 다시 센다. 다만 **다른 축**의 반 바퀴가 [meanRadS]보다 약하면 비트는 사이의
+ *   잠깐 흔들림으로 보고 건너뛴다(세면 넘어짐·휘두르기로 보고 처음부터)
  *
  * 2026-12-04 실측: 일부러 두 번 돌리면 반 바퀴 4개가 약 0.5초 안에 끝나고, 최고 회전은 16~31rad/s인데
  * 돌아오는 쪽(특히 마지막)이 8~14rad/s로 약하다. 그래서 하나하나는 낮게, 평균은 높게, 시간은 짧게 잡는다.
@@ -86,6 +87,9 @@ class WristTwistDetector(
         val turn = Turn(turnStart, turnAxis, turnPositive, turnMax)
         onHalfTurn?.invoke(turn.axis, turn.positive, turn.maxRadS)
         val prev = turns.lastOrNull()
+        // 세게 비트는 사이에 다른 축으로 잠깐 흔들린 것([meanRadS]보다 약함)은 건너뛴다.
+        // 2026-12-07 실측: x축 33.5 → 20.1 → (z축 7.6) → 25.2 → 21.0에서 z축 하나 때문에 취소가 안 됐다
+        if (prev != null && prev.axis != turn.axis && turn.maxRadS < meanRadS) return false
         // 약하거나, 다른 축이거나, 같은 방향으로 또 돌면 새로 센다 (번갈아 돌아야 비틀기)
         if (turn.maxRadS < turnRadS || (prev != null && (prev.axis != turn.axis || prev.positive == turn.positive))) {
             turns.clear()
