@@ -79,6 +79,7 @@ package "com.watchout.wear.demo" {
     class DetectionSettings {
         + fallOn: Boolean
         + devMode: Boolean
+        + gestureScreenOnly: Boolean
         + register(): Unit
         + unregister(): Unit
     }
@@ -216,12 +217,14 @@ package "com.watchout.gesture (:gesture)" {
         + {static} PPG_SCALE: Float
         + {static} STILL_RATIO: Float
         + {static} MIN_ENERGY_RATIO: Float
+        + {static} SCREEN_ON_SLACK: Float = 1.4
+        + {static} SLACK_STILL_LIMIT: Float = 0.95
         + {static} shape(frames: List<MotionFrame>): FloatArray
         + {static} distance(a: FloatArray, b: FloatArray): Float
         + {static} register(id: String, name: String, command: CarCommand, shapes: List<FloatArray>): CustomGesture
-        + {static} match(shape: FloatArray, gestures: List<CustomGesture>): CustomMatch?
-        + {static} effectiveThreshold(g: CustomGesture): Float
-        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>): String?
+        + {static} match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): CustomMatch?
+        + {static} effectiveThreshold(g: CustomGesture, slack: Float): Float
+        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): String?
         + {static} stillDistance(shape: FloatArray): Float
         + {static} peakGyro(shape: FloatArray): Float
         + {static} peakPpg(shape: FloatArray): Float
@@ -261,8 +264,10 @@ package "com.watchout.gesture (:gesture)" {
         - stillGyroRadS: Float
         - minDropM: Float
         - cooldownMs: Long
+        - minTurnDeg: Float
         - stillFrom: Long?
         - dropFrom: Long?
+        - beforeDir: FloatArray?
         + worn: Boolean
         + onSample(s: SensorSample): Jolt?
         + reset(): Unit
@@ -277,6 +282,7 @@ package "com.watchout.gesture (:gesture)" {
     }
     note bottom of JoltDetector : 충격 > 1.6g 뒤 (2초 빼고) 15초 가만히(자이로 ≤ 0.1rad/s)
 또는 충격 앞 10초 평균보다 뒤 5~20초 평균이 0.6m 넘게 낮음
+손목 방향이 25° 넘게 바뀌었을 때만
 벗어 놓았으면 안 부름, 5분에 한 번 (#141)
     class TapCounter {
         - required: Int
