@@ -150,11 +150,14 @@ fun GesturesScreen(vm: DemoViewModel, onNew: () -> Unit) {
     ListScreen {
         item { Text("✋ 내 제스처", style = MaterialTheme.typography.title3) }
         item {
-            Text(
-                "로봇카에 연결돼 있으면 화면을 꺼도 알아들어요",
-                style = MaterialTheme.typography.caption3,
-                color = Color.Gray,
-                textAlign = TextAlign.Center,
+            // 손목을 들어 화면을 볼 때만 제스처를 받기 (평소 손짓으로 잘못 부르는 일 줄이기)
+            ToggleChip(
+                modifier = Modifier.fillMaxWidth(),
+                checked = vm.gestureScreenOnly,
+                onCheckedChange = { vm.toggleGestureScreenOnly() },
+                label = { Text("화면 볼 때만") },
+                secondaryLabel = { Text(if (vm.gestureScreenOnly) "손목을 들어 화면이 켜졌을 때만" else "화면이 꺼져 있어도 알아들어요") },
+                toggleControl = { Icon(ToggleChipDefaults.switchIcon(vm.gestureScreenOnly), null) },
             )
         }
         vm.gestures.forEach { g ->

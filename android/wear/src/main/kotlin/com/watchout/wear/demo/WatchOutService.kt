@@ -104,6 +104,9 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         const val PREFS = "demo"
         const val KEY_FALL_ON = "fall_on"
         const val KEY_DEV_MODE = "dev_mode"
+
+        /** 화면이 켜져 있을 때만 제스처를 받는다 (손목을 들어 화면을 볼 때만, 기본 켜짐) */
+        const val KEY_GESTURE_SCREEN_ONLY = "gesture_screen_only"
         private const val TAG = "WatchOutService"
 
         private const val ACTION_START = "watchout.START"

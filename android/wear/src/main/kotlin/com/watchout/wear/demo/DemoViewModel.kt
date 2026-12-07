@@ -77,6 +77,15 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 내 제스처 ----------
 
+    /** 화면이 켜져 있을 때만 제스처를 받는다 (기본 켜짐) */
+    var gestureScreenOnly by mutableStateOf(prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true))
+        private set
+
+    fun toggleGestureScreenOnly() {
+        gestureScreenOnly = !gestureScreenOnly
+        prefs.edit { putBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, gestureScreenOnly) }
+    }
+
     var gestures by mutableStateOf(store.load())
         private set
 

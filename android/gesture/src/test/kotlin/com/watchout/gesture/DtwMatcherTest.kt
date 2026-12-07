@@ -120,4 +120,26 @@ class DtwMatcherTest {
 
         assertTrue(g.threshold >= 0.6f)
     }
+
+    @Test
+    fun `화면을 볼 때만 비교하면 기준을 넓혀 아깝게 빠지던 동작도 알아듣는다`() {
+        val templates = (1..5).map { shapeOf(beckon(3, seed = it)) }
+        val g = DtwMatcher.register("g1", "부르기", CarCommand.APPROACH, templates)
+        val shape = shapeOf(beckon(3, seed = 42))
+        val d = templates.minOf { DtwMatcher.distance(shape, it) }
+        // 이 동작이 기준보다 20% 멀게 기준을 좁힌다
+        val tight = g.copy(threshold = d / 1.2f)
+
+        assertNull(DtwMatcher.match(shape, listOf(tight)))
+        assertNotNull(DtwMatcher.match(shape, listOf(tight), slack = DtwMatcher.SCREEN_ON_SLACK))
+    }
+
+    @Test
+    fun `기준을 넓혀도 가만히 있음까지 거리보다는 가깝다`() {
+        val templates = (1..5).map { shapeOf(beckon(3, seed = it)) }
+        val g = DtwMatcher.register("g1", "부르기", CarCommand.APPROACH, templates)
+        val stillLimit = DtwMatcher.SLACK_STILL_LIMIT * templates.minOf { DtwMatcher.stillDistance(it) }
+
+        assertTrue(DtwMatcher.effectiveThreshold(g, slack = 100f) <= stillLimit + 1e-4f)
+    }
 }
