@@ -12,14 +12,17 @@ class BaroTimeline(startHeightM: Float = 0.8f) {
     val steps = mutableListOf<Step>()
 
     /** [ms] 동안 가속도 [accelG], 높이는 [toHeightM]까지 고르게 바뀐다 (null이면 그대로) */
-    fun hold(ms: Long, accelG: Float, toHeightM: Float? = null, gyro: Float = 0f) {
+    /** @param tilted true면 손목이 90° 돌아간 자세 (중력이 X축으로). 넘어진 뒤 손목 방향이 바뀐 것을 흉내 낸다 */
+    fun hold(ms: Long, accelG: Float, toHeightM: Float? = null, gyro: Float = 0f, tilted: Boolean = false) {
         val from = heightM
         val to = toHeightM ?: heightM
         val start = t
         val end = t + ms
         while (t < end) {
             val h = from + (to - from) * (t - start) / ms
-            steps += Step(SensorSample(t, 0f, 0f, accelG * 9.81f, gyro, 0f, 0f), toHPa(h))
+            val a = accelG * 9.81f
+            val sample = if (tilted) SensorSample(t, a, 0f, 0f, gyro, 0f, 0f) else SensorSample(t, 0f, 0f, a, gyro, 0f, 0f)
+            steps += Step(sample, toHPa(h))
             t += 20
         }
         heightM = to

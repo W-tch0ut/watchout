@@ -1,5 +1,8 @@
 package com.watchout.gesture
 
+import kotlin.math.acos
+import kotlin.math.sqrt
+
 /**
  * "보러 오기" 감지 — 로봇카가 강아지처럼 **무슨 일 있나 조용히 보러 오게** 하는 신호 (#45, #141).
  *
@@ -18,6 +21,11 @@ package com.watchout.gesture
  *
  * 워치를 벗어 놓았으면([worn] = false) 부르지 않는다. 책상에 내려놓은 워치는 충격 뒤 늘 가만히 있기 때문이다.
  *
+ * 둘 다 **손목 방향이 [minTurnDeg] 넘게 바뀌었을 때만** 부른다. 충격 [turnBeforeFromMs]~[turnBeforeToMs] 전의 중력 방향과
+ * (가만히: 가만히 있던 동안 / 내려감: 충격 [turnAfterFromMs]~[turnAfterToMs] 뒤) 중력 방향의 각도다.
+ * 게임·타자 중 키를 세게 치면 1.6g가 넘고 손목은 15초 가만히 있지만, 손목 방향은 그대로다(2026-12-07 게임 중 잘못 부름).
+ * 팀원 낙상 녹화(2026-12-05)에서 넘어짐은 36~106° 바뀌었다. 침대에 털썩 눕기는 119°라 걸러지지 않는다(보러 와도 괜찮은 일).
+ *
  * @param cooldownMs 한 번 부르면 이 시간 동안은 다시 부르지 않는다 (계속 따라다니지 않게)
  */
 class JoltDetector(
@@ -32,6 +40,11 @@ class JoltDetector(
     private val baroAfterUntilMs: Long = 20_000,
     private val minDropM: Float = 0.6f,
     private val cooldownMs: Long = 300_000,
+    private val minTurnDeg: Float = 25f,
+    private val turnBeforeFromMs: Long = 1_500,
+    private val turnBeforeToMs: Long = 500,
+    private val turnAfterFromMs: Long = 1_000,
+    private val turnAfterToMs: Long = 3_000,
 ) {
     /** 왜 보러 오나 */
     enum class Reason { STILL, DROP }
@@ -52,6 +65,16 @@ class JoltDetector(
     private var peakG = 0f
     private var lastFire: Long? = null
 
+    /** 최근 [turnBeforeFromMs] 동안의 샘플 (충격 전 손목 방향을 재려고) */
+    private val recent = ArrayDeque<SensorSample>()
+
+    /** 이 일의 첫 충격 전 중력 방향(가속도 합). 앞 기록이 없으면 null (그때는 방향을 따지지 않는다) */
+    private var beforeDir: FloatArray? = null
+
+    /** 가만히 있던 동안 / 충격 뒤 몇 초 동안의 가속도 합 (방향 평균용) */
+    private val stillSum = FloatArray(3)
+    private val dropSum = FloatArray(3)
+
     /** @return 이번 샘플에서 보러 와야 하면 [Jolt], 아니면 null */
     fun onSample(s: SensorSample): Jolt? {
         if (!worn) {
@@ -61,29 +84,45 @@ class JoltDetector(
         val t = s.timestampMs
         val g = s.accelG()
         if (g > impactG) {
-            if (stillFrom == null && dropFrom == null) peakG = 0f
+            if (stillFrom == null && dropFrom == null) {
+                peakG = 0f
+                beforeDir = meanDir(t - turnBeforeFromMs, t - turnBeforeToMs)
+            }
             peakG = maxOf(peakG, g)
             stillFrom = t
-            if (dropFrom == null && height?.isLive(t) == true) dropFrom = t
+            stillSum.fill(0f)
+            if (dropFrom == null && height?.isLive(t) == true) {
+                dropFrom = t
+                dropSum.fill(0f)
+            }
         }
-        checkStill(t, s.gyroMagnitude())?.let { return it }
+        dropFrom?.let { at -> if (t - at in turnAfterFromMs..turnAfterToMs) add(dropSum, s) }
+        recent.addLast(s)
+        while (t - recent.first().timestampMs > turnBeforeFromMs) recent.removeFirst()
+        checkStill(t, s)?.let { return it }
         return checkDrop(t)
     }
 
     fun reset() {
         clear()
+        recent.clear()
         lastFire = null
     }
 
-    private fun checkStill(t: Long, gyro: Float): Jolt? {
+    private fun checkStill(t: Long, s: SensorSample): Jolt? {
         val from = stillFrom ?: return null
         val waited = t - from
         if (waited < settleMs) return null
-        if (gyro > stillGyroRadS) {
+        if (s.gyroMagnitude() > stillGyroRadS) {
             stillFrom = null
             return null
         }
+        add(stillSum, s)
         if (waited < settleMs + stillMs) return null
+        if (!turned(stillSum)) {
+            stillFrom = null
+            return null
+        }
         return fire(t, Reason.STILL)
     }
 
@@ -97,7 +136,7 @@ class JoltDetector(
             afterFrom = at + baroAfterFromMs,
             afterTo = at + baroAfterUntilMs,
         ) ?: return null
-        if (drop < minDropM) return null
+        if (drop < minDropM || !turned(dropSum)) return null
         return fire(t, Reason.DROP)
     }
 
@@ -113,5 +152,35 @@ class JoltDetector(
         stillFrom = null
         dropFrom = null
         peakG = 0f
+        beforeDir = null
+    }
+
+    private fun add(sum: FloatArray, s: SensorSample) {
+        sum[0] += s.ax
+        sum[1] += s.ay
+        sum[2] += s.az
+    }
+
+    /** [fromMs]~[toMs] 가속도 합(방향만 쓴다). 그 구간 기록이 없으면 null */
+    private fun meanDir(fromMs: Long, toMs: Long): FloatArray? {
+        val sum = FloatArray(3)
+        var n = 0
+        for (r in recent) {
+            if (r.timestampMs in fromMs..toMs) {
+                add(sum, r)
+                n++
+            }
+        }
+        return if (n == 0) null else sum
+    }
+
+    /** 충격 전 방향([beforeDir])과 [after] 방향이 [minTurnDeg] 넘게 다른가. 충격 전 방향을 모르면 true */
+    private fun turned(after: FloatArray): Boolean {
+        val b = beforeDir ?: return true
+        val nb = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+        val na = sqrt(after[0] * after[0] + after[1] * after[1] + after[2] * after[2])
+        if (nb == 0f || na == 0f) return true
+        val cos = ((b[0] * after[0] + b[1] * after[1] + b[2] * after[2]) / (nb * na)).coerceIn(-1f, 1f)
+        return Math.toDegrees(acos(cos).toDouble()) > minTurnDeg
     }
 }
