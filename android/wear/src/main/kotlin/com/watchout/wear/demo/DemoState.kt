@@ -96,10 +96,9 @@ fun DemoState.connectionSummary(): String = when (connection) {
 /**
  * 빛 신호 화면에 보여줄 상태.
  * @property bright 지금 흰 화면인가 (false면 검은 화면)
- * @property secondsLeft 저절로 꺼질 때까지 남은 초
  * @property test 개발자 모드 "빛 신호 테스트"인가 (로봇카에 명령을 보내지 않는다)
  */
-data class BeaconUi(val bright: Boolean, val secondsLeft: Int, val test: Boolean)
+data class BeaconUi(val bright: Boolean, val test: Boolean)
 
 /** 낙상 알림 화면에 보여줄 상태 */
 data class FallUi(val phase: Phase, val secondsLeft: Int, val message: String) {

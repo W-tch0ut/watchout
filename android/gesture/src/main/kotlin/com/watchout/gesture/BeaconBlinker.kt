@@ -9,11 +9,12 @@ package com.watchout.gesture
  *
  * 빛 신호 규격 (CLAUDE.md "워치 빛 신호"와 같아야 한다. 팔 카메라가 이 빠르기를 찾는다)
  * - 흰 화면 [HALF_PERIOD_MS] 켜짐 → 검은 화면 [HALF_PERIOD_MS] 꺼짐 → 반복 (1초에 2번)
- * - 최대 [MAX_DURATION_MS] 뒤에 저절로 꺼진다 (배터리, 그리고 차가 못 찾을 때 끝없이 깜빡이지 않게)
+ * - 워치·폰 앱은 **시간으로 끄지 않는다** ([NO_TIMEOUT_MS], 폰 #157 · 워치 #172). 꺼지는 때는 화면 누름,
+ *   로봇카 도착([onCarState]), 다른 명령뿐이다. 기본값 [MAX_DURATION_MS](20초)는 시간 끝을 시험할 때 쓴다.
  * - 깜빡임은 **1초에 3번을 넘지 않는다** ([MAX_FLASHES_PER_SECOND]). 빠른 깜빡임은 광과민성 발작을 일으킬 수 있다.
  *   그래서 이보다 빠른 값은 만들 때 막는다.
  *
- * 쓰는 법: [start] → 화면이 [tick]을 불러 지금 밝기를 받고, [msUntilChange] 뒤에 다시 부른다 → [stop] 또는 시간 끝.
+ * 쓰는 법: [start] → 화면이 [tick]을 불러 지금 밝기를 받고, [msUntilChange] 뒤에 다시 부른다 → [stop] 또는 로봇카 도착.
  * 로봇카 상태가 바뀔 때마다 [onCarState]를 부르면, 로봇카가 도착(멈춤)했을 때 저절로 꺼진다 (#105).
  */
 class BeaconBlinker(
@@ -101,15 +102,24 @@ class BeaconBlinker(
     fun secondsLeft(nowMs: Long): Int {
         if (!active) return 0
         val left = maxDurationMs - (nowMs - startedMs).coerceAtLeast(0)
-        return ((left + 999) / 1000).toInt().coerceAtLeast(0)
+        // 끝나는 시간 없음([NO_TIMEOUT_MS])이면 초가 Int보다 커서, Long으로 센 뒤 Int 범위로 자른다 (#172)
+        return ((left + 999) / 1000).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     companion object {
         const val HALF_PERIOD_MS = 250L
+
         const val MAX_DURATION_MS = 20_000L
+
+        /**
+         * "끝나는 시간 없음". 워치(#172)·폰(#157) 앱이 [maxDurationMs]로 넘겨서, 로봇카가 빛을 찾는 데 오래 걸려도 계속 깜빡이게 한다.
+         * 이 클래스는 끝나는 시간을 꼭 받으므로 사실상 오지 않는 아주 먼 시간(약 7천만 년)을 준다.
+         * [Long.MAX_VALUE] 그대로 주면 남은 시간 계산(시작 시각 + 이 값)에서 넘칠 수 있어 4로 나눈다.
+         */
+        const val NO_TIMEOUT_MS = Long.MAX_VALUE / 4
         const val MAX_FLASHES_PER_SECOND = 3
 
-        /** 개발자 모드 "빛 신호 테스트"(팔 카메라 실험용)는 거리를 바꿔 가며 찍을 수 있게 더 오래 켠다 */
+        /** 예전 "빛 신호 테스트" 시간(60초). 지금 앱은 [NO_TIMEOUT_MS]를 쓰고, 테스트에서 "아주 오래 지나도"를 셀 때만 쓴다 */
         const val TEST_DURATION_MS = 60_000L
 
         /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
