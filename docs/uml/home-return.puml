@@ -113,6 +113,9 @@ class HomeConfig <<data>> {
     + search_step_rad: float
     + search_look_s: float
     + fresh_fix_s: float
+    + explore_m: float
+    + max_explores: int
+    + explore_min_open_m: float
     + obstacle_stop_m: float
     + max_run_s: float
 }
@@ -123,6 +126,7 @@ enum HomeState {
     FACE_WALL
     SETTLE
     SEARCH
+    EXPLORE
     APPROACH
     TURN
     BACK
@@ -147,6 +151,11 @@ class HomeReturn {
     - _search_fallback: bool
     - _settle_counts: bool
     - _relocalize: bool
+    - _explores: int
+    - _openness: dict[int, tuple[float, float]]
+    - _explore_heading: float
+    - _explore_from: tuple[float, float]
+    - _explore_dist: float
     + active: bool
     + needs_marker: bool
     + finish_reason: str
@@ -155,11 +164,18 @@ class HomeReturn {
     + start(now: float, pose_known: bool, last_fix_at: float, pose: Pose | None): None
     + stop(): None
     + update(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
+    - _search(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
+    - _found(now: float): HomeCommand
+    - _try_explore(pose: Pose, now: float): HomeCommand
+    - _explore(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
+    - _explore_moved(pose: Pose): float
 }
 
 class "home_return" as return_mod <<module>> {
     + wrap_angle(rad: float): float
     + stage_message(state: HomeState): str | None
+    - _openness(obstacle: ObstacleReading | None, now: float, max_age_s: float): float | None
+    - _widest_heading(samples: list[tuple[float, float]]): tuple[float, float]
     + align_detail(error: tuple[float, float] | None): str
     + finish_message(reason: str): str
 }
@@ -212,6 +228,8 @@ note bottom of HomeReturn
   → 기억으로 뒤로 back_m(≤30cm) 들어가 주차. 돌고 뒤로 가는 동안은 마커를 안 찾는다.
   출발 전 3초 안에 본 마커가 없으면 먼저 둘러보기(기억은 손으로 옮기면 틀림).
   찾기는 30° 돌고 0.8초 서서 보기를 한 바퀴 + 한 칸 (도는 동안 사진은 흐림)
+  서서 볼 때 앞이 얼마나 비었는지 적어 두고, 못 찾고 기억도 없으면
+  가장 넓게 빈 쪽으로 최대 1m 가서(EXPLORE) 다시 둘러보기 (최대 2번)
 end note
 note right of HomeTracker
   방향을 아직 모르면(아무 데서나 켬) 마커 각도를 평균 내고,
@@ -252,8 +270,17 @@ if (3초 안에 마커를 봤나?) then (아니오)
   elseif (기억이 있음? (주차 자리에서 켰거나 마커를 봤음)) then (예)
     :너무 멀어 안 보임 → 기억으로 입구 쪽으로 (가까워지면 보임);
   else (아니오)
-    :"집을 못 찾았어요" + 자동 복귀 잠금;
-    stop
+    while (못 찾음 & 넓은 쪽 가 보기 2번 안 됨 & 가장 넓은 쪽이 0.9m 넘게 빔?) is (예)
+      :서서 볼 때 잰 앞 거리로 가장 넓게 빈 쪽(비슷한 방향들의 가운데)을 보고
+최대 1m 가기 (앞 0.40m에 막히면 거기서 멈춤, 가는 길에 마커가 보이면 바로 재기);
+      :다시 둘러보기;
+    endwhile (아니오)
+    if (찾음?) then (예)
+      :서서 1초 재기 → 마커로 위치·방향 다시 잡기;
+    else (아니오)
+      :"집을 못 찾았어요" + 자동 복귀 잠금;
+      stop
+    endif
   endif
 endif
 if (위치를 아나?) then (예)
