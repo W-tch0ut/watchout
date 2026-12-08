@@ -237,3 +237,64 @@ def test_stop_beats_a_gyro_turn():
     d.start(STOP, 0.2)
 
     assert d.tick(None, 0.3, yaw_rate=1.0).is_stop
+
+
+# ── 조이스틱 조종: 이어 받기 (#205) ──
+
+DRIVE = Motion(MotionKind.FORWARD, 0.2, 0.0, 0.5, "🎮 조종 중", continuous=True)
+DRIVE_BACK = Motion(MotionKind.BACKWARD, -0.1, 0.0, 0.5, "🎮 조종 중", continuous=True)
+
+
+def test_drive_renew_keeps_obstacle_memory_and_extends_time():
+    gate = FakeGate()
+    d = CarDriver(gate)
+    d.renew(DRIVE, 0.0)  # 처음: start와 같다
+    assert gate.resets == 1
+    for i in range(1, 20):  # 0.1초마다 이어 받는다 → 2초 동안 안 끝난다
+        d.renew(DRIVE, i * 0.1)
+        assert d.tick(None, i * 0.1 + 0.05).finished is None
+    assert gate.resets == 1  # 이어 받는 동안 장애물 기억을 지우지 않는다
+
+
+def test_drive_stops_by_itself_when_messages_stop():
+    d = CarDriver(FakeGate())
+    d.renew(DRIVE, 0.0)
+    t = d.tick(None, 0.6)  # 0.5초 넘게 다음 drive가 없다
+    assert t.finished is Finish.TIME_UP and t.is_stop
+
+
+def test_drive_blocked_even_while_renewing():
+    """이어 받아도 막혀 있던 시간이 쌓여서 끝남(BLOCKED)이 나온다 → 차가 "못 가요"를 알린다."""
+    d = CarDriver(FakeGate(ratio=0.0, reason="obstacle"), hold_s=1.0)
+    finished = None
+    for i in range(15):
+        now = i * 0.1
+        d.renew(DRIVE, now)
+        t = d.tick(None, now + 0.05)
+        assert t.linear_x == 0.0  # 막혀 있으면 앞으로 안 간다
+        finished = finished or t.finished
+    assert finished is Finish.BLOCKED
+
+
+def test_drive_back_after_block_is_allowed():
+    d = CarDriver(FakeGate(ratio=0.0, reason="obstacle"))
+    d.renew(DRIVE, 0.0)
+    d.renew(DRIVE_BACK, 0.1)  # 뒤로는 장애물 판단을 하지 않는다
+    assert d.tick(None, 0.15).linear_x == pytest.approx(-0.1)
+
+
+def test_renew_after_normal_command_starts_fresh():
+    gate = FakeGate()
+    d = CarDriver(gate)
+    d.start(FORWARD, 0.0)
+    d.renew(DRIVE, 0.1)  # 버튼 명령 중에 조이스틱 → 새로 시작
+    assert d.active is DRIVE
+    assert gate.resets == 2
+
+
+def test_side_speed_is_slowed_with_obstacle_ratio():
+    d = CarDriver(FakeGate(ratio=0.5, reason="slow"))
+    d.start(Motion(MotionKind.FORWARD, 0.2, 0.0, 0.5, "x", linear_y=0.1, continuous=True), 0.0)
+    t = d.tick(None, 0.1)
+    assert t.linear_x == pytest.approx(0.1)
+    assert t.linear_y == pytest.approx(0.05)

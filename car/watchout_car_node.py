@@ -12,6 +12,10 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 - 낙상 의심: car/fall_check.py (다가가기 → 컬러 사진 → 판단 → 결과·사진은 확정일 때만)
   그동안 팔 손목 카메라를 켜서 녹화하고, 확정이면 처음 5분을 남긴다
   (car/dispatch_recorder.py, #199).
+- 조이스틱 조종 (#205): drive(vx·vy·wz)를 받으면 그 속도로 0.5초만 간다.
+  폰이 손가락이 닿아 있는 동안 계속 보내 이어 가고(CarDriver.renew), 손을 떼면 stop.
+  앞이 막히면 서서 "장애물 때문에 못 가요"를 알린다.
+  같은 답은 2초에 한 번만, 멈춤보다 늦게 온 drive는 버린다 (car/drive_guard.py).
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
   명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
@@ -79,6 +83,7 @@ from car.depth_obstacle_node import (
     intrinsics_from_info,
 )
 from car.dispatch_recorder import FRAME_INTERVAL_S, ClipOutcome, DispatchRecorder
+from car.drive_guard import DriveGuard
 from car.fall_check import (
     DemoJudge,
     FallCheckSteps,
@@ -112,7 +117,9 @@ from car.motion import (
     DEFAULT_APPROACH_S,
     DEFAULT_LINEAR_SPEED_MPS,
     DEFAULT_TURN_SPEED_RAD_S,
+    DRIVE_LABEL,
     Motion,
+    MotionKind,
     MotionLimits,
     plan_motion,
     unsupported_message,
@@ -222,6 +229,7 @@ class WatchOutCarNode(Node):
         self._color_msg: Image | None = None
         self._color_at = 0.0
         self._handoff = ArmHandoff()
+        self._drive = DriveGuard()  # 조이스틱 조종: 같은 답 줄이기·늦게 온 drive 버리기 (#205)
         self._active_cmd: protocol.Command | None = None  # 지금 움직이는 명령 (끝난 뒤 id 답용)
         # 하우스(집)
         self._home_cfg = HomeConfig(entry_m=args.home_entry_m, back_m=args.home_back_m)
@@ -473,6 +481,13 @@ class WatchOutCarNode(Node):
             blocked = tick.finished is Finish.BLOCKED
             self._status("idle", "앞이 막혀 멈췄어요" if blocked else "다 움직였어요", cmd_id)
             return
+        if tick.motion is not None and tick.motion.continuous:
+            # 조이스틱 조종 (#205): 막혔으면 알리고(같은 말은 2초에 한 번), 손을 떼서 끝났으면 대기
+            if tick.finished is Finish.BLOCKED:
+                self._drive_status("stopped", protocol.DRIVE_BLOCKED_MSG, cmd_id)
+            else:
+                self._status("idle", "대기 중", cmd_id)
+            return
         if (
             tick.finished is Finish.BLOCKED
             and tick.motion
@@ -562,6 +577,8 @@ class WatchOutCarNode(Node):
         if cmd.cmd == "stop":
             # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
             self.stop_now()
+            with self._lock:
+                self._drive.on_stop(cmd)  # 이보다 먼저 보낸 drive가 늦게 와도 버린다 (#205)
             log(self, f"STOP ({cmd.source or 'app'})")
             if cmd.source != ARM_SOURCE:
                 if self._handoff.active:
@@ -569,6 +586,9 @@ class WatchOutCarNode(Node):
                 with self._lock:
                     self._auto_home.hold("stopped")  # "여기 있어": 다음 명령까지 집에 안 간다
             self._status("idle", "멈췄어요", cmd_id)
+            return
+        if cmd.cmd == protocol.DRIVE_CMD:
+            self._handle_drive(cmd)
             return
         if self._fall_busy.locked():
             self._status("checking", "낙상 확인 중이라 멈춤만 받아요", cmd_id)
@@ -595,6 +615,58 @@ class WatchOutCarNode(Node):
         self._start_motion(motion, cmd)
         log(self, f"{cmd.cmd} ({cmd.source or 'app'}) → {motion.label}")
         self._status("moving", motion.label, cmd_id)
+
+    def _handle_drive(self, cmd: protocol.Command) -> None:
+        """조이스틱 조종 (#205). 1초에 약 7번 오므라 로그·답을 줄인다.
+
+        - 멈춤보다 늦게 도착한 drive는 버린다 (멈춘 차가 다시 움직이지 않게)
+        - 낙상 확인 중·팔이 잡는 중이면 다른 명령처럼 거절한다 (답은 2초에 한 번)
+        - 셋 다 0이면 조종만 멈춘다 (멈춤 명령과 달리 "여기 있어"로 집 가기를 막지는 않는다)
+        - 조종 중이면 이어 가고(장애물 기억 유지), 처음이면 "조종 중"을 한 번 알린다
+        """
+        cmd_id = _cmd_id(cmd)
+        with self._lock:
+            stale = self._drive.is_stale(cmd)
+        if stale:
+            return
+        if self._fall_busy.locked():
+            self._drive_status("checking", "낙상 확인 중이라 멈춤만 받아요", cmd_id)
+            return
+        with self._lock:
+            gate = self._handoff.decide(cmd)
+        if gate is not Gate.ACCEPT:
+            self._drive_status("idle", gate_message(gate), cmd_id)
+            return
+        motion = plan_motion(cmd, self._limits)
+        if motion is None:
+            return  # 숫자가 아닌 값: 모르는 명령처럼 무시
+        now = time.monotonic()
+        with self._lock:
+            self._auto_home.on_user_command(now)
+            current = self._driver.active
+            continuing = current is not None and current.continuous
+            if motion.kind is MotionKind.STOP:
+                if continuing:
+                    self._driver.stop()
+                    self._active_cmd = None
+                return
+            if continuing:
+                self._driver.renew(motion, now)
+                self._active_cmd = cmd
+            else:
+                self._drive.reset_reports()
+        if not continuing:
+            self._start_motion(motion, cmd)
+            log(self, f"drive ({cmd.source or 'app'}) start")
+            self._status("moving", DRIVE_LABEL, cmd_id)
+
+    def _drive_status(self, state: str, msg: str, cmd_id: str | None) -> None:
+        """조종 중 답: 같은 말은 2초에 한 번만 (#205)."""
+        with self._lock:
+            send = self._drive.should_report(msg, time.monotonic())
+        if send:
+            log(self, f"drive: {msg}")
+            self._status(state, msg, cmd_id)
 
     def _start_motion(self, motion: Motion, cmd: protocol.Command | None) -> None:
         """움직임을 시작한다. 집에 가는 중이었으면 그만둔다.
