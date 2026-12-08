@@ -83,7 +83,6 @@ class ObjectApproach {
 }
 
 class "object_approach" as object_approach_module <<module>> {
-    + is_in_reach(sighting: ObjectSighting, config: ObjectApproachConfig): bool
     + finish_status(reason: str): tuple[str, str]
 }
 

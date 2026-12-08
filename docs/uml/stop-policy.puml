@@ -1,6 +1,6 @@
-' 장애물 앞에서 멈추기 (car/stop_policy.py, car/forward_drive.py, car/obstacle_stop_node.py)
-' 장애물 거리 → 속도 비율(StopPolicy) → 앞쪽 속도(ForwardDrive) → controller/cmd_vel(노드)
-' StopPolicy와 ForwardDrive는 모터에 접근하지 않는다.
+' 장애물 앞에서 멈추기 (car/stop_policy.py)
+' 장애물 거리 → 속도 비율(StopPolicy). 차 노드·다가가기가 이 비율을 속도에 곱한다.
+' StopPolicy는 모터에 접근하지 않는다.
 @startuml
 skinparam classAttributeIconSize 0
 
@@ -42,57 +42,10 @@ class ObstacleReading <<data>> {
     + age(now: float): float
 }
 
-enum DriveState {
-    IDLE
-    DRIVING
-    USER_STOP
-    TIME_LIMIT
-}
-
-class DriveCommand <<data>> {
-    + speed_mps: float
-    + reason: str
-    + is_stop: bool
-}
-
-class ForwardDrive {
-    - _policy: StopPolicy
-    - _max_speed: float
-    - _max_run_s: float
-    - _state: DriveState
-    - _started_at: float
-    + state: DriveState
-    + start(now: float): None
-    + stop(): None
-    + update(reading: ObstacleReading | None, now: float): DriveCommand
-}
-
-class ObstacleStopNode <<ROS2 node>> {
-    - _sensor: DepthObstacleSensor
-    - _drive: ForwardDrive
-    - _cmd_pub: Publisher[Twist]
-    - _on_stop(msg: Empty): None
-    - _on_start(msg: Empty): None
-    - _on_depth(msg: Image): None
-    - _on_timer(): None
-    + stop_now(): None
-}
-
-class DepthObstacleSensor
-
 StopPolicy *-- StopPolicyConfig
 StopPolicy --> ObstacleReading : 읽음
 StopPolicy --> SpeedDecision : 만듦
 SpeedDecision --> Reason
-ForwardDrive *-- StopPolicy
-ForwardDrive --> DriveState
-ForwardDrive --> DriveCommand : 만듦
-ObstacleStopNode *-- ForwardDrive
-ObstacleStopNode *-- DepthObstacleSensor
-note right of ObstacleStopNode
-  구독: /obstacle_stop/stop (먼저), /obstacle_stop/start, 뎁스 카메라
-  발행: controller/cmd_vel (0.1초마다)
-end note
 @enduml
 
 ' 판단 순서
