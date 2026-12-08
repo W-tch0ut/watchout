@@ -40,6 +40,7 @@ package "com.watchout.wear.demo" {
         - height: HeightTracker
         - fallDetector: FallDetector
         - joltDetector: JoltDetector
+        - fallModel: FallModelDetector?
         - impactProbe: ImpactProbe
         - motionProbe: MotionProbe
         - twist: WristTwistDetector
@@ -287,6 +288,7 @@ package "com.watchout.gesture (:gesture)" {
         - beforeDir: FloatArray?
         + worn: Boolean
         + onSample(s: SensorSample): Jolt?
+        + fromModel(t: Long, impactG: Float): Jolt?
         + reset(): Unit
     }
     class "JoltDetector.Jolt" as Jolt <<data>> {
@@ -296,12 +298,58 @@ package "com.watchout.gesture (:gesture)" {
     enum "JoltDetector.Reason" as JoltReason {
         STILL
         DROP
+        MODEL
     }
     note bottom of JoltDetector
     충격 > 1.6g 뒤 (2초 빼고) 15초 가만히(자이로 ≤ 0.1rad/s)
     또는 충격 앞 10초 평균보다 뒤 5~20초 평균이 0.6m 넘게 낮음
     손목 방향이 25° 넘게 바뀌었을 때만
     벗어 놓았으면 안 부름, 5분에 한 번 (#141)
+    end note
+    class FallModelDetector {
+        - model: FallModel
+        - acc: Array<DoubleArray>
+        - gyr: Array<DoubleArray>
+        - g: DoubleArray
+        - lastCandidate: Long
+        + onSample(s: SensorSample): Result?
+        + reset(): Unit
+    }
+    class "FallModelDetector.Result" as ModelResult <<data>> {
+        + impactG: Float
+        + score: FallModel.Score
+        + flagged: Boolean
+    }
+    class FallModel {
+        + pre: Int
+        + post: Int
+        + cut: Double
+        - v1: GradientTrees
+        - v2: GradientTrees
+        + score(w: Window): Score
+        + {static} load(): FallModel
+        + {static} parse(input: InputStream): FallModel
+    }
+    class "FallModel.Score" as ModelScore <<data>> {
+        + p1: Double
+        + p2: Double
+        + score: Double
+    }
+    class GradientTrees {
+        - baseline: Double
+        - trees: List<Tree>
+        - ref: DoubleArray
+        + proba(x: DoubleArray): Double
+        + rank(p: Double): Double
+    }
+    class FallFeatures <<object>> {
+        + v1(w: Window, pre: Int): DoubleArray
+        + v2(w: Window, pre: Int): DoubleArray
+    }
+    note bottom of FallModelDetector
+    50Hz 칸에 맞춤 → 1.6g 넘는 1초 안 최고점마다
+    2.8초 뒤 앞 1.2초+뒤 2.8초 창으로 점수 (#163)
+    점수 0.97 이상 → JoltDetector.fromModel (보러 오기)
     end note
     class TapCounter {
         - required: Int
@@ -329,6 +377,14 @@ DetectionPipeline --> HandPref : 시작할 때 찬 손
 DetectionPipeline *-- FallDetector : 자유낙하+충격+정지 (높이 안 씀, #141)
 DetectionPipeline *-- WristTwistDetector : "괜찮으세요?" 묻는 동안만 (#141)
 DetectionPipeline *-- JoltDetector : 보러 오기 (#45, #141)
+DetectionPipeline *-- FallModelDetector : 학습한 낙상 모델 (#163)
+DetectionPipeline --> JoltDetector : 모델이 낙상 같다면 fromModel
+FallModelDetector *-- FallModel
+FallModelDetector --> ModelResult
+ModelResult --> ModelScore
+FallModel *-- GradientTrees : v1·v2 (gesture-gate.puml)
+FallModel --> FallFeatures
+FallModel --> ModelScore
 JoltDetector --> Jolt
 Jolt --> JoltReason
 DetectionPipeline *-- HeightTracker : 기압계 → 손목 높이 (큰 변화만)
@@ -417,7 +473,7 @@ else ② 갤럭시 워치 낙상 감지 (느리지만 정확, #45)
         SVC -> PHONE : /watchout/msg/fall (source "samsung")
     end
 else ③ 🐶 보러 오기 (#45, #141, 묻지 않음)
-    사용자 -> SVC : 충격 뒤 15초 가만히, 또는 충격 뒤 손목이 0.6m 넘게 내려가 있음\n(JoltDetector. 워치를 벗어 놓았으면 안 부름, 5분에 한 번, 이미 "괜찮으세요?" 중이면 그쪽이 맡음)
+    사용자 -> SVC : 충격 뒤 15초 가만히, 또는 충격 뒤 손목이 0.6m 넘게 내려가 있음,\n또는 학습한 낙상 모델(FallModelDetector, #163) 점수가 충격 2.8초 뒤 0.97 이상\n(JoltDetector. 워치를 벗어 놓았으면 안 부름, 5분에 한 번, 이미 "괜찮으세요?" 중이면 그쪽이 맡음)
     SVC -> PHONE : /watchout/msg/fall (source "check")
     PHONE -> PHONE : 로봇카가 하던 일이 있으면 CheckInQueue에 넣고\n2분 안에 한가해지면(state가 idle·arrived 등) 그때 보냄, 2분 지나면 버림
 end

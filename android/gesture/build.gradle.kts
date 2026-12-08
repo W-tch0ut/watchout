@@ -25,3 +25,17 @@ tasks.test {
     useJUnitPlatform()
     testLogging { events("passed", "failed", "skipped") }
 }
+
+// 제스처 문지기 학습 표 만들기 (#44, PC 전용): .\gradlew :gesture:gateData -Pin=<녹화 폴더> -Pout=<표 파일>
+// 경로는 리포 맨 위 기준. 기본은 data/gesture_gate/raw → data/gesture_gate/gate_table.csv (data/는 Git 밖)
+tasks.register<JavaExec>("gateData") {
+    group = "watchout"
+    description = "워치 녹화 → 제스처 문지기 특징 표 (tools/gesture_gate/train_gate.py가 학습)"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.watchout.gesture.tools.GateDataDump")
+    workingDir = rootProject.projectDir.parentFile
+    args(
+        providers.gradleProperty("in").orElse("data/gesture_gate/raw").get(),
+        providers.gradleProperty("out").orElse("data/gesture_gate/gate_table.csv").get(),
+    )
+}

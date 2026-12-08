@@ -106,6 +106,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
         val why = when (jolt.reason) {
             JoltDetector.Reason.STILL -> "쿵! 뒤 15초 가만히"
             JoltDetector.Reason.DROP -> "쿵! 뒤 손목이 크게 내려감"
+            JoltDetector.Reason.MODEL -> "학습 모델이 넘어진 것 같대요"
         }
         checkIn(jolt.impactG, "🐶 $why (${"%.1f".format(jolt.impactG)}g) → 로봇카가 보러 와요")
     }

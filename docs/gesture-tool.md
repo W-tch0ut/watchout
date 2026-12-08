@@ -73,7 +73,7 @@ cd android; .\gradlew :wear:installToolsDebug
    - 한 축이 다른 축보다 뚜렷할수록 확신이 높다. 50% 미만이면 일상 동작으로 답한다.
 3. 기준값은 `SegmenterConfig`, `RuleConfig`에 모여 있다. 실제 워치에서 화면 아래 숫자(회전량, 축별 가속도, 길이)를 보면서 조정한다.
 
-> 규칙 기반은 출발점이다. 데이터가 모이면 같은 `GestureRecognizer` 인터페이스로 TFLite 모델 인식기를 만들어 갈아끼운다(#44). 워치 앱 코드는 바꾸지 않아도 된다.
+> 규칙 기반 인식기는 이 도구 화면용이다. 실제 조종은 직접 등록하는 "내 제스처"(DTW)로 하고, 학습 모델은 그 앞의 문지기로만 쓴다(#44, [gesture-gate.md](gesture-gate.md)).
 
 ## 5. 녹화 데이터 가져오기
 
@@ -108,4 +108,4 @@ timestamp_ms,ax,ay,az,gx,gy,gz
 
 - [ ] 실제 워치에서 기준값 조정, 제스처별 데이터 모으기 (#41)
 - [ ] 인식 결과를 MQTT로 로봇카에 보내기: `GestureToolViewModel.onGestureRecognized()`(`android/wear/src/tools`)에 추가 (#42)
-- [ ] TFLite 모델 학습 → `TFLiteGestureRecognizer`로 교체 (#44)
+- [ ] 제스처 문지기 학습 (#44): 녹화 → `:gesture:gateData` → `tools/gesture_gate/train_gate.py` ([gesture-gate.md](gesture-gate.md))

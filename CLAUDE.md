@@ -83,10 +83,11 @@
 | OpenCV / NumPy (로봇카 컨테이너) | 4.5.4 / 1.26.4 | 컨테이너에 설치된 것 (우리 코드는 둘 다에서 돈다) |
 | MQTT | paho-mqtt 2.2.0 (Python), Paho 1.2.5 (Android), mosquitto 2.0.21 (차 본체) | `demo/requirements.txt`, `libs.versions.toml` |
 | Node.js (푸시 함수) | 22 | `firebase/functions/package.json` |
-| TensorFlow Lite / MediaPipe | 아직 안 씀 (#44, #46에서 정해 기록) | |
+| TensorFlow Lite / MediaPipe | 아직 안 씀 (#44, #46에서 정해 기록). 워치 낙상 모델(#163)은 라이브러리 없이 Kotlin으로 트리를 직접 계산 | |
+| scikit-learn (모델 학습, PC만) | 1.9.1 | `tools/requirements-ml.txt`. 낙상 모델(`tools/fall_model`)·제스처 문지기(`tools/gesture_gate`) 학습에만 쓰고 앱·로봇카·CI에는 안 들어감 |
 
 - Python 버전은 `.python-version` 파일이 기준이다 (CI도 이 파일을 읽는다).
-- Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다.
+- Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다. 모델 학습 PC용은 `tools/requirements-ml.txt`.
 
 ## 데이터 규칙
 - **워치 센서**: 6축 데이터, 가속도(ax, ay, az, 단위 m/s²) + 자이로(gx, gy, gz, 단위 rad/s)
@@ -106,6 +107,7 @@
 - 파일 이름: `<제스처id>__yyyyMMdd-HHmmss-SSS.csv` (예: `push__20261127-101530-120.csv`)
 - 연속 기록(`ContinuousRecorder`, WatchOut 도구 앱(`android/wear/src/tools`)의 삼성 제스처 수집용): 200Hz 요청(실제 약 100Hz), `session__<시각>.csv`, 헤더 `epoch_ms,sensor,values...`(`sensor`: `acc`·`gyr`·`ppg`)
 - 제스처 인식 신뢰도: **0.5 미만이면 무시**(`GestureRecognizer.minConfidence`)
+- **제스처 문지기** (#44, `GestureGate`, [docs/gesture-gate.md](docs/gesture-gate.md)): `MotionSegmenter`가 자른 동작 하나가 일부러 한 제스처인지 평소 움직임인지만 가르는 트리 모델(어떤 제스처인지는 지금처럼 DTW). 특징 **63개**는 Kotlin `GestureGateFeatures` 한 곳에서만 계산하고, PC 학습 표도 같은 코드로 만든다(`.\gradlew :gesture:gateData`). 학습 데이터: 제스처마다 **20번** 녹화 + `idle` 녹화 + 제스처 없이 **30분 이상** 연속 기록(WatchOut 도구 앱). 기준은 떼어 놓고 잰 제스처 **95%**를 남기는 값. **아직 우리 워치 녹화가 없어 모델 파일(`gesture_gate.txt`)이 없다.** 파일이 생겨도 처음에는 점수만 logcat `WatchOutGate`에 남기고 막지 않는다(하루 차 보고 정함)
 - **화면 볼 때만** (`DetectionSettings.gestureScreenOnly`, 기본 켜짐, 워치 ✋ 내 제스처 화면에서 끄기): 손목을 들어 화면이 켜져 있을 때만 "내 제스처"와 비교한다(삼성 손 제스처처럼). 항상 켜진 화면(AOD)은 꺼진 것으로 본다. 낙상·보러 오기는 화면과 상관없이 늘 본다. 이때는 평소 손짓이 들어올 일이 적어서 기준 거리를 **1.4배** 넓힌다(`DtwMatcher.SCREEN_ON_SLACK`, "가만히 있음"까지 거리의 0.95배는 넘지 않음)
 
 ### 충격(낙상 의심) 감지 (#45, `FallDetector`)
@@ -117,6 +119,7 @@
   - 취소: [괜찮아요] 버튼, 또는 **손목을 빠르게 두 번 돌리기** (`WristTwistDetector`, #141): 한 축이 **70%** 이상인 한 방향 돌림(반 바퀴)이 같은 축에서 번갈아 **4개**, 첫 반 바퀴 시작부터 넷째 시작까지 **1초** 안. 반 바퀴마다 최고 회전 ≥ **7 rad/s**, 넷의 평균 ≥ **15 rad/s** (약한 반 바퀴가 끼면 처음부터. 단 다른 축으로 15 rad/s보다 약하게 흔들린 반 바퀴는 건너뜀, 2026-12-07 실측에서 x축 넷 사이 z축 7.6 하나로 취소가 안 됨). 실측(2026-12-04): 일부러 두 번 돌리면 넷이 약 0.5초, 최고 16~31 rad/s인데 돌아오는 쪽(특히 마지막)이 8~14로 약하다 손목으로 끄면 보호자에게 알리지 않지만, 버둥거림이 잘못 잡혔을 수 있어 로봇카가 조용히 한 번 보러 온다(`source:"check"`)
   - 물을 때는 전체 화면 알림을 먼저 올리고 1초 뒤 꺼진 워치 화면을 켠다(15초). 잠금 화면 위에 띄우고, 묻는 동안 화면이 켜질 때마다 앱을 앞으로 가져온다(워치에 "다른 앱 위에 표시" 허용 필요, 시험 워치는 `adb shell appops set com.watchout.mobile SYSTEM_ALERT_WINDOW allow`). "확인하러 가는 중"은 결과가 없으면 **3분**, "낙상 아님"은 **30초** 뒤 저절로 닫힌다. 카운트다운 중에 감지를 끄면 화면·알림을 정리하고 보내지 않는다 (#138, `FallFlow`).
 - **"보러 오기"** (`JoltDetector`, `source:"check"`, #141): 낙상보다 근거가 약할 때 **묻지 않고** 로봇카가 조용히 와서 카메라로 본다. 충격 g > **1.6** 뒤 둘 중 하나: (1) 충격 **2초** 뒤부터 **15초** 동안 거의 가만히(자이로 크기 ≤ **0.1 rad/s**, 다시 충격이 오면 마지막 충격부터 다시 셈), (2) 기압계로 충격 앞 **10초** 평균(충격 바로 앞 2초 뺌)보다 충격 뒤 **5~20초** 평균이 **0.6m** 넘게 낮음. 손목 기압계는 가만히 있어도 수십 cm 떠돌고 충격 순간 30~40cm 튀어서 긴 구간의 큰 변화에만 쓴다(2026-12-04 실측). 둘 다 **손목 방향이 25° 넘게 바뀌었을 때만** 부른다(충격 1.5~0.5초 전 중력 방향 vs 가만히 있던 동안 / 충격 1~3초 뒤). 게임·타자 중 키를 세게 쳐도 손목 방향은 그대로라서 걸러진다(2026-12-07 게임 중 잘못 부름. 팀원 낙상 녹화에서 넘어짐은 36~106°). 워치를 벗어 놓았으면(착용 감지 센서) 부르지 않는다. 한 번 부르면 **5분** 동안 다시 부르지 않는다. 이미 "괜찮으세요?"를 묻는 중이면 그쪽이 맡는다. 로봇카가 바쁘면 폰이 **2분**까지 기다렸다가 한가해지면 보내고(`CheckInQueue`), 그래도 바쁘면 버린다.
+- **학습한 낙상 모델로 보러 오기** (`FallModel`·`FallModelDetector`, #163, `source:"check"`): 딥러닝이 아니라 결정 트리 200개를 더하는 모델(sklearn HistGradientBoosting) 둘(v1 가속도+자이로 17개 특징, v2 가속도만 11개 특징)이다. 센서 값을 **50Hz** 칸에 맞추고, g > **1.6**이면서 앞뒤 **1초** 중 가장 큰 칸(후보끼리 1초 간격)마다 앞 **1.2초** + 뒤 **2.8초** 창으로 점수를 낸다(입력은 왼손 기준 축). 점수 = 두 모델 확률이 학습 때 떼어 둔 일상 충격 중 몇 %보다 큰지의 평균(0~1), **0.97** 이상이면 묻지 않고 "보러 오기"와 같은 길로 부른다(쿨다운 5분·착용 감지를 `JoltDetector`와 같이 씀, 워치 🆘 낙상 감지 화면에서 끄기, 기본 켜짐). 알림·"괜찮으세요?"는 하지 않는다: 2026-12-07 학습(공개 낙상 데이터 + 2026-12-05 팀원 녹화, 우리 녹화 가중치 10배)에서 사람·녹화 1분 단위로 떼어 놓고 재면 공개 데이터 낙상 **91%**·일상 충격 **2.2%**, 우리 워치는 낙상 **5/5**·일부러 세게 한 일상 충격 **6/27**을 낙상으로 봤다. 점수는 logcat `WatchOutModel`에 점수만 남긴다. 모델 파일 `android/gesture/src/main/resources/fall_model.txt`(약 360KB)는 `python -m tools.fall_model.train_export`가 만들고(학습 데이터는 Git 밖, 글자 형식은 `tools/tree_export.py`, 워치 계산은 `GradientTrees`), 특징 계산은 그 파일과 `FallModel.kt`가 같아야 한다(테스트가 Python 점수와 비교)
 - 갤럭시 워치 기본 낙상 감지(`SamsungFallWatcher`, `source:"samsung"`)도 로봇카를 부른다. 폰 개발자 모드 🚗 로봇카 탭의 **⌚ 갤럭시 낙상 알림 흉내**(응답 없음 / 괜찮아요)는 워치에 삼성 알림과 같은 정보를 넣어 그 뒤 흐름을 시험한다(`SamsungFallSim`, 폰 → 워치 `/watchout/msg/samsung_sim`). 30초 대신 **5초**를 기다리고, 삼성 SOS는 나가지 않는다. 진짜 알림 엿보기는 시험하지 않으니 삼성 업데이트 뒤에는 한 번 실제로 넘어져 확인한다.
 - 낙상 의심 `source`: `sensor`(위 감지) · `check` · `samsung` · `test_button`(워치 시험) · `phone_test`(폰 시험)
 

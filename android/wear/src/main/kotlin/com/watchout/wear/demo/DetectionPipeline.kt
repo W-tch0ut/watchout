@@ -16,6 +16,8 @@ import androidx.core.content.ContextCompat
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallDetector
+import com.watchout.gesture.FallModelDetector
+import com.watchout.gesture.GestureGate
 import com.watchout.gesture.HeightTracker
 import com.watchout.gesture.ImpactProbe
 import com.watchout.gesture.JoltDetector
@@ -82,6 +84,11 @@ class DetectionPipeline(
     // ── 감지기 ──
 
     private val segmenter = MotionSegmenter()
+    // 제스처 문지기 (#44). 학습한 파일(gesture_gate.txt)이 있을 때만. 지금은 점수만 남기고 막지는 않는다
+    // (우리 워치 녹화로 학습한 뒤 하루 차 보고 막을지 정한다)
+    private val gate: GestureGate? = runCatching { GestureGate.load() }
+        .onFailure { Log.e("WatchOutGate", "문지기 모델을 못 읽음", it) }
+        .getOrNull()
 
     // 기압계 손목 높이. "보러 오기"의 큰 변화(0.6m 넘게 내려감)와 충격 요약 로그에만 쓴다 (#141)
     private val height = HeightTracker()
@@ -96,6 +103,10 @@ class DetectionPipeline(
         }
     })
     private val joltDetector = JoltDetector(height = height)
+    // 학습한 낙상 모델 (#163). 충격 2.8초 뒤 점수를 매긴다. 낙상다우면 "보러 오기"와 같은 길로 부른다
+    private val fallModel: FallModelDetector? = runCatching { FallModelDetector() }
+        .onFailure { Log.e("WatchOutModel", "낙상 모델을 못 읽음", it) }
+        .getOrNull()
     private val impactProbe = ImpactProbe()
     private val motionProbe = MotionProbe()
 
@@ -114,6 +125,7 @@ class DetectionPipeline(
         hand = HandPref.get(context)
         height.reset()
         joltDetector.reset()
+        fallModel?.reset()
         motionProbe.reset()
         val thread = HandlerThread("watchout-sensors").apply { start() }
         sensorThread = thread
@@ -184,6 +196,20 @@ class DetectionPipeline(
         // "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다 (#45, #141). 충격 뒤 17초 이상 지나서 나오므로,
         // 같은 넘어짐으로 이미 "괜찮으세요?"(2.5초 뒤 시작)가 떴으면 그쪽이 맡는다 (로봇카에 두 번 요청하지 않게)
         joltDetector.onSample(s)?.let(::lookIn)
+        checkModel(s)
+    }
+
+    /**
+     * 학습한 낙상 모델 (#163). 1.6g 넘는 충격마다 2.8초 뒤 점수(0~1)를 logcat에 남기고(점수만, 원본 값은 안 남김),
+     * 낙상다우면(0.97 이상) 설정이 켜져 있을 때 "보러 오기"를 부른다. 알림·"괜찮으세요?"는 하지 않는다:
+     * 우리 워치 녹화에서 일부러 세게 한 일상 동작 충격 6/27도 낙상으로 봤기 때문이다 (2026-12-07)
+     */
+    private fun checkModel(s: SensorSample) {
+        val r = fallModel?.onSample(s.normalizedFor(hand)) ?: return
+        val line = "모델 %.2f (%.1fg)%s".format(r.score.score, r.impactG, if (r.flagged) " 낙상 같음" else "")
+        Log.i("WatchOutModel", line)
+        if (settings.devMode) postMain { DemoState.log("· 🧠 $line") }
+        if (r.flagged && settings.fallModelOn) joltDetector.fromModel(s.timestampMs, r.impactG)?.let(::lookIn)
     }
 
     /** "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다. 낙상 처리 중이면 그쪽이 맡는다 */
@@ -239,6 +265,9 @@ class DetectionPipeline(
         }
         // 한 번 알아들으면 잠깐 쉰다. 손짓 하나가 여러 번 잡히거나, 손을 내리는 동작이 또 잡히지 않게
         if (s.timestampMs - lastHitMs < HIT_COOLDOWN_MS) return
+        gate?.check(frames)?.let { r ->
+            Log.i("WatchOutGate", "문지기 %.2f %s".format(r.score, if (r.pass) "통과" else "막을 것"))
+        }
         val shape = DtwMatcher.shape(frames)
         // 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서 기준을 넓힌다 (#141)
         val slack = if (settings.gestureScreenOnly) DtwMatcher.SCREEN_ON_SLACK else 1f

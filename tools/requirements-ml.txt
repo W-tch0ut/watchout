@@ -1,0 +1,4 @@
+# 모델 학습 PC에서만 (#163 낙상 모델, #44 제스처 문지기). 앱·로봇카·CI에는 필요 없다.
+# 학습한 모델은 android/gesture/src/main/resources/에 글자 파일로 들어가고, 워치는 sklearn 없이 계산한다.
+numpy==2.2.6
+scikit-learn==1.9.1
