@@ -1,0 +1,123 @@
+# 코드 지도 (SW 쪽)
+
+어떤 파일이 어떤 일을 하는지 한 줄씩 정리했다. 2026-12-07 코드 정리 기준이고, 파일마다 맨 위 주석에 더 자세한 설명이 있다.
+로봇카(`car/`)·로봇팔(`arm/`)·음성 안내(`voice/`)·비전(`vision/`)은 HW팀 코드라 여기에는 없다.
+
+```
+워치 (android/wear) ──Data Layer──▶ 폰 (android/mobile) ──MQTT──▶ 로봇카 (car/ · PC 데모는 demo/)
+        ▲ 둘 다 쓰는 판단·형식: android/gesture, android/command          │
+        └──────────────────────── 서버 (firebase/functions) ◀─────────────┘ 보호자 푸시·펫 채팅·받아쓰기
+```
+
+## 1. 공용 판단·형식 (`android/gesture`, `android/command`)
+폰과 워치가 같이 쓰는 라이브러리. 화면·기기 없이 테스트할 수 있는 판단과 메시지 형식이 여기 있다.
+
+**낙상·보러 오기·취소**
+| 파일 | 하는 일 |
+|---|---|
+| `FallDetector.kt` | 자유낙하 → 충격 → 정지로 낙상 의심 판단 |
+| `FallAlertTimer.kt` | "괜찮으세요?" 10초 카운트다운과 취소 판정 |
+| `JoltDetector.kt` | "보러 오기" 신호 (충격 + 15초 가만히/크게 내려감 + 손목 방향 25°) |
+| `HeightTracker.kt` | 기압계로 손목 높이가 내려간 양 계산 |
+| `WristTwistDetector.kt` | 손목 두 번 돌리기로 "괜찮아요" |
+| `SamsungFallWatcher.kt` | 갤럭시 기본 낙상 알림을 보고 보러 오기·취소·보내기 결정 |
+| `ImpactProbe.kt` · `MotionProbe.kt` | 개발자 모드용 충격·움직임 요약 (기준값 맞추기) |
+
+**제스처**
+| 파일 | 하는 일 |
+|---|---|
+| `CustomGestures.kt` | "내 제스처" DTW 등록·비교, 녹화에서 동작 구간 꺼내기 |
+| `MotionSegmenter.kt` | 연속 센서 값에서 동작 하나 구간 자르기 |
+| `GestureRecognizer.kt` · `Gesture.kt` | 규칙 기반 제스처 인식기 (녹화 도구용) |
+| `GestureRecording.kt` | 학습용 녹화 CSV 쓰기·읽기 |
+| `SessionCsv.kt` · `Ppg.kt` | 연속 기록 CSV 형식, 삼성 심박 광센서 값 풀기 |
+| `SensorSample.kt` · `RecentSamples.kt` · `SampleRateLimiter.kt` | 센서 값 한 개(g·자이로 크기, 착용 손 보정), 최근 값 버퍼, 솎아내기 |
+
+**로봇카·폰·워치 메시지**
+| 파일 | 하는 일 |
+|---|---|
+| `CarProtocol.kt` | 폰 ↔ 로봇카 MQTT 토픽·메시지 JSON, 명령 목록 (`demo/protocol.py`와 짝) |
+| `CarButtons.kt` | 폰·워치가 같이 쓰는 로봇카 버튼 판 |
+| `CarScanner.kt` | UDP 방송(47474)으로 로봇카 찾기 |
+| `WatchLink.kt` | 폰 ↔ 워치 Data Layer 경로와 메시지 |
+| `BeaconBlinker.kt` | "이리 와" 빛 신호 깜빡임 시간 (250ms, 1초 3번 상한) |
+| `Json.kt` · `TapCounter.kt` | 작은 JSON 도우미, 7번 누르기(개발자 모드) |
+| `command/PetChat.kt` | 펫 채팅 엔진 (낱말 해석 먼저, 못 알아들으면 서버 AI) |
+| `command/RobotCommand.kt` | 채팅·음성용 로봇카 명령, 가져올 물건, AI 값 검사 |
+| `command/VoiceCommandParser.kt` · `VoiceConversation.kt` | 받아쓴 글자 → 명령 (멈춤 우선), 말 이어 받기 |
+
+## 2. 워치 앱 (`android/wear`)
+| 파일 | 하는 일 |
+|---|---|
+| `MainActivity.kt` | 화면 이동, 위에 덮는 오버레이(빛·낙상·폰 등록), 잠금 화면 위 띄우기 |
+| `SensorStreamer.kt` | 가속도·자이로 50Hz, 기압·착용·심박 센서 읽기 |
+| `demo/WatchOutService.kt` | 백그라운드 감지 서비스 (수명, wakelock) |
+| `demo/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기 → 손목 돌리기 → 내 제스처 판단 |
+| `demo/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만) |
+| `demo/FallFlow.kt` | "괜찮으세요?" 10초, 취소, 보러 오기, 갤럭시 낙상, 결과, 화면 켜기 |
+| `demo/SamsungFallListener.kt` · `SamsungFallSim.kt` | 삼성 낙상 알림 엿보기, 개발자 모드 흉내(5초) |
+| `demo/PhoneLink.kt` | 워치 ↔ 폰 주고받기, 폰 상태 반영, 제스처 목록·백업 |
+| `demo/PhoneCommands.kt` · `Beacon.kt` | 명령 보내기 한 길, 빛 신호 켜고 끄기 |
+| `demo/DemoState.kt` · `DemoViewModel.kt` | 화면·서비스가 같이 보는 상태, 내 제스처·설정 화면 두뇌 |
+| `demo/GestureCapture.kt` · `RemoteRegistrar.kt` · `CustomGestureStore.kt` | 제스처 녹화·폰에서 시작한 등록·저장 |
+| `demo/ServiceNotifications.kt` · `Notifications.kt` · `Haptics.kt` · `MainThread.kt` | 알림, 진동, 메인 스레드 도우미 |
+| `voice/*` | 누른 채 말하기(기기 안 인식) → 명령, 채팅 🎤 녹음 |
+| `GestureToolViewModel.kt` · `ContinuousRecorder.kt` · `RecordingStore.kt` · `HandPref.kt` | 개발자 제스처 도구, 200Hz 연속 기록, 녹화 저장, 찬 손 |
+| `ui/Screens.kt` | 첫 화면·메뉴(개발자 메뉴 포함), 실시간 인식·녹화 화면, 공용 조각 |
+| `ui/DemoScreens.kt` | 로봇카 상태, 내 제스처 목록·등록, 낙상 설정·시험 화면, 낙상 오버레이 |
+| `ui/ChatScreens.kt` · `VoiceScreen.kt` | 펫 채팅, 누른 채 말하기 |
+| `ui/SamsungCollectScreen.kt` | 삼성 제스처 수집 |
+| `ui/BeaconOverlay.kt` · `PaperPlane.kt` | 빛 신호 화면, 아이콘 |
+
+## 3. 폰 앱 (`android/mobile`)
+**앱 틀**
+| 파일 | 하는 일 |
+|---|---|
+| `WatchOutApp.kt` | 앱 시작점, 앱 전체 부품 보관함(AppContainer) |
+| `MainActivity.kt` · `SignedInApp.kt` | 로그인 여부로 화면 고르기, 로그인 뒤 흐름(이름 → 모드) |
+| `PatientMode.kt` · `GuardianMode.kt` | 본인 모드·보호자 모드 조립 |
+
+**로봇카·워치 연결 (`car/`)**
+| 파일 | 하는 일 |
+|---|---|
+| `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스, 메시지 나눠 주기, 명령·낙상 보내기 |
+| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping), 살아 있는지 판단 |
+| `CarFinder.kt` · `CarHub.kt` · `CarViewModel.kt` | 로봇카 찾기, 앱 전체 로봇카 상태, 🚗 화면 두뇌 |
+| `CheckInQueue.kt` | 로봇카가 바쁠 때 "보러 오기"를 2분까지 들고 있기 |
+| `PhoneCarCommands.kt` · `PhoneBeacon.kt` | 폰에서 명령 보내기 한 길, 폰 빛 신호 |
+| `WatchBridge.kt` · `WatchMessageListener.kt` · `WatchRepository.kt` | 폰 → 워치 보내기, 워치 메시지 받기, 워치 연결 확인 |
+
+**응급·알림**
+| 파일 | 하는 일 |
+|---|---|
+| `emergency/RobotFallHandler.kt` | 로봇카 낙상 결과 → 확정이면 보호자 앱 알림·문자 |
+| `alert/*` | 응급 알림 한 건 모양, Firestore 저장·읽기, 시험 사진 |
+| `sms/*` | 보호자 문자 문구·설정·발송 (폰 유심, 119 금지) |
+| `push/*` | 보호자 폰 푸시 받기·띄우기, 토큰 등록 |
+
+**사람·연결·채팅·백업**
+| 파일 | 하는 일 |
+|---|---|
+| `auth/*` | 로그인·가입·재설정 (Firebase Auth, 구글) |
+| `profile/*` | 역할·이름·로봇카 정보 저장 |
+| `guardian/*` | 보호자 연락처 저장·검사·화면 두뇌 |
+| `link/*` · `patient/PatientViewModel.kt` · `family/GuardianHomeViewModel.kt` | 환자 ↔ 보호자 초대 코드·연결, 본인·보호자 쪽 두뇌 |
+| `chat/*` | 펫 채팅 대화방, 서버 함수 호출, 보호자 질문 전달, 기록 저장 |
+| `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
+| `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
+
+**화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
+
+## 4. PC 데모·도구·서버
+| 파일 | 하는 일 |
+|---|---|
+| `demo/protocol.py` | MQTT 토픽·메시지 규약 (`CarProtocol.kt`와 짝, car/·voice/도 씀) |
+| `demo/car.py` | PC가 로봇카 흉내 (`python -m demo.car --vision deny`) |
+| `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
+| `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
+| `tools/make_home_marker_sheet.py` | 집 ArUco 마커 A4 PDF 만들기 |
+| `firebase/functions/index.js` | 서버 함수 4개 연결 |
+| `firebase/functions/fallPush.js` | 보호자 응급 푸시 |
+| `firebase/functions/petChat.js` · `transcribe.js` | 펫 채팅 AI, 녹음 받아쓰기 (키는 Secret Manager) |
+| `firebase/functions/guardianChatWake.js` | 보호자 질문이 오면 환자 폰 깨우기 |
+| `firebase/firestore.rules` | 본인과 연결된 보호자만 읽고 쓰게 하는 규칙 |

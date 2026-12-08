@@ -1,3 +1,5 @@
+// [StatusReport] 테스트 (#113): 보호자에게 보낼 상태 답장 글.
+
 package com.watchout.mobile.chat
 
 import org.junit.jupiter.api.Assertions.assertEquals

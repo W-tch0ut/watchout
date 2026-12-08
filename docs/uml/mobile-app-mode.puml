@@ -23,11 +23,19 @@ package "com.watchout.mobile.profile" {
     interface ProfileRepository {
         + observeRole(uid: String): Flow<UserRole?>
         + setRole(uid: String, role: UserRole): Unit
+        + observeName(uid: String): Flow<String?>
+        + setName(uid: String, name: String): Unit
+        + observePet(uid: String): Flow<Pair<String?, ByteArray?>>
+        + setPet(uid: String, name: String?, photo: ByteArray?): Unit
     }
     class FirestoreProfileRepository {
         - db: FirebaseFirestore
         + observeRole(uid: String): Flow<UserRole?>
         + setRole(uid: String, role: UserRole): Unit
+        + observeName(uid: String): Flow<String?>
+        + setName(uid: String, name: String): Unit
+        + observePet(uid: String): Flow<Pair<String?, ByteArray?>>
+        + setPet(uid: String, name: String?, photo: ByteArray?): Unit
     }
     class RoleUiState {
         + role: UserRole?

@@ -1,3 +1,4 @@
+// PushRegistrar 시험: 토큰 등록·갱신·삭제 (#77).
 package com.watchout.mobile.push
 
 import kotlinx.coroutines.runBlocking

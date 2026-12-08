@@ -1,8 +1,8 @@
+// 본인(환자) 모드 화면 조립 (#110, #113, #139): ViewModel을 만들고 튜토리얼 / 로봇카 연결 화면 / 아래 탭 중 하나를 그린다.
+// ⚙️ 설정 안의 하위 화면(보호자·로봇카·문자)과 설정 줄에 보일 로봇카 상태 글도 여기서 정한다.
+
 package com.watchout.mobile
 
-import com.watchout.mobile.dev.DevMode
-import com.watchout.mobile.ui.CarRequiredScreen
-import com.watchout.mobile.ui.CarGate
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,11 +36,14 @@ import com.watchout.mobile.car.CarViewModel
 import com.watchout.mobile.chat.ChatHub
 import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.PetProfile
+import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.gesture.GestureViewModel
 import com.watchout.mobile.guardian.GuardianViewModel
 import com.watchout.mobile.onboarding.OnboardingFacts
 import com.watchout.mobile.patient.PatientViewModel
 import com.watchout.mobile.sms.SmsViewModel
+import com.watchout.mobile.ui.CarGate
+import com.watchout.mobile.ui.CarRequiredScreen
 import com.watchout.mobile.ui.CarScreen
 import com.watchout.mobile.ui.ChatScreen
 import com.watchout.mobile.ui.GestureScreen
@@ -59,6 +62,9 @@ import kotlinx.coroutines.delay
 /** ⚙️ 설정 안에서 여는 화면 (#113). 아래 탭을 줄이려고 설정 안에 넣었다 */
 private enum class SettingsPage { GUARDIANS, CAR, SMS }
 
+/** 워치가 연결돼 있는지 다시 확인하는 간격 */
+private const val WATCH_CHECK_MS = 5_000L
+
 /**
  * 본인(환자) 모드 (#110, #113). 튜토리얼을 아직 안 마쳤으면 [OnboardingScreen], 마쳤으면 [PatientHome] 탭.
  * 두 곳이 **같은 탭 화면과 같은 ViewModel**을 쓴다. 그래서 튜토리얼에서 등록한 것이 탭에 그대로 보인다.
@@ -76,6 +82,8 @@ fun PatientMode(
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+
+    // ── 튜토리얼 · 워치 사용 ──
     var onboarded by remember(user.uid) { mutableStateOf(container.onboardingStore.isDone(user.uid)) }
     fun setOnboarded(done: Boolean) {
         container.onboardingStore.setDone(user.uid, done)
@@ -121,6 +129,7 @@ fun PatientMode(
     val settingsState by settingsVm.state.collectAsStateWithLifecycle()
     LaunchedEffect(settingsState.message) { if (settingsState.message != null) smsVm.reload() }
 
+    // ── 로봇카 · 워치 연결 상태 ──
     // 설정에 보일 로봇카·워치 상태, 로봇카 정보
     val carLink by CarHub.link.collectAsStateWithLifecycle()
     // 로봇카를 고른 뒤 한 번이라도 연결됐나 (#139 CarGate). 연결을 끊으면(OFF) 처음부터
@@ -139,12 +148,13 @@ fun PatientMode(
     LaunchedEffect(watchCheck) {
         while (true) {
             watchConnected = container.watchRepository.isWatchConnected()
-            delay(5_000)
+            delay(WATCH_CHECK_MS)
         }
     }
     val petName by PetProfile.name.collectAsStateWithLifecycle()
     val petImage by PetProfile.image.collectAsStateWithLifecycle()
 
+    // ── 채팅 · 로봇카 정보 (계정) ──
     // 환자 모드: 채팅은 이 폰이 직접, 보호자 질문에 답하기, 로봇카 정보를 서버에도 (#113)
     LaunchedEffect(user.uid) {
         ChatHub.remote = null
@@ -173,15 +183,11 @@ fun PatientMode(
                 var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
                 val sub = page
                 if (sub != null) {
-                    BackHandler { page = null }
-                    Column(Modifier.fillMaxSize()) {
-                        TextButton(onClick = { page = null }, modifier = Modifier.statusBarsPadding()) { Text("← 설정") }
-                        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
-                            when (sub) {
-                                SettingsPage.GUARDIANS -> guardiansPage()
-                                SettingsPage.CAR -> carPage()
-                                SettingsPage.SMS -> smsPage()
-                            }
+                    SettingsSubPage(onBack = { page = null }) {
+                        when (sub) {
+                            SettingsPage.GUARDIANS -> guardiansPage()
+                            SettingsPage.CAR -> carPage()
+                            SettingsPage.SMS -> smsPage()
                         }
                     }
                 } else {
@@ -222,6 +228,7 @@ fun PatientMode(
         }
     }
 
+    // ── 튜토리얼 / 로봇카 연결 화면 / 아래 탭 ──
     if (!onboarded) {
         OnboardingScreen(
             facts = OnboardingFacts(
@@ -260,6 +267,18 @@ fun PatientMode(
                 }
             },
         )
+    }
+}
+
+// ── 내부 도움 함수 ──
+
+/** ⚙️ 설정 안 하위 화면 틀: 맨 위 [← 설정] 버튼(뒤로 가기와 같음) 아래에 [content] */
+@Composable
+private fun SettingsSubPage(onBack: () -> Unit, content: @Composable () -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack, modifier = Modifier.statusBarsPadding()) { Text("← 설정") }
+        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) { content() }
     }
 }
 

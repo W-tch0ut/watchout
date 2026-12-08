@@ -1,3 +1,6 @@
+// 연속된 센서 값에서 제스처 하나에 해당하는 동작 구간을 잘라낸다 (중력 빼기 → 시작·끝 잡기 → 길이 검사).
+// MotionFrame(중력 뺀 프레임), SegmenterConfig(기준값), SegmentStats(안 잡힌 이유 요약), MotionSegmenter.
+// 규칙 인식기(GestureRecognizer.kt)와 "내 제스처"(CustomGestures.kt)가 같이 쓴다.
 package com.watchout.gesture
 
 import kotlin.math.abs
@@ -76,17 +79,6 @@ data class SegmenterConfig(
 )
 
 /**
- * 연속된 센서 값에서 "제스처 하나에 해당하는 구간"을 잘라낸다.
- *
- * 1. 가속도에서 중력을 뺀다. 중력은 저역통과 필터로 추정한다.
- *    동작이 진행되는 동안에는 중력 추정을 멈춘다. 빠른 움직임이 중력으로 섞여 들어가지 않게 하기 위해서다.
- * 2. 움직임(또는 심박 광센서 변화)이 시작 기준을 넘으면 구간을 열고, 조용한 상태가 이어지면 구간을 닫는다.
- *    "조용함"은 손목 방향과 상관없는 값(자이로 크기, 가속도 크기 ≈ 중력)으로 판단한다.
- *    고정해 둔 중력으로 판단하면 동작 후 손목이 조금만 기울어도 영원히 "움직이는 중"이 되기 때문이다.
- * 3. 구간이 끝나면 중력 추정값을 지금 방향으로 바로 맞춘다.
- * 4. 길이가 적당한 구간만 돌려준다.
- */
-/**
  * 동작 자르기 기록 요약 (원본 값 없이 최댓값·횟수만).
  * @property ppgStart PPG로 동작 시작을 잡는 기준 (맥박에 따라 바뀐다). 0이면 PPG를 아직 못 씀
  */
@@ -99,9 +91,22 @@ data class SegmentStats(
     val tooShort: Int = 0,
 )
 
+/**
+ * 연속된 센서 값에서 "제스처 하나에 해당하는 구간"을 잘라낸다.
+ *
+ * 1. 가속도에서 중력을 뺀다. 중력은 저역통과 필터로 추정한다.
+ *    동작이 진행되는 동안에는 중력 추정을 멈춘다. 빠른 움직임이 중력으로 섞여 들어가지 않게 하기 위해서다.
+ * 2. 움직임(또는 심박 광센서 변화)이 시작 기준을 넘으면 구간을 열고, 조용한 상태가 이어지면 구간을 닫는다.
+ *    "조용함"은 손목 방향과 상관없는 값(자이로 크기, 가속도 크기 ≈ 중력)으로 판단한다.
+ *    고정해 둔 중력으로 판단하면 동작 후 손목이 조금만 기울어도 영원히 "움직이는 중"이 되기 때문이다.
+ * 3. 구간이 끝나면 중력 추정값을 지금 방향으로 바로 맞춘다.
+ * 4. 길이가 적당한 구간만 돌려준다.
+ */
 class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
 
     private enum class State { IDLE, ACTIVE, ABORTED }
+
+    // ── 상태 ──
 
     private var state = State.IDLE
     private var gravity: FloatArray? = null
@@ -122,6 +127,8 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
     private var activeStartMs = 0L
     private var lastLoudMs = 0L
     private var cooldownUntilMs = Long.MIN_VALUE
+
+    // ── 공개 API ──
 
     /**
      * 센서 값 하나를 넣는다.
@@ -215,6 +222,8 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
     fun resetStats(keepPpgStart: Float = 0f) {
         stats = SegmentStats(ppgStart = keepPpgStart)
     }
+
+    // ── 내부 계산 ──
 
     private fun finishSegment(now: Long): List<MotionFrame>? {
         state = State.IDLE

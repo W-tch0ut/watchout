@@ -1,3 +1,5 @@
+// [CarGate]·[TabGate] 테스트 (#139): 로봇카·워치 연결 화면으로 막을지.
+
 package com.watchout.mobile.ui
 
 import com.watchout.gesture.LinkState

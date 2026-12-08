@@ -1,3 +1,6 @@
+// "보러 오기"(#45, #141): 낙상보다 근거가 약할 때 묻지 않고 로봇카가 조용히 와서 카메라로 보게 하는 신호.
+// 1.6g 충격 뒤 (가만히 15초) 또는 (기압계로 0.6m 넘게 내려감), 그리고 손목 방향이 25° 넘게 바뀌었을 때만 부른다.
+// 기준값은 CLAUDE.md "보러 오기"와 같아야 한다. 착용 안 함·5분 쿨다운도 여기서 본다.
 package com.watchout.gesture
 
 import kotlin.math.acos
@@ -52,6 +55,8 @@ class JoltDetector(
     /** @property impactG 이 일에서 가장 컸던 충격(g) */
     data class Jolt(val impactG: Float, val reason: Reason)
 
+    // ── 상태 ──
+
     /** 워치를 차고 있는가. 모르면 찬 것으로 본다. false가 되면 기다리던 충격도 잊는다 */
     var worn: Boolean = true
 
@@ -74,6 +79,8 @@ class JoltDetector(
     /** 가만히 있던 동안 / 충격 뒤 몇 초 동안의 가속도 합 (방향 평균용) */
     private val stillSum = FloatArray(3)
     private val dropSum = FloatArray(3)
+
+    // ── 공개 API ──
 
     /** @return 이번 샘플에서 보러 와야 하면 [Jolt], 아니면 null */
     fun onSample(s: SensorSample): Jolt? {
@@ -109,6 +116,9 @@ class JoltDetector(
         lastFire = null
     }
 
+    // ── 두 가지 판단 (가만히 / 크게 내려감) ──
+
+    /** 충격 + 가만히: [settleMs] 뒤부터 [stillMs] 동안 안 돌았고 손목 방향이 바뀌었나 */
     private fun checkStill(t: Long, s: SensorSample): Jolt? {
         val from = stillFrom ?: return null
         val waited = t - from
@@ -126,6 +136,7 @@ class JoltDetector(
         return fire(t, Reason.STILL)
     }
 
+    /** 충격 + 크게 내려감: 첫 충격 [baroAfterUntilMs] 뒤에 기압계 높이를 한 번 비교한다 */
     private fun checkDrop(t: Long): Jolt? {
         val at = dropFrom ?: return null
         if (t - at < baroAfterUntilMs) return null
@@ -140,6 +151,7 @@ class JoltDetector(
         return fire(t, Reason.DROP)
     }
 
+    /** 부르기. [cooldownMs] 안에 이미 불렀으면 null */
     private fun fire(t: Long, reason: Reason): Jolt? {
         val g = peakG
         clear()
@@ -148,6 +160,9 @@ class JoltDetector(
         return Jolt(g, reason)
     }
 
+    // ── 내부 계산 ──
+
+    /** 기다리던 일을 잊는다 (쿨다운·최근 샘플은 남긴다) */
     private fun clear() {
         stillFrom = null
         dropFrom = null

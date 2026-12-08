@@ -1,3 +1,5 @@
+// [LoginViewModel] 테스트: 입력 검사, 로그인·회원가입·재설정 흐름, 비밀번호 지우기.
+
 package com.watchout.mobile.auth
 
 import com.watchout.mobile.MainDispatcherExtension

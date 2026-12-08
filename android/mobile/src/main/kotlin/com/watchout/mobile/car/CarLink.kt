@@ -1,3 +1,5 @@
+// 로봇카와의 MQTT 연결 하나 (Paho, QoS 1, 확인 편지만 QoS 0) (#34·#126).
+// 연결·다시 연결·보내기·받기를 전용 스레드 하나에서 하고, LinkWatchdog로 정말 살아 있는지 5초마다 확인한다.
 package com.watchout.mobile.car
 
 import android.os.SystemClock
@@ -45,6 +47,8 @@ class CarLink(
         fun onSendFailed(reason: String)
     }
 
+    // ── 상태 ──
+
     private val io = Executors.newSingleThreadScheduledExecutor { Thread(it, "car-link") }
     private val watchdog = LinkWatchdog()
 
@@ -67,6 +71,8 @@ class CarLink(
     @Volatile
     private var reportedNoReply = false
 
+    // ── 연결·감시 ──
+
     fun connect() {
         io.execute(::open)
         io.scheduleWithFixedDelay(::tick, LinkWatchdog.PING_EVERY_MS, LinkWatchdog.PING_EVERY_MS, TimeUnit.MILLISECONDS)
@@ -88,7 +94,7 @@ class CarLink(
             LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> {
                 val topic = pingTopic ?: return
                 val ping = "{\"ts\":${System.currentTimeMillis()}}".toByteArray(Charsets.UTF_8)
-                runCatching { c.publish(topic, ping, 0, false) }
+                runCatching { c.publish(topic, ping, QOS_PING, false) }
             }
         }
     }
@@ -114,7 +120,7 @@ class CarLink(
                             CarProtocol.onlineTopic(car.id),
                             ping,
                         ),
-                        intArrayOf(1, 1, 1, 0),
+                        intArrayOf(QOS, QOS, QOS, QOS_PING),
                     )
                 } catch (e: Exception) {
                     // 구독이 안 되면 확인 편지도 안 돌아온다 → 15초 뒤 감시견이 연결을 새로 만든다
@@ -157,8 +163,8 @@ class CarLink(
                     isAutomaticReconnect = true
                     maxReconnectDelay = MAX_RECONNECT_DELAY_MS // 기본 128초는 응급용으로 너무 길다
                     isCleanSession = true
-                    connectionTimeout = 8
-                    keepAliveInterval = 15
+                    connectionTimeout = CONNECT_TIMEOUT_S
+                    keepAliveInterval = KEEP_ALIVE_S
                 },
             )
         } catch (e: Exception) {
@@ -187,6 +193,8 @@ class CarLink(
         runCatching { c.close(true) }
     }
 
+    // ── 보내기·닫기 ──
+
     /**
      * 보내기를 줄 세운다. 지금 연결돼 있지 않으면 **false** (조용히 버리지 않는다, #126).
      * 보내다가 실패하면 [Listener.onSendFailed]로 알린다.
@@ -196,7 +204,7 @@ class CarLink(
         if (closed || c == null || !c.isConnected) return false
         io.execute {
             try {
-                c.publish(topic, json.toByteArray(Charsets.UTF_8), 1, false)
+                c.publish(topic, json.toByteArray(Charsets.UTF_8), QOS, false)
             } catch (e: Exception) {
                 tell { onSendFailed(e.message ?: e.javaClass.simpleName) }
             }
@@ -220,8 +228,22 @@ class CarLink(
     }
 
     companion object {
+        /** 15초 넘게 아무것도 못 들었을 때 화면·워치에 보이는 말 ([LinkWatchdog.Verdict.NO_REPLY]) */
         const val NO_REPLY = "로봇카 응답 없음 · 다시 연결하는 중"
-        /** 보내기·구독·접속이 답을 기다리는 최대 시간. 접속 제한(connectionTimeout 8초)보다 길어야 한다 */
+
+        /** 명령·낙상 등 모든 메시지: 최소 한 번 전달 (#34) */
+        private const val QOS = 1
+
+        /** 확인 편지(ping): 지난 편지는 쓸모없다 (#126) */
+        private const val QOS_PING = 0
+
+        /** 접속 제한(초) */
+        private const val CONNECT_TIMEOUT_S = 8
+
+        /** Paho 자체 keep-alive(초). 폰이 잠들면 멈추므로 [LinkWatchdog]가 따로 본다 */
+        private const val KEEP_ALIVE_S = 15
+
+        /** 보내기·구독·접속이 답을 기다리는 최대 시간. 접속 제한([CONNECT_TIMEOUT_S] 8초)보다 길어야 한다 */
         private const val WAIT_MS = 10_000L
         private const val MAX_RECONNECT_DELAY_MS = 10_000
     }

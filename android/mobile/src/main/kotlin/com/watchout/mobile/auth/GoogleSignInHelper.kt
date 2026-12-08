@@ -1,3 +1,5 @@
+// 구글 계정 선택 창(Credential Manager)을 띄워 ID 토큰을 받고, 로그아웃 때 선택 기억을 지운다.
+
 package com.watchout.mobile.auth
 
 import android.content.Context

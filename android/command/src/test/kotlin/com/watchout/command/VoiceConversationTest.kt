@@ -1,3 +1,4 @@
+// VoiceConversation 테스트: 중간 받아쓰기 멈춤은 한 번만, "어떤 물건?" 뒤 1분 안 짧은 대답만 물건 (#69, #138).
 package com.watchout.command
 
 import org.junit.jupiter.api.Assertions.assertEquals

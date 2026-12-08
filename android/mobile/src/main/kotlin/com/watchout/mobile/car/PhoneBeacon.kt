@@ -1,3 +1,5 @@
+// 워치가 없을 때 폰 화면으로 내는 빛 신호의 시간 계산 (#148·#153·#157).
+// PhoneBeaconFrame(지금 그릴 한 장)과 PhoneBeacon(켜기·끄기·로봇카 도착 처리, 깜빡임 규격은 공용 BeaconBlinker).
 package com.watchout.mobile.car
 
 import com.watchout.gesture.BeaconBlinker
@@ -30,6 +32,9 @@ data class PhoneBeaconFrame(val bright: Boolean, val msUntilChange: Long, val te
  * @param now 지금 시각(ms). 테스트에서는 가짜 시계를 넣는다
  */
 class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
+
+    // ── 상태 ──
+
     private var blinker = newBlinker()
 
     /** 지금 깜빡임이 빛 신호 테스트인가 ([startTest]) */
@@ -38,6 +43,8 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
 
     /** 깜빡이는 중인가. true인 동안 폰 화면 맨 위에 빛 신호 화면이 뜬다 */
     val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    // ── 켜기 ──
 
     /**
      * 폰에서 명령을 보냈다. [wireCmd]는 명령 이름(`approach`·`stop` 등),
@@ -73,6 +80,8 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         _active.value = true
     }
 
+    // ── 끄기 ──
+
     /**
      * 로봇카 `status`의 `state`를 받았다. 움직였다가 서면(다가옴) 끈다. 이걸로 껐으면 true.
      * 빛 신호 테스트도 같다 (#157): 로봇카가 빛을 찾아 다가와 섰으면 더 깜빡일 필요가 없다.
@@ -91,6 +100,8 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         _active.value = false
         return was
     }
+
+    // ── 화면이 그릴 것 ──
 
     /** 지금 그릴 화면. 꺼졌으면 null (그리고 [active]도 false가 된다) */
     @Synchronized

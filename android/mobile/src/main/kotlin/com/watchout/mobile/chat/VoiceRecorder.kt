@@ -1,3 +1,5 @@
+// 🎤 짧은 말 녹음 (#113): m4a로 임시 녹음하고, 내용을 꺼낸 뒤 파일은 바로 지운다.
+
 package com.watchout.mobile.chat
 
 import android.content.Context

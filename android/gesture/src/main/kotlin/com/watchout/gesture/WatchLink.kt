@@ -1,3 +1,6 @@
+// 폰 ↔ 워치 메시지 규약 (Wear OS Data Layer): 경로 이름과 각 메시지 JSON 만들기·읽기.
+// 로봇카 연결 상태, 빛 신호 알림(#125), 갤럭시 낙상 흉내(#141), 내 제스처 목록·등록(#110), 펫 채팅(#113) 경로.
+// 로봇카와 말하는 것은 폰뿐이고, 워치는 폰을 거친다. 폰 ↔ 로봇카 규약은 CarProtocol.kt.
 package com.watchout.gesture
 
 /**
@@ -28,6 +31,8 @@ package com.watchout.gesture
  * 데이터 항목 안에는 글자 하나를 [KEY_JSON]으로 넣고, 메시지는 UTF-8 글자를 그대로 보낸다.
  */
 object WatchLink {
+    // ── 경로: 로봇카 연결·명령·낙상 ──
+
     const val PATH_STATUS = "/watchout/status"
     const val PATH_GESTURES = "/watchout/gestures"
     const val MSG_CMD = "/watchout/msg/cmd"
@@ -42,7 +47,8 @@ object WatchLink {
     /** 폰 → 워치: 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 내용은 [samsungSim] */
     const val MSG_SAMSUNG_SIM = "/watchout/msg/samsung_sim"
 
-    // 제스처 백업·옮기기 (#110). 내용은 워치 제스처 파일(JSON) 그대로라 폰은 열어 보지 않는다
+    // ── 경로: 제스처 백업·옮기기 (#110). 내용은 워치 제스처 파일(JSON) 그대로라 폰은 열어 보지 않는다 ──
+
     /** 폰 → 워치: 제스처 전체를 보내 줘 (내용 없음) */
     const val MSG_GESTURES_EXPORT = "/watchout/msg/gestures_export"
 
@@ -55,7 +61,8 @@ object WatchLink {
     /** 메시지 하나의 크기 한도(약 100KB)보다 조금 작게. 제스처 6~8개쯤 */
     const val MAX_GESTURES_BYTES = 90_000
 
-    // 펫 채팅 (#113)
+    // ── 경로: 펫 채팅 (#113) ──
+
     /** 폰 → 워치: 최근 대화 (DataItem, JSON 배열 [{"r":"u"|"p","t":글,"c":명령,"w":워치에서}]) */
     const val PATH_CHAT = "/watchout/chat"
 
@@ -71,6 +78,8 @@ object WatchLink {
     /** 폰 → 워치: [MSG_VOICE_PREVIEW]를 받아쓴 글자. 못 알아들었으면 빈 글자 */
     const val MSG_VOICE_TEXT = "/watchout/msg/voice_text"
 
+    // ── 경로: 앱 모드·펫 프로필 ──
+
     /** 폰 → 워치: 폰 앱 모드 ("patient" / "guardian" / ""). 보호자 모드면 워치는 감지를 끄고 안내만 */
     const val PATH_ROLE = "/watchout/role"
 
@@ -79,12 +88,22 @@ object WatchLink {
     const val KEY_IMAGE = "image"
     const val KEY_NAME = "name"
 
+    // ── 그 밖의 이름·한도 ──
+
     /** 워치 앱이 설치돼 있으면 알리는 이름 (wear/res/values/wear.xml). 폰이 튜토리얼에서 설치 여부를 본다 */
     const val WATCH_APP_CAPABILITY = "watchout_watch_app"
+
+    /** [MSG_GESTURES_DATA]: 제스처가 [MAX_GESTURES_BYTES]보다 커서 못 보낼 때 대신 보내는 글자 */
     const val GESTURES_TOO_BIG = "too_big"
+
+    /** 데이터 항목 안에 글자 하나를 넣는 열쇠 */
     const val KEY_JSON = "json"
 
-    // ---------- 로봇카 연결 상태 (폰 → 워치) ----------
+    /** 제스처 등록: 이만큼 시연해야 저장할 수 있다 / 이만큼이면 충분하다 */
+    const val MIN_SAMPLES = 3
+    const val GOOD_SAMPLES = 5
+
+    // ── 로봇카 연결 상태 (폰 → 워치) ──
 
     /**
      * [carState]는 로봇카가 `status`로 보낸 `state`(idle·moving·checking 등) 그대로다 (#105).
@@ -104,7 +123,7 @@ object WatchLink {
         return WatchStatus(state, m["car"] as? String, m["msg"] as? String ?: "", m["car_state"] as? String)
     }
 
-    // ---------- 폰에서 보낸 명령 → 워치 빛 신호 (폰 → 워치, #125) ----------
+    // ── 폰에서 보낸 명령 → 워치 빛 신호 (폰 → 워치, #125) ──
 
     /**
      * 폰(채팅·버튼·음성)이 로봇카에 [commandJson]을 보냈을 때 워치에 알릴 내용. 알릴 필요가 없으면 null.
@@ -127,6 +146,8 @@ object WatchLink {
     /** 워치: [MSG_BEACON] 내용에서 명령 이름을 꺼낸다. 형식이 틀리면 null → 아무것도 안 한다 */
     fun parseBeaconNotice(text: String): String? = BeaconBlinker.wireCmdOf(text)
 
+    // ── 갤럭시 낙상 알림 흉내 (폰 → 워치, 개발자 모드 #141) ──
+
     /**
      * 폰: 갤럭시 낙상 알림 흉내 요청 (#141).
      * @param answerOk true면 흉내 알림이 뜬 뒤 "괜찮아요"를 누른 것처럼, false면 응답 없이 시간이 지난 것처럼
@@ -141,7 +162,7 @@ object WatchLink {
             else -> null
         }
 
-    // ---------- 내 제스처 목록 (워치 → 폰) ----------
+    // ── 내 제스처 목록 (워치 → 폰) ──
 
     /** 한 줄에 제스처 하나: `id<TAB>이름<TAB>명령id<TAB>시연 횟수`. (규약 JSON이 목록을 못 담아서 줄로 나눈다) */
     fun gestureList(gestures: List<GestureSummary>): String = gestures.joinToString("\n") { g ->
@@ -155,7 +176,7 @@ object WatchLink {
         GestureSummary(parts[0], parts[1], command, parts[3].toIntOrNull() ?: 0)
     }
 
-    // ---------- 제스처 등록 (폰 ↔ 워치) ----------
+    // ── 제스처 등록 (폰 ↔ 워치) ──
 
     /** 폰 → 워치: [name] 제스처를 [command]에 연결해서 등록을 시작한다 */
     fun regStart(name: String, command: CarCommand): String =
@@ -206,11 +227,9 @@ object WatchLink {
             message = m["msg"] as? String ?: "",
         )
     }
-
-    /** 이만큼 시연해야 저장할 수 있다 / 이만큼이면 충분하다 */
-    const val MIN_SAMPLES = 3
-    const val GOOD_SAMPLES = 5
 }
+
+// ── 메시지를 읽은 값과 이름표 ──
 
 /** 로봇카 연결 상태 (폰이 로봇카와 연결한 상태) */
 enum class LinkState(val id: String, val label: String) {
@@ -225,8 +244,10 @@ enum class LinkState(val id: String, val label: String) {
     }
 }
 
-/** 폰이 워치에 알려준 로봇카 상태. [message]는 로봇카가 보낸 지금 하는 일 */
-/** @property carState 로봇카가 하는 일 상태(idle·moving 등). 옛 폰 앱이 보냈거나 모르면 null */
+/**
+ * 폰이 워치에 알려준 로봇카 상태. [message]는 로봇카가 보낸 지금 하는 일
+ * @property carState 로봇카가 하는 일 상태(idle·moving 등). 옛 폰 앱이 보냈거나 모르면 null
+ */
 data class WatchStatus(val state: LinkState, val carName: String?, val message: String, val carState: String? = null)
 
 /** 폰 화면에 보여줄 제스처 요약 (동작 모양 데이터는 워치에만 있다) */
@@ -282,6 +303,8 @@ data class RegState(
     val canSave: Boolean get() = count >= WatchLink.MIN_SAMPLES && phase != RegPhase.SAVED && phase != RegPhase.CANCELLED
     val busy: Boolean get() = phase == RegPhase.COUNTDOWN || phase == RegPhase.RECORDING
 }
+
+// ── 제스처 이름 후보 ──
 
 /** 제스처 이름 후보(워치·폰에서 글자 입력 없이 고른다) → 추천 명령 */
 object GesturePresets {

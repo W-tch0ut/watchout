@@ -1,3 +1,4 @@
+// 로그인한 사람의 푸시 토큰을 등록·갱신·삭제하는 두뇌 (#77). 실패해도 앱이 멈추지 않게 false로만 알린다.
 package com.watchout.mobile.push
 
 import kotlinx.coroutines.CancellationException

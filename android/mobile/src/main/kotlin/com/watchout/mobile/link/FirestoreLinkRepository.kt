@@ -1,3 +1,5 @@
+// 환자 ↔ 보호자 연결을 Firestore에 저장하는 실제 구현 (#50·#78·#138).
+// 초대 코드 만들기(트랜잭션)·지난 코드 정리, 코드 받아 연결(batch), 연결 목록 실시간 보기, 연결 끊기.
 package com.watchout.mobile.link
 
 import com.google.firebase.firestore.DocumentReference
@@ -22,6 +24,8 @@ import kotlinx.coroutines.tasks.await
  */
 class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepository {
 
+    // ── 문서 위치 ──
+
     private fun invite(code: String): DocumentReference = db.collection("invites").document(code)
 
     private fun link(patientUid: String, guardianUid: String): DocumentReference =
@@ -32,6 +36,8 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
 
     /** 트랜잭션 안에서 "이 코드는 이미 누가 쓰고 있다"를 알리는 표시 */
     private class CodeTaken : Exception()
+
+    // ── 환자 쪽 ──
 
     override suspend fun createInvite(patientUid: String, patientName: String, guardianId: String): String {
         deleteOldInvites(patientUid, guardianId)
@@ -112,6 +118,8 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
             throw LinkException(LinkError.UNLINK_FAILED, e)
         }
     }
+
+    // ── 보호자 쪽 ──
 
     override suspend fun acceptInvite(code: String, guardianUid: String, guardianName: String): LinkedPatient {
         val snapshot = try {

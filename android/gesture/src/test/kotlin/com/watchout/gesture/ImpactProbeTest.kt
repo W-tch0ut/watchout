@@ -1,3 +1,4 @@
+// ImpactProbe(개발자 모드 측정 도구) 테스트: 충격 직전 가벼웠던 시간 요약.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

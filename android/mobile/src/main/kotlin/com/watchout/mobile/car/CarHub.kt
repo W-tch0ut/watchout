@@ -1,3 +1,5 @@
+// 폰 앱 전체가 함께 보는 로봇카·워치 상태 저장소 (#105·#110·#142).
+// CarLinkState(연결 상태 한 장)와 CarHub(연결·최근 일 기록·워치 제스처 목록·등록 진행·백업 JSON).
 package com.watchout.mobile.car
 
 import com.watchout.gesture.CarInfo
@@ -29,6 +31,9 @@ data class CarLinkState(
  * 보는 쪽: 화면(ViewModel). StateFlow라서 여러 스레드에서 바꿔도 안전하고, 바뀌면 화면이 다시 그려진다.
  */
 object CarHub {
+
+    // ── 화면이 보는 값 ──
+
     val link = MutableStateFlow(CarLinkState())
 
     /** 최근 일 (워치 제스처 → 명령 전달, 낙상 등). 최신이 앞 */
@@ -42,6 +47,8 @@ object CarHub {
 
     /** 백업하려고 워치에 달라고 한 제스처 전체(JSON). 받기 전에는 null (#110) */
     val gestureExport = MutableStateFlow<String?>(null)
+
+    // ── 최근 일 기록 ──
 
     fun log(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())

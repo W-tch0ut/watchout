@@ -1,4 +1,4 @@
-"""A4 한 장을 꽉 채우는 하우스(집) 마커 인쇄물을 만든다 (하우스 복귀).
+"""A4 한 장을 꽉 채우는 하우스(집) 마커 인쇄물(PDF)을 만든다 (하우스 복귀, car/home_marker.py).
 
 - 마커: ArUco DICT_4X4_50, id 0, 검은 사각형 한 변 정확히 17cm (car/home_marker.py 기본값과 같다).
   A4 폭(21cm)에 양옆 흰 여백 2cm씩. 8cm였을 때는 약 1.5m까지만 읽혀서, 4m × 4m 방
@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 
+# ── 설정 (종이·마커 크기) ──────────────────────────────
+
 DPI = 300
 PX_PER_CM = DPI / 2.54
 A4_W_CM, A4_H_CM = 21.0, 29.7
@@ -32,7 +34,11 @@ FONT = "C:/Windows/Fonts/malgun.ttf"
 FONT_BOLD = "C:/Windows/Fonts/malgunbd.ttf"
 
 
+# ── 인쇄물 만들기 ─────────────────────────────────────
+
+
 def cm(value: float) -> int:
+    """cm → 300dpi 픽셀."""
     return round(value * PX_PER_CM)
 
 
@@ -97,6 +103,9 @@ def make_sheet(pdf_path: str, preview_path: str | None = None) -> tuple[float, f
     return side_cm, center_cm
 
 
+# ── PDF 인쇄 크기 설정 ────────────────────────────────
+
+
 def _ask_actual_size(pdf_path: str) -> None:
     """PDF 인쇄 창이 '실제 크기'로 열리게 한다 (/ViewerPreferences /PrintScaling /None)."""
     from PIL import PdfParser
@@ -128,6 +137,9 @@ def print_scaling(pdf_path: str) -> str | None:
         return None if value is None else bytes(value.name).decode()
     finally:
         pdf.close()
+
+
+# ── 실행 ──────────────────────────────────────────────
 
 
 def main() -> None:

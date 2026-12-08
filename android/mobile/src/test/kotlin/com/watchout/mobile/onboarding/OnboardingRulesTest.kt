@@ -1,3 +1,5 @@
+// [OnboardingRules] 테스트 (#110, #113): 단계 순서와 필수 단계 막기.
+
 package com.watchout.mobile.onboarding
 
 import com.watchout.mobile.sms.SmsSettings

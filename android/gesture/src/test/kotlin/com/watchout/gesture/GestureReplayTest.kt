@@ -1,3 +1,5 @@
+// 분석 도구(평소 CI에서는 건너뜀): 워치에서 녹화한 CSV를 PC에서 규칙 인식기에 넣어 본다.
+// 환경 변수 REPLAY_DIR이 있을 때만 돈다.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Test

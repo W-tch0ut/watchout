@@ -1,4 +1,9 @@
+// 워치 가속도·자이로로 낙상을 의심한다 (#45, CLAUDE.md "충격(낙상 의심) 감지").
+// FallConfig(기준값: 자유낙하 0.5g 150ms → 1초 안 1.6g 충격 → 2.5초 정지)와 FallDetector(상태 기계).
+// 확정은 로봇카 카메라가 한다(이중 확인). 기압계 높이 경로는 있지만 워치 앱은 쓰지 않는다 (#141).
 package com.watchout.gesture
+
+import kotlin.math.abs
 
 /**
  * 낙상 판단 기준값 (데모용. 실제 넘어짐 데이터로 조정해야 한다).
@@ -13,6 +18,8 @@ package com.watchout.gesture
  * - "이리 와" 손짓도 1.9~3.3g라 충격 크기만으로는 손짓과 넘어짐을 가를 수 없다.
  * → 자유낙하가 없어도 **기압계로 손목이 [minDropM] 넘게 내려간 채 가만히 있으면** 낙상 의심으로 본다 ([HeightTracker]).
  *   로봇카가 보러 가서 카메라로 한 번 더 확인하므로, 놓치는 것보다 조금 자주 의심하는 편이 낫다(팀 결정).
+ *   단, 워치 앱은 이 높이 경로를 **쓰지 않는다** (#141, 2026-12-04 실측: 손목 기압계가 떠돌고 충격 순간 튀어서 오알림).
+ *   [FallDetector]의 `height`는 남겨 두되 넘기지 않는다 (CLAUDE.md "충격(낙상 의심) 감지").
  */
 data class FallConfig(
     /** 이 값보다 가벼우면 떨어지는 중(자유낙하)으로 본다 */
@@ -54,6 +61,8 @@ class FallDetector(
 
     private enum class State { NORMAL, FREE_FALL, AWAIT_IMPACT, AWAIT_STILL }
 
+    // ── 상태 ──
+
     private var state = State.NORMAL
     private var freeFallStartMs = 0L
     private var freeFallEndMs = 0L
@@ -63,6 +72,8 @@ class FallDetector(
 
     /** 자유낙하 없이 시작했으면, 가만히 있을 때 높이도 내려가 있어야 한다 */
     private var needDrop = false
+
+    // ── 공개 API ──
 
     /** @return 낙상 의심이면 충격 크기(g), 아니면 null */
     fun onSample(s: SensorSample): Float? {
@@ -100,7 +111,7 @@ class FallDetector(
                         startStill(t, g, needDrop = true)
                         return null
                     }
-                    val moving = gyro > config.stillGyro || kotlin.math.abs(g - 1f) > config.stillAccelDevG
+                    val moving = gyro > config.stillGyro || abs(g - 1f) > config.stillAccelDevG
                     if (moving) lastMovingMs = t
                     if (t - lastMovingMs >= config.stillMs) {
                         state = State.NORMAL
@@ -116,6 +127,8 @@ class FallDetector(
     }
 
     fun reset() { state = State.NORMAL }
+
+    // ── 내부 계산 ──
 
     private fun onNormal(t: Long, g: Float) {
         when {
@@ -137,6 +150,7 @@ class FallDetector(
     }
 
     private companion object {
+        /** 부딪힌 직후 튕기는 반동이라 움직임으로 보지 않는 시간 */
         const val BOUNCE_MS = 300L
     }
 }

@@ -1,8 +1,12 @@
-// 펫 채팅 (#113) — 사용자가 한 말(글자)을 로봇카 명령 + 펫의 짧은 답장으로 바꾼다.
-//
-// 폰 앱이 먼저 정해진 낱말 해석기(VoiceCommandParser)로 알아들어 보고, 못 알아들은 말만 여기로 보낸다.
-// AI가 무엇을 답하든 **정해진 명령 목록 밖의 것은 받지 않는다** (아래 parseReply에서 한 번, 폰에서 또 한 번 검사).
-// 안드로이드·OpenAI 없이 테스트할 수 있게 순수 함수만 둔다. 실제 호출은 index.js의 petChat.
+/**
+ * 펫 채팅 (#113) — 사용자가 한 말(글자)을 로봇카 명령 + 펫의 짧은 답장으로 바꾼다.
+ *
+ * 폰 앱이 먼저 정해진 낱말 해석기(VoiceCommandParser)로 알아들어 보고, 못 알아들은 말만 여기로 보낸다.
+ * AI가 무엇을 답하든 **정해진 명령 목록 밖의 것은 받지 않는다** (아래 parseReply에서 한 번, 폰에서 또 한 번 검사).
+ * 안드로이드·OpenAI 없이 테스트할 수 있게 순수 함수만 둔다. 실제 호출은 index.js의 petChat, 테스트는 petChat.test.js.
+ */
+
+// ── 설정 (받는 길이·명령 목록) ─────────────────────────
 
 const MAX_TEXT = 200; // 한 번에 받는 글자 수
 const MAX_HISTORY = 6; // 앞 대화는 이만큼만 보낸다 (비용·개인정보 줄이기)
@@ -12,6 +16,8 @@ const COMMANDS = ["none", "stop", "approach", "follow", "turn", "move", "grab"];
 const GRAB_TARGETS = ["phone", "medicine", "remote", "glasses", "cup"];
 const MAX_ANGLE = 180;
 const MAX_DIST_CM = 100;
+
+// ── AI에게 주는 지시와 답 모양 ────────────────────────
 
 const SYSTEM_PROMPT = `너는 환자 곁을 지키는 반려 로봇카 "멍멍이"야. 사용자는 집에 있는 노인 또는 환자야.
 사용자가 한 말을 보고 (1) 로봇카가 할 명령 하나와 (2) 짧은 한국어 답장을 정해.
@@ -46,6 +52,8 @@ const REPLY_SCHEMA = {
   },
 };
 
+// ── 요청 정리 ─────────────────────────────────────────
+
 /** 앱이 보낸 값을 검사하고 정리한다. 틀리면 Error (index.js가 invalid-argument로 바꾼다) */
 function cleanRequest(data) {
   const text = typeof data?.text === "string" ? data.text.trim() : "";
@@ -68,6 +76,8 @@ function buildInput({ text, history }) {
     { role: "user", content: text },
   ];
 }
+
+// ── 답 해석 (목록 밖은 버린다) ─────────────────────────
 
 const clamp = (v, max) => Math.max(-max, Math.min(max, Math.round(v)));
 

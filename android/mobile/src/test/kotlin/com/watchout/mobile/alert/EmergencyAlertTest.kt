@@ -1,3 +1,4 @@
+// EmergencyAlert 주변 값 시험: 시각 글자, 출처 읽기, 사진 비교 (#50).
 package com.watchout.mobile.alert
 
 import com.watchout.mobile.auth.AppUser

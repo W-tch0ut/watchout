@@ -1,3 +1,6 @@
+// 로그인 화면의 상태([LoginUiState])와 두뇌([LoginViewModel]).
+// 입력 검사 → 저장소 호출 → 결과를 상태에 반영한다 (이메일·구글 로그인, 회원가입, 비밀번호 재설정).
+
 package com.watchout.mobile.auth
 
 import androidx.lifecycle.ViewModel
@@ -12,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 이메일 칸이 로그인용인가, 회원가입용인가 */
 enum class LoginMode { SIGN_IN, SIGN_UP }
 
 /** 로그인 화면이 그릴 내용 전부. 화면은 이 값을 그리기만 한다. */
@@ -29,12 +33,14 @@ data class LoginUiState(
  *
  * 입력값 검사 → 저장소(Firebase) 호출 → 결과를 [state]에 반영한다.
  * 로그인에 성공하면 [AuthRepository.currentUser]가 바뀌고, MainActivity가 그걸 보고
- * 보호자 연락처 화면으로 넘어간다. 그래서 여기서는 화면 이동을 신경 쓰지 않는다.
+ * 로그인 뒤 화면([com.watchout.mobile.SignedInApp])으로 넘어간다. 그래서 여기서는 화면 이동을 신경 쓰지 않는다.
  */
 class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
 
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    // ── 입력 ──
 
     fun onEmailChange(email: String) = _state.update { it.copy(email = email, error = null, resetEmailSent = false) }
 
@@ -52,6 +58,8 @@ class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
         val next = if (it.mode == LoginMode.SIGN_IN) LoginMode.SIGN_UP else LoginMode.SIGN_IN
         it.copy(mode = next, error = null, resetEmailSent = false)
     }
+
+    // ── 로그인 · 회원가입 · 비밀번호 재설정 ──
 
     /** 이메일·비밀번호로 로그인 또는 회원가입 */
     fun submitEmail() {
@@ -98,6 +106,9 @@ class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
         }
     }
 
+    // ── 내부 도움 함수 ──
+
+    /** 로그인·회원가입 요청을 보내고 결과를 상태에 넣는다. 성공·실패 모두 비밀번호 칸을 비운다 */
     private fun launchAuth(call: suspend () -> Result<AppUser>) {
         _state.update { it.copy(isLoading = true, error = null, resetEmailSent = false) }
         viewModelScope.launch {

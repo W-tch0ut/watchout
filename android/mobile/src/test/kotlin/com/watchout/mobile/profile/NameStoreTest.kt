@@ -1,3 +1,5 @@
+// [NameStore] 테스트 (#113): 이름 규칙과 보일 이름.
+
 package com.watchout.mobile.profile
 
 import com.watchout.mobile.auth.AppUser

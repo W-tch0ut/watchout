@@ -1,14 +1,11 @@
+// 💬 펫 채팅 (#113): 사용자가 한 말(글자) → 로봇카 명령 + 펫의 짧은 답장.
+// 정해진 낱말 해석기(VoiceConversation)로 먼저 알아듣고, 못 알아들은 말만 서버 AI(PetBrain)에 묻는다.
+// ChatRole·ChatMessage(대화 한 줄), PetAnswer, PetBrain, OfflineException, ChatEngine. 안드로이드 없이 PC에서 테스트한다.
 package com.watchout.command
 
-/**
- * 💬 펫 채팅 (#113): 사용자가 한 말(글자) → 로봇카 명령 + 펫의 짧은 답장.
- *
- * 1. 먼저 정해진 낱말 해석기([VoiceConversation])로 알아들어 본다. 빠르고, 인터넷이 필요 없고, 돈이 안 든다.
- * 2. 못 알아들은 말만 [PetBrain](서버의 AI)에 묻는다. "핸드폰 어디 있지? 좀 갖다줄래" 같은 자연스러운 말.
- * 3. AI가 준 명령도 [RobotCommand.fromWire]로 **한 번 더 검사**한다 (정해진 명령·물건만, 숫자 범위 제한).
- *
- * 안드로이드에 의존하지 않아서 PC에서 대화 시나리오를 그대로 테스트한다.
- */
+// ── 대화 모양 ──
+
+/** 대화 한 줄을 누가 말했나 */
 enum class ChatRole { USER, PET }
 
 /**
@@ -35,8 +32,15 @@ fun interface PetBrain {
     suspend fun ask(text: String, history: List<ChatMessage>): PetAnswer
 }
 
+// ── 대화 엔진 ──
+
 /**
  * 대화를 이어 가며 명령을 보낸다.
+ *
+ * 1. 먼저 정해진 낱말 해석기([VoiceConversation])로 알아들어 본다. 빠르고, 인터넷이 필요 없고, 돈이 안 든다.
+ * 2. 못 알아들은 말만 [PetBrain](서버의 AI)에 묻는다. "핸드폰 어디 있지? 좀 갖다줄래" 같은 자연스러운 말.
+ * 3. AI가 준 명령도 [RobotCommand.fromWire]로 **한 번 더 검사**한다 (정해진 명령·물건만, 숫자 범위 제한).
+ *
  * @param send 로봇카로 명령을 보낸다. 보냈으면 true, 로봇카가 연결돼 있지 않으면 false
  */
 class ChatEngine(
@@ -46,6 +50,8 @@ class ChatEngine(
 ) {
     /** "무엇을 가져올까요?" 뒤 1분 안의 짧은 대답만 물건으로 본다. 그 밖의 말은 AI가 앞 대화(질문 포함)를 보고 판단한다 (#138) */
     private val conversation = VoiceConversation(now)
+
+    // ── 공개 API ──
 
     /**
      * 한 마디 처리. 사용자 말과 펫 답장 두 줄을 돌려준다.
@@ -68,6 +74,8 @@ class ChatEngine(
         return listOf(user.copy(commandLabel = label), ChatMessage(ChatRole.PET, reply, now(), label))
     }
 
+    // ── 내부 ──
+
     private suspend fun askBrain(text: String, history: List<ChatMessage>): PetAnswer {
         val b = brain ?: return PetAnswer(NOT_UNDERSTOOD, null)
         return try {
@@ -80,10 +88,12 @@ class ChatEngine(
     }
 
     companion object {
+        /** AI에 함께 보내는 앞 대화 줄 수 */
         const val HISTORY = 6
         const val OFFLINE = "인터넷 연결을 확인해 주세요. 지금은 '이리 와', '멈춰' 같은 말만 알아들어요"
         const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '휴대폰 가져와'처럼 말해 주세요."
 
+        /** 명령을 화면에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등) */
         fun label(c: RobotCommand): String = when (c) {
             RobotCommand.Stop -> "멈춰"
             RobotCommand.Approach -> "이리 와"

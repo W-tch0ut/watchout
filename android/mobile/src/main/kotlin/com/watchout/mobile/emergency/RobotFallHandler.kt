@@ -1,3 +1,6 @@
+// 로봇카의 낙상 확인 결과를 받아 보호자에게 알리는 두뇌 (#45·#78).
+// IgnoreReason(결과를 무시한 이유), RobotFallOutcome(처리 결과), RobotFallHandler(맞는 결과만 받기 → 앱 알림 → 문자).
+// 119는 실제로 연락하지 않는다 (시뮬레이션).
 package com.watchout.mobile.emergency
 
 import com.watchout.gesture.CarProtocol
@@ -17,6 +20,8 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Base64
+
+// ── 결과 종류 ──
 
 /** 로봇카 결과를 무시한 이유 */
 enum class IgnoreReason(val message: String) {
@@ -54,6 +59,8 @@ sealed interface RobotFallOutcome {
         val noSmsPermission: Boolean,
     ) : RobotFallOutcome
 }
+
+// ── 처리 ──
 
 /**
  * 로봇카의 낙상 확인 결과를 받아 보호자에게 알리는 "두뇌" (#78).
@@ -151,6 +158,8 @@ class RobotFallHandler(
 
         return RobotFallOutcome.Notified(saved, sent, guardians.size - sent, noPermission)
     }
+
+    // ── 내부 도움 함수 ──
 
     private fun trySms(phone: String, text: String): Boolean {
         if (!sms.canSend()) return false

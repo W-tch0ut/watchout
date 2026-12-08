@@ -1,3 +1,5 @@
+// 워치 센서 한 번 측정값(SensorSample: 6축 + 심박 광센서)과 착용 손(WearingHand).
+// 착용 손 보정(normalizedFor), 가속도 크기 g(accelG), 자이로 크기 계산이 여기 있다 (CLAUDE.md "데이터 규칙").
 package com.watchout.gesture
 
 import kotlin.math.sqrt

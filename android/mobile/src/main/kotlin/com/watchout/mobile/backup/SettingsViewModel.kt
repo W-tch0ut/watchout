@@ -1,3 +1,5 @@
+// ⚙️ 설정 탭의 두뇌 (#110): 백업 내보내기·열어 보기·불러오기, 계정 초기화와 결과 안내 글.
+
 package com.watchout.mobile.backup
 
 import androidx.lifecycle.ViewModel
@@ -41,6 +43,8 @@ class SettingsViewModel(
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
+    // ── 백업 ──
+
     /**
      * 백업을 만들어 [write]로 파일에 쓴다.
      * @param write 화면이 고른 파일에 글자를 쓰는 함수 (실패하면 예외)
@@ -80,6 +84,8 @@ class SettingsViewModel(
 
     fun cancelOpened() = _state.update { it.copy(opened = null) }
 
+    // ── 계정 초기화 · 안내 ──
+
     /** 계정 초기화 */
     fun reset(onDone: () -> Unit) = run("초기화하는 중…") {
         val r = manager.reset(uid)
@@ -91,6 +97,8 @@ class SettingsViewModel(
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    // ── 내부 도움 함수 ──
 
     /** [block]이 돌려준 글자를 안내로 보여준다. 실패하면 이유를 보여준다 */
     private fun run(busy: String, block: suspend () -> String?) {
@@ -115,6 +123,7 @@ class SettingsViewModel(
                 (it.message?.contains("UNAVAILABLE") == true)
         }
 
+        /** 불러오기 결과 안내 글 */
         fun describe(r: RestoreResult): String = buildString {
             append("불러왔어요 ✅\n")
             if (r.nameRestored) append("• 이름: 불러옴\n")
@@ -131,6 +140,7 @@ class SettingsViewModel(
             )
         }
 
+        /** 불러오기 전 확인 창에 보일 백업 내용 요약 */
         fun summary(d: BackupData): String = buildString {
             append("만든 날: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(d.createdAtMs))}\n")
             d.name?.let { append("• 이름: $it\n") }

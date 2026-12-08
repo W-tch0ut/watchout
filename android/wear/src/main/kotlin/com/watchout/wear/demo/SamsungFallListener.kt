@@ -1,3 +1,6 @@
+// 갤럭시 워치 기본 낙상 감지(삼성 안전 앱)의 "넘어지셨나요?" 알림을 엿보는 알림 접근 서비스 (#45).
+// 알림 id·그룹만 보고(내용은 안 읽음) SamsungFallWatcher의 결정대로 로봇카 보러 오기·낙상 의심을 보낸다.
+// act()는 흉내(SamsungFallSim, #141)와 같이 쓴다.
 package com.watchout.wear.demo
 
 import android.content.ComponentName
@@ -43,12 +46,14 @@ class SamsungFallListener : NotificationListenerService() {
         decide(decision)
     }
 
-    private fun decide(d: Decision) = act(applicationContext, d)
-
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
+
+    // ── 내부 도움 함수 ──
+
+    private fun decide(d: Decision) = act(applicationContext, d)
 
     private fun notice(sbn: StatusBarNotification) = SamsungFallWatcher.Notice(
         pkg = sbn.packageName,
@@ -72,7 +77,7 @@ class SamsungFallListener : NotificationListenerService() {
                     Log.i(TAG, "삼성 낙상 감지 → 로봇카가 바로 보러 옴")
                     WatchOutService.samsungCheck(context)
                 }
-                Decision.CANCELLED -> Handler(Looper.getMainLooper()).post { DemoState.log("🙆 삼성 낙상 감지: 괜찮아요 (취소)") }
+                Decision.CANCELLED -> onMain { DemoState.log("🙆 삼성 낙상 감지: 괜찮아요 (취소)") }
                 Decision.NONE -> Unit
             }
         }

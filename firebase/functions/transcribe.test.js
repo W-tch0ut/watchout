@@ -1,4 +1,7 @@
-// node --test 로 실행한다. OpenAI를 부르지 않는다. 가짜 바이트만 쓴다.
+/**
+ * transcribe.js 테스트: 녹음 검사(base64·길이)와 받아쓴 글자 정리 (#113).
+ * node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). OpenAI를 부르지 않는다. 가짜 바이트만 쓴다.
+ */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { cleanAudio, cleanText, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES } = require("./transcribe");

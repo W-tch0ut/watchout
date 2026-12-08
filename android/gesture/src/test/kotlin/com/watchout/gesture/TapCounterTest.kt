@@ -1,3 +1,4 @@
+// TapCounter 테스트: 연달아 누르기 세기와 오래 쉬면 다시 세기.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

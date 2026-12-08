@@ -1,4 +1,8 @@
+// 개발자 모드 측정 도구 (#45): 큰 충격마다 직전 1.2초 동안 손목이 얼마나 가벼워졌는지 요약한다.
+// 낙상 기준값(자유낙하 길이 등)을 실제 움직임에 맞추는 데 썼다. 원본 값은 내보내지 않고 요약 숫자만 준다.
 package com.watchout.gesture
+
+import java.util.Locale
 
 /**
  * 낙상·"쿵!" 기준값을 실제 움직임에 맞추기 위한 측정 도구 (#45, 개발자 모드에서만 쓴다).
@@ -23,13 +27,18 @@ class ImpactProbe(
     ) {
         override fun toString(): String =
             "peak=%.2fg min=%.2fg run<0.5g=%dms run<0.6g=%dms run<0.8g=%dms"
-                .format(java.util.Locale.ROOT, peakG, minG, below05Ms, below06Ms, below08Ms)
+                .format(Locale.ROOT, peakG, minG, below05Ms, below06Ms, below08Ms)
     }
+
+    // ── 상태 (최근 [lookbackMs] 동안의 g 값) ──
 
     private val times = ArrayDeque<Long>()
     private val values = ArrayDeque<Float>()
     private var lastTrigger: Long? = null
 
+    // ── 공개 API ──
+
+    /** 샘플을 넣는다. 큰 충격이면 그 직전 요약을 돌려준다 ([refractoryMs] 안의 다음 충격은 무시) */
     fun onSample(s: SensorSample): Summary? {
         val g = s.accelG()
         val t = s.timestampMs
@@ -54,6 +63,9 @@ class ImpactProbe(
         return summary
     }
 
+    // ── 내부 계산 ──
+
+    /** [limit]보다 가벼운 값이 이어진 가장 긴 시간 (ms) */
     private fun longestRun(limit: Float): Long {
         var best = 0L
         var start: Long? = null

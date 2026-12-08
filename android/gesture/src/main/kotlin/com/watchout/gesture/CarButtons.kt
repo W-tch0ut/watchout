@@ -1,3 +1,6 @@
+// 폰 🚗 로봇카 탭과 워치가 함께 쓰는 로봇카 명령 버튼 판 (#137).
+// CarButton(버튼 한 칸)·CarButtonGroup(묶음)·CarButtons(전체 목록, 워치 빠른 버튼).
+// 화면 코드 없이 순수한 목록이라 JVM 테스트(CarButtonsTest)가 모든 CarCommand에 버튼이 있는지 본다.
 package com.watchout.gesture
 
 /**
@@ -27,9 +30,14 @@ data class CarButtonGroup(val title: String, val buttons: List<CarButton>)
  * 이 파일은 화면 코드(Compose)를 모른다. 순수한 목록이라 폰·워치 어느 쪽 화면에서도 쓰고, JVM 테스트로 검사한다.
  */
 object CarButtons {
+    // ── 상수 ──
+
     /** 버튼으로 보낸 명령의 `source` 값 (CLAUDE.md "명령 메시지 형식") */
     const val SOURCE = "button"
 
+    // ── 버튼 판 (새 명령은 여기에 버튼을 더한다) ──
+
+    /** 크게 보이는 "이리 와" */
     val CALL = CarButton(CarCommand.APPROACH, "📣", "이리 와")
 
     /** 멈춤은 묶음에 넣지 않고 늘 따로, 크게 보인다 (멈춤 명령이 가장 먼저, CLAUDE.md) */
@@ -65,6 +73,8 @@ object CarButtons {
             ),
         ),
     )
+
+    // ── 화면별 목록과 찾기 ──
 
     /** 모든 버튼 (이리 와·멈춰 포함) */
     val ALL: List<CarButton> = listOf(CALL, STOP) + GROUPS.flatMap { it.buttons }

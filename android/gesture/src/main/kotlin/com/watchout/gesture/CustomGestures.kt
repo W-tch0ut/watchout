@@ -1,3 +1,6 @@
+// "내 제스처": 사용자가 몇 번 시연한 동작을 DTW(동적 시간 정렬) 거리로 알아듣는다 (#44 전 단계, #141).
+// CustomGesture(등록한 제스처)·CustomMatch(비교 결과)·DtwMatcher(모양 만들기, 등록, 비교, 녹화에서 구간 꺼내기).
+// 기준 거리 상한("가만히 있음"), 화면 볼 때만 넓히기(SCREEN_ON_SLACK)는 CLAUDE.md "제스처 데이터"와 같아야 한다.
 package com.watchout.gesture
 
 import kotlin.math.abs
@@ -37,6 +40,8 @@ data class CustomMatch(val gesture: CustomGesture, val distance: Float)
  * 6채널(예전) 모양과 비교할 때는 앞 6채널만 비교한다.
  */
 object DtwMatcher {
+    // ── 설정값 ──
+
     /** 동작 하나를 이 길이로 늘이거나 줄여서 비교한다 (약 0.8초 × 50Hz 정도) */
     const val LENGTH = 40
     const val CHANNELS = 7
@@ -74,7 +79,10 @@ object DtwMatcher {
     /** 새 동작의 세기(최대 회전 속도, 평균 움직임)가 시연 중 가장 약한 것의 이 비율은 넘어야 비교한다 */
     const val MIN_ENERGY_RATIO = 0.4f
 
+    /** 녹화 바로 앞 이 시간은 warmup에 넣지 않는다 ([extract]) */
     private const val WARMUP_GAP_MS = 500L
+
+    // ── 모양 만들기와 DTW 거리 ──
 
     /** 동작 구간을 비교용 모양(길이 [LENGTH] × 7채널)으로 바꾼다 */
     fun shape(frames: List<MotionFrame>): FloatArray {
@@ -133,6 +141,8 @@ object DtwMatcher {
         return sqrt(sum)
     }
 
+    // ── 등록과 비교 (공개 API) ──
+
     /**
      * 시연 여러 개로 제스처를 만든다.
      * 기준 거리 = (시연끼리 서로 가장 가까운 거리 중 가장 먼 값) × 1.5
@@ -186,6 +196,8 @@ object DtwMatcher {
         return min(base * slack, SLACK_STILL_LIMIT * g.templates.minOf { stillDistance(it) })
     }
 
+    // ── 모양의 세기 ──
+
     /** 모양이 "가만히 있음"(모든 값 0)에서 떨어진 거리 = 프레임마다 크기의 평균 */
     fun stillDistance(shape: FloatArray): Float {
         var sum = 0f
@@ -200,7 +212,7 @@ object DtwMatcher {
     fun peakPpg(shape: FloatArray): Float {
         val c = channelsOf(shape)
         if (c <= MOTION_CHANNELS) return 0f
-        return (0 until LENGTH).maxOf { kotlin.math.abs(shape[it * c + MOTION_CHANNELS]) }
+        return (0 until LENGTH).maxOf { abs(shape[it * c + MOTION_CHANNELS]) }
     }
 
     private fun stillCap(templates: List<FloatArray>): Float = STILL_RATIO * templates.minOf { stillDistance(it) }
@@ -219,6 +231,8 @@ object DtwMatcher {
         }
         return sqrt(sum)
     }
+
+    // ── 녹화에서 동작 구간 꺼내기 (등록 화면) ──
 
     /**
      * 녹화 한 번(약 2.5초)에서 동작 구간을 찾는다. 여러 개면 가장 크게 움직인 구간.

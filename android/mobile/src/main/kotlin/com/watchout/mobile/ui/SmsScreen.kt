@@ -1,3 +1,4 @@
+// 응급 문자 설정 화면 (#78). 이름·주소·참고 입력, 문자 미리보기, 문자 권한 받기.
 package com.watchout.mobile.ui
 
 import android.Manifest

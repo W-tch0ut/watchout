@@ -1,3 +1,5 @@
+// 응급 문자에 들어갈 내 정보와 문자 본문 만들기 (#78).
+// SmsSettings(이름·주소·참고), SmsTemplate(본문, demo/alert.py와 같은 모양), SmsSettingsStore·PrefsSmsSettingsStore(폰 안 저장).
 package com.watchout.mobile.sms
 
 import android.content.Context

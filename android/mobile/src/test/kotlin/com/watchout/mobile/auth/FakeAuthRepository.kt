@@ -1,3 +1,5 @@
+// 테스트용 가짜 로그인 저장소: 실패를 흉내 내고 불린 함수를 기록한다.
+
 package com.watchout.mobile.auth
 
 import kotlinx.coroutines.CompletableDeferred

@@ -1,3 +1,5 @@
+// [GuardianHomeViewModel] 테스트 (#50): 가족 알림 합치기, 초대 코드 연결, 알림 확인, 연결 끊기.
+
 package com.watchout.mobile.family
 
 import com.watchout.mobile.MainDispatcherExtension

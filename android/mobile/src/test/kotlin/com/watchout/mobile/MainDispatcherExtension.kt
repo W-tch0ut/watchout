@@ -1,3 +1,5 @@
+// 테스트 도구: ViewModel 테스트에서 메인 디스패처를 즉시 실행되는 가짜로 바꿔 끼우는 JUnit 확장.
+
 package com.watchout.mobile
 
 import kotlinx.coroutines.Dispatchers

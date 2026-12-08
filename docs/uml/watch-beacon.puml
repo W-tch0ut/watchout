@@ -76,7 +76,8 @@ package "com.watchout.wear (:wear)" {
     }
     class MainActivity
     class PhoneLink <<object>> {
-        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean, timeoutMs: Long?)
+        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean)
+        + cancelNotification(context: Context, id: Int)
         + applyStatus(context: Context, json: String)
     }
     class PhoneLinkListener {
@@ -170,8 +171,7 @@ car -> phone : status {"state":"moving"}
 phone -> svc : 연결 상태 {..., "car_state":"moving"}
 svc -> beacon : onCarState("moving") → 움직였다고 기억
 alt 로봇카 도착 (#105)
-    car -> phone : status {"state":"arrived","msg":"사용자 앞에 왔어요"}
-(장애물이면 "stopped", 시간 끝이면 "idle")
+    car -> phone : status {"state":"arrived","msg":"사용자 앞에 왔어요"}\n(장애물이면 "stopped", 시간 끝이면 "idle")
     phone -> svc : 연결 상태 {..., "car_state":"arrived"}
     svc -> beacon : onCarState("arrived") → 움직였다가 섬 = 도착
     beacon -> ui : 끔 (짧은 진동)
@@ -191,35 +191,27 @@ end note
 @startuml
 title 워치 빛 신호 — 폰에서 부르기 (#124·#125)
 actor 사용자
-participant "폰 🚗 버튼 / 💬 채팅
-(CarViewModel·ChatHub)" as ui
-participant "PhoneCarCommands
-(폰)" as pcc
+participant "폰 🚗 버튼 / 💬 채팅\n(CarViewModel·ChatHub)" as ui
+participant "PhoneCarCommands\n(폰)" as pcc
 participant "로봇카" as car
-participant "워치
-(PhoneLinkListener·PhoneLink)" as watch
-participant "Beacon
-+ BeaconBlinker" as beacon
+participant "워치\n(PhoneLinkListener·PhoneLink)" as watch
+participant "Beacon\n+ BeaconBlinker" as beacon
 
 사용자 -> ui : 📣 이리 와 (또는 채팅 "이리 와")
 ui -> pcc : send({"cmd":"approach","target":"user","source":"button"|"chat",...})
-pcc -> car : forwardCommand → watchout/cars/{id}/cmd
-(명령 형식 #34 그대로)
+pcc -> car : forwardCommand → watchout/cars/{id}/cmd\n(명령 형식 #34 그대로)
 alt 로봇카로 보냄
-    pcc -> watch : /watchout/msg/beacon {"cmd":"approach"}
-(beaconNotice, 워치 연결 안 됐으면 사라짐)
+    pcc -> watch : /watchout/msg/beacon {"cmd":"approach"}\n(beaconNotice, 워치 연결 안 됐으면 사라짐)
     watch -> beacon : onCommandSent("approach") → 깜빡임 시작
 else 로봇카 연결 안 됨
     pcc -> pcc : beaconNotice = null → 워치에 안 알림
 end
 car -> ui : status moving → arrived (폰이 car_state를 워치에 넘김)
-watch -> beacon : onCarState("moving") → onCarState("arrived") → 끔 (#105 그대로)
-== 멈춰 ==
+watch -> beacon : onCarState("moving") → onCarState("arrived") → 끔 (#105 그대로)\n== 멈춰 ==
 사용자 -> ui : ✋ 멈춰 (또는 채팅 "멈춰")
 ui -> pcc : send({"cmd":"stop","source":...})
 pcc -> car : forwardCommand (멈춤은 가장 먼저)
-pcc -> watch : /watchout/msg/beacon {"cmd":"stop"}
-(로봇카에 못 갔어도 보냄)
+pcc -> watch : /watchout/msg/beacon {"cmd":"stop"}\n(로봇카에 못 갔어도 보냄)
 watch -> beacon : onCommandSent("stop") → stopsFor → 끔
 note over pcc, watch
   워치 제스처로 온 명령(WatchMessageListener)은 이 길을 쓰지 않는다.

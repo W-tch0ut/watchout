@@ -1,3 +1,5 @@
+// 폰에서 시작한 제스처 등록을 워치에서 진행한다 (폰 버튼 → 워치 카운트다운·녹화 → 모양 저장).
+// 단계가 바뀔 때마다 폰에 알리고(WatchLink.MSG_REG_STATE), 화면은 RemoteRegOverlay가 그린다.
 package com.watchout.wear.demo
 
 import android.content.Context
@@ -27,12 +29,20 @@ import kotlinx.coroutines.launch
  * 동작 녹화·모양 저장은 센서가 있는 워치에서만 한다 (센서 원본은 폰으로 보내지 않는다).
  */
 object RemoteRegistrar {
+    /** 시연마다 세는 초 */
+    private const val COUNTDOWN_SECONDS = 3
+
+    /** 끝난 결과(저장·취소)를 화면에 남겨 두는 시간 */
+    private const val RESULT_SHOW_MS = 2500L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var capture: GestureCapture? = null
     private val shapes = mutableListOf<FloatArray>()
     private var name = ""
     private var command = CarCommand.APPROACH
     private var job: Job? = null
+
+    // ── 폰 요청 받기 ──
 
     fun handle(context: Context, req: RegRequest) {
         val app = context.applicationContext
@@ -52,6 +62,8 @@ object RemoteRegistrar {
         }
     }
 
+    // ── 단계별 처리 (메인 스레드) ──
+
     private fun start(app: Context, name: String, command: CarCommand) {
         stopSensors()
         this.name = name
@@ -69,7 +81,7 @@ object RemoteRegistrar {
         val capture = capture
         if (capture == null || job?.isActive == true) return
         job = scope.launch {
-            for (s in 3 downTo 1) {
+            for (s in COUNTDOWN_SECONDS downTo 1) {
                 report(app, RegState(RegPhase.COUNTDOWN, name, shapes.size, secondsLeft = s))
                 Haptics.pulse(app, longArrayOf(0, 40))
                 delay(1000)
@@ -108,10 +120,12 @@ object RemoteRegistrar {
         PhoneLink.cancelNotification(app, Notifications.ID_REG)
         // 결과를 잠깐 보여주고 화면에서 내린다
         scope.launch {
-            delay(2500)
+            delay(RESULT_SHOW_MS)
             if (DemoState.remoteReg == last) DemoState.remoteReg = null
         }
     }
+
+    // ── 내부 도움 함수 ──
 
     private fun stopSensors() {
         capture?.stop()

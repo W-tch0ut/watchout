@@ -1,3 +1,4 @@
+// 보호자에게 보내는 짧은 문자 문구와 휴대폰 번호 검사 (#50·#113).
 package com.watchout.mobile.sms
 
 import com.watchout.mobile.alert.AlertFormat

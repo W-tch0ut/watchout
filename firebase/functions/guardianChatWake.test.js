@@ -1,4 +1,7 @@
-// node --test 로 실행한다. 가짜 값만 쓴다.
+/**
+ * guardianChatWake.js 테스트: 보호자 질문 때 환자 폰을 깨우는 data 푸시 (#113).
+ * node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). 가짜 값만 쓴다.
+ */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildWakeMessages, TYPE } = require("./guardianChatWake");

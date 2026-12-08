@@ -1,3 +1,5 @@
+// 보호자 연락처를 Firestore `users/{uid}/guardians`에 저장하는 실제 저장소 (#49). 연락처는 로그에 남기지 않는다.
+
 package com.watchout.mobile.guardian
 
 import com.google.firebase.firestore.CollectionReference

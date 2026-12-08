@@ -1,3 +1,4 @@
+// [테스트 응급 알림]에 붙이는 가짜 사진(회색 바탕 글자, 320×240 JPEG)을 만든다 (#50).
 package com.watchout.mobile.alert
 
 import android.graphics.Bitmap
@@ -9,7 +10,7 @@ import java.io.ByteArrayOutputStream
 
 /**
  * [테스트 응급 알림]에 붙이는 가짜 사진 (#50).
- * 로봇카 카메라가 아직 연결되지 않아서, 회색 바탕에 글자를 그린 작은 그림을 JPEG으로 만든다.
+ * 로봇카 카메라 없이 시험하려고, 회색 바탕에 글자를 그린 작은 그림을 JPEG으로 만든다.
  * 실제 사람 사진이 아니라서 개인정보가 들어 있지 않다.
  */
 object TestPhoto {

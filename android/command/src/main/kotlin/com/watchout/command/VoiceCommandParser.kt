@@ -1,4 +1,9 @@
+// 받아쓴 글자 → 로봇카 명령 (#69 워치 음성 명령). 상태 없는 순수 함수 모음.
+// 멈춤 → 가져오기 → 회전 → 따라오기 → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
+// VoiceResult(알아들음·물건 묻기·모름), VoiceCommandParser(해석, 멈춤 검사, 물건·짧은 대답 찾기).
 package com.watchout.command
+
+// ── 해석 결과 ──
 
 /** 말 한 마디를 해석한 결과 */
 sealed interface VoiceResult {
@@ -26,6 +31,7 @@ sealed interface VoiceResult {
  * 6. 다가오기 — "이리 와" 같은 말. "와"만 있는 짧은 말은 5번 뒤에 둬야 "앞으로 와"가 이동이 된다.
  */
 object VoiceCommandParser {
+    // ── 낱말 목록 ──
 
     private val STOP_WORDS = listOf("멈춰", "멈춰라", "멈추세요", "정지", "스톱", "스탑", "그만")
     private val GRAB_WORDS = listOf("가져다", "갖다", "가져와", "가지고와", "집어")
@@ -43,10 +49,22 @@ object VoiceCommandParser {
             .flatMap { target -> target.words.map { it to target } }
             .sortedByDescending { it.first.length }
 
+    /** 물건 이름 뒤에 붙어도 되는 말. 이 밖의 글자가 붙으면("약속") 다른 낱말이다 */
+    private val ANSWER_ENDINGS = setOf(
+        "", "요", "이요", "이에요", "예요", "에요", "을", "를", "이", "가", "은", "는", "도", "좀", "이랑", "랑", "하고",
+    )
+
+    // ── 명령 값 ──
+
     const val TURN_LEFT_DEG = 90
     const val TURN_RIGHT_DEG = -90
     const val TURN_BACK_DEG = 180
     const val MOVE_CM = 30
+
+    /** 대답으로 볼 최대 낱말 수 ("휴대폰 좀 줘" = 3) */
+    const val MAX_ANSWER_WORDS = 3
+
+    // ── 공개 API ──
 
     /**
      * 공백·문장 부호·기호를 지우고 영문은 소문자로 바꾼다. 한글·영문·숫자만 남는다.
@@ -79,14 +97,6 @@ object VoiceCommandParser {
             }?.second
         }
     }
-
-    /** 대답으로 볼 최대 낱말 수 ("휴대폰 좀 줘" = 3) */
-    const val MAX_ANSWER_WORDS = 3
-
-    /** 물건 이름 뒤에 붙어도 되는 말. 이 밖의 글자가 붙으면("약속") 다른 낱말이다 */
-    private val ANSWER_ENDINGS = setOf(
-        "", "요", "이요", "이에요", "예요", "에요", "을", "를", "이", "가", "은", "는", "도", "좀", "이랑", "랑", "하고",
-    )
 
     /** 말 한 마디를 해석한다. 위 규칙 1~6을 차례로 본다. */
     fun parse(text: String): VoiceResult {
@@ -123,6 +133,8 @@ object VoiceCommandParser {
 
         return VoiceResult.NotUnderstood
     }
+
+    // ── 내부 ──
 
     private fun turnAngle(t: String): Int? = when {
         "왼쪽" in t -> TURN_LEFT_DEG

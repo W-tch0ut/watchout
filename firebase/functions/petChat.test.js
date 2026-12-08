@@ -1,4 +1,7 @@
-// node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). OpenAI를 부르지 않는다.
+/**
+ * petChat.js 테스트: 요청 정리, AI 입력 만들기, 답 해석에서 목록 밖 명령 버리기 (#113).
+ * node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). OpenAI를 부르지 않는다.
+ */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { cleanRequest, buildInput, parseReply, MAX_TEXT, MAX_HISTORY } = require("./petChat");

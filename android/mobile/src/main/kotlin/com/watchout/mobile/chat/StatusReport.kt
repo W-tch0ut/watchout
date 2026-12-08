@@ -1,3 +1,5 @@
+// 보호자 질문에 환자 폰이 보낼 상태 답장 글 만들기 (#113, 순수 함수).
+
 package com.watchout.mobile.chat
 
 /** 보호자에게 보낼 상태 답장 ([GuardianRelay]). 순수 함수라 PC에서 테스트한다 */

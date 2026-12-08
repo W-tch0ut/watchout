@@ -1,3 +1,4 @@
+// VoiceCommandParser 테스트: 말 → 명령 규칙 1~6 순서(멈춤이 이김), 물건 찾기, 짧은 대답 (#69, #138).
 package com.watchout.command
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,7 +14,7 @@ class VoiceCommandParserTest {
     private fun json(text: String): String? =
         (VoiceCommandParser.parse(text) as? VoiceResult.Understood)?.command?.toJson()
 
-    // ---------- 완료 조건 세 문장 ----------
+    // ── 완료 조건 세 문장 ──
 
     @Test
     fun `이리 와 - 다가오기`() {
@@ -30,7 +31,7 @@ class VoiceCommandParserTest {
         assertEquals("""{"cmd":"stop"}""", json("멈춰"))
     }
 
-    // ---------- 1. 멈춤 ----------
+    // ── 1. 멈춤 ──
 
     @ParameterizedTest
     @ValueSource(strings = ["멈춰", "멈춰라", "멈추세요", "정지", "스톱", "스탑", "그만", "그만해!", "로봇아 정지."])
@@ -52,7 +53,7 @@ class VoiceCommandParserTest {
         assertFalse(VoiceCommandParser.isStop(""))
     }
 
-    // ---------- 2. 가져오기 ----------
+    // ── 2. 가져오기 ──
 
     @Test
     fun `물건마다 맞는 target`() {
@@ -78,7 +79,7 @@ class VoiceCommandParserTest {
         assertEquals(VoiceResult.AskTarget, VoiceCommandParser.parse("저거 집어 줘"))
     }
 
-    // ---------- 3. 회전 ----------
+    // ── 3. 회전 ──
 
     @Test
     fun `회전 방향과 각도`() {
@@ -98,7 +99,7 @@ class VoiceCommandParserTest {
         assertEquals(VoiceResult.NotUnderstood, VoiceCommandParser.parse("돌아"))
     }
 
-    // ---------- 4. 따라오기 ----------
+    // ── 4. 따라오기 ──
 
     @Test
     fun `따라오기`() {
@@ -107,7 +108,7 @@ class VoiceCommandParserTest {
         assertEquals("""{"cmd":"follow","target":"user"}""", json("따라다녀"))
     }
 
-    // ---------- 5. 이동 ----------
+    // ── 5. 이동 ──
 
     @Test
     fun `앞뒤 이동`() {
@@ -122,7 +123,7 @@ class VoiceCommandParserTest {
         assertEquals("""{"cmd":"move","dist_cm":30}""", json("앞으로 와"))
     }
 
-    // ---------- 6. 다가오기 ----------
+    // ── 6. 다가오기 ──
 
     @ParameterizedTest
     @ValueSource(strings = ["이리와", "이리로 와", "여기로 와", "여기 와", "와줘", "와 봐", "이리 오세요", "이리 오너라"])
@@ -130,7 +131,7 @@ class VoiceCommandParserTest {
         assertEquals(VoiceResult.Understood(RobotCommand.Approach), VoiceCommandParser.parse(text))
     }
 
-    // ---------- 못 알아들음 ----------
+    // ── 못 알아들음 ──
 
     @ParameterizedTest
     @ValueSource(strings = ["", "   ", "?!", "오늘 날씨 어때", "로봇아"])

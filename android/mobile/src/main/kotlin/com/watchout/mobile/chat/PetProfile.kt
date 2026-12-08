@@ -1,3 +1,5 @@
+// 로봇카 이름·프로필 사진 (#113): 환자 폰이 정하고(폰·서버·워치에 저장), 보호자 폰은 따라 보여준다.
+
 package com.watchout.mobile.chat
 
 import android.content.Context
@@ -40,7 +42,10 @@ object PetProfile {
     private const val PREFS = "pet_profile"
     private const val SIZE = 256
     private const val WATCH_SIZE = 96
+    private const val JPEG_QUALITY = 80
     private const val PULL_TIMEOUT_MS = 5_000L
+
+    // ── 상태 ──
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var following: Job? = null
@@ -54,6 +59,8 @@ object PetProfile {
     private val _name = MutableStateFlow(DEFAULT_NAME)
     val name: StateFlow<String> = _name.asStateFlow()
 
+    // ── 폰 안 저장 위치 ──
+
     private fun file(context: Context, uid: String?) =
         File(context.applicationContext.filesDir, if (uid == null) LEGACY_FILE else "pet_avatar_$uid.jpg")
     private fun nameKey(uid: String?) = if (uid == null) "name" else "name:$uid"
@@ -62,6 +69,8 @@ object PetProfile {
     /** 이 계정이 폰에 정해 둔 것이 있는가 */
     private fun hasLocal(context: Context, uid: String?) =
         prefs(context).contains(nameKey(uid)) || file(context, uid).exists()
+
+    // ── 계정 열기 ──
 
     /**
      * [uid] 계정의 이름·사진을 연다 (앱 시작·로그인). 예전(계정 구분 전) 저장은 처음 연 계정으로 옮긴다.
@@ -78,6 +87,8 @@ object PetProfile {
         _name.value = prefs(context).getString(nameKey(uid), null) ?: DEFAULT_NAME
     }
 
+    // ── 환자 폰: 바꾸기 · 서버와 맞추기 ──
+
     /** 환자 폰: 이름 바꾸기 */
     fun setName(context: Context, newName: String, uid: String?, repo: ProfileRepository) {
         val n = newName.trim().take(MAX_NAME).ifEmpty { DEFAULT_NAME }
@@ -90,7 +101,7 @@ object PetProfile {
     /** 환자 폰: 갤러리에서 고른 사진으로 바꾼다. 실패하면 false */
     fun setPhoto(context: Context, uri: Uri, uid: String?, repo: ProfileRepository): Boolean = runCatching {
         val small = Bitmap.createScaledBitmap(centerSquare(decode(context, uri)), SIZE, SIZE, true)
-        val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+        val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
         file(context, uid).writeBytes(jpeg)
         _image.value = small.asImageBitmap()
         publishToWatch(context, _name.value, small)
@@ -132,6 +143,8 @@ object PetProfile {
         }
     }
 
+    // ── 보호자 폰: 따라 보기 ──
+
     /** 보호자 폰: 연결된 환자의 로봇카 이름·사진을 따라 보여준다 */
     fun follow(patientUid: String?, repo: ProfileRepository) {
         following?.cancel()
@@ -147,6 +160,8 @@ object PetProfile {
             }
         }
     }
+
+    // ── 사진 다루기 · 워치로 보내기 ──
 
     private fun decode(context: Context, uri: Uri): Bitmap =
         if (Build.VERSION.SDK_INT >= 28) {
@@ -176,7 +191,7 @@ object PetProfile {
     }
 
     private fun toWatchJpeg(b: Bitmap): ByteArray = ByteArrayOutputStream().also {
-        Bitmap.createScaledBitmap(b, WATCH_SIZE, WATCH_SIZE, true).compress(Bitmap.CompressFormat.JPEG, 80, it)
+        Bitmap.createScaledBitmap(b, WATCH_SIZE, WATCH_SIZE, true).compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)
     }.toByteArray()
 
     private fun publishBytes(context: Context, name: String, bytes: ByteArray) =

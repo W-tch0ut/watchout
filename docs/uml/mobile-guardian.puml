@@ -112,6 +112,9 @@ package "com.watchout.mobile.patient" {
         + createInvite(guardian: Guardian): Unit
         + sendTestEmergency(guardians: List<Guardian>, moving: Boolean): Unit
         + unlink(guardianId: String): Unit
+        + unlinkAll(): Unit
+        + notifyRemoved(guardian: Guardian): Unit
+        - removeLinks(targets: List<LinkedGuardian>): Unit
     }
     class PatientUiState {
         + linkedGuardians: List<LinkedGuardian>

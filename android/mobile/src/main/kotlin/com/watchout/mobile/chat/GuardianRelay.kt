@@ -1,3 +1,6 @@
+// 보호자 ↔ 환자 채팅 전달 (#113): 보호자 질문을 Firestore `users/{환자}/guardianChats`에 남기고,
+// 환자 폰이 지금 로봇카 상태로 답한다. 보호자는 로봇카를 움직이지 못한다.
+
 package com.watchout.mobile.chat
 
 import android.content.Context
@@ -33,7 +36,10 @@ import java.util.Date
  * 환자 폰 앱이 꺼져 있으면 서버가 data 푸시로 깨운다 (functions wakePatientForGuardianChat → [answerPending]).
  */
 object GuardianRelay {
+    /** 보호자가 답을 기다리는 최대 시간 */
     private const val WAIT_MS = 20_000L
+
+    /** 이보다 오래된 질문에는 답하지 않는다 */
     private const val FRESH_MS = 2 * 60 * 1000L
 
     private val db get() = FirebaseFirestore.getInstance()
@@ -50,6 +56,8 @@ object GuardianRelay {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private fun chats(patientUid: String) = db.collection("users").document(patientUid).collection("guardianChats")
+
+    // ── 보호자 폰: 묻기 ──
 
     /** 보호자: 환자 폰에 묻고 답을 기다린다. 답이 없으면 null */
     suspend fun ask(patientUid: String, guardianUid: String, guardianName: String, text: String): String? {
@@ -68,6 +76,8 @@ object GuardianRelay {
             }.filterNotNull().first()
         }
     }
+
+    // ── 환자 폰: 받아서 답하기 ──
 
     /**
      * 환자 폰: 보호자 메시지를 받기 시작한다 (환자 모드일 때, 앱이 켜져 있는 동안).
@@ -116,6 +126,7 @@ object GuardianRelay {
         ChatHub.addLog(app, "보호자 ${guardianName}님이 로봇카로 상태를 확인했어요.")
     }
 
+    /** 보호자 메시지 받기를 멈춘다 (로그아웃·보호자 모드) */
     fun stopInbox() {
         inbox?.remove()
         inbox = null

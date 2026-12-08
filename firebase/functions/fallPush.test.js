@@ -1,4 +1,7 @@
-// node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). 가짜 값만 쓴다.
+/**
+ * fallPush.js 테스트: 응급 푸시 data·메시지 만들기, 못 쓰는 토큰 고르기 (#77).
+ * node --test 로 실행한다 (firebase/functions 폴더에서 `npm test`). 가짜 값만 쓴다.
+ */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildFallData, buildMessages, deadTokens, UNKNOWN_NAME } = require("./fallPush");

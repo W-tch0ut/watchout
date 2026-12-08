@@ -1,3 +1,5 @@
+// 테스트 도우미: 50Hz 가짜 손목 움직임(가만히, 갔다 오기, 기울기) 만들기.
+// 제스처 인식 테스트가 원본 센서 데이터 대신 쓴다.
 package com.watchout.gesture
 
 import kotlin.math.PI

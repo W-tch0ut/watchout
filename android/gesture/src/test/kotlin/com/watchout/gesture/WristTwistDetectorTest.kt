@@ -1,3 +1,4 @@
+// WristTwistDetector 테스트: 손목 두 번 돌리기로 "괜찮아요" (#141). 2026-12-04·07 실측 모양으로 확인한다.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

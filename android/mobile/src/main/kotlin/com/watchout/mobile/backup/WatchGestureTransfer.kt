@@ -1,3 +1,5 @@
+// [GestureTransfer]의 실제 구현 (#110): 워치 제스처를 Data Layer 메시지로 통째로 받고 넣는다.
+
 package com.watchout.mobile.backup
 
 import android.content.Context

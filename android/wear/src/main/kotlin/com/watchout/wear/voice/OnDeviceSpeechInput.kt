@@ -1,3 +1,5 @@
+// 워치 기기 안에서만 하는 음성 인식 (#69). createOnDeviceSpeechRecognizer만 쓰고, 없으면 클라우드로 넘기지 않는다.
+// 말하는 도중 받아쓰기(멈춤 단어 빨리 잡기)와 끝난 뒤 후보들을 Listener로 넘긴다. 녹음 원본은 받지 않는다.
 package com.watchout.wear.voice
 
 import android.content.Context

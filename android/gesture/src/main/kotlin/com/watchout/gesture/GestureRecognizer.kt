@@ -1,3 +1,6 @@
+// 센서 값 → 제스처 인식기. GestureRecognizer(인터페이스),
+// RuleConfig(규칙 기준값), RuleBasedGestureRecognizer(구간 자르기 → 특징값 → 축·방향 규칙 판단).
+// 지금 워치 앱의 "내 제스처"는 CustomGestures.kt(DTW)를 쓰고, 이 규칙 인식기는 녹화 도구 화면에서 쓴다.
 package com.watchout.gesture
 
 import kotlin.math.abs
@@ -56,6 +59,8 @@ class RuleBasedGestureRecognizer(
 
     private val segmenter = MotionSegmenter(segmenterConfig)
 
+    // ── 공개 API ──
+
     override fun onSample(sample: SensorSample): GestureResult? {
         val frames = segmenter.onSample(sample.normalizedFor(hand)) ?: return null
         return classify(frames)
@@ -75,6 +80,8 @@ class RuleBasedGestureRecognizer(
             features = features,
         )
     }
+
+    // ── 판단 ──
 
     private fun decide(f: GestureFeatures): Pair<Gesture, Float> {
         val rx = abs(f.rotation.x)
@@ -102,6 +109,9 @@ class RuleBasedGestureRecognizer(
     }
 
     companion object {
+        // ── 특징값 뽑기 (테스트에서 직접 부른다) ──
+
+        /** 잘라낸 구간에서 축별 첫 봉우리 회전량·가속도 최댓값·첫 방향을 뽑는다 */
         fun extractFeatures(frames: List<MotionFrame>, lobeStartGyro: Float): GestureFeatures {
             require(frames.isNotEmpty()) { "빈 구간" }
             val times = frames.map { it.timestampMs }
@@ -115,7 +125,7 @@ class RuleBasedGestureRecognizer(
             val signs = axes.mapIndexed { i, values -> firstSign(values, peaks[i] * 0.5f) }
             return GestureFeatures(
                 durationMs = times.last() - times.first(),
-                rotation = Vec3(rotation.x, rotation.y, rotation.z),
+                rotation = rotation,
                 linearPeak = Vec3(peaks[0], peaks[1], peaks[2]),
                 linearFirstSign = Vec3(signs[0], signs[1], signs[2]),
             )

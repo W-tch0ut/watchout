@@ -1,3 +1,5 @@
+// 펫 채팅 🎤 녹음기 (#113): 삼성 음성 입력기가 없는 워치에서 짧은 말을 m4a로 녹음해 폰(서버 받아쓰기)으로 보낸다.
+// 최대 10초, 보낸 뒤 파일은 바로 지운다 (녹음을 남기지 않는다).
 package com.watchout.wear.voice
 
 import android.content.Context
@@ -23,9 +25,9 @@ class VoiceRecorder(context: Context) {
             r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioSamplingRate(16_000)
+            r.setAudioSamplingRate(SAMPLE_RATE_HZ)
             r.setAudioChannels(1)
-            r.setAudioEncodingBitRate(32_000)
+            r.setAudioEncodingBitRate(BIT_RATE)
             r.setMaxDuration(MAX_MS)
             r.setOutputFile(file.absolutePath)
             r.prepare()
@@ -56,7 +58,12 @@ class VoiceRecorder(context: Context) {
     }
 
     companion object {
+        /** 가장 길게 녹음하는 시간. 10초면 약 40KB라 메시지 하나(100KB 한도)에 들어간다 */
         const val MAX_MS = 10_000
+
+        /** 이보다 작으면 너무 짧은 녹음으로 보고 버린다 */
         private const val MIN_BYTES = 1_000
+        private const val SAMPLE_RATE_HZ = 16_000
+        private const val BIT_RATE = 32_000
     }
 }

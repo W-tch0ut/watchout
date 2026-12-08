@@ -1,3 +1,5 @@
+// [RoleViewModel] 테스트: 모드 불러오기·고르기·바꾸기.
+
 package com.watchout.mobile.profile
 
 import com.watchout.mobile.MainDispatcherExtension

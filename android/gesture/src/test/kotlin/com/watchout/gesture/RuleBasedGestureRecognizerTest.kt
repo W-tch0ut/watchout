@@ -1,3 +1,5 @@
+// RuleBasedGestureRecognizer 테스트: 갔다 오는 동작을 축·방향으로 맞게 인식하는지,
+// 떨림·긴 흔들기·여러 축 섞임은 거르는지, 오른손 보정, 첫 봉우리 적분.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

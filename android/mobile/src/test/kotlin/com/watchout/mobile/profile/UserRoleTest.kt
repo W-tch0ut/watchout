@@ -1,3 +1,5 @@
+// [UserRole] 테스트: Firestore 값 ↔ 역할.
+
 package com.watchout.mobile.profile
 
 import org.junit.jupiter.api.Assertions.assertEquals

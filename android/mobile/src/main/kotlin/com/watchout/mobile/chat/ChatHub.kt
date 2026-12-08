@@ -1,3 +1,6 @@
+// 💬 펫 채팅 대화방 (#113): 말 처리(낱말 해석 → 서버 AI → 로봇카 명령), 음성 받아쓰기,
+// 보호자 모드 질문 전달, 계정별 저장(폰·서버)과 워치 동기화. 화면과 워치가 같은 대화를 본다.
+
 package com.watchout.mobile.chat
 
 import android.content.Context
@@ -44,7 +47,14 @@ import java.util.Locale
  */
 object ChatHub {
     private const val KEEP = ChatStore.KEEP
+
+    /** 워치에 보내는 최근 줄 수 */
     private const val TO_WATCH = 12
+
+    /** 보호자가 한 번에 물을 수 있는 글자 수 */
+    private const val GUARDIAN_TEXT_MAX = 200
+
+    // ── 상태 ──────────────────────────────────────────
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lock = Mutex()
@@ -219,7 +229,7 @@ object ChatHub {
 
     /** 보호자 모드: 환자 폰에 묻고, 답(로봇카가 본 상태)을 대화에 넣는다 */
     private fun sayToPatient(app: Context, target: RemoteTarget, text: String) {
-        val said = text.trim().take(200)
+        val said = text.trim().take(GUARDIAN_TEXT_MAX)
         if (said.isEmpty()) return
         val conv = current
         scope.launch {

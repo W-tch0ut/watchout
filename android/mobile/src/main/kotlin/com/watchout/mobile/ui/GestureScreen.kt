@@ -1,3 +1,4 @@
+// ✋ 내 제스처 화면 (#41). 목록·삭제, 제스처 고르기, "워치를 확인하세요!" 등록 창(시연 버튼은 폰).
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

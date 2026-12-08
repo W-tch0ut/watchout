@@ -1,3 +1,5 @@
+// 본인(환자) 모드의 탭 목록([PatientTab])과 아래 탭 틀([PatientHome]).
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Box
@@ -14,7 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 
-/** 본인(환자) 모드의 탭 */
+/** 본인(환자) 모드의 탭. 보호자·문자는 아래 탭에 없고 ⚙️ 설정과 튜토리얼에서 연다 (#113) */
 enum class PatientTab(val icon: String, val label: String) {
     CAR("🚗", "로봇카"),
     CHAT("💬", "채팅"),
@@ -25,8 +27,8 @@ enum class PatientTab(val icon: String, val label: String) {
 }
 
 /**
- * 본인(환자) 모드 첫 화면: 아래 탭으로 로봇카 / 보호자 연락처 / 응급 문자를 오간다.
- * 각 탭의 내용은 [content]가 그린다 (ViewModel을 MainActivity에서 만들어 넘기려고).
+ * 본인(환자) 모드 첫 화면: 아래 탭([tabs])으로 오간다.
+ * 각 탭의 내용은 [content]가 그린다 (ViewModel을 PatientMode에서 만들어 넘기려고).
  */
 @Composable
 fun PatientHome(tabs: List<PatientTab> = PatientTab.entries, content: @Composable (PatientTab) -> Unit) {

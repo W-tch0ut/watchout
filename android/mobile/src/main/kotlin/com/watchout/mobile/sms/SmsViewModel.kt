@@ -1,3 +1,4 @@
+// 응급 문자 설정 화면의 두뇌: 이름·주소·참고 고치기, 미리보기, 저장 (#78·#110).
 package com.watchout.mobile.sms
 
 import androidx.lifecycle.ViewModel

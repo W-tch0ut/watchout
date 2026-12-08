@@ -1,3 +1,4 @@
+// LinkWatchdog 시험: 확인 편지·응답 없음·차 프로그램 꺼짐 판단 (#126).
 package com.watchout.mobile.car
 
 import com.watchout.mobile.car.LinkWatchdog.Verdict

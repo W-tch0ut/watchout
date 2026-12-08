@@ -1,7 +1,12 @@
-// 가족 응급 푸시에 들어갈 내용 만들기 (#77). Firebase 없이 돌아가는 순수 함수만 둔다 (테스트하기 쉽게).
-//
-// 폰 쪽 android/mobile/.../push/FallPush.kt 의 parse()와 짝이다. 한쪽을 바꾸면 다른 쪽도 바꾼다.
-// 푸시에는 사진·진단을 넣지 않는다. 사진은 앱(보호자 모드)에서만 본다 (CLAUDE.md 영상 보호).
+/**
+ * 가족 응급 푸시에 들어갈 내용 만들기 (#77). Firebase 없이 돌아가는 순수 함수만 둔다 (테스트하기 쉽게).
+ * 실제 발송은 index.js의 sendFallPush. 테스트는 fallPush.test.js.
+ *
+ * 폰 쪽 android/mobile/.../push/FallPush.kt 의 parse()와 짝이다. 한쪽을 바꾸면 다른 쪽도 바꾼다.
+ * 푸시에는 사진·진단을 넣지 않는다. 사진은 앱(보호자 모드)에서만 본다 (CLAUDE.md 영상 보호).
+ */
+
+// ── 설정 ──────────────────────────────────────────────
 
 const TYPE = "fall_alert";
 const UNKNOWN_NAME = "가족";
@@ -12,6 +17,8 @@ const DEAD_TOKEN_ERRORS = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
 ]);
+
+// ── 메시지 만들기 ─────────────────────────────────────
 
 /**
  * 알림 문서 → FCM data (값은 모두 문자열이어야 한다).
@@ -47,6 +54,8 @@ function buildMessages({ patientUid, alertId, alert, guardians }) {
   }
   return messages;
 }
+
+// ── 보낸 뒤 정리 ──────────────────────────────────────
 
 /**
  * sendEach 결과에서 지워야 할 토큰 고르기.

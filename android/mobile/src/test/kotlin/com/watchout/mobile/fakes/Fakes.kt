@@ -1,3 +1,5 @@
+// 테스트용 가짜 부품 (#50): 문자 발송기, 초대·연결 저장소, 응급 알림 저장소. 메모리에만 기록한다.
+
 package com.watchout.mobile.fakes
 
 import com.watchout.mobile.alert.AlertRepository

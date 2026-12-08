@@ -1,3 +1,5 @@
+// 문자 보내기 (#50·#72). SmsSender(약속)와 AndroidSmsSender(폰 유심으로 진짜 문자, 듀얼 심이면 다른 유심도 시도).
+// 보호자 휴대폰 번호로만 보낸다. 119로는 절대 보내지 않는다.
 package com.watchout.mobile.sms
 
 import android.Manifest

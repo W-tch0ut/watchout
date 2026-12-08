@@ -1,3 +1,4 @@
+// FallDetector·FallAlertTimer 테스트: 자유낙하 + 충격 + 정지 판단, 손짓 거르기, 기압계 경로, 10초 취소 판정 (#45).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -99,7 +100,7 @@ class FallDetectorTest {
         assertNull(detect(tl))
     }
 
-    // ---------- 기압계(높이) 경로 ----------
+    // ── 기압계(높이) 경로 ──
 
     private fun detectWithHeight(tl: BaroTimeline): Float? {
         val h = HeightTracker()

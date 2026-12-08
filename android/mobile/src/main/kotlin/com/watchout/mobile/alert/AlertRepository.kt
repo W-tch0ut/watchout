@@ -1,3 +1,4 @@
+// 응급 알림 저장소의 약속 (#50). 실제는 FirestoreAlertRepository, 테스트는 가짜.
 package com.watchout.mobile.alert
 
 import kotlinx.coroutines.flow.Flow

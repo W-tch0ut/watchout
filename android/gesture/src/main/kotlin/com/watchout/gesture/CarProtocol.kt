@@ -1,3 +1,6 @@
+// 폰 ↔ 로봇카 MQTT 메시지 규약 (#34): 토픽 이름, 명령·낙상 의심 JSON 만들기, 상태·결과·방송 읽기.
+// 읽은 값(CarInfo·CarStatus·FallResult·FallSuspected)과 보낼 수 있는 명령 목록(CarCommand)도 여기 있다.
+// Python 짝은 demo/protocol.py. 한쪽을 바꾸면 다른 쪽과 CLAUDE.md "명령 메시지 형식" 표도 같이 바꾼다.
 package com.watchout.gesture
 
 /**
@@ -23,8 +26,19 @@ package com.watchout.gesture
  * `{"type":"watchout_car","id":"demo-car","name":"데모 로봇카","host":"192.168.0.34","port":1883}`
  */
 object CarProtocol {
+    // ── 상수 ──
+
+    /** 로봇카가 자기를 알리는 UDP 방송 포트 (CLAUDE.md "차 찾기") */
     const val DISCOVERY_PORT = 47474
     const val DISCOVERY_TYPE = "watchout_car"
+
+    /** "쿵!" 뒤 로봇카가 보러 오는 낙상 의심([fallSuspected])의 source (#45, [JoltDetector]) */
+    const val SOURCE_CHECK = "check"
+
+    /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
+    private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")
+
+    // ── 토픽 ──
 
     fun cmdTopic(carId: String) = "watchout/cars/$carId/cmd"
     fun statusTopic(carId: String) = "watchout/cars/$carId/status"
@@ -37,9 +51,7 @@ object CarProtocol {
     /** 폰이 자기한테 보내는 확인 편지 토픽. 폰마다 따로라서 다른 폰의 편지와 섞이지 않는다 (#126) */
     fun pingTopic(carId: String, clientId: String) = "watchout/cars/$carId/ping/$clientId"
 
-    /** `{"online":true}` → true. 형식이 틀리면 null */
-    fun parseOnline(text: String): Boolean? =
-        runCatching { Json.parseFlat(text)["online"] as? Boolean }.getOrNull()
+    // ── 명령 (폰 → 차) ──
 
     /**
      * 명령 메시지. 앞부분은 음성 명령(#71 `RobotCommand`, CLAUDE.md 예시)과 같은 형식이다.
@@ -66,14 +78,7 @@ object CarProtocol {
         return Json.obj(LinkedHashMap(m).apply { put("source", source); put("ts", ts) })
     }
 
-    /** "쿵!" 뒤 로봇카가 보러 오는 낙상 의심([fallSuspected])의 source (#45, [JoltDetector]) */
-    const val SOURCE_CHECK = "check"
-
-    /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
-    private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")
-
-    /** 로봇카가 지금 한가한가 (status의 state 값으로) */
-    fun isCarFree(state: String?): Boolean = (state ?: "") in FREE_STATES
+    // ── 낙상 의심 (폰 → 차) ──
 
     /** "쿵!" 뒤 보러 오기인가 (source가 [SOURCE_CHECK]인 메시지) */
     fun isCheckIn(json: String): Boolean =
@@ -89,20 +94,15 @@ object CarProtocol {
             ),
         )
 
-    /** 방송 패킷을 읽는다. 우리 형식이 아니면 null */
-    fun parseDiscovery(text: String): CarInfo? {
+    /** 폰이 로봇카로 보낸 낙상 의심을 다시 읽는다 (폰이 "내가 보낸 것"을 기억하려고). 형식이 틀리면 null */
+    fun parseFallSuspected(text: String): FallSuspected? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
-        if (m["type"] != DISCOVERY_TYPE) return null
-        val id = m["id"] as? String ?: return null
-        val host = m["host"] as? String ?: return null
-        val port = (m["port"] as? Number)?.toInt() ?: 1883
-        return CarInfo(id, m["name"] as? String ?: id, host, port)
+        if (m["event"] != "fall_suspected") return null
+        val ts = (m["ts"] as? Number)?.toLong() ?: return null
+        return FallSuspected(ts, (m["impact_g"] as? Number)?.toFloat() ?: 0f, m["source"] as? String ?: "")
     }
 
-    fun parseStatus(text: String): CarStatus? {
-        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
-        return CarStatus(m["state"] as? String ?: "unknown", m["msg"] as? String ?: "")
-    }
+    // ── 낙상 확인 결과 (차 → 폰 → 워치) ──
 
     fun parseFallResult(text: String): FallResult? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
@@ -117,18 +117,38 @@ object CarProtocol {
         )
     }
 
-    /** 폰이 로봇카로 보낸 낙상 의심을 다시 읽는다 (폰이 "내가 보낸 것"을 기억하려고). 형식이 틀리면 null */
-    fun parseFallSuspected(text: String): FallSuspected? {
-        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
-        if (m["event"] != "fall_suspected") return null
-        val ts = (m["ts"] as? Number)?.toLong() ?: return null
-        return FallSuspected(ts, (m["impact_g"] as? Number)?.toFloat() ?: 0f, m["source"] as? String ?: "")
-    }
-
     /** 워치에 넘길 결과: 사진은 빼고(워치는 쓰지 않고, 메시지 크기 제한도 있다) 확인 여부·안내만 */
     fun fallResultForWatch(result: FallResult): String =
         Json.obj(linkedMapOf("confirmed" to result.confirmed, "msg" to result.message))
+
+    // ── 로봇카 상태·살아 있음 (차 → 폰) ──
+
+    fun parseStatus(text: String): CarStatus? {
+        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
+        return CarStatus(m["state"] as? String ?: "unknown", m["msg"] as? String ?: "")
+    }
+
+    /** 로봇카가 지금 한가한가 (status의 state 값으로) */
+    fun isCarFree(state: String?): Boolean = (state ?: "") in FREE_STATES
+
+    /** `{"online":true}` → true. 형식이 틀리면 null */
+    fun parseOnline(text: String): Boolean? =
+        runCatching { Json.parseFlat(text)["online"] as? Boolean }.getOrNull()
+
+    // ── 로봇카 찾기 (UDP 방송) ──
+
+    /** 방송 패킷을 읽는다. 우리 형식이 아니면 null */
+    fun parseDiscovery(text: String): CarInfo? {
+        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
+        if (m["type"] != DISCOVERY_TYPE) return null
+        val id = m["id"] as? String ?: return null
+        val host = m["host"] as? String ?: return null
+        val port = (m["port"] as? Number)?.toInt() ?: 1883
+        return CarInfo(id, m["name"] as? String ?: id, host, port)
+    }
 }
+
+// ── 메시지를 읽은 값 ──
 
 data class CarInfo(val id: String, val name: String, val host: String, val port: Int) {
     val brokerUri: String get() = "tcp://$host:$port"
@@ -163,6 +183,8 @@ data class FallResult(
  *   "samsung"(갤럭시 워치 기본 낙상 감지, #45), "test_button"(워치 시험 버튼), "phone_test"(폰 시험 버튼)
  */
 data class FallSuspected(val ts: Long, val impactG: Float, val source: String = "")
+
+// ── 명령 목록 (새 명령은 여기와 CarButtons, demo/protocol.py, CLAUDE.md 표에 같이 더한다) ──
 
 /**
  * 로봇카(와 로봇팔)에 보낼 수 있는 명령. 제스처마다 하나를 연결한다.

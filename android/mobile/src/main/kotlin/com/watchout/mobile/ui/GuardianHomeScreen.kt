@@ -1,3 +1,6 @@
+// 보호자 모드 화면 (#50, #113): 🔔 알림 탭(받은 응급 알림 카드·사진)과
+// ⚙️ 설정의 "연결된 가족"([FamilySection], 초대 코드 입력·연결 끊기).
+
 package com.watchout.mobile.ui
 
 import android.Manifest
@@ -46,6 +49,8 @@ import com.watchout.mobile.family.GuardianHomeUiState
 import com.watchout.mobile.family.GuardianHomeViewModel
 import com.watchout.mobile.link.InviteCode
 import com.watchout.mobile.link.LinkedPatient
+
+// ── 🔔 알림 탭 ──
 
 /**
  * 보호자 모드 🔔 알림 탭 (#50, #113): 받은 알림 (사진·움직임·119 시뮬레이션. 화면에 보이면 자동으로 확인).
@@ -111,6 +116,7 @@ fun GuardianHomeScreen(
     }
 }
 
+/** 알림 한 장: 누가 · 언제 · 움직임 · 사진 · 119 시뮬레이션 · 확인한 사람 */
 @Composable
 private fun AlertCard(item: FamilyAlert, name: String) {
     val a = item.alert
@@ -152,30 +158,7 @@ private fun AlertPhotoView(photo: AlertPhoto) {
     }
 }
 
-@Composable
-private fun CodeDialog(s: GuardianHomeUiState, onChange: (String) -> Unit, onSubmit: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("가족 연결") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("가족(환자) 폰의 [초대 코드]에 뜬 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
-                OutlinedTextField(
-                    value = s.codeInput,
-                    onValueChange = onChange,
-                    label = { Text("코드") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                )
-                s.codeError?.let { Text(it.message, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onSubmit, enabled = !s.isLinking) { Text(if (s.isLinking) "연결 중…" else "연결") }
-        },
-        dismissButton = { TextButton(onClick = onCancel, enabled = !s.isLinking) { Text("취소") } },
-    )
-}
+// ── ⚙️ 설정의 연결된 가족 ──
 
 /**
  * ⚙️ 설정의 "연결된 가족" (#113). 보호자는 한 번에 **한 가족만** 돌본다:
@@ -222,4 +205,30 @@ fun FamilySection(vm: GuardianHomeViewModel, nameOf: @Composable (String, String
             dismissButton = { TextButton(onClick = { leaving = null }) { Text("취소") } },
         )
     }
+}
+
+/** 초대 코드 입력 창 */
+@Composable
+private fun CodeDialog(s: GuardianHomeUiState, onChange: (String) -> Unit, onSubmit: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("가족 연결") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("가족(환자) 폰의 [초대 코드]에 뜬 숫자 ${InviteCode.LENGTH}자리를 입력해 주세요.")
+                OutlinedTextField(
+                    value = s.codeInput,
+                    onValueChange = onChange,
+                    label = { Text("코드") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+                s.codeError?.let { Text(it.message, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSubmit, enabled = !s.isLinking) { Text(if (s.isLinking) "연결 중…" else "연결") }
+        },
+        dismissButton = { TextButton(onClick = onCancel, enabled = !s.isLinking) { Text("취소") } },
+    )
 }

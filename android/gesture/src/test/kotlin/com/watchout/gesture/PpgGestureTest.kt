@@ -1,3 +1,4 @@
+// 심박 광센서(PPG)를 "내 제스처"에 넣은 부분 테스트: Ppg 풀기, 7채널 모양, 6채널(예전) 모양과 비교, 안 잡힌 이유.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

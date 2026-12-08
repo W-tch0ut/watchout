@@ -1,3 +1,5 @@
+// 감지 서비스가 센서 값마다 보는 설정 묶음 (낙상 감지 켜짐, 개발자 모드, 화면 볼 때만 제스처 #141).
+// SharedPreferences를 샘플마다 읽지 않게 값을 들고 있다가, 바뀌면 다시 읽는다.
 package com.watchout.wear.demo
 
 import android.content.Context

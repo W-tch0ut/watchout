@@ -1,3 +1,5 @@
+// 로그인 화면: 구글 로그인, 이메일 로그인·회원가입, 비밀번호 재설정.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

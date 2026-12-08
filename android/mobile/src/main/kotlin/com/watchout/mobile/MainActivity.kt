@@ -1,3 +1,6 @@
+// 폰 앱의 유일한 Activity. 로그인 여부를 보고 로그인 화면 또는 [SignedInApp]을 그린다.
+// 모든 화면 위에 빛 신호 화면(PhoneBeaconOverlay, #148)을 겹쳐 그린다.
+
 package com.watchout.mobile
 
 import android.os.Bundle

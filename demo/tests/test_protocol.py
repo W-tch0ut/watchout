@@ -1,8 +1,10 @@
-"""demo.protocol 테스트: 워치(CarProtocol.kt)가 보내는 형식을 그대로 읽는지 본다."""
+"""demo.protocol 테스트: 폰·워치(CarProtocol.kt)와 같은 토픽·형식을 만들고 읽는지 본다."""
 
 import json
 
 from demo import protocol
+
+# ── 토픽 ────────────────────────────────────────────
 
 
 def test_topics_match_watch_side():
@@ -10,6 +12,15 @@ def test_topics_match_watch_side():
     assert protocol.status_topic("demo-car") == "watchout/cars/demo-car/status"
     assert protocol.fall_topic("demo-car") == "watchout/cars/demo-car/fall"
     assert protocol.fall_result_topic("demo-car") == "watchout/cars/demo-car/fall/result"
+
+
+def test_arm_topics_and_stop():
+    assert protocol.arm_cmd_topic("wo-pi") == "watchout/cars/wo-pi/arm/cmd"
+    assert protocol.arm_status_topic("wo-pi") == "watchout/cars/wo-pi/arm/status"
+    assert json.loads(protocol.arm_stop()) == {"cmd": "stop", "source": "car"}
+
+
+# ── 명령 읽기·설명 ──────────────────────────────────────
 
 
 def test_parse_command_sent_by_watch():
@@ -55,6 +66,20 @@ def test_parse_command_from_button_and_unknown_command():
     assert cmd.description == "모르는 명령(fly)"
 
 
+def test_strafe_command_keeps_id_in_args_and_describes_side():
+    cmd = protocol.parse_command('{"cmd":"strafe","dist_cm":3,"source":"arm","id":"a1"}')
+    assert cmd.source == "arm"
+    assert cmd.args == {"dist_cm": 3, "id": "a1"}
+    assert cmd.description == "왼쪽으로 3cm 옆걸음합니다"
+    assert protocol.describe("strafe", {"dist_cm": -5}) == "오른쪽으로 5cm 옆걸음합니다"
+
+
+def test_object_approach_is_described_as_going_to_the_object():
+    args = {"target": "object", "x_cm": 100, "y_cm": -11}
+    assert protocol.describe("approach", args) == "물건 앞으로 갑니다"
+    assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"
+
+
 def test_bad_messages_are_ignored():
     assert protocol.parse_command(b"\xff\xfe") is None
     assert protocol.parse_command("not json") is None
@@ -63,12 +88,7 @@ def test_bad_messages_are_ignored():
     assert protocol.parse_fall('{"event":"other"}') is None
 
 
-def test_parse_fall():
-    event = protocol.parse_fall(
-        '{"event":"fall_suspected","ts":5,"impact_g":3.25,"source":"test_button"}'
-    )
-
-    assert event == protocol.FallEvent(5, 3.25, "test_button")
+# ── 상태·팔 ──────────────────────────────────────────
 
 
 def test_messages_to_watch_keep_korean():
@@ -77,16 +97,31 @@ def test_messages_to_watch_keep_korean():
     assert json.loads(protocol.fall_result(False, "아님"))["confirmed"] is False
 
 
-def test_discovery_packet_matches_watch_parser():
-    data = json.loads(protocol.discovery("demo-car", "데모", "192.168.0.34", 1883))
+def test_status_carries_command_id_only_when_given():
+    assert "id" not in json.loads(protocol.status("idle", "대기 중"))
+    assert json.loads(protocol.status("idle", "다 움직였어요", "a1"))["id"] == "a1"
 
-    assert data == {
-        "type": "watchout_car",
-        "id": "demo-car",
-        "name": "데모",
-        "host": "192.168.0.34",
-        "port": 1883,
-    }
+
+def test_parse_arm_status_from_arm_program():
+    working = protocol.parse_arm_status('{"id":"g1","state":"working","step":"집기","ts":1}')
+    done = protocol.parse_arm_status(
+        '{"id":"g1","state":"done","result":"picked","msg":"집었어요"}'
+    )
+    assert working == protocol.ArmStatus(state="working", result="", cmd_id="g1")
+    assert done.result == "picked"
+    assert protocol.parse_arm_status('{"id":"g1"}') is None
+    assert protocol.parse_arm_status(b"not json") is None
+
+
+# ── 낙상 ────────────────────────────────────────────
+
+
+def test_parse_fall():
+    event = protocol.parse_fall(
+        '{"event":"fall_suspected","ts":5,"impact_g":3.25,"source":"test_button"}'
+    )
+
+    assert event == protocol.FallEvent(5, 3.25, "test_button")
 
 
 def test_confirmed_fall_result_carries_fall_time_moving_and_photo():
@@ -125,34 +160,7 @@ def test_too_big_or_missing_photo_is_left_out():
     assert protocol.encode_photo(b"x" * protocol.MAX_PHOTO_BYTES) is not None
 
 
-def test_status_carries_command_id_only_when_given():
-    assert "id" not in json.loads(protocol.status("idle", "대기 중"))
-    assert json.loads(protocol.status("idle", "다 움직였어요", "a1"))["id"] == "a1"
-
-
-def test_strafe_command_keeps_id_in_args_and_describes_side():
-    cmd = protocol.parse_command('{"cmd":"strafe","dist_cm":3,"source":"arm","id":"a1"}')
-    assert cmd.source == "arm"
-    assert cmd.args == {"dist_cm": 3, "id": "a1"}
-    assert cmd.description == "왼쪽으로 3cm 옆걸음합니다"
-    assert protocol.describe("strafe", {"dist_cm": -5}) == "오른쪽으로 5cm 옆걸음합니다"
-
-
-def test_arm_topics_and_stop():
-    assert protocol.arm_cmd_topic("wo-pi") == "watchout/cars/wo-pi/arm/cmd"
-    assert protocol.arm_status_topic("wo-pi") == "watchout/cars/wo-pi/arm/status"
-    assert json.loads(protocol.arm_stop()) == {"cmd": "stop", "source": "car"}
-
-
-def test_parse_arm_status_from_arm_program():
-    working = protocol.parse_arm_status('{"id":"g1","state":"working","step":"집기","ts":1}')
-    done = protocol.parse_arm_status(
-        '{"id":"g1","state":"done","result":"picked","msg":"집었어요"}'
-    )
-    assert working == protocol.ArmStatus(state="working", result="", cmd_id="g1")
-    assert done.result == "picked"
-    assert protocol.parse_arm_status('{"id":"g1"}') is None
-    assert protocol.parse_arm_status(b"not json") is None
+# ── 살아 있음 (online, #126) ──────────────────────────
 
 
 class _FakeMqtt:
@@ -230,14 +238,23 @@ def test_announce_offline_does_not_block_shutdown_when_already_disconnected():
         assert protocol.announce_offline(client, "wo-pi") is False
 
 
+# ── 로봇카 찾기 ────────────────────────────────────────
+
+
+def test_discovery_packet_matches_watch_parser():
+    data = json.loads(protocol.discovery("demo-car", "데모", "192.168.0.34", 1883))
+
+    assert data == {
+        "type": "watchout_car",
+        "id": "demo-car",
+        "name": "데모",
+        "host": "192.168.0.34",
+        "port": 1883,
+    }
+
+
 def test_default_car_name_tells_two_demo_pcs_apart():
     # 2026-12-02: 두 PC가 똑같이 "데모 로봇카(PC)"로 방송해서 폰이 엉뚱한 PC에 붙었다 (#126)
     assert protocol.default_car_name("192.168.0.68") == "데모 로봇카(PC .68)"
     assert protocol.default_car_name("192.168.0.68") != protocol.default_car_name("192.168.0.34")
     assert protocol.default_car_name("my-pc.local") == "데모 로봇카(PC my-pc.local)"
-
-
-def test_object_approach_is_described_as_going_to_the_object():
-    args = {"target": "object", "x_cm": 100, "y_cm": -11}
-    assert protocol.describe("approach", args) == "물건 앞으로 갑니다"
-    assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"

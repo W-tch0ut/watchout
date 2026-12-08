@@ -1,3 +1,5 @@
+// 폰 앱 개발자 모드 켜고 끄기 (#139). 제목을 7번 누르면 바뀌고 폰 안에 기억한다.
+// 개발용 버튼(낙상 테스트, 빛 신호 테스트 등)은 이 값이 켜져 있을 때만 보인다.
 package com.watchout.mobile.dev
 
 import android.content.Context

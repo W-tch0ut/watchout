@@ -1,3 +1,5 @@
+// 인터넷이 되는지 확인하는 작은 도움 함수와 오프라인 안내 글 (#113).
+
 package com.watchout.mobile.chat
 
 import android.content.Context

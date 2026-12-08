@@ -1,3 +1,6 @@
+// 갤럭시 워치 기본 낙상 감지(삼성 안전 앱)의 알림을 보고 로봇카를 부를지 정한다 (#45, source "samsung").
+// 알림이 뜨면 바로 보러 오기(CHECK), 30초 안에 사라지면 취소, 남아 있으면 낙상 의심 보내기(SEND).
+// 알림 글자는 보지 않고 앱·id·그룹만 본다. 안드로이드 없이 PC에서 테스트한다.
 package com.watchout.gesture
 
 /**
@@ -32,9 +35,13 @@ class SamsungFallWatcher(private val waitMs: Long = SAMSUNG_COUNTDOWN_MS) {
         CANCELLED,
     }
 
+    // ── 상태 ──
+
     /** 지금 지켜보고 있는 "넘어지셨나요?" 알림이 뜬 시각. 없으면 null */
     var promptedAt: Long? = null
         private set
+
+    // ── 공개 API (알림 리스너가 부른다) ──
 
     /** 알림이 올라왔다 */
     fun onPosted(n: Notice, nowMs: Long): Decision {
@@ -71,9 +78,13 @@ class SamsungFallWatcher(private val waitMs: Long = SAMSUNG_COUNTDOWN_MS) {
     data class Notice(val pkg: String, val id: Int, val group: String?, val ongoing: Boolean)
 
     companion object {
+        // ── 삼성 알림 조사값 (SM-R935N) ──
+
         const val SAFETY_PKG = "com.samsung.android.watch.safety_assistance"
         const val PROMPT_ID = 8383
         const val PROMPT_GROUP = "group_id_tips_notification"
+
+        /** 삼성 SOS 카운트다운 (조사값 29.6초) */
         const val SAMSUNG_COUNTDOWN_MS = 30_000L
 
         /** 낙상 의심 메시지의 source 값 (폰 문자에 "삼성 낙상 감지"로 쓰인다) */

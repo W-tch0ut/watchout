@@ -1,3 +1,5 @@
+// 펫 채팅 기록을 폰 안 파일(계정별)에 저장·읽기·지우기 (#113).
+
 package com.watchout.mobile.chat
 
 import com.watchout.command.ChatMessage

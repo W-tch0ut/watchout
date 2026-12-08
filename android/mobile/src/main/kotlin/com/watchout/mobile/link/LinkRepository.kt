@@ -1,3 +1,4 @@
+// 환자 ↔ 보호자 연결 저장소의 약속 (#50). 실제는 FirestoreLinkRepository, 테스트는 가짜.
 package com.watchout.mobile.link
 
 import kotlinx.coroutines.flow.Flow

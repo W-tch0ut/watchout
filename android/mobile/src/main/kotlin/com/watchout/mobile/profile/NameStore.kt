@@ -1,3 +1,5 @@
+// 앱에서 쓰는 내 이름 저장소 (#113): 이름 규칙([NameStore.clean])과 폰 안 저장([PrefsNameStore]).
+
 package com.watchout.mobile.profile
 
 import android.content.Context

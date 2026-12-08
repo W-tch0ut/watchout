@@ -1,3 +1,5 @@
+// 튜토리얼 "보호자 앱 연결" 단계 화면 (#113, #114): 보호자마다 초대 코드 만들기와 연결 상태.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

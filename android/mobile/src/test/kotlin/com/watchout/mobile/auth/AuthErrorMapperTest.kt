@@ -1,3 +1,5 @@
+// [AuthErrorMapper] 테스트: Firebase 오류 코드 → 한국어 안내 오류.
+
 package com.watchout.mobile.auth
 
 import org.junit.jupiter.api.Assertions.assertEquals

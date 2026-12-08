@@ -1,3 +1,6 @@
+// 워치 빛 신호 (#102): "이리 와"를 보내면 화면을 흰/검 250ms로 깜빡여 로봇카(팔 카메라)가 사용자를 찾게 한다.
+// 깜빡임 시각은 BeaconBlinker(:gesture)가 계산하고, 여기서는 DemoState.beacon을 바꾸고 앱 여는 알림을 관리한다.
+// 로봇카 도착(#105)·화면 누름·다른 명령으로 꺼진다. 시간으로는 꺼지지 않는다 (#172).
 package com.watchout.wear.demo
 
 import android.content.Context
@@ -22,6 +25,8 @@ object Beacon {
     private val main = Handler(Looper.getMainLooper())
     private var blinker = newBlinker()
     private var test = false
+
+    // ── 켜기·끄기 ──
 
     /**
      * 명령을 보냈을 때 부른다. "이리 와"면 켜고, 다른 명령이면 끈다.
@@ -81,6 +86,8 @@ object Beacon {
             }
         }
     }
+
+    // ── 내부 도움 함수 ──
 
     /** 밝기가 바뀌는 시각마다 한 번씩 돈다 (250ms마다) */
     private val tick = object : Runnable {

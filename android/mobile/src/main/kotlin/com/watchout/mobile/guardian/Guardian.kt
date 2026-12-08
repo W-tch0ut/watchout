@@ -1,3 +1,5 @@
+// 보호자 연락처 한 명([Guardian])과 연락처 오류 안내([GuardianError]) (#49).
+
 package com.watchout.mobile.guardian
 
 /**

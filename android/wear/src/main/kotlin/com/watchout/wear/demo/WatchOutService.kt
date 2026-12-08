@@ -1,3 +1,6 @@
+// 백그라운드 감지 서비스 (포그라운드 서비스, health 종류). 폰이 로봇카에 연결되면 켜진다.
+// 서비스 수명·wakelock·요청(Intent action) 나눠 주기만 하고, 센서 계산은 DetectionPipeline,
+// 낙상 흐름은 FallFlow, 알림은 ServiceNotifications에 맡긴다 (#42, #45, #138, #141).
 package com.watchout.wear.demo
 
 import android.app.Service
@@ -37,6 +40,8 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
     private lateinit var fallFlow: FallFlow
     private var wakeLock: PowerManager.WakeLock? = null
 
+    // ── 서비스 수명 ──
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -61,6 +66,16 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         return START_NOT_STICKY
     }
 
+    override fun onDestroy() {
+        // 센서와 센서 스레드를 먼저 멈추고, 그다음 메인에 남은 일을 지운다
+        pipeline.stop()
+        fallFlow.release()
+        settings.unregister()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        DemoState.log("⏹ 감지 멈춤")
+        super.onDestroy()
+    }
+
     private fun start() {
         val notification = notifications.ongoing("${DemoState.carName ?: "로봇카"} 연결됨 · 제스처 듣는 중")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -72,12 +87,12 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         // 화면이 꺼져도 센서가 멈추지 않게 CPU를 깨워 둔다 (데모용. 배터리를 많이 쓴다)
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "watchout:service")
-            .apply { acquire(4 * 60 * 60 * 1000L) }
+            .apply { acquire(WAKE_LOCK_MS) }
         pipeline.start()
         DemoState.log("👂 제스처·낙상 감지 시작")
     }
 
-    // ---------- 감지 결과 (메인 스레드) ----------
+    // ── 감지 결과 (메인 스레드) ──
 
     override fun onFallSuspected(impactG: Float) = fallFlow.trigger(impactG, "sensor")
 
@@ -90,17 +105,9 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         PhoneCommands.send(this, gesture.command, "gesture", gesture.name)
     }
 
-    override fun onDestroy() {
-        // 센서와 센서 스레드를 먼저 멈추고, 그다음 메인에 남은 일을 지운다
-        pipeline.stop()
-        fallFlow.release()
-        settings.unregister()
-        wakeLock?.let { if (it.isHeld) it.release() }
-        DemoState.log("⏹ 감지 멈춤")
-        super.onDestroy()
-    }
-
     companion object {
+        // ── 설정 (SharedPreferences, DetectionSettings·DemoViewModel이 같이 쓴다) ──
+
         const val PREFS = "demo"
         const val KEY_FALL_ON = "fall_on"
         const val KEY_DEV_MODE = "dev_mode"
@@ -108,6 +115,11 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         /** 화면이 켜져 있을 때만 제스처를 받는다 (손목을 들어 화면을 볼 때만, 기본 켜짐) */
         const val KEY_GESTURE_SCREEN_ONLY = "gesture_screen_only"
         private const val TAG = "WatchOutService"
+
+        /** 화면이 꺼져도 센서가 멈추지 않게 CPU를 깨워 두는 최대 시간 (4시간) */
+        private const val WAKE_LOCK_MS = 4 * 60 * 60 * 1000L
+
+        // ── 요청 (Intent action) ──
 
         private const val ACTION_START = "watchout.START"
         private const val ACTION_SEND = "watchout.SEND"
@@ -118,6 +130,8 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         private const val ACTION_SAMSUNG_CHECK = "watchout.SAMSUNG_CHECK"
         private const val EXTRA_CMD = "cmd"
         private const val EXTRA_JSON = "json"
+
+        // ── 다른 곳에서 부르는 입구 ──
 
         /** 감지 시작 (폰이 로봇카에 연결했을 때). 앱이 백그라운드면 안드로이드가 막을 수 있다 → 예외 */
         fun start(context: Context) {
@@ -131,17 +145,6 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         /** 낙상 알림의 "괜찮아요" 버튼이 보내는 Intent ([ServiceNotifications]) */
         internal fun cancelFallIntent(context: Context): Intent =
             Intent(context, WatchOutService::class.java).setAction(ACTION_CANCEL_FALL)
-
-        private fun request(context: Context, action: String, extra: Pair<String, String>? = null) {
-            if (DemoState.connection == DemoState.Connection.OFF) return
-            runCatching {
-                context.startService(
-                    Intent(context, WatchOutService::class.java).setAction(action).apply {
-                        extra?.let { putExtra(it.first, it.second) }
-                    },
-                )
-            }.onFailure { Log.w(TAG, "서비스에 요청을 못 보냄 ($action): ${it.message}") }
-        }
 
         fun send(context: Context, cmd: CarCommand) = request(context, ACTION_SEND, EXTRA_CMD to cmd.id)
         fun testFall(context: Context) = request(context, ACTION_TEST_FALL)
@@ -168,6 +171,18 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
                 CarProtocol.fallSuspected(System.currentTimeMillis(), 0f, SamsungFallWatcher.SOURCE),
             )
             onMain { DemoState.log("🆘 갤럭시 워치 낙상 감지 → 폰에 알림 (로봇카 연결 안 됨)") }
+        }
+
+        /** 서비스에 요청을 보낸다. 로봇카 연결이 꺼져 있으면(서비스가 없으면) 보내지 않는다 */
+        private fun request(context: Context, action: String, extra: Pair<String, String>? = null) {
+            if (DemoState.connection == DemoState.Connection.OFF) return
+            runCatching {
+                context.startService(
+                    Intent(context, WatchOutService::class.java).setAction(action).apply {
+                        extra?.let { putExtra(it.first, it.second) }
+                    },
+                )
+            }.onFailure { Log.w(TAG, "서비스에 요청을 못 보냄 ($action): ${it.message}") }
         }
     }
 }

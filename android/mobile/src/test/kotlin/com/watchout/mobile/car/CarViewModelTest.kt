@@ -1,3 +1,4 @@
+// CarViewModel 시험: 찾기·연결·다시 시도, 이리 와·멈춰·버튼 판, 개발용 낙상 시험 (#78·#124·#138·#141).
 package com.watchout.mobile.car
 
 import com.watchout.gesture.CarButtons

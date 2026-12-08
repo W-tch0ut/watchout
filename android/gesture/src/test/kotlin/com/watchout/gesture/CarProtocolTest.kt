@@ -1,3 +1,4 @@
+// CarProtocol 테스트: 폰 ↔ 로봇카 메시지 만들기·읽기가 CLAUDE.md "명령 메시지 형식"과 글자 그대로 같은지 (#34).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

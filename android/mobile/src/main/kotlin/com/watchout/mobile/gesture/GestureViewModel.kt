@@ -1,3 +1,5 @@
+// ✋ 내 제스처 화면의 두뇌: 목록 보기, 새 제스처 등록(폰 버튼 + 워치 녹화), 삭제 (#41).
+// Registration(진행 중인 등록), GestureUiState(화면에 그릴 것), GestureViewModel.
 package com.watchout.mobile.gesture
 
 import androidx.lifecycle.ViewModel
@@ -58,9 +60,13 @@ class GestureViewModel(private val watch: WatchRepository) : ViewModel() {
         refresh()
     }
 
+    // ── 목록 ──
+
     fun refresh() {
         viewModelScope.launch { watch.refreshGestures() }
     }
+
+    // ── 등록 흐름 (시작 → 시연 → 저장/닫기) ──
 
     /** 등록 시작: 워치에 등록 화면을 띄운다 */
     fun start(name: String, command: CarCommand) {
@@ -91,14 +97,16 @@ class GestureViewModel(private val watch: WatchRepository) : ViewModel() {
 
     fun delete(id: String) = send(WatchLink.regDelete(id))
 
+    fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    // ── 워치로 보내기 ──
+
     private fun send(text: String) {
         viewModelScope.launch {
             val ok = watch.sendMessage(WatchLink.MSG_REG, text)
             if (!ok) _state.update { it.copy(message = "워치가 연결돼 있지 않아요. Galaxy Wearable에서 워치를 연결해 주세요") }
         }
     }
-
-    fun dismissMessage() = _state.update { it.copy(message = null) }
 
     companion object {
         fun factory(watch: WatchRepository): ViewModelProvider.Factory = viewModelFactory {

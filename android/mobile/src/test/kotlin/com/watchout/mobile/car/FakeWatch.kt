@@ -1,3 +1,4 @@
+// 시험용 가짜 워치(WatchRepository). 보낸 메시지를 기록한다. 제스처 시험이 같이 쓴다.
 package com.watchout.mobile.car
 
 import com.watchout.gesture.GestureSummary

@@ -1,3 +1,5 @@
+// 같은 Wi-Fi의 로봇카를 UDP 방송(포트 47474)으로 찾는다 (폰·워치 공용, 순수 Java 네트워크).
+// 들린 방송은 CarProtocol.parseDiscovery로 읽고, id + 주소가 같은 차는 하나로 합친다 (#126).
 package com.watchout.gesture
 
 import java.net.DatagramPacket

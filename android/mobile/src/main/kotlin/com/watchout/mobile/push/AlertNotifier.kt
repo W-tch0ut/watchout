@@ -1,3 +1,4 @@
+// 보호자 폰에 낙상 푸시를 알림창으로 띄운다 (#77). 중요도 높음 채널, 누르면 앱이 열린다.
 package com.watchout.mobile.push
 
 import android.app.NotificationChannel

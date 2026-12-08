@@ -142,7 +142,10 @@ WCS --> ChatHub : /watchout/msg/chat (글자)
 ChatHub --> PL : /watchout/chat (최근 12줄)
 PL --> GWS : /watchout/role = guardian
 
-newpage 펫 채팅 흐름 (#113)
+@enduml
+
+@startuml pet-chat-2
+title 펫 채팅 흐름 (#113)
 actor 사용자
 participant "워치\nChatScreen" as W
 participant "폰\nChatHub" as H

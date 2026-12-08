@@ -1,5 +1,8 @@
+// 개발자 모드 측정 도구 (#141): 1초마다 움직임(가속도 흔들림, 자이로, 기압 높이 변화)을 숫자 몇 개로 요약한다.
+// 누워 있기·걷기 등을 기록해 "가만히"·"큰 움직임" 기준을 고르는 데 쓴다. 원본 값은 내보내지 않는다.
 package com.watchout.gesture
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -37,23 +40,18 @@ class MotionProbe(private val windowMs: Long = 1000) {
         override fun toString(): String =
             "n=%d accStd=%.3fg accDev=%.2fg gyroMean=%.2f gyroMax=%.2f fallStill=%s h=%s"
                 .format(
-                    java.util.Locale.ROOT, samples, accStdG, accMaxDevG, gyroMean, gyroMax,
+                    Locale.ROOT, samples, accStdG, accMaxDevG, gyroMean, gyroMax,
                     if (stillByFallRule) "Y" else "N",
-                    heightCm?.let { "%+.0fcm".format(java.util.Locale.ROOT, it) } ?: "?",
+                    heightCm?.let { "%+.0fcm".format(Locale.ROOT, it) } ?: "?",
                 )
     }
+
+    // ── 상태 (지금 구간의 합계) ──
 
     /** 높이의 기준 기압 (측정 시작 뒤 첫 값, hPa). 절대 기압은 밖으로 내보내지 않는다 */
     private var basePressure: Float? = null
     private var pressureSum = 0.0
     private var pressureN = 0
-
-    /** 기압 값을 넣는다 (hPa). 센서 스레드에서 [onSample]과 같은 스레드로 부른다 */
-    fun onPressure(hPa: Float) {
-        if (basePressure == null) basePressure = hPa
-        pressureSum += hPa
-        pressureN++
-    }
 
     private var start: Long? = null
     private var n = 0
@@ -62,6 +60,15 @@ class MotionProbe(private val windowMs: Long = 1000) {
     private var maxDev = 0f
     private var sumGyro = 0.0
     private var maxGyro = 0f
+
+    // ── 공개 API ──
+
+    /** 기압 값을 넣는다 (hPa). 센서 스레드에서 [onSample]과 같은 스레드로 부른다 */
+    fun onPressure(hPa: Float) {
+        if (basePressure == null) basePressure = hPa
+        pressureSum += hPa
+        pressureN++
+    }
 
     /** 샘플을 넣는다. 구간이 끝났으면 끝난 구간의 요약을 돌려준다 (이 샘플은 다음 구간의 첫 샘플). */
     fun onSample(s: SensorSample): Summary? {
@@ -85,6 +92,8 @@ class MotionProbe(private val windowMs: Long = 1000) {
         resetWindow()
         basePressure = null
     }
+
+    // ── 내부 계산 ──
 
     private fun resetWindow() {
         pressureSum = 0.0

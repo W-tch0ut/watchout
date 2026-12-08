@@ -1,3 +1,5 @@
+// 채팅 한 줄의 저장·전송 모양(키 r·t·ts·c·w) (#113). 폰 파일·서버·워치가 같은 키를 쓴다.
+
 package com.watchout.mobile.chat
 
 import com.watchout.command.ChatMessage

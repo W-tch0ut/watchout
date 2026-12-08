@@ -1,3 +1,4 @@
+// GestureRecording 테스트: 녹화 CSV 쓰기·읽기와 파일 이름 형식 (#41).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
