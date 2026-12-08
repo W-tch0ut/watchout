@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from car.car_driver import CarDriver, Finish
+from car.car_driver import TURN_MIN_SPEED_RAD_S, TURN_SLOW_RAD, CarDriver, Finish
 from car.motion import STOP, Motion, MotionKind
 from car.obstacle_sensor import ObstacleReading
 from car.stop_policy import StopPolicy
@@ -167,7 +167,23 @@ def test_turn_stops_when_gyro_says_the_angle_is_reached():
     assert t.finished is Finish.REACHED and t.is_stop
     assert math.degrees(d.turned_rad) == pytest.approx(90.0, abs=2.5)
     assert sent[0] == pytest.approx(1.0)
-    assert sent[-1] == pytest.approx(0.4)  # 끝에서 천천히 (최소 0.4)
+    assert sent[-1] == pytest.approx(TURN_MIN_SPEED_RAD_S)  # 끝에서 천천히
+
+
+def test_turn_slows_only_near_the_end_and_never_below_the_minimum():
+    # 팔 배터리를 얹으면 느린 회전에서 바퀴가 덜 돌고 웅 소리가 난다 (2026-12-07)
+    d = CarDriver(FakeGate())
+    d.start(LEFT_90, 0.0)
+
+    _, sent = spin(d, lambda wz: wz)
+
+    turned, slow_from = 0.0, None
+    for wz in sent:
+        if wz < 1.0 and slow_from is None:
+            slow_from = turned
+        turned += wz * 0.1
+    assert math.pi / 2 - slow_from <= TURN_SLOW_RAD
+    assert min(sent) == pytest.approx(TURN_MIN_SPEED_RAD_S)
 
 
 def test_slipping_wheels_turn_longer_instead_of_stopping_short():
