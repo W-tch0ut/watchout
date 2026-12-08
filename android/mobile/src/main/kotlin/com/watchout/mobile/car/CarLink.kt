@@ -9,6 +9,7 @@ import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
 import org.eclipse.paho.client.mqttv3.MqttClient
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions
+import org.eclipse.paho.client.mqttv3.MqttException
 import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import java.util.concurrent.Executors
@@ -26,10 +27,16 @@ import java.util.concurrent.TimeUnit
  *
  * 메시지는 QoS 1(최소 한 번 전달)로 보낸다. "멈춰" 같은 명령이 빠지면 안 되기 때문이다.
  * 확인 편지만 QoS 0이다 (지난 편지는 쓸모없다).
+ *
+ * 차에 비밀번호가 걸려 있으면 [login]으로 접속한다 (#189, 차 쪽 #135). 없으면(null) 비밀번호 없이 접속한다.
+ * 브로커가 아이디·비밀번호 때문에 거절하면 5초마다 다시 시도하지 않고 멈춘 뒤 [Listener.onLoginRejected]로 알린다
+ * (틀린 비밀번호로 계속 두드려 봐야 소용없다). 새 아이디·비밀번호로 연결을 새로 만들면 다시 시도한다.
  */
 class CarLink(
     private val car: CarInfo,
     private val listener: Listener,
+    /** 차 MQTT 아이디·비밀번호 (#189). 차에 비밀번호가 없으면 null */
+    private val login: CarLogin? = null,
     /** 잠든 시간까지 세는 시계. 폰이 깨어나자마자 "오래 못 들었다"를 알 수 있다 */
     private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -45,6 +52,12 @@ class CarLink(
 
         /** 보내려던 메시지가 브로커에 닿았는지 확인하지 못했다 */
         fun onSendFailed(reason: String)
+
+        /**
+         * 차가 아이디·비밀번호 때문에 접속을 거절했다 (#189). 다시 시도하지 않고 멈춘 상태다.
+         * @param hadLogin 아이디·비밀번호를 넣어 접속했나 (true면 틀린 것, false면 차가 비밀번호를 요구함)
+         */
+        fun onLoginRejected(hadLogin: Boolean)
     }
 
     // ── 상태 ──
@@ -71,6 +84,10 @@ class CarLink(
     @Volatile
     private var reportedNoReply = false
 
+    /** 차가 아이디·비밀번호로 거절했다 → 다시 시도하지 않는다 (#189) */
+    @Volatile
+    private var loginRejected = false
+
     // ── 연결·감시 ──
 
     fun connect() {
@@ -80,7 +97,7 @@ class CarLink(
 
     /** 5초마다 (통신 스레드): 연결 상태를 확인하고 확인 편지를 보낸다 */
     private fun tick() {
-        if (closed) return
+        if (closed || loginRejected) return
         val c = client ?: return open() // 처음 연결이 실패했다 → 다시 시도
         when (watchdog.check(clock())) {
             LinkWatchdog.Verdict.NOT_CONNECTED -> Unit // Paho가 다시 연결하는 중
@@ -101,7 +118,7 @@ class CarLink(
 
     /** 새 MQTT 연결을 만든다 (통신 스레드에서만) */
     private fun open() {
-        if (closed) return
+        if (closed || loginRejected) return
         // 연결마다 새 이름: 브로커(특히 amqtt)가 이전 연결의 찌꺼기와 헷갈리지 않게
         val clientId = "phone-" + System.currentTimeMillis()
         val ping = CarProtocol.pingTopic(car.id, clientId)
@@ -165,13 +182,22 @@ class CarLink(
                     isCleanSession = true
                     connectionTimeout = CONNECT_TIMEOUT_S
                     keepAliveInterval = KEEP_ALIVE_S
+                    login?.let {
+                        userName = it.user
+                        password = it.password.toCharArray()
+                    }
                 },
             )
         } catch (e: Exception) {
             client = null
             pingTopic = null
             discard(c)
-            tell { onDisconnected("연결 실패: ${e.message ?: e.javaClass.simpleName}") }
+            if (e is MqttException && CarLogin.isAuthFailure(e.reasonCode)) {
+                loginRejected = true
+                tell { onLoginRejected(hadLogin = login != null) }
+            } else {
+                tell { onDisconnected("연결 실패: ${e.message ?: e.javaClass.simpleName}") }
+            }
         }
     }
 

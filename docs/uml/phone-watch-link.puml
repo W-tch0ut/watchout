@@ -147,6 +147,8 @@ package "com.watchout.mobile (폰)" {
         + notifyFall(title: String, text: String): Unit
         + onCarOnline(online: Boolean): Unit
         + onSendFailed(reason: String): Unit
+        + onLoginRejected(hadLogin: Boolean): Unit
+        - loginStore: CarLoginStore
         + {static} connect(context: Context, car: CarInfo): Unit
         + {static} disconnect(context: Context): Unit
         + {static} forwardCommand(json: String): ForwardResult
@@ -196,6 +198,8 @@ package "com.watchout.mobile (폰)" {
         - pingTopic: String?
         - closed: Boolean
         - clock: () -> Long
+        - login: CarLogin?
+        - loginRejected: Boolean
         + connect(): Unit
         + send(topic: String, json: String): Boolean
         + close(): Unit
@@ -210,6 +214,31 @@ package "com.watchout.mobile (폰)" {
         + onStatus(json: String): Unit
         + onFallResult(json: String): Unit
         + onSendFailed(reason: String): Unit
+        + onLoginRejected(hadLogin: Boolean): Unit
+    }
+    note right of CarLinkListener
+    차가 아이디·비밀번호로 거절하면(MQTT 4·5)
+    다시 시도를 멈추고 onLoginRejected (#189)
+    end note
+    class CarLogin <<data>> {
+        + user: String
+        + password: String
+        + toString(): String
+        + {static} validate(user: String, password: String): String?
+        + {static} isAuthFailure(reasonCode: Int): Boolean
+    }
+    interface CarLoginStore {
+        + get(carId: String): CarLogin?
+        + save(carId: String, login: CarLogin): Unit
+        + clear(carId: String): Unit
+    }
+    class PrefsCarLoginStore
+    enum LoginPrompt {
+        REQUIRED
+        WRONG
+    }
+    class CarLoginDialogHost <<Composable>> {
+        + CarLoginDialogHost(state: CarUiState, vm: CarViewModel): Unit
     }
     class LinkWatchdog {
         - timeoutMs: Long
@@ -255,6 +284,8 @@ package "com.watchout.mobile (폰)" {
         + testFall(): Boolean
         + sendCommand(cmd: CarCommand): Boolean
         + simulateSamsungFall(answerOk: Boolean): Boolean
+        + savedLogin(car: CarInfo): CarLogin?
+        + saveLogin(car: CarInfo, login: CarLogin): Unit
     }
     class ServiceCarSession
     interface CarFinder {
@@ -272,6 +303,9 @@ package "com.watchout.mobile (폰)" {
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit
+        + savedLoginUser(): String
+        + submitLogin(user: String, password: String): Boolean
+        + dismissLogin(): Unit
     }
     class GestureViewModel {
         + state: StateFlow<GestureUiState>
@@ -398,6 +432,12 @@ WatchOutService --> PhoneCommands
 PhoneCommands --> PhoneLink : 명령을 폰으로
 FallFlow --> PhoneLink : 낙상 의심을 폰으로
 RemoteRegistrar --> PhoneLink : 진행 상황·목록을 폰으로
+CarLink --> CarLogin : 접속 아이디·비밀번호
+CarLoginStore <|.. PrefsCarLoginStore
+CarConnectionService --> CarLoginStore : 차 id마다
+ServiceCarSession --> CarLoginStore
+CarConnectionService --> LoginPrompt : CarLinkState.loginPrompt
+CarLoginDialogHost --> CarViewModel : submitLogin · dismissLogin
 @enduml
 
 @startuml phone-watch-link-connect

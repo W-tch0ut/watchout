@@ -64,6 +64,9 @@ class CarConnectionService : Service(), CarLink.Listener {
     private var carOnline: Boolean? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** 차마다 저장한 MQTT 아이디·비밀번호 (#189) */
+    private val loginStore: CarLoginStore by lazy { PrefsCarLoginStore(this) }
+
     private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
 
     // ── 서비스 시작·끝 ──
@@ -108,7 +111,7 @@ class CarConnectionService : Service(), CarLink.Listener {
             car = info
             CarHub.resetCarStatus()
             setState(LinkState.CONNECTING, "연결 중…")
-            link = CarLink(info, this).also { it.connect() }
+            link = CarLink(info, this, loginStore.get(info.id)).also { it.connect() }
         }
         return START_NOT_STICKY
     }
@@ -153,6 +156,14 @@ class CarConnectionService : Service(), CarLink.Listener {
                 setState(LinkState.ERROR, CAR_OFFLINE)
             }
         }
+    }
+
+    override fun onLoginRejected(hadLogin: Boolean) {
+        // 아이디·비밀번호는 기록·로그에 남기지 않는다. 화면이 팝업을 띄운다 (#189)
+        val prompt = if (hadLogin) LoginPrompt.WRONG else LoginPrompt.REQUIRED
+        val message = if (hadLogin) LOGIN_WRONG else LOGIN_REQUIRED
+        CarHub.log("🔒 ${car?.name} $message")
+        setState(LinkState.ERROR, message, loginPrompt = prompt)
     }
 
     override fun onSendFailed(reason: String) {
@@ -250,8 +261,13 @@ class CarConnectionService : Service(), CarLink.Listener {
     // ── 연결 상태 알리기 ──
 
     /** [carState]: 로봇카가 보낸 status의 state. 로봇카 메시지가 아닌 연결·끊김 때는 null */
-    private fun setState(state: LinkState, message: String, carState: String? = null) {
-        CarHub.link.update { CarLinkState(state, car, message, carState) }
+    private fun setState(
+        state: LinkState,
+        message: String,
+        carState: String? = null,
+        loginPrompt: LoginPrompt? = null,
+    ) {
+        CarHub.link.update { CarLinkState(state, car, message, carState, loginPrompt) }
         WatchBridge.publishStatus(this, CarHub.link.value)
         // 상시 알림은 고쳐 쓰지 않는다 (#164): 다시 연결을 시도할 때마다 바뀌어 시끄러웠다. 상태는 앱 화면에서 본다
     }
@@ -311,6 +327,10 @@ class CarConnectionService : Service(), CarLink.Listener {
 
         /** 브로커와는 통하는데 차 프로그램이 꺼져 있을 때 (유언 online:false, #126) */
         const val CAR_OFFLINE = "로봇카 프로그램이 꺼져 있어요 · 켜지면 자동으로 이어져요"
+
+        /** 차가 비밀번호를 요구할 때 / 저장한 비밀번호가 틀렸을 때 (#189) */
+        const val LOGIN_REQUIRED = "로봇카 비밀번호가 필요해요"
+        const val LOGIN_WRONG = "로봇카 아이디·비밀번호가 맞지 않아요"
 
         /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
         const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"

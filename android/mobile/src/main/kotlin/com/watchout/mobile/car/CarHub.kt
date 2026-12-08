@@ -22,7 +22,18 @@ data class CarLinkState(
     val car: CarInfo? = null,
     val message: String = "",
     val carState: String? = null,
+    /** 차가 아이디·비밀번호로 접속을 거절했으면 무엇 때문인지 (#189). 아니면 null */
+    val loginPrompt: LoginPrompt? = null,
 )
+
+/** 로봇카 비밀번호 팝업을 띄우는 까닭 (#189) */
+enum class LoginPrompt {
+    /** 비밀번호 없이 접속했는데 차가 비밀번호를 요구한다 */
+    REQUIRED,
+
+    /** 저장된 아이디·비밀번호로 접속했는데 맞지 않다 */
+    WRONG,
+}
 
 /**
  * 폰 앱 전체가 함께 보는 로봇카·워치 상태.
