@@ -106,6 +106,18 @@ package "#80 (최소리)" {
         + reset(): None
     }
     class DepthObstacleSensor
+    class StopGate {
+        - _publish: Publish
+        - _lock: Lock
+        - _stops: int
+        + ticket(): int
+        + send(ticket: int, velocity: tuple): bool
+        + stop(repeat: int): None
+    }
+    note bottom of StopGate
+      타이머가 계산한 속도가 멈춤 뒤에
+      나가지 않게 막는다 (#182)
+    end note
 }
 
 package "차에서만 실행 (ROS2·MQTT)" {
@@ -128,6 +140,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _odom: OdomPose | None
         - _object: ObjectApproach
         - _object_goal: RememberedObject | None
+        - _gate: StopGate
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
@@ -167,6 +180,7 @@ FallJudge <|.. DemoJudge
 fall_mod --> FallJudge
 fall_mod --> FallCheckSteps
 WatchOutCarNode *-- CarDriver
+WatchOutCarNode *-- StopGate
 WatchOutCarNode *-- DepthObstacleSensor
 WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod

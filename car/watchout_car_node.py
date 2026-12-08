@@ -114,6 +114,7 @@ from car.motion import (
 )
 from car.object_approach import ObjectApproach, ObjectApproachConfig, finish_status
 from car.object_memory import OdomPose, RememberedObject, parse_object_goal, yaw_from_quaternion
+from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
 from demo import protocol
 
@@ -124,6 +125,9 @@ ODOM_TOPIC = "/odom"  # nav_msgs/Odometry, 바퀴 + 자이로 (ekf, 약 68Hz)
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
+# 브로커 접속을 다시 시도하는 간격 (초)
+MQTT_RETRY_MIN_S = 1
+MQTT_RETRY_MAX_S = 5
 MAX_FRAME_AGE_S = 1.0  # 이보다 오래된 컬러 사진은 쓰지 않는다
 TEAM_DOMAIN_ID = "2"  # CLAUDE.md ROS2 설정
 MARKER_PERIOD_S = 0.1  # 집 마커는 0.1초에 한 번만, 필요할 때만 찾는다
@@ -244,6 +248,8 @@ class WatchOutCarNode(Node):
         self._object_reason = ""  # 마지막으로 로그에 남긴 판단 이유 (바뀔 때만 남긴다)
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
+        # 타이머 속도와 멈춤이 서로 끼어들지 않게 모든 속도는 이 문으로 보낸다 (#182)
+        self._gate = StopGate(self._send)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
         self.create_subscription(CameraInfo, COLOR_INFO_TOPIC, self._on_color_info, QUEUE_DEPTH)
         self.create_subscription(Image, DEPTH_TOPIC, self._on_depth, QUEUE_DEPTH)
@@ -351,6 +357,8 @@ class WatchOutCarNode(Node):
         object_step: str | None = None
         new_stage: HomeState | None = None
         with self._lock:
+            # 계산을 시작할 때의 멈춤 번호. 보내기 전에 멈춤이 끼어들면 이 속도는 버려진다 (#182)
+            ticket = self._gate.ticket()
             reading = self._sensor.latest()
             if self._home.active:
                 cmd = self._home.update(self._tracker.pose, self._tracker.last_fix_at, reading, now)
@@ -389,7 +397,7 @@ class WatchOutCarNode(Node):
             self.get_logger().warn("arm working signal lost → stopped, car takes control back")
             self._status("idle", "팔 응답이 없어 멈췄어요")
             return
-        self._send(*out)
+        self._gate.send(ticket, out)
         if new_stage is not None:
             self._on_home_stage(new_stage)
         if object_step is not None:
@@ -479,15 +487,18 @@ class WatchOutCarNode(Node):
             self._object_cmd = None
             self._record_sent((0.0, 0.0, 0.0), time.monotonic())
         self._motion_done.set()
-        for _ in range(FINAL_STOP_REPEAT):
-            self._send(0.0, 0.0, 0.0)
+        self._gate.stop(FINAL_STOP_REPEAT)
 
     # ---------- MQTT ----------
 
     def start_mqtt(self) -> None:
         # 노드가 갑자기 죽으면 mosquitto가 {"online": false}를 붙인다 (유언, #126)
         protocol.set_online_will(self.mqtt, self.car_id)
-        self.mqtt.connect(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
+        # 브로커가 아직 안 떴어도 노드가 죽지 않고, 뜰 때까지 MQTT 스레드가 다시 접속한다 (#182).
+        # 접속 전에는 명령이 안 오니 차는 서 있다.
+        # 자동 실행 스크립트는 "MQTT connected" 줄로 준비를 안다
+        self.mqtt.reconnect_delay_set(min_delay=MQTT_RETRY_MIN_S, max_delay=MQTT_RETRY_MAX_S)
+        self.mqtt.connect_async(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
         self.mqtt.loop_start()
 
     def close_mqtt(self) -> None:
