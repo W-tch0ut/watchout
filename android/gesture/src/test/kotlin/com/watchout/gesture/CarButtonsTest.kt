@@ -54,4 +54,11 @@ class CarButtonsTest {
         val targets = CarCommand.entries.filter { it.wireCmd == "grab" }.map { it.args["target"] }
         assertEquals(allowed, targets.toSet())
     }
+
+    @Test
+    fun `폰 다른 명령에는 움직이기가 없다 - 조이스틱이 맡는다 (#205)`() {
+        assertFalse(CarButtons.MOVE in CarButtons.PHONE_GROUPS)
+        assertTrue(CarButtons.MOVE in CarButtons.GROUPS) // 목록에는 남아 있다 (명령마다 버튼 규칙)
+        assertEquals(CarButtons.GROUPS.size - 1, CarButtons.PHONE_GROUPS.size)
+    }
 }

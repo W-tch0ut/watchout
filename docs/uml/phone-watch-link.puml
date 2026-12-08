@@ -1,6 +1,6 @@
 ' 폰 ↔ 워치 ↔ 로봇카 (#42 데모): 폰이 로봇카와 연결하고, 워치는 센서만 맡는다
 ' 코드: android/gesture/.../{WatchLink,CarScanner,CarProtocol,CarButtons}.kt
-'       android/mobile/.../{car,gesture,sms}/*, ui/{CarScreen,GestureScreen,SmsScreen,PatientHome}.kt
+'       android/mobile/.../{car,gesture,sms}/*, ui/{CarScreen,DrivePad,GestureScreen,SmsScreen,PatientHome}.kt
 '       android/wear/.../demo/{PhoneLink,RemoteRegistrar,WatchOutService,FallFlow,PhoneCommands}.kt
 @startuml phone-watch-link-classes
 title 폰 ↔ 워치 ↔ 로봇카 — 클래스 구조
@@ -112,12 +112,15 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + SOURCE: String
         + CALL: CarButton
         + STOP: CarButton
+        + MOVE: CarButtonGroup
         + GROUPS: List<CarButtonGroup>
+        + PHONE_GROUPS: List<CarButtonGroup>
         + ALL: List<CarButton>
         + WATCH_QUICK: List<CarButton>
         + of(cmd: CarCommand): CarButton
     }
-    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로
+    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.
+폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
 }
 
 package "com.watchout.mobile (폰)" {
@@ -130,6 +133,8 @@ package "com.watchout.mobile (폰)" {
         + log(message: String): Unit
         + logCarStatus(message: String): Boolean
         + resetCarStatus(): Unit
+        + carStatus: MutableSharedFlow<CarStatus>
+        + fallFound: MutableStateFlow<Long?>
     }
     class CarConnectionService {
         - link: CarLink?
@@ -202,6 +207,7 @@ package "com.watchout.mobile (폰)" {
         - loginRejected: Boolean
         + connect(): Unit
         + send(topic: String, json: String): Boolean
+        + sendFast(topic: String, json: String): Boolean
         + close(): Unit
         - tick(): Unit
         - open(): Unit
@@ -286,6 +292,10 @@ package "com.watchout.mobile (폰)" {
         + simulateSamsungFall(answerOk: Boolean): Boolean
         + savedLogin(car: CarInfo): CarLogin?
         + saveLogin(car: CarInfo, login: CarLogin): Unit
+        + sendDrive(speed: DriveSpeed): Boolean
+        + sendDriveStop(): Boolean
+        + carStatus: Flow<CarStatus>
+        + fallFound: Flow<Long?>
     }
     class ServiceCarSession
     interface CarFinder {
@@ -306,7 +316,69 @@ package "com.watchout.mobile (폰)" {
         + savedLoginUser(): String
         + submitLogin(user: String, password: String): Boolean
         + dismissLogin(): Unit
+        + startDriving(): Unit
+        + endDriving(message: String?): Unit
+        + setDriveInput(input: DriveInput): Unit
+        - drive: DriveControl
+        - stopSending(): Unit
+        - watchDrive(): Unit
     }
+    enum DriveUnlock {
+        LOCKED
+        MANUAL
+        AFTER_FALL
+    }
+    class DriveInput <<data>> {
+        + x: Float
+        + y: Float
+        + rotate: Int
+        + idle: Boolean
+    }
+    class DriveSpeed <<data>> {
+        + vx: Double
+        + vy: Double
+        + wz: Double
+    }
+    class DriveControl {
+        - now: () -> Long
+        - lastTouchAt: Long
+        - blockedUntil: Long
+        + unlock: DriveUnlock
+        + startManual(): Unit
+        + unlockAfterFall(): Unit
+        + lock(): Unit
+        + touched(): Unit
+        + isUnlocked(): Boolean
+        + onCarState(state: String?, driving: Boolean): Boolean
+        + forwardBlocked(): Boolean
+        + speedFor(input: DriveInput): DriveSpeed?
+    }
+    note bottom of DriveControl
+    🕹 조이스틱 규칙 (#205). 평소엔 잠김.
+    🎮 조종 시작 → 1분 안 만지면 잠김,
+    낙상 확인 결과(fall/result) → 5분 안 만지면 잠김.
+    조종 중 로봇카가 stopped(막힘)라고 하면 2.5초 동안 앞으로 0
+    end note
+    class DriveUiState <<data>> {
+        + unlock: DriveUnlock
+        + blocked: Boolean
+        + message: String?
+        + unlocked: Boolean
+    }
+    class DrivePad <<Composable>> {
+        + DrivePad(drive: DriveUiState, connected: Boolean, onStart: () -> Unit): Unit
+    }
+    class DriveOverlay <<Composable>> {
+        + DriveOverlay(drive: DriveUiState, onEnd: () -> Unit, onInput: (DriveInput) -> Unit, modifier: Modifier): Unit
+        - FixedJoystick(forwardBlocked: Boolean, knob: Offset, appear: Float, onMove: (Offset) -> Unit, modifier: Modifier): Unit
+        - RotateButton(left: Boolean, pressed: Boolean, onPress: (Boolean) -> Unit): Unit
+        - BlockedBanner(modifier: Modifier): Unit
+    }
+    note bottom of DriveOverlay
+    조종 중에만 🚗 로봇카 화면 목록 위에 겹치는 반투명 층 (#205, 모바일 게임처럼).
+    왼쪽 아래 고정 조이스틱, 오른쪽 아래 나란히 돌기 버튼 2개, 오른쪽 위 조종 끝.
+    아래 큰 ✋ 멈춰는 층 밖이라 늘 누를 수 있다
+    end note
     class GestureViewModel {
         + state: StateFlow<GestureUiState>
         + start(name: String, command: CarCommand): Unit
@@ -411,6 +483,15 @@ CarViewModel --> CarButtons : press → 이리 와·멈춰는 callCar·stopCar�
 WatchOutService --> CarButtons : 워치 버튼 WATCH_QUICK, source
 CarViewModel o-- CarFinder
 CarViewModel o-- CarSession
+CarViewModel *-- DriveControl
+CarViewModel --> DriveUiState
+DriveControl --> DriveUnlock
+DriveControl --> DriveInput
+DriveControl --> DriveSpeed
+DrivePad --> CarViewModel : startDriving
+DriveOverlay --> CarViewModel : endDriving · setDriveInput
+ServiceCarSession --> CarHub : carStatus · fallFound (#205)
+CarConnectionService --> CarLink : drive는 sendFast (QoS 0)
 CarViewModel o-- WatchRepository
 GestureViewModel o-- WatchRepository
 GestureViewModel --> WatchLink

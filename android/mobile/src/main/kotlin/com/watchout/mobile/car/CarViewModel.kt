@@ -1,5 +1,6 @@
-// 🚗 로봇카 화면의 두뇌: 찾기·연결·끊기·다시 시도, 📣 이리 와 · ✋ 멈춰 · 🎮 다른 명령, 개발용 낙상 시험 (#78·#124·#139·#141).
-// CarSession(연결 약속)과 ServiceCarSession(실제: CarConnectionService), CarUiState(화면에 그릴 것), CarViewModel.
+// 🚗 로봇카 화면의 두뇌: 찾기·연결·끊기·다시 시도, 📣 이리 와 · ✋ 멈춰 · 🎮 다른 명령, 🕹 조이스틱 조종, 개발용 낙상 시험
+// (#78·#124·#139·#141·#205).
+// CarSession(연결 약속)과 ServiceCarSession(실제: CarConnectionService), DriveUiState·CarUiState(화면에 그릴 것), CarViewModel.
 package com.watchout.mobile.car
 
 import android.content.Context
@@ -13,15 +14,21 @@ import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
+import com.watchout.gesture.CarStatus
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 // ── 로봇카 연결 약속 (실제·가짜) ──
@@ -57,6 +64,18 @@ interface CarSession {
 
     /** 이 로봇카의 MQTT 아이디·비밀번호를 저장한다 (#189). 다음 연결부터 쓴다 */
     fun saveLogin(car: CarInfo, login: CarLogin)
+
+    /** 조이스틱 조종 한 번 (#205, QoS 0, 기록 안 남김). 로봇카로 보냈으면 true */
+    fun sendDrive(speed: DriveSpeed): Boolean = false
+
+    /** 조이스틱에서 손을 뗐다: 멈춤 (QoS 1, 기록·빛 신호는 건드리지 않음). 보냈으면 true */
+    fun sendDriveStop(): Boolean = false
+
+    /** 로봇카 status 하나하나 (#205, 같은 값이 다시 와도 흘러온다) */
+    val carStatus: Flow<CarStatus> get() = emptyFlow()
+
+    /** 낙상 때 로봇카가 사람을 찾아 확인을 마친 시각 (#205). 없으면 null */
+    val fallFound: Flow<Long?> get() = emptyFlow()
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -84,6 +103,17 @@ class ServiceCarSession(context: Context) : CarSession {
         return sent
     }
 
+    override fun sendDrive(speed: DriveSpeed): Boolean = CarConnectionService.forwardDrive(
+        CarProtocol.drive(speed.vx, speed.vy, speed.wz, CarButtons.SOURCE, System.currentTimeMillis()),
+    )
+
+    override fun sendDriveStop(): Boolean = CarConnectionService.forwardCommand(
+        CarProtocol.command(CarCommand.STOP, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis()),
+    ) == ForwardResult.SENT
+
+    override val carStatus: Flow<CarStatus> = CarHub.carStatus
+    override val fallFound: Flow<Long?> = CarHub.fallFound
+
     override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
         val got = WatchBridge.send(app, WatchLink.MSG_SAMSUNG_SIM, WatchLink.samsungSim(answerOk))
         CarHub.log("🧪 갤럭시 낙상 알림 흉내 (" + (if (answerOk) "괜찮아요" else "응답 없음") + ")" + if (got) "" else " — 워치 없음")
@@ -97,6 +127,20 @@ class ServiceCarSession(context: Context) : CarSession {
 }
 
 // ── 화면 상태와 두뇌 ──
+
+/**
+ * 🕹 조이스틱 칸에 그릴 것 (#205).
+ * @property unlock 열려 있나·왜 열렸나 ([DriveControl])
+ * @property blocked 장애물에 막혀 지금 앞으로 못 가나 (빨간 알림)
+ * @property message 안내 한 줄 (잠긴 까닭, 낙상 뒤 열림 등). 없으면 null
+ */
+data class DriveUiState(
+    val unlock: DriveUnlock = DriveUnlock.LOCKED,
+    val blocked: Boolean = false,
+    val message: String? = null,
+) {
+    val unlocked: Boolean get() = unlock != DriveUnlock.LOCKED
+}
 
 /** 로봇카 화면이 그릴 내용 */
 data class CarUiState(
@@ -118,6 +162,8 @@ data class CarUiState(
     val loginError: String? = null,
     /** 로봇카 비밀번호 팝업을 [나중에]로 닫았나. 차가 다시 거절하면 다시 뜬다 */
     val loginDismissed: Boolean = false,
+    /** 🕹 조이스틱 조종 (#205) */
+    val drive: DriveUiState = DriveUiState(),
 ) {
     /** 로봇카 비밀번호 팝업을 띄울까 (#189) */
     val showLogin: Boolean get() = link.loginPrompt != null && link.car != null && !loginDismissed
@@ -133,10 +179,26 @@ data class CarUiState(
 class CarViewModel(
     private val finder: CarFinder,
     private val session: CarSession,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(CarUiState())
     val state: StateFlow<CarUiState> = _state.asStateFlow()
+
+    // 🕹 조이스틱 조종 (#205). init에서 쓰므로 init보다 먼저 만든다
+    private val drive = DriveControl(clock)
+
+    /** 지금 손가락 입력 (화면이 바뀔 때마다 알려 준다) */
+    private var driveInput = DriveInput()
+
+    /** 손가락이 닿아 있는 동안 [DriveControl.SEND_EVERY_MS]마다 drive를 보내는 일 */
+    private var sendJob: Job? = null
+
+    /** 열려 있는 동안 1초마다 "오래 안 만졌나·막힘이 풀렸나"를 다시 보는 일 */
+    private var watchJob: Job? = null
+
+    /** drive를 보내고 있나 (손을 떼면 멈춤을 보낸다) */
+    private var driving = false
 
     init {
         session.link.onEach { l ->
@@ -145,8 +207,22 @@ class CarViewModel(
                 val newPrompt = l.loginPrompt != null && it.link.loginPrompt == null
                 it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt)
             }
+            if (l.state != LinkState.CONNECTED && drive.unlock != DriveUnlock.LOCKED) {
+                endDriving(LOCK_DISCONNECTED) // 연결이 끊기면 조이스틱도 잠근다 (#205)
+            }
         }.launchIn(viewModelScope)
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
+        session.carStatus.onEach { s ->
+            if (drive.onCarState(s.state, driving)) refreshDrive()
+        }.launchIn(viewModelScope)
+        session.fallFound.onEach { at ->
+            // 막 확인을 마친 낙상만 (앱을 나중에 열었을 때 옛 낙상으로 열리지 않게)
+            if (at != null && clock() - at < DriveControl.FALL_IDLE_MS && _state.value.canCommand) {
+                drive.unlockAfterFall()
+                refreshDrive(FALL_UNLOCKED)
+                watchDrive()
+            }
+        }.launchIn(viewModelScope)
     }
 
     // ── 찾기·연결 ──
@@ -285,7 +361,110 @@ class CarViewModel(
         _state.update { it.copy(commandMessage = message) }
     }
 
+    // ── 🕹 조이스틱 조종 (#205) ──
+
+    /** 🎮 조종 시작: 조이스틱을 연다. 로봇카에 연결돼 있어야 한다 */
+    fun startDriving() {
+        if (!_state.value.canCommand) {
+            _state.update { it.copy(drive = it.drive.copy(message = NOT_CONNECTED)) }
+            return
+        }
+        drive.startManual()
+        refreshDrive(MANUAL_UNLOCKED)
+        watchDrive()
+    }
+
+    /** 조종 끝: 움직이는 중이면 멈추고 잠근다 */
+    fun endDriving(message: String? = null) {
+        stopSending()
+        drive.lock()
+        refreshDrive(message)
+    }
+
+    /**
+     * 화면이 손가락 입력을 알려 준다 (조이스틱을 움직일 때·회전 버튼을 누르고 뗄 때).
+     * 무언가 누르기 시작하면 보내기를 시작하고, 모두 떼면 멈춤을 보낸다.
+     */
+    fun setDriveInput(input: DriveInput) {
+        driveInput = input
+        if (input.idle) {
+            stopSending()
+            return
+        }
+        drive.touched()
+        if (sendJob?.isActive == true) return
+        if (!drive.isUnlocked()) {
+            refreshDrive(LOCKED_HINT)
+            return
+        }
+        sendJob = viewModelScope.launch {
+            while (isActive) {
+                val speed = drive.speedFor(driveInput) ?: break // 잠겼다 (오래 안 만짐 등)
+                driving = session.sendDrive(speed) || driving
+                refreshDrive()
+                delay(DriveControl.SEND_EVERY_MS)
+            }
+            stopSending()
+            refreshDrive()
+        }
+    }
+
+    /** 보내기를 멈추고, 보내던 중이었으면 로봇카에 멈춤을 보낸다 (멈춤은 QoS 1로 확실히) */
+    private fun stopSending() {
+        sendJob?.cancel()
+        sendJob = null
+        if (driving) {
+            driving = false
+            session.sendDriveStop()
+        }
+    }
+
+    /** 열려 있는 동안 1초마다 화면을 다시 그려 저절로 잠김·막힘 풀림을 보여 준다 */
+    private fun watchDrive() {
+        if (watchJob?.isActive == true) return
+        watchJob = viewModelScope.launch {
+            while (isActive) {
+                delay(WATCH_EVERY_MS)
+                val wasUnlocked = _state.value.drive.unlocked
+                val unlocked = drive.isUnlocked()
+                if (wasUnlocked && !unlocked) {
+                    stopSending()
+                    refreshDrive(AUTO_LOCKED)
+                    break
+                }
+                refreshDrive()
+            }
+        }
+    }
+
+    /** [DriveControl] 상태를 화면 상태로 옮긴다. [message]를 주면 안내 줄을 바꾼다 */
+    private fun refreshDrive(message: String? = null) {
+        val unlock = if (drive.isUnlocked()) drive.unlock else DriveUnlock.LOCKED
+        _state.update {
+            it.copy(
+                drive = DriveUiState(
+                    unlock = unlock,
+                    blocked = unlock != DriveUnlock.LOCKED && drive.forwardBlocked(),
+                    message = message ?: it.drive.message,
+                ),
+            )
+        }
+    }
+
+    override fun onCleared() {
+        stopSending() // 화면이 사라질 때 움직이던 로봇카를 세운다
+        super.onCleared()
+    }
+
     companion object {
+        // 🕹 조이스틱 안내 (#205)
+        const val MANUAL_UNLOCKED = "조이스틱으로 움직여요. 1분 동안 안 만지면 다시 잠겨요"
+        const val FALL_UNLOCKED = "🆘 로봇카가 낙상을 확인했어요. 조이스틱으로 움직여 주변을 살펴볼 수 있어요"
+        const val LOCKED_HINT = "🔒 잠겨 있어요. 🎮 조종 시작을 누른 뒤 움직여 주세요"
+        const val AUTO_LOCKED = "🔒 한동안 안 만져서 조이스틱을 잠갔어요"
+        const val LOCK_DISCONNECTED = "🔒 로봇카 연결이 끊겨 조이스틱을 잠갔어요"
+        private const val WATCH_EVERY_MS = 1_000L
+
         /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"

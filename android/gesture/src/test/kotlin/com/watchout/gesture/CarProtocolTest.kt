@@ -178,4 +178,11 @@ class CarProtocolTest {
             assertNull(CarProtocol.parseOnline(bad), bad)
         }
     }
+
+    @Test
+    fun `조이스틱 조종 메시지는 drive와 세 속도를 담는다 (#205, 파이썬 protocol drive와 같은 모양)`() {
+        val json = CarProtocol.drive(0.2, -0.1, 0.5, "button", 123)
+
+        assertEquals("""{"cmd":"drive","vx":0.2,"vy":-0.1,"wz":0.5,"source":"button","ts":123}""", json)
+    }
 }
