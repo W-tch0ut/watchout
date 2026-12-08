@@ -93,7 +93,17 @@ package "com.watchout.mobile.sms" {
     }
     class AndroidSmsSender {
         - appContext: Context
+        - sendWith(manager: SmsManager, phone: String, text: String): Unit
     }
+    class SmsParts <<object>> {
+        + SINGLE: Int
+        + MULTI: Int
+        + split(text: String): ArrayList<String>
+    }
+    note right of SmsParts
+    divideMessage가 전화 상태 권한이 없다며
+    실패하는 폰(S24)에서만 직접 나눈다 (#194)
+    end note
     class SmsMessages <<object>> {
         + isMobileNumber(phone: String): Boolean
         + emergency(patientName: String, moving: Boolean, timeMillis: Long?, isTest: Boolean): String
@@ -267,6 +277,7 @@ FamilyAlert --> EmergencyAlert
 
 FirestoreLinkRepository --> InviteCode
 AndroidSmsSender --> SmsMessages : 휴대폰 번호만
+AndroidSmsSender ..> SmsParts : divideMessage 실패 때
 GuardianScreen --> PatientViewModel
 GuardianScreen --> TestPhoto
 GuardianHomeScreen --> GuardianHomeViewModel

@@ -1,4 +1,4 @@
-// 문자 보내기 (#50·#72). SmsSender(약속)와 AndroidSmsSender(폰 유심으로 진짜 문자, 듀얼 심이면 다른 유심도 시도).
+// 문자 보내기 (#50·#72·#194). SmsSender(약속)와 AndroidSmsSender(폰 유심으로 진짜 문자, 듀얼 심이면 다른 유심도 시도).
 // 보호자 휴대폰 번호로만 보낸다. 119로는 절대 보내지 않는다.
 package com.watchout.mobile.sms
 
@@ -63,8 +63,13 @@ class AndroidSmsSender(context: Context) : SmsSender {
     }
 
     private fun sendWith(manager: SmsManager, phone: String, text: String) {
-        // 한글 문자는 70자가 넘으면 여러 개로 나눠 보낸다 (받는 폰에서는 하나로 합쳐 보인다)
-        val parts = manager.divideMessage(text)
+        // 한글 문자는 70자가 넘으면 여러 개로 나눠 보낸다 (받는 폰에서는 하나로 합쳐 보인다).
+        // 어떤 폰(S24)에서는 divideMessage가 전화 상태 권한이 없다며 실패한다 → 앱이 직접 나눈다 (#194)
+        val parts = try {
+            manager.divideMessage(text)
+        } catch (e: SecurityException) {
+            SmsParts.split(text)
+        }
         if (parts.size == 1) {
             manager.sendTextMessage(phone, null, text, null, null)
         } else {
