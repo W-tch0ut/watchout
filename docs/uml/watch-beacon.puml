@@ -49,6 +49,10 @@ package "com.watchout.wear (:wear)" {
         - tick: Runnable
         - finish(message: String)
         - newBlinker(): BeaconBlinker
+        - wakeLock: PowerManager.WakeLock?
+        - holdScreen(context: Context, nowMs: Long)
+        - releaseScreen()
+        - WAKE_HOLD_MS: Long = 60_000
     }
     class BeaconUi <<data>> {
         + bright: Boolean
@@ -186,6 +190,8 @@ note over svc, beacon
   "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
   워치 쪽 받는 곳은 PhoneLink.applyStatus
   시간으로는 꺼지지 않는다 (#172, NO_TIMEOUT_MS). 앱 띄우는 알림도 빛이 꺼질 때 지운다
+  깜빡이는 동안 밝은 화면 wakelock을 60초씩 이어 쥔다 (손목을 움직여도 안 어두워지게).
+  MainActivity는 그동안 화면 켜짐 유지를 지우지 않는다
 end note
 @enduml
 
