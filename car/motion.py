@@ -28,7 +28,7 @@ from demo.protocol import Command
 # 2026-11-30 최소리(#80 실차 시험): 0.03m/s도 바퀴가 돈다 (전에 안 돈 건 전원선 접촉 불량).
 # 0.15m/s 주행에서 0.66m부터 감속, 39.5cm에서 멈췄다.
 DEFAULT_LINEAR_SPEED_MPS = 0.2
-# car/forward_drive.py와 같은 상한. 이보다 빠르면 멈춤 거리(40cm) 안에서 못 설 수 있다.
+# 앞뒤 속도 상한. 이보다 빠르면 멈춤 거리(40cm) 안에서 못 설 수 있다.
 MAX_LINEAR_SPEED_MPS = 0.3
 DEFAULT_TURN_SPEED_RAD_S = 1.0
 MAX_TURN_SPEED_RAD_S = 2.0

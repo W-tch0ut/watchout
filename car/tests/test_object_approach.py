@@ -10,7 +10,6 @@ from car.object_approach import (
     ObjectApproachState,
     ObjectSighting,
     finish_status,
-    is_in_reach,
 )
 from car.obstacle_sensor import ObstacleReading
 
@@ -256,13 +255,6 @@ def test_time_limit_stops():
 
     assert command.is_stop
     assert approach.state is ObjectApproachState.TIME_LIMIT
-
-
-def test_is_in_reach_uses_arm_base_box():
-    assert is_in_reach(seen(STOP_X), CONFIG)
-    assert is_in_reach(seen(0.05 + 0.33, 0.10), CONFIG)
-    assert not is_in_reach(seen(0.05 + 0.34), CONFIG)
-    assert not is_in_reach(seen(STOP_X, 0.11), CONFIG)
 
 
 def test_arm_base_behind_car_center_is_allowed():

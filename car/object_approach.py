@@ -32,7 +32,6 @@ from car.obstacle_sensor import ObstacleReading
 DEFAULT_TARGET_FROM_BASE_M = 0.27
 REACH_MIN_FROM_BASE_M = 0.15
 REACH_MAX_FROM_BASE_M = 0.33
-REACH_HALF_WIDTH_M = 0.10
 # 이만큼 남았을 때 멈추고 다시 잰다. 그때 물건은 렌즈에서 대략 40~50cm라 깊이로 잘 잰다.
 DEFAULT_MEASURE_REMAINING_M = 0.25
 # 깊이 카메라는 15~20cm 안을 못 잰다 (#80). 다시 재는 자리는 이보다 충분히 멀어야 한다.
@@ -380,15 +379,6 @@ class ObjectApproach:
         self._finish_reason = reason
         self._segments = ()
         return _stop(reason)
-
-
-def is_in_reach(sighting: ObjectSighting, config: ObjectApproachConfig) -> bool:
-    """지금 물건이 팔이 닿는 칸 안에 있나 (받침 앞 15~33cm, 좌우 ±10cm)."""
-    from_base = sighting.x_m - config.arm_base_x_m
-    return (
-        REACH_MIN_FROM_BASE_M <= from_base <= REACH_MAX_FROM_BASE_M
-        and abs(sighting.y_m) <= REACH_HALF_WIDTH_M
-    )
 
 
 # 끝난 이유 → 폰에 보낼 (state, msg). 차 노드가 쓴다 (#169).
