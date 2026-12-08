@@ -149,7 +149,20 @@ package "com.watchout.mobile.guardian" {
 package "com.watchout.mobile.ui" {
     class LoginScreen <<Composable>>
     class GuardianScreen <<Composable>>
+    class PasswordVisibility <<object>> {
+        + obfuscation(visible: Boolean): TextObfuscationMode
+        + transformation(visible: Boolean): VisualTransformation
+        + description(visible: Boolean): String
+    }
+    class PasswordVisibilityButton <<Composable>> {
+        + PasswordVisibilityButton(visible: Boolean, onToggle: () -> Unit): Unit
+    }
+    class BackupButtons <<Composable>>
 }
+LoginScreen --> PasswordVisibilityButton : 비밀번호 칸 눈 아이콘 (#191)
+BackupButtons --> PasswordVisibilityButton : 백업 비밀번호 칸 (#191)
+PasswordVisibilityButton --> PasswordVisibility
+LoginScreen --> PasswordVisibility
 
 WatchOutApp *-- AppContainer
 AppContainer *-- AuthRepository
