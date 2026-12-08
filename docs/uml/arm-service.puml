@@ -47,6 +47,7 @@ class BadCommand <<exception>>
 
 class "arm_service" as arm_service_module <<module>> {
     + synced_speeds(start: dict[int, int], goals: dict[int, int], speed: int, min_speed: int): dict[int, int]
+    + twist_goal(now: int, delta: int, center: int, limit: int): int
 }
 
 package "scripts/30_arm_service.py (차에서만)" {
@@ -94,7 +95,7 @@ ArmService --> BadCommand
 RealActions *-- ArmSkills
 RealActions *-- WristStream
 RealActions --> Robot
-RealActions --> arm_service_module : synced_speeds()
+RealActions --> arm_service_module : synced_speeds(), twist_goal()
 ArmSkills --> Robot
 WristStream *-- Camera
 note bottom of ArmService
