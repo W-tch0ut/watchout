@@ -141,6 +141,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _object: ObjectApproach
         - _object_goal: RememberedObject | None
         - _gate: StopGate
+        - _recorder: DispatchRecorder | None
         + start_mqtt(): None
         + stop_now(): None
         - _handle_command(cmd: Command): None
@@ -155,6 +156,10 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _on_imu(msg: Imu): None
         - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
+        - _start_dispatch_video(): None
+        - _on_wrist(msg: CompressedImage): None
+        - _record_loop(): None
+        + close_recorder(): None
         - _on_timer(): None
     }
     class HomeTracker
@@ -164,6 +169,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
     class MarkerDetector
     class ObjectApproach
     class RememberedObject
+    class DispatchRecorder
 }
 
 Motion --> MotionKind
@@ -181,6 +187,8 @@ fall_mod --> FallJudge
 fall_mod --> FallCheckSteps
 WatchOutCarNode *-- CarDriver
 WatchOutCarNode *-- StopGate
+WatchOutCarNode *-- DispatchRecorder : 출동 영상 (#199,
+dispatch-recorder.puml)
 WatchOutCarNode *-- DepthObstacleSensor
 WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod

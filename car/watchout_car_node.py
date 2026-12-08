@@ -10,6 +10,8 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   없으면 --embedded-broker로 이 노드 안에서 연다.
 - 명령: car/motion.py → car/car_driver.py(+ #80 StopPolicy) → 0.1초마다 cmd_vel
 - 낙상 의심: car/fall_check.py (다가가기 → 컬러 사진 → 판단 → 결과·사진은 확정일 때만)
+  그동안 팔 손목 카메라를 켜서 녹화하고, 확정이면 처음 5분을 남긴다
+  (car/dispatch_recorder.py, #199).
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
   명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
@@ -46,7 +48,9 @@ import signal
 import socket
 import threading
 import time
+from pathlib import Path
 
+import numpy as np
 import paho.mqtt.client as mqtt
 import rclpy
 from geometry_msgs.msg import Twist
@@ -54,7 +58,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
-from sensor_msgs.msg import CameraInfo, Image, Imu
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
 
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
 from car.auto_home import DEFAULT_DELAY_S, AutoHome, departure_message
@@ -74,6 +78,7 @@ from car.depth_obstacle_node import (
     image_to_depth_mm,
     intrinsics_from_info,
 )
+from car.dispatch_recorder import FRAME_INTERVAL_S, ClipOutcome, DispatchRecorder
 from car.fall_check import (
     DemoJudge,
     FallCheckSteps,
@@ -122,6 +127,8 @@ CMD_VEL_TOPIC = "/controller/cmd_vel"
 COLOR_TOPIC = f"{CAMERA_NS}/rgb0/image"
 COLOR_INFO_TOPIC = f"{CAMERA_NS}/rgb0/camera_info"
 ODOM_TOPIC = "/odom"  # nav_msgs/Odometry, 바퀴 + 자이로 (ekf, 약 68Hz)
+WRIST_TOPIC = "/arm/wrist_cam/image/compressed"  # arm/scripts/30_arm_service.py와 같다
+DEFAULT_CLIP_DIR = "/tmp/watchout_clips"  # 출동 영상 작업·보낼 칸 (#199)
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
@@ -258,6 +265,13 @@ class WatchOutCarNode(Node):
         if self._gyro is not None:
             self.create_subscription(Imu, IMU_TOPIC, self._on_imu, qos_profile_sensor_data)
         self.create_timer(CONTROL_PERIOD_S, self._on_timer)
+        # 출동 영상 (#199): 낙상 신호부터 팔 손목 카메라를 녹화해, 확정이면 처음 5분을 남긴다
+        self._recorder = DispatchRecorder(Path(args.clip_dir)) if args.record_dispatch else None
+        self._wrist_lock = threading.Lock()
+        self._wrist_jpeg: bytes | None = None
+        if self._recorder is not None:
+            self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
+            threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
 
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{self.car_id}")
         self.mqtt.on_connect = self._on_mqtt_connect
@@ -723,14 +737,20 @@ class WatchOutCarNode(Node):
                 publish_result=self._publish_result,
                 encode_photo=encode_small_jpeg,
             )
+            self._start_dispatch_video()
             payload = run_check(event, self._judge, steps)
             log(self, f"fall result sent: {describe_result(payload)}")
-            if json.loads(payload).get("confirmed"):
+            confirmed = bool(json.loads(payload).get("confirmed"))
+            if self._recorder is not None:
+                self._recorder.on_result(confirmed)
+            if confirmed:
                 with self._lock:
                     self._auto_home.hold("emergency")  # 응급이면 집에 가지 않고 곁에 남는다
         except Exception as err:  # 낙상 흐름이 죽어도 차는 멈춰 있어야 한다
             self.stop_now()
             self.get_logger().error(f"fall check failed: {err}")
+            if self._recorder is not None:
+                self._recorder.on_result(False)  # 확정 못 한 영상은 남기지 않는다
         finally:
             self._fall_busy.release()
 
@@ -761,6 +781,58 @@ class WatchOutCarNode(Node):
 
     def _publish_result(self, payload: str) -> None:
         self.mqtt.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
+
+    # ---------- 출동 영상 (#199) ----------
+
+    def _start_dispatch_video(self) -> None:
+        if self._recorder is None:
+            return
+        self._report_clip(self._recorder.start(), camera_off=False)
+        self._arm_camera(True)
+        log(self, "dispatch video started (wrist camera on)")
+
+    def _arm_camera(self, on: bool) -> None:
+        self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), protocol.arm_camera(on), qos=1)
+
+    def _on_wrist(self, msg: CompressedImage) -> None:
+        # ROS 스레드에서는 받아 두기만 한다.
+        # 풀고 쓰는 일은 녹화 스레드가 해서 주행 타이머를 막지 않는다
+        if self._recorder is not None and self._recorder.active:
+            with self._wrist_lock:
+                self._wrist_jpeg = bytes(msg.data)
+
+    def _record_loop(self) -> None:
+        import cv2
+
+        recorder = self._recorder
+        assert recorder is not None
+        while True:
+            time.sleep(FRAME_INTERVAL_S / 2)
+            with self._wrist_lock:
+                jpeg, self._wrist_jpeg = self._wrist_jpeg, None
+            try:
+                if jpeg is not None:
+                    frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if frame is not None:
+                        recorder.add_frame(frame)
+                self._report_clip(recorder.tick())
+            except Exception as err:  # 녹화가 망가져도 주행·낙상 흐름은 그대로 간다
+                self.get_logger().error(f"dispatch video failed: {err}")
+                self._report_clip(recorder.abandon())
+
+    def _report_clip(self, outcome: ClipOutcome | None, camera_off: bool = True) -> None:
+        if outcome is None:
+            return
+        if camera_off:
+            self._arm_camera(False)
+        if outcome.kept and outcome.path is not None:
+            log(self, f"dispatch video kept: {outcome.path.name} ({outcome.frames} frames)")
+        else:
+            log(self, f"dispatch video deleted ({outcome.frames} frames)")
+
+    def close_recorder(self) -> None:
+        if self._recorder is not None:
+            self._report_clip(self._recorder.close())
 
 
 def _describe_object_step(reason: str, seen, reading) -> str:
@@ -798,6 +870,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
     p.add_argument("--camera-height-m", type=float, default=DEFAULT_CAMERA_HEIGHT_M)
     p.add_argument("--camera-pitch-deg", type=float, default=DEFAULT_CAMERA_PITCH_DEG)
+    p.add_argument("--clip-dir", default=DEFAULT_CLIP_DIR, help="출동 영상 작업·보낼 칸 (#199)")
+    p.add_argument(
+        "--no-record-dispatch",
+        dest="record_dispatch",
+        action="store_false",
+        help="출동 영상(팔 손목 카메라) 녹화 끄기",
+    )
     p.add_argument(
         "--lens-x-m", type=float, default=DEFAULT_LENS_X_M, help="차 중심 → 컬러 렌즈 앞 거리"
     )
@@ -870,6 +949,7 @@ def main() -> None:
     finally:
         stop.set()
         node.stop_now()
+        node.close_recorder()
         node.close_mqtt()
         node.destroy_node()
         rclpy.try_shutdown()

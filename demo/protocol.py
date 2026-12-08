@@ -189,6 +189,11 @@ def arm_stop() -> str:
     return json.dumps({"cmd": "stop", "source": "car"}, ensure_ascii=False)
 
 
+def arm_camera(on: bool) -> str:
+    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다."""
+    return json.dumps({"cmd": "camera", "on": on, "source": "car"}, ensure_ascii=False)
+
+
 def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
     """팔 상태를 읽는다. 형식이 틀리면 None."""
     data = _load(payload)
