@@ -62,6 +62,17 @@ fun FallScreen(vm: DemoViewModel) {
             )
         }
         item {
+            // 학습한 낙상 모델 (#163): 충격 2.8초 뒤 점수가 높으면 묻지 않고 로봇카가 보러 온다
+            ToggleChip(
+                modifier = Modifier.fillMaxWidth(),
+                checked = vm.fallModelOn,
+                onCheckedChange = { vm.toggleFallModel() },
+                label = { Text("🧠 학습 모델로 보러 오기") },
+                secondaryLabel = { Text(if (vm.fallModelOn) "넘어진 것 같으면 조용히 와요" else "꺼짐 (점수만 기록)") },
+                toggleControl = { Icon(ToggleChipDefaults.switchIcon(vm.fallModelOn), null) },
+            )
+        }
+        item {
             // 갤럭시 워치 기본 낙상 감지와 연동 (#45): 알림 접근을 허용해야 삼성 "넘어지셨나요?"를 받을 수 있다
             val context = LocalContext.current
             val allowed = remember { SamsungFallListener.isAllowed(context) }

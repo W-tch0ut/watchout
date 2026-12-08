@@ -114,6 +114,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
 
         /** 화면이 켜져 있을 때만 제스처를 받는다 (손목을 들어 화면을 볼 때만, 기본 켜짐) */
         const val KEY_GESTURE_SCREEN_ONLY = "gesture_screen_only"
+        const val KEY_FALL_MODEL_ON = "fall_model_on"
         private const val TAG = "WatchOutService"
 
         /** 화면이 꺼져도 센서가 멈추지 않게 CPU를 깨워 두는 최대 시간 (4시간) */

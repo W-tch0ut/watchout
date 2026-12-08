@@ -27,6 +27,11 @@ class DetectionSettings(context: Context) {
     var gestureScreenOnly: Boolean = true
         private set
 
+    /** 학습한 낙상 모델(#163)이 낙상 같다고 보면 로봇카가 보러 온다 (기본 켜짐) */
+    @Volatile
+    var fallModelOn: Boolean = true
+        private set
+
     // SharedPreferences는 리스너를 약하게 붙잡으므로 필드로 들고 있어야 한다
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
 
@@ -42,5 +47,6 @@ class DetectionSettings(context: Context) {
         fallOn = prefs.getBoolean(WatchOutService.KEY_FALL_ON, true)
         devMode = prefs.getBoolean(WatchOutService.KEY_DEV_MODE, false)
         gestureScreenOnly = prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true)
+        fallModelOn = prefs.getBoolean(WatchOutService.KEY_FALL_MODEL_ON, true)
     }
 }

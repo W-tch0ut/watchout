@@ -179,4 +179,21 @@ class JoltDetectorTest {
 
         assertEquals(emptyList<JoltDetector.Jolt>(), joltsWithHeight(tl))
     }
+
+    // ── 학습한 낙상 모델이 부를 때 (#163) ──
+
+    @Test
+    fun `모델이 부르면 보러 오고 5분 동안은 다시 부르지 않는다`() {
+        val d = JoltDetector()
+        assertEquals(JoltDetector.Jolt(3f, Reason.MODEL), d.fromModel(10_000, 3f))
+        assertEquals(null, d.fromModel(200_000, 3f))
+        assertEquals(Reason.MODEL, d.fromModel(320_000, 2f)?.reason)
+    }
+
+    @Test
+    fun `워치를 벗었으면 모델이 불러도 오지 않는다`() {
+        val d = JoltDetector()
+        d.worn = false
+        assertEquals(null, d.fromModel(10_000, 3f))
+    }
 }

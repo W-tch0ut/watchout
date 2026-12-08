@@ -18,6 +18,8 @@
 | `FallDetector.kt` | 자유낙하 → 충격 → 정지로 낙상 의심 판단 |
 | `FallAlertTimer.kt` | "괜찮으세요?" 10초 카운트다운과 취소 판정 |
 | `JoltDetector.kt` | "보러 오기" 신호 (충격 + 15초 가만히/크게 내려감 + 손목 방향 25°) |
+| `FallModel.kt` · `FallModelDetector.kt` | 학습한 낙상 모델(#163): 충격 앞뒤 4초 창 → 낙상다움 점수, 0.97 이상이면 보러 오기 |
+| `GradientTrees.kt` | PC에서 학습한 트리 모델 하나를 워치에서 계산 (낙상 모델·제스처 문지기가 같이 씀) |
 | `HeightTracker.kt` | 기압계로 손목 높이가 내려간 양 계산 |
 | `WristTwistDetector.kt` | 손목 두 번 돌리기로 "괜찮아요" |
 | `SamsungFallWatcher.kt` | 갤럭시 기본 낙상 알림을 보고 보러 오기·취소·보내기 결정 |
@@ -52,7 +54,7 @@
 | `MainActivity.kt` | 화면 이동, 위에 덮는 오버레이(빛·낙상·폰 등록), 잠금 화면 위 띄우기 |
 | `SensorStreamer.kt` | 가속도·자이로 50Hz, 기압·착용·심박 센서 읽기 |
 | `demo/WatchOutService.kt` | 백그라운드 감지 서비스 (수명, wakelock) |
-| `demo/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기 → 손목 돌리기 → 내 제스처 판단 |
+| `demo/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 |
 | `demo/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만) |
 | `demo/FallFlow.kt` | "괜찮으세요?" 10초, 취소, 보러 오기, 갤럭시 낙상, 결과, 화면 켜기 |
 | `demo/SamsungFallListener.kt` · `SamsungFallSim.kt` | 삼성 낙상 알림 엿보기, 개발자 모드 흉내(5초) |
@@ -122,6 +124,8 @@
 | `demo/car.py` | PC가 로봇카 흉내 (`python -m demo.car --vision deny`) |
 | `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
 | `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
+| `tools/fall_model/train_export.py` | 낙상 모델 학습·내보내기 (sklearn, `tools/requirements-ml.txt`) |
+| `tools/tree_export.py` | 학습한 트리 모델 → 워치가 읽는 글자 형식 (두 학습이 같이 씀) |
 | `tools/make_home_marker_sheet.py` | 집 ArUco 마커 A4 PDF 만들기 |
 | `firebase/functions/index.js` | 서버 함수 4개 연결 |
 | `firebase/functions/fallPush.js` | 보호자 응급 푸시 |

@@ -49,8 +49,8 @@ class JoltDetector(
     private val turnAfterFromMs: Long = 1_000,
     private val turnAfterToMs: Long = 3_000,
 ) {
-    /** 왜 보러 오나 */
-    enum class Reason { STILL, DROP }
+    /** 왜 보러 오나. [MODEL]은 학습한 낙상 모델([FallModelDetector], #163)이 부른 것 ([fromModel]) */
+    enum class Reason { STILL, DROP, MODEL }
 
     /** @property impactG 이 일에서 가장 컸던 충격(g) */
     data class Jolt(val impactG: Float, val reason: Reason)
@@ -108,6 +108,16 @@ class JoltDetector(
         while (t - recent.first().timestampMs > turnBeforeFromMs) recent.removeFirst()
         checkStill(t, s)?.let { return it }
         return checkDrop(t)
+    }
+
+    /**
+     * 학습한 낙상 모델이 낙상 같다고 볼 때 (#163). 워치를 벗었거나 [cooldownMs] 안에 이미 불렀으면 null.
+     * 부르면 기다리던 일(15초 가만히 등)은 잊는다. 같은 넘어짐으로 두 번 부르지 않게 쿨다운을 같이 쓴다
+     */
+    fun fromModel(t: Long, impactG: Float): Jolt? {
+        if (!worn) return null
+        peakG = impactG
+        return fire(t, Reason.MODEL)
     }
 
     fun reset() {

@@ -46,6 +46,15 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { putBoolean(WatchOutService.KEY_FALL_ON, fallDetectionOn) }
     }
 
+    /** 학습한 낙상 모델로 보러 오기 (#163) */
+    var fallModelOn by mutableStateOf(prefs.getBoolean(WatchOutService.KEY_FALL_MODEL_ON, true))
+        private set
+
+    fun toggleFallModel() {
+        fallModelOn = !fallModelOn
+        prefs.edit { putBoolean(WatchOutService.KEY_FALL_MODEL_ON, fallModelOn) }
+    }
+
     fun testFall() = WatchOutService.testFall(getApplication())
     fun cancelFall() = WatchOutService.cancelFall(getApplication())
 
