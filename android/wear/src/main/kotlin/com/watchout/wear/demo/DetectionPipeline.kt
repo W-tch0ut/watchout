@@ -3,12 +3,16 @@
 // 개발자 모드에서는 기준값 맞추기용 요약을 logcat에 남긴다 (원본 값은 남기지 않음, #141).
 package com.watchout.wear.demo
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallDetector
@@ -61,6 +65,15 @@ class DetectionPipeline(
     private var sensorThread: HandlerThread? = null
     private var sensorHandler: Handler? = null
 
+    /** 화면이 켜져 있는가. 화면 켜짐·꺼짐 방송으로 바꾼다 (심박 광센서를 켤지 정할 때, #179) */
+    @Volatile
+    private var screenOn = true
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            screenOn = intent.action == Intent.ACTION_SCREEN_ON
+        }
+    }
+
     /** 감지 중인가. 메인에서 바꾸고, 메인에 넘긴 일이 실행될 때 본다 */
     @Volatile
     var running = false
@@ -106,6 +119,12 @@ class DetectionPipeline(
         sensorThread = thread
         val h = Handler(thread.looper)
         sensorHandler = h
+        screenOn = power.isInteractive
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(context, screenReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         streamer.start(
             onPressure = { t, hPa ->
                 height.onPressure(t, hPa)
@@ -115,6 +134,7 @@ class DetectionPipeline(
                 joltDetector.worn = worn
                 if (settings.devMode) Log.i("WatchOutJolt", if (worn) "워치 찼음" else "워치 벗음")
             },
+            ppg = wantPpg(),
             handler = h,
             onSample = ::onSample,
         )
@@ -122,13 +142,22 @@ class DetectionPipeline(
 
     /** 감지 멈춤 (메인 스레드). 센서와 스레드를 먼저 멈추고, 그다음 메인에 넘긴 일을 지운다 */
     fun stop() {
-        if (running) streamer.stop()
+        if (running) {
+            streamer.stop()
+            runCatching { context.unregisterReceiver(screenReceiver) }
+        }
         sensorThread?.quitSafely()
         sensorThread = null
         sensorHandler = null
         running = false
         main.removeCallbacksAndMessages(null)
     }
+
+    /**
+     * 심박 광센서는 제스처 모양에만 쓴다. "화면 볼 때만"이면 제스처를 화면이 켜져 있을 때만 비교하므로
+     * 그때만 켠다 (늘 켜 두면 25Hz로 LED와 CPU를 계속 씀, 2026-12-07 실측, #179)
+     */
+    private fun wantPpg(): Boolean = !settings.gestureScreenOnly || screenOn
 
     /** 메인 스레드로 넘긴다. 그사이 멈췄으면 실행하지 않는다 */
     private fun postMain(block: () -> Unit) {
@@ -139,6 +168,7 @@ class DetectionPipeline(
 
     /** 순서: 낙상·보러 오기 → 충격 요약 → 움직임 요약 → 손목 두 번 돌리기 → 내 제스처 */
     private fun onSample(s: SensorSample) {
+        if (wantPpg() != streamer.ppgOn) streamer.setPpg(wantPpg())
         if (settings.fallOn) checkFall(s)
         probeImpact(s)
         // 개발자 모드: 1초마다 움직임 요약을 logcat에 남긴다 ("가만히"·"큰 움직임" 기준 재기, #141). 원본 값은 남기지 않음

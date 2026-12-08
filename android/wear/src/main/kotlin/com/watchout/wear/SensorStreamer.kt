@@ -42,18 +42,25 @@ class SensorStreamer(context: Context) : SensorEventListener {
     @Volatile private var listener: ((SensorSample) -> Unit)? = null
     @Volatile private var pressureListener: ((Long, Float) -> Unit)? = null
     @Volatile private var wornListener: ((Boolean) -> Unit)? = null
+    private var handler: Handler? = null
+
+    /** 심박 광센서를 켜 두었는가 ([setPpg]) */
+    @Volatile var ppgOn = false
+        private set
 
     val isAvailable: Boolean get() = accelerometer != null && gyroscope != null
 
     /**
      * @param onPressure (시각 ms, 기압 hPa). 기압계가 없으면 불리지 않는다
      * @param onWorn 찼으면 true, 벗었으면 false. 바뀔 때마다 (등록하면 지금 상태가 한 번 온다). 센서가 없으면 불리지 않는다
+     * @param ppg 심박 광센서를 켤지. 끄면 [SensorSample.ppg]는 NaN (나중에 [setPpg]로 바꿀 수 있다)
      * @param handler 센서 값을 받을 스레드. null이면 화면(메인) 스레드. 감지 서비스는 전용 스레드를 넘겨 화면이 버벅이지 않게 한다 (#113)
      * @return 센서가 없으면 false
      */
     fun start(
         onPressure: ((Long, Float) -> Unit)? = null,
         onWorn: ((Boolean) -> Unit)? = null,
+        ppg: Boolean = true,
         handler: Handler? = null,
         onSample: (SensorSample) -> Unit,
     ): Boolean {
@@ -62,6 +69,7 @@ class SensorStreamer(context: Context) : SensorEventListener {
         listener = onSample
         pressureListener = onPressure
         wornListener = onWorn
+        this.handler = handler
         rateLimiter.reset()
         latestPpg = Float.NaN
         // 가속도·자이로는 서로 짝을 맞춰야 해서 바로바로 받는다
@@ -76,13 +84,29 @@ class SensorStreamer(context: Context) : SensorEventListener {
         if (onWorn != null && offBody != null) {
             sensorManager.registerListener(this, offBody, SensorManager.SENSOR_DELAY_NORMAL, handler)
         }
-        // 권한이 없으면 false를 돌려줄 뿐 다른 센서에는 영향이 없다
-        if (ppgSensor != null) runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, handler) }
+        setPpg(ppg)
         return true
+    }
+
+    /**
+     * 심박 광센서를 켜거나 끈다. 늘 켜 두면 LED와 CPU를 계속 써서, 감지 서비스는 화면이 켜져 있을 때만 켠다 (#179).
+     * 권한이 없으면 등록이 실패할 뿐 다른 센서에는 영향이 없다
+     */
+    fun setPpg(on: Boolean) {
+        if (ppgSensor == null || on == ppgOn) return
+        ppgOn = on
+        if (on) {
+            runCatching { sensorManager.registerListener(this, ppgSensor, SensorManager.SENSOR_DELAY_FASTEST, handler) }
+        } else {
+            sensorManager.unregisterListener(this, ppgSensor)
+            latestPpg = Float.NaN
+        }
     }
 
     fun stop() {
         sensorManager.unregisterListener(this)
+        ppgOn = false
+        latestPpg = Float.NaN
         listener = null
         pressureListener = null
         wornListener = null
