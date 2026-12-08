@@ -88,7 +88,8 @@ class ArmActions(Protocol):
 
     def release(self, wait_s: float) -> bool: ...
 
-    def stop(self) -> None: ...
+    # False = 동작 중이라 멈춤을 그 동작(ArmSkills)에 맡겼고, 멈췄는지는 아직 확인 못 함
+    def stop(self) -> bool | None: ...
 
     def camera(self, on: bool) -> None: ...
 
@@ -138,6 +139,9 @@ class ArmService:
         self._timer: threading.Timer | None = None
         self._timed_out = False  # 지금 동작이 시간 초과로 이미 done을 보냈나
         self._quit = threading.Event()
+        self._stop_finished = threading.Event()
+        self._stop_finished.set()
+        self._stop_failed = False
 
     def time_limit(self, cmd: str) -> float:
         """동작 하나의 최대 시간 (초)."""
@@ -148,7 +152,7 @@ class ArmService:
     @property
     def busy(self) -> bool:
         with self._lock:
-            return self._worker is not None
+            return self._worker is not None or not self._stop_finished.is_set()
 
     def should_quit(self) -> bool:
         """ArmSkills가 동작 중에 계속 묻는다. True면 그 자리에서 멈추고 Stopped를 던진다."""
@@ -170,10 +174,17 @@ class ArmService:
             self._done(cmd_id, "failed", str(err), reason="bad_command")
             return
         with self._lock:
-            if self._worker is not None:
-                busy = self._busy_cmd
+            rejection = None
+            if not self._stop_finished.is_set():
+                rejection = ("팔 정지 처리 중이에요", "busy")
+            elif self._stop_failed:
+                rejection = (
+                    "팔 정지를 확인하지 못했어요. 정지 명령을 다시 보내 주세요.",
+                    "stop_unconfirmed",
+                )
+            elif self._worker is not None:
+                rejection = (f"{self._busy_cmd} 하는 중이에요", "busy")
             else:
-                busy = ""
                 self._quit.clear()
                 self._timed_out = False
                 self._busy_id, self._busy_cmd = cmd_id, str(cmd)
@@ -185,8 +196,9 @@ class ArmService:
                 self._timer.daemon = True
                 self._worker.start()
                 self._timer.start()
-        if busy:
-            self._done(cmd_id, "failed", f"{busy} 하는 중이에요", reason="busy")
+        if rejection:
+            msg, reason = rejection
+            self._done(cmd_id, "failed", msg, reason=reason)
 
     def heartbeat(self) -> None:
         """heartbeat_s마다 부른다: 동작 중이면 working, 쉬면 ready.
@@ -195,6 +207,8 @@ class ArmService:
             with self._lock:
                 working, cmd_id, cmd = self._worker is not None, self._busy_id, self._busy_cmd
                 ending = self._timed_out or self._quit.is_set()
+                if not self._stop_finished.is_set() or self._stop_failed:
+                    return
             if not working:
                 self._send(None, "ready")
             elif not ending:
@@ -204,9 +218,11 @@ class ArmService:
         """동작이 끝날 때까지 기다린다 (테스트·끝낼 때). 끝났으면 True."""
         with self._lock:
             worker = self._worker
+        deadline = None if timeout is None else time.monotonic() + timeout
         if worker is not None:
             worker.join(timeout)
-        return not self.busy
+        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+        return self._stop_finished.wait(remaining) and not self.busy
 
     # ---------- 명령 → 할 일 ----------
 
@@ -273,8 +289,12 @@ class ArmService:
     # ---------- 실행 ----------
 
     def _run(self, cmd_id: str | None, job: Callable[[], tuple[str, str, dict]]) -> None:
-        self._send(cmd_id, "working", step=self._busy_cmd)
+        with self._send_lock:
+            if not self._quit.is_set():
+                self._send(cmd_id, "working", step=self._busy_cmd)
         try:
+            if self._quit.is_set():
+                raise Stopped()
             result, msg, extra = job()
         except Stopped:
             result, msg, extra = "stopped", "멈췄어요", {}
@@ -294,33 +314,77 @@ class ArmService:
             self._done(cmd_id, result, msg, **extra)
 
     def _on_timeout(self, worker: threading.Thread) -> None:
-        """동작이 최대 시간을 넘김: stop과 똑같이 팔을 바로 멈추고 failed(timeout)로 답한다.
-        팔 쪽이 멈춰 버려 동작이 끝나지 않아도 done은 바로 나가고, 그 뒤로 working은 안 간다.
-        (동작이 실제로 끝날 때까지 새 동작은 busy로 거절 — 팔 보드를 둘이 함께 쓰지 않게)"""
+        """동작이 최대 시간을 넘김: 멈춤은 다른 스레드에 맡기고, 기다리지 않고 failed(timeout)로 답한다.
+        그 뒤로 working은 안 간다. 동작·멈춤이 끝날 때까지 새 동작은 busy로 거절하고,
+        멈췄는지 확인 못 하면 stop을 다시 받아 성공할 때까지 stop_unconfirmed로 거절한다."""
         with self._send_lock:
             with self._lock:
                 if self._worker is not worker or self._timed_out:
-                    return  # 그사이 끝났거나 다른 동작
+                    return
                 self._timed_out = True
                 cmd_id, cmd = self._busy_id, self._busy_cmd
-            self._quit.set()
-            self._actions.stop()  # 동작을 기다리지 않고 바로
+                self._quit.set()
+                start_stop = self._stop_finished.is_set() and not self._stop_failed
+                if start_stop:
+                    self._stop_finished.clear()
+            if start_stop:
+                try:
+                    threading.Thread(
+                        target=self._finish_stop, name="arm-timeout-stop", daemon=True
+                    ).start()
+                except RuntimeError as err:
+                    with self._lock:
+                        self._stop_failed = True
+                        self._stop_finished.set()
+                    self._log(f"arm timeout stop could not start: {err!r}")
             limit = self._limits[cmd]
-            self._log(f"TIMEOUT {cmd} ({limit:g}s) → stopped")
+            self._log(f"TIMEOUT {cmd} ({limit:g}s) → stop")
             self._done(
                 cmd_id,
                 "failed",
-                f"{cmd} 시간이 너무 걸려서 멈췄어요 ({limit:g}초)",
+                f"{cmd} 시간이 초과됐어요 ({limit:g}초). 팔 정지를 확인하지 못했어요.",
                 reason="timeout",
                 retry=False,
             )
 
+    def _finish_stop(self) -> bool:
+        """팔을 멈추고 결과를 적는다. 시간 초과 뒤 멈춤을 확인 못 했으면 False."""
+        confirmed = None
+        failed = True
+        try:
+            confirmed = self._actions.stop()
+            failed = False
+        except Exception as err:
+            self._log(f"arm stop failed: {err!r}")
+        finally:
+            with self._lock:
+                failed = failed or (self._timed_out and confirmed is False)
+                self._stop_failed = failed
+                self._stop_finished.set()
+        return not failed
+
     def _stop(self, cmd_id: str | None) -> None:
-        self._quit.set()
-        self._actions.stop()  # 동작을 기다리지 않고 바로
-        self._log("STOP")
-        with self._send_lock:  # 보내던 working이 있으면 그 뒤에 (stop 뒤로는 working 안 감)
-            self._done(cmd_id, "stopped", "멈췄어요")
+        with self._lock:
+            self._quit.set()
+            start_stop = self._stop_finished.is_set() and not (
+                self._stop_failed and self._worker is not None
+            )
+            if start_stop:
+                self._stop_finished.clear()
+        if not start_stop:
+            with self._send_lock:
+                self._done(
+                    cmd_id, "failed", "팔 정지가 아직 확인되지 않았어요", reason="stop_unconfirmed"
+                )
+            return
+        stopped = self._finish_stop()
+        with self._send_lock:
+            if stopped:
+                self._done(cmd_id, "stopped", "멈췄어요")
+            else:
+                self._done(
+                    cmd_id, "failed", "팔 정지를 확인하지 못했어요", reason="stop_unconfirmed"
+                )
 
     def _camera(self, cmd_id: str | None, on: object) -> None:
         if not isinstance(on, bool):

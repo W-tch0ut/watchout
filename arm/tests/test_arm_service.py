@@ -402,6 +402,129 @@ def test_time_limit_stops_arm_and_answers_failed_timeout():
     assert sent[-1]["state"] == "done"
 
 
+@pytest.mark.parametrize("raises", [True, False])
+def test_time_limit_blocks_movement_until_stop_is_confirmed(raises):
+    class FailingStopActions(FakeActions):
+        def stop(self):
+            super().stop()
+            if self.calls.count(("stop",)) == 1:
+                if raises:
+                    raise RuntimeError("servo stop I/O failed")
+                return False
+            return True
+
+    actions = FailingStopActions(hold=True)
+    sent, logs = [], []
+    service = ArmService(actions, sent.append, log=logs.append, time_limits_s={"grab": 0.2})
+
+    service.handle({"cmd": "grab", "target": "cup", "id": "g1"})
+    assert actions.started.wait(WAIT)
+    assert service.wait_idle(WAIT)
+
+    assert actions.calls.count(("stop",)) == 1
+    answers = done(sent, "g1")
+    assert len(answers) == 1
+    assert answers[0]["result"] == "failed"
+    assert answers[0]["reason"] == "timeout"
+    assert answers[0]["retry"] is False
+    assert "정지를 확인하지 못했어요" in answers[0]["msg"]
+    assert any("servo stop I/O failed" in line for line in logs) is raises
+
+    service.handle({"cmd": "pose", "name": "look", "id": "blocked"})
+    assert done(sent, "blocked")[0]["reason"] == "stop_unconfirmed"
+    service.handle({"cmd": "stop", "id": "recover"})
+    assert done(sent, "recover")[0]["result"] == "stopped"
+    actions.hold = False
+    service.handle({"cmd": "pose", "name": "look", "id": "next"})
+    assert service.wait_idle(WAIT)
+    assert done(sent, "next")[0]["result"] == "pose_ok"
+
+
+def test_time_limit_answers_while_stop_is_blocked():
+    in_stop = threading.Event()
+    release_stop = threading.Event()
+    timeout_sent = threading.Event()
+    worker_done = threading.Event()
+
+    class BlockingStopActions(FakeActions):
+        def grab(self, target, car_xy_m):
+            try:
+                return super().grab(target, car_xy_m)
+            finally:
+                worker_done.set()
+
+        def stop(self):
+            super().stop()
+            in_stop.set()
+            release_stop.wait(WAIT * 2)
+
+    actions = BlockingStopActions(hold=True)
+    sent = []
+
+    def publish(msg):
+        sent.append(msg)
+        if msg.get("reason") == "timeout":
+            timeout_sent.set()
+
+    service = ArmService(actions, publish, time_limits_s={"grab": 0.2})
+    service.handle({"cmd": "grab", "target": "cup", "id": "g1"})
+    try:
+        assert in_stop.wait(WAIT)
+        assert worker_done.wait(WAIT)
+        assert timeout_sent.wait(WAIT)
+        service.handle({"cmd": "pose", "name": "look", "id": "blocked"})
+        assert done(sent, "blocked")[0]["reason"] == "busy"
+        service.handle({"cmd": "stop", "id": "duplicate"})
+        assert done(sent, "duplicate")[0]["reason"] == "stop_unconfirmed"
+        assert actions.calls.count(("stop",)) == 1
+        before = len(sent)
+        service.heartbeat()
+        assert len(sent) == before
+    finally:
+        release_stop.set()
+
+    assert service.wait_idle(WAIT)
+    assert len(done(sent, "g1")) == 1
+    actions.hold = False
+    service.handle({"cmd": "pose", "name": "look", "id": "next"})
+    assert service.wait_idle(WAIT)
+    assert done(sent, "next")[0]["result"] == "pose_ok"
+
+
+def test_time_limit_answers_if_stop_thread_cannot_start(monkeypatch):
+    start_thread = threading.Thread.start
+
+    def fail_stop_thread_start(thread):
+        if thread.name == "arm-timeout-stop":
+            raise RuntimeError("cannot start stop thread")
+        start_thread(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", fail_stop_thread_start)
+    actions = FakeActions(hold=True)
+    sent, logs = [], []
+    timeout_sent = threading.Event()
+
+    def publish(msg):
+        sent.append(msg)
+        if msg.get("reason") == "timeout":
+            timeout_sent.set()
+
+    service = ArmService(actions, publish, log=logs.append, time_limits_s={"grab": 0.2})
+    service.handle({"cmd": "grab", "target": "cup", "id": "g1"})
+    try:
+        assert timeout_sent.wait(WAIT)
+        assert ("stop",) not in actions.calls
+    finally:
+        actions.stopped.set()
+    assert service.wait_idle(WAIT)
+    assert len(done(sent, "g1")) == 1
+    assert any("cannot start stop thread" in line for line in logs)
+    service.handle({"cmd": "pose", "name": "look", "id": "blocked"})
+    assert done(sent, "blocked")[0]["reason"] == "stop_unconfirmed"
+    service.handle({"cmd": "stop", "id": "recover"})
+    assert done(sent, "recover")[0]["result"] == "stopped"
+
+
 def test_time_limit_answers_even_if_arm_never_returns():
     """팔 쪽이 stop도 못 듣고 멈춰 버려도 done은 바로 나가고, 그 뒤 working은 가지 않는다.
     동작이 실제로 끝나기 전까지 새 동작은 busy로 거절한다 (팔 보드를 둘이 쓰지 않게)."""
