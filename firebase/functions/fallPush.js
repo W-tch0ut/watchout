@@ -39,14 +39,17 @@ function buildFallData({ patientUid, alertId, alert, patientName }) {
 
 /**
  * 보호자들에게 보낼 FCM 메시지 목록.
- * 보호자마다 연결할 때 저장한 가족 이름이 다를 수 있어서(예: "엄마") 보호자별로 만든다.
- * @param {{patientUid: string, alertId: string, alert: object,
+ * 이름은 환자가 앱에서 정한 지금 이름(`users/{환자}.name`, 앱 화면과 같음)을 먼저 쓴다 (#77).
+ * 없으면 보호자가 연결할 때 저장한 이름(`users/{보호자}/patients/{환자}.name`)을 쓴다. 이건 연결한 순간의
+ * 이름이라, 그 뒤 환자가 이름을 바꾸면 옛 이름이 남는다 (2026-12-08 실제로 겪음).
+ * @param {{patientUid: string, alertId: string, alert: object, patientName?: string,
  *          guardians: {name?: string, tokens: string[]}[]}} p
  */
-function buildMessages({ patientUid, alertId, alert, guardians }) {
+function buildMessages({ patientUid, alertId, alert, patientName, guardians }) {
   const messages = [];
+  const current = String(patientName || "").trim();
   for (const g of guardians) {
-    const data = buildFallData({ patientUid, alertId, alert, patientName: g.name });
+    const data = buildFallData({ patientUid, alertId, alert, patientName: current || g.name });
     for (const token of g.tokens) {
       // android.priority high: 잠든 폰도 바로 깨운다. data만 보내서 앱이 직접 알림을 띄운다.
       messages.push({ token, data, android: { priority: "high", ttl: 60 * 60 * 1000 } });
@@ -70,4 +73,19 @@ function deadTokens(messages, responses) {
   return dead;
 }
 
-module.exports = { TYPE, UNKNOWN_NAME, buildFallData, buildMessages, deadTokens };
+/**
+ * 실패한 응답의 오류 코드 세기 (로그용). 토큰은 넣지 않는다.
+ * @param {{success: boolean, error?: {code?: string}}[]} responses
+ * @returns {Object<string, number>} 예) {"messaging/third-party-auth-error": 1}
+ */
+function failureCodes(responses) {
+  const codes = {};
+  responses.forEach((r) => {
+    if (r.success) return;
+    const code = r.error?.code ?? "unknown";
+    codes[code] = (codes[code] ?? 0) + 1;
+  });
+  return codes;
+}
+
+module.exports = { TYPE, UNKNOWN_NAME, buildFallData, buildMessages, deadTokens, failureCodes };

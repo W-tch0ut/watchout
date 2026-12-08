@@ -4,7 +4,7 @@
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildFallData, buildMessages, deadTokens, UNKNOWN_NAME } = require("./fallPush");
+const { buildFallData, buildMessages, deadTokens, failureCodes, UNKNOWN_NAME } = require("./fallPush");
 
 test("로봇 알림 → 문자열 data, 움직임 포함", () => {
   const data = buildFallData({
@@ -64,4 +64,26 @@ test("못 쓰는 토큰만 고른다", () => {
     { success: false, error: { code: "messaging/internal-error" } },
   ];
   assert.deepEqual(deadTokens(messages, responses), ["gone"]);
+});
+
+test("실패 까닭은 오류 코드별 개수만 남긴다 (토큰은 안 남김)", () => {
+  const responses = [
+    { success: true },
+    { success: false, error: { code: "messaging/third-party-auth-error" } },
+    { success: false, error: { code: "messaging/third-party-auth-error" } },
+    { success: false },
+  ];
+  assert.deepEqual(failureCodes(responses), { "messaging/third-party-auth-error": 2, unknown: 1 });
+  assert.deepEqual(failureCodes([{ success: true }]), {});
+});
+
+test("환자가 앱에서 정한 지금 이름을 연결 때 저장한 이름보다 먼저 쓴다", () => {
+  const guardians = [{ name: "옛 이름", tokens: ["t1"] }, { tokens: ["t2"] }];
+  const alert = { kind: "fall" };
+  const now = buildMessages({ patientUid: "p", alertId: "a", alert, patientName: " 김왓챳 ", guardians });
+  assert.deepEqual(now.map((m) => m.data.patientName), ["김왓챳", "김왓챳"]);
+
+  // 지금 이름이 없으면 연결 때 이름, 그것도 없으면 "가족"
+  const old = buildMessages({ patientUid: "p", alertId: "a", alert, patientName: "  ", guardians });
+  assert.deepEqual(old.map((m) => m.data.patientName), ["옛 이름", UNKNOWN_NAME]);
 });

@@ -18,7 +18,7 @@ const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { buildMessages, deadTokens } = require("./fallPush");
+const { buildMessages, deadTokens, failureCodes } = require("./fallPush");
 const { cleanRequest, buildInput, parseReply, REPLY_SCHEMA } = require("./petChat");
 const { cleanAudio, cleanText, HINT } = require("./transcribe");
 const { buildWakeMessages } = require("./guardianChatWake");
@@ -46,7 +46,9 @@ const TRANSCRIBE_MODEL = "gpt-transcribe";
  */
 async function sendAndPrune(messages, tokenRef, label) {
   const result = await getMessaging().sendEach(messages);
-  logger.info(`${label} sent`, { sent: result.successCount, failed: result.failureCount });
+  // 실패 까닭은 오류 코드만 남긴다 (토큰·이름은 남기지 않음). 코드가 없으면 원인을 알 수 없었다
+  const errors = failureCodes(result.responses);
+  logger.info(`${label} sent`, { sent: result.successCount, failed: result.failureCount, errors });
   const dead = deadTokens(messages, result.responses);
   if (dead.length === 0) return;
   const batch = getFirestore().batch();
@@ -73,7 +75,11 @@ exports.sendFallPush = onDocumentCreated(
 
     const db = getFirestore();
     // 연결된 보호자: users/{환자}/links/{보호자 uid}
-    const links = await db.collection("users").doc(patientUid).collection("links").get();
+    const [links, patientProfile] = await Promise.all([
+      db.collection("users").doc(patientUid).collection("links").get(),
+      // 환자가 앱에서 정한 지금 이름 (앱 화면이 보여 주는 이름과 같다)
+      db.collection("users").doc(patientUid).get(),
+    ]);
     const guardians = await Promise.all(
       links.docs.map(async (link) => {
         const guardianUid = link.id;
@@ -90,7 +96,8 @@ exports.sendFallPush = onDocumentCreated(
       }),
     );
 
-    const messages = buildMessages({ patientUid, alertId, alert, guardians });
+    const patientName = patientProfile.exists ? patientProfile.get("name") : undefined;
+    const messages = buildMessages({ patientUid, alertId, alert, patientName, guardians });
     // 개인정보(이름·연락처·토큰)는 로그에 남기지 않고 숫자만 남긴다
     if (messages.length === 0) {
       logger.info("fall push: no guardian tokens", { guardians: guardians.length });
