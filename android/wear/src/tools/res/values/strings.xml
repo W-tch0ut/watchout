@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 개발 도구 앱 이름. 실제 앱의 이름(src/main/res/values/strings.xml)을 이 앱에서만 바꾼다 (#180) -->
+<resources>
+    <string name="app_name">WatchOut 도구</string>
+</resources>

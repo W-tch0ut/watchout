@@ -62,12 +62,19 @@
 | `demo/GestureCapture.kt` · `RemoteRegistrar.kt` · `CustomGestureStore.kt` | 제스처 녹화·폰에서 시작한 등록·저장 |
 | `demo/ServiceNotifications.kt` · `Notifications.kt` · `Haptics.kt` · `MainThread.kt` | 알림, 진동, 메인 스레드 도우미 |
 | `voice/*` | 누른 채 말하기(기기 안 인식) → 명령, 채팅 🎤 녹음 |
-| `GestureToolViewModel.kt` · `ContinuousRecorder.kt` · `RecordingStore.kt` · `HandPref.kt` | 개발자 제스처 도구, 200Hz 연속 기록, 녹화 저장, 찬 손 |
-| `ui/Screens.kt` | 첫 화면·메뉴(개발자 메뉴 포함), 실시간 인식·녹화 화면, 공용 조각 |
-| `ui/DemoScreens.kt` | 로봇카 상태, 내 제스처 목록·등록, 낙상 설정·시험 화면, 낙상 오버레이 |
+| `HandPref.kt` | 찬 손 설정 (실제 앱과 도구 앱이 따로 저장) |
+| `ui/MenuScreens.kt` | 첫 화면, 보호자 모드 화면, 개발자 메뉴 |
+| `ui/DemoScreens.kt` | 로봇카 상태, 내 제스처 목록·등록 |
+| `ui/FallScreens.kt` | 낙상 설정·시험 화면, 낙상 오버레이 |
 | `ui/ChatScreens.kt` · `VoiceScreen.kt` | 펫 채팅, 누른 채 말하기 |
-| `ui/SamsungCollectScreen.kt` | 삼성 제스처 수집 |
-| `ui/BeaconOverlay.kt` · `PaperPlane.kt` | 빛 신호 화면, 아이콘 |
+| `ui/BeaconOverlay.kt` · `Screens.kt` · `PaperPlane.kt` | 빛 신호 화면, 공용 조각·색, 아이콘 |
+
+**WatchOut 도구 앱 (`src/tools`, com.watchout.mobile.tools, 폰 없이 쓰는 개발 도구)**
+| 파일 | 하는 일 |
+|---|---|
+| `ToolsActivity.kt` · `ui/ToolsMenuScreen.kt` | 도구 앱 화면 이동·메뉴, 빛 신호 테스트 |
+| `GestureToolViewModel.kt` · `ContinuousRecorder.kt` · `RecordingStore.kt` | 실시간 인식·녹화 두뇌, 200Hz 연속 기록, 녹화 저장 |
+| `ui/GestureToolScreens.kt` · `ui/SamsungCollectScreen.kt` | 실시간 인식·녹화, 삼성 제스처 수집 |
 
 ## 3. 폰 앱 (`android/mobile`)
 **앱 틀**

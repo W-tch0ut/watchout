@@ -42,7 +42,7 @@ Wi-Fi를 꺼서 무선 디버깅이 자주 끊긴다. 그래서 실시간으로 
 ## 준비 (처음 한 번)
 
 1. 워치를 PC와 무선 디버깅으로 연결한다. ([gesture-tool.md](gesture-tool.md) 2절)
-2. 워치에 최신 앱을 설치한다: `cd android; .\gradlew :wear:installDebug`
+2. 워치에 최신 앱을 설치한다: `cd android; .\gradlew :wear:installToolsDebug` (WatchOut 도구 앱, #180)
    - 설치 직후 첫 실행은 앱 준비(컴파일) 때문에 30초쯤 느리다. 잠시 기다렸다가 쓴다.
 3. 워치 **설정 → 접근성 → 상호작용 및 손재주 → 유니버설 제스처**를 켠다.
 

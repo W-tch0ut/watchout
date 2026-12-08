@@ -145,7 +145,7 @@ PhoneCommandSender --> PhoneCommands : 음성 명령
 PhoneCommands --> Beacon : onCommandSent(wireCmd)
 Beacon --> Notifications : 알림 id
 MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
-MainActivity --> Beacon : 빛 신호 테스트 / 눌러서 끄기
+ToolsActivity --> Beacon : 빛 신호 테스트 (도구 앱, #180) / 눌러서 끄기
 PhoneLink --> Beacon : onCarState (#105)
 PhoneLink --> WatchLink : parseStatus
 PhoneLinkListener --> Beacon : MSG_BEACON → onCommandSent (#125)

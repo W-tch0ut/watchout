@@ -1,3 +1,5 @@
+// 💬 펫 채팅 화면 (#113): 대화가 위로 쌓이고 맨 끝에 종이비행기 버튼.
+// 삼성 음성 입력기로 말하거나(있으면), 없으면 직접 녹음 → 폰(서버 받아쓰기) → 확인 → 보내기.
 package com.watchout.wear.ui
 
 import android.Manifest
@@ -54,14 +56,25 @@ import com.watchout.wear.demo.DemoState
 import com.watchout.wear.demo.PhoneLink
 import com.watchout.wear.demo.VoicePhase
 import com.watchout.wear.voice.VoiceRecorder
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 
+/** 폰으로 보내는 말의 최대 글자 수 */
 private const val MAX_CHARS = 200
-private val PetColor = Color(0xFF8AB4F8)
-private val RecColor = Color(0xFFFF5252)
+
+/** 받아쓰기 답을 기다리는 최대 시간. 지나면 처음으로 */
+private const val TRANSCRIBE_TIMEOUT_MS = 15_000L
+
+/** 삼성 키보드(음성 입력기) 패키지 */
+private const val SAMSUNG_KEYBOARD = "com.samsung.android.honeyboard"
+
+private val TIME = SimpleDateFormat("a h:mm", Locale.KOREA)
+private val PetColor = Blue
+private val RecColor = Red
+
+// ── 채팅 화면 ──
 
 /**
  * 💬 펫 채팅 (#113). 워치 메시지 앱처럼: 대화가 위로 쌓이고(맨 아래가 최신), 대화 끝에 종이비행기 버튼.
@@ -225,10 +238,7 @@ fun ChatScreen() {
     }
 }
 
-private const val TRANSCRIBE_TIMEOUT_MS = 15_000L
-private const val SAMSUNG_KEYBOARD = "com.samsung.android.honeyboard"
-
-private val TIME = SimpleDateFormat("a h:mm", Locale.KOREA)
+// ── 말풍선 ──
 
 @Composable
 private fun ChatBubble(line: ChatLine, note: String? = null) {
@@ -276,26 +286,4 @@ private fun ThinkingBubble() {
     val t = rememberInfiniteTransition(label = "thinking")
     val phase by t.animateFloat(0f, 3f, infiniteRepeatable(tween(900), RepeatMode.Restart), label = "dots")
     ChatBubble(ChatLine(false, "생각하는 중" + ".".repeat(phase.toInt() + 1), null, false))
-}
-
-/**
- * 짝인 폰이 **보호자 모드**일 때의 워치 첫 화면 (#113).
- * 보호자 워치는 넘어짐 감지·제스처를 하지 않는다. 가족 응급 알림은 폰 푸시 알림이 워치로 그대로 온다.
- */
-@Composable
-fun GuardianWatchScreen(onTitleTap: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        DevTitle(onTitleTap = onTitleTap, small = true)
-        Text("👪 보호자 모드", style = MaterialTheme.typography.title3)
-        Text(
-            "가족이 넘어지면 폰 알림이\n이 워치로 와요.\n\n넘어짐 감지·제스처는\n본인(환자) 워치에서만 해요.",
-            style = MaterialTheme.typography.caption2,
-            textAlign = TextAlign.Center,
-            color = Color.LightGray,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
 }

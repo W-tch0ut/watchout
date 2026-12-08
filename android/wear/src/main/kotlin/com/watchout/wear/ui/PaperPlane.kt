@@ -1,3 +1,4 @@
+// 채팅 화면에 쓰는 작은 벡터 아이콘: 종이비행기(보내기)와 로봇카 기본 프로필 발바닥 (#113).
 package com.watchout.wear.ui
 
 import androidx.compose.ui.graphics.Color

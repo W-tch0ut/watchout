@@ -79,7 +79,7 @@ jobs:
       - name: 테스트·빌드·Lint
         run: |
           chmod +x gradlew
-          ./gradlew --console=plain :gesture:test :command:test :wear:assembleDebug :wear:lintDebug \
+          ./gradlew --console=plain :gesture:test :command:test :wear:assembleDebug :wear:lintAppDebug :wear:lintToolsDebug \
             :mobile:testDebugUnitTest :mobile:assembleDebug :mobile:lintDebug
 
   # TODO(#30): ktlint 추가

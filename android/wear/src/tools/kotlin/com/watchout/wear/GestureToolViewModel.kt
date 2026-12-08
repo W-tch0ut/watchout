@@ -1,3 +1,7 @@
+// "WatchOut 도구" 앱(src/tools, #180)의 제스처 도구 상태와 동작 (#41).
+// 실시간 인식(규칙 기반 인식기), 데이터 모으기(3초 카운트다운 → 2.5초 녹화 → CSV),
+// 삼성 제스처 수집(연속 기록, ContinuousRecorder), 찬 손 바꾸기를 한곳에 모았다.
+// 화면은 ui/GestureToolScreens.kt·ui/SamsungCollectScreen.kt.
 package com.watchout.wear
 
 import android.app.Application
@@ -38,21 +42,25 @@ sealed interface RecordPhase {
  *
  * - 인식 모드: 센서 → [GestureRecognizer] → 결과 표시 + 진동
  * - 수집 모드: 3초 카운트다운 → 2.5초 녹화 → CSV 저장
+ * - 삼성 제스처 수집: [ContinuousRecorder]로 연속 기록
  *
  * 화면(Compose)은 여기 있는 상태를 그리기만 한다.
  */
 class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
 
+    // ── 공용 ──
+
     private val streamer = SensorStreamer(app)
     private val store = RecordingStore(app)
+    private val recorder = ContinuousRecorder(app)
 
-    val sensorsAvailable: Boolean = streamer.isAvailable
     val storagePath: String = store.directory.absolutePath
 
     var hand by mutableStateOf(HandPref.get(app))
         private set
 
-    // 인식 모드 상태
+    // ── 인식 모드 상태 ──
+
     private val recognizer = RuleBasedGestureRecognizer(hand)
     var lastResult by mutableStateOf<GestureResult?>(null)
         private set
@@ -64,13 +72,24 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
     private var lastLiveUpdateMs = 0L
     private var sampleCount = 0
 
-    // 수집 모드 상태
+    // ── 수집 모드 상태 ──
+
     var recordPhase by mutableStateOf<RecordPhase>(RecordPhase.Ready)
         private set
     var counts by mutableStateOf(store.counts())
         private set
     private var recordJob: Job? = null
     private var buffer: MutableList<SensorSample>? = null
+
+    // ── 삼성 제스처 수집 상태 ──
+
+    val ppgSensorName: String? = recorder.ppgSensor?.name
+
+    var session by mutableStateOf<SessionState?>(null)
+        private set
+    private var sessionJob: Job? = null
+
+    // ── 찬 손 ──
 
     fun toggleHand() {
         hand = if (hand == WearingHand.LEFT) WearingHand.RIGHT else WearingHand.LEFT
@@ -79,7 +98,7 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         HandPref.set(getApplication(), hand)
     }
 
-    // ---------- 인식 모드 ----------
+    // ── 인식 모드 ──
 
     fun startRecognizing() {
         recognizer.reset()
@@ -91,28 +110,9 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun updateLive(s: SensorSample) {
-        sampleCount++
-        if (s.timestampMs - lastLiveUpdateMs < LIVE_INTERVAL_MS) return
-        lastLiveUpdateMs = s.timestampMs
-        live = LiveMotion(
-            gyro = sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz),
-            accelOffGravity = abs(sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az) - MotionSegmenter.GRAVITY),
-            samples = sampleCount,
-        )
-    }
-
     fun stopRecognizing() = streamer.stop()
 
-    private fun onGestureRecognized(result: GestureResult) {
-        lastResult = result
-        history.add(0, result)
-        if (history.size > HISTORY_SIZE) history.removeAt(history.lastIndex)
-        // 제스처로 인식하면 또렷하게, 일상 동작이면 아주 짧게 진동
-        vibrate(if (result.gesture == Gesture.IDLE) 20 else 80)
-    }
-
-    // ---------- 수집 모드 ----------
+    // ── 수집 모드 ──
 
     /** 녹화 화면에 들어오면 센서를 켜 둔다. 녹화할 때만 값을 모은다. */
     fun enterRecordScreen() {
@@ -165,21 +165,14 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- 삼성 제스처 수집 (연속 기록) ----------
-
-    private val recorder = ContinuousRecorder(app)
-    val ppgSensorName: String? = recorder.ppgSensor?.name
-
-    var session by mutableStateOf<SessionState?>(null)
-        private set
-    private var sessionJob: Job? = null
+    // ── 삼성 제스처 수집 (연속 기록) ──
 
     /** @param withPpg 신체 센서 권한을 받았으면 true */
     fun startSession(withPpg: Boolean) {
         if (session != null) return
-        val file = recorder.start(hand, withPpg && ppgSensorName != null) ?: return
-        val startedAt = System.currentTimeMillis()
         val ppgOn = withPpg && ppgSensorName != null
+        val file = recorder.start(hand, ppgOn) ?: return
+        val startedAt = System.currentTimeMillis()
         session = SessionState(file.name, 0, 0, 0, 0, ppgOn)
         recorder.takePpgRange() // 변화폭을 지금부터 센다
         sessionJob = viewModelScope.launch {
@@ -210,6 +203,27 @@ class GestureToolViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         streamer.stop()
         stopSession()
+    }
+
+    // ── 내부 도움 함수 ──
+
+    private fun updateLive(s: SensorSample) {
+        sampleCount++
+        if (s.timestampMs - lastLiveUpdateMs < LIVE_INTERVAL_MS) return
+        lastLiveUpdateMs = s.timestampMs
+        live = LiveMotion(
+            gyro = sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz),
+            accelOffGravity = abs(sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az) - MotionSegmenter.GRAVITY),
+            samples = sampleCount,
+        )
+    }
+
+    private fun onGestureRecognized(result: GestureResult) {
+        lastResult = result
+        history.add(0, result)
+        if (history.size > HISTORY_SIZE) history.removeAt(history.lastIndex)
+        // 제스처로 인식하면 또렷하게, 일상 동작이면 아주 짧게 진동
+        vibrate(if (result.gesture == Gesture.IDLE) 20 else 80)
     }
 
     private fun vibrate(ms: Long) {

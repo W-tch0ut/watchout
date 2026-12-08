@@ -1,3 +1,5 @@
+// "WatchOut 도구" 앱(src/tools, #180)의 "데이터 모으기"(#41)의 제스처 녹화 CSV 저장소.
+// 저장·라벨별 개수·방금 것 지우기만 한다. 파일은 워치 안에만 둔다 (센서 원본은 밖으로 보내지 않음).
 package com.watchout.wear
 
 import android.content.Context
@@ -8,8 +10,8 @@ import java.io.File
 /**
  * 녹화한 제스처를 워치 안에 CSV 파일로 저장한다.
  *
- * 위치: `/sdcard/Android/data/com.watchout.wear/files/gestures/`
- * PC로 가져오기: `adb pull /sdcard/Android/data/com.watchout.wear/files/gestures data/gestures`
+ * 위치: `/sdcard/Android/data/com.watchout.mobile.tools/files/gestures/` (도구 앱, #180)
+ * PC로 가져오기: `adb pull /sdcard/Android/data/com.watchout.mobile.tools/files/gestures data/gestures`
  *
  * 센서 원본은 민감 정보라서 서버로 보내지 않고 워치 안에만 둔다. (CLAUDE.md 보안 규칙)
  */

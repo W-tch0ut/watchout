@@ -1,5 +1,5 @@
 ' 삼성 유니버설 제스처 수집 — 워치가 센서 값을 기록 → 끝난 뒤 PC가 워치 로그를 꺼내 라벨 붙이기
-' 코드: android/wear/.../ContinuousRecorder.kt, tools/collect_samsung_gestures.ps1,
+' 코드: android/wear/src/tools/.../ContinuousRecorder.kt, tools/collect_samsung_gestures.ps1,
 '       tools/samsung_gesture_labeler.py
 @startuml
 title 삼성 제스처 수집 흐름

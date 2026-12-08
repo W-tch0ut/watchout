@@ -11,7 +11,7 @@ AI 모델 학습용 **데이터 녹화** 기능도 들어 있다.
 ```powershell
 cd android
 .\gradlew :gesture:test          # 인식 로직 단위 테스트 (워치 없이 PC에서)
-.\gradlew :wear:assembleDebug    # 워치 앱 APK → wear/build/outputs/apk/debug/wear-debug.apk
+.\gradlew :wear:assembleToolsDebug    # WatchOut 도구 APK → wear/build/outputs/apk/tools/debug/wear-tools-debug.apk
 ```
 
 - Android Studio에서는 `android/` 폴더를 열면 된다.
@@ -30,7 +30,7 @@ cd android
 ```powershell
 adb pair 192.168.0.23:41234      # 페어링 화면의 IP:포트, 코드 입력
 adb connect 192.168.0.23:5555    # 무선 디버깅 화면의 IP:포트
-cd android; .\gradlew :wear:installDebug
+cd android; .\gradlew :wear:installToolsDebug
 ```
 
 `adb`는 SDK 폴더의 `platform-tools\adb.exe`에 있다. (예: `C:\Android\Sdk\platform-tools\adb.exe`)
@@ -78,7 +78,7 @@ cd android; .\gradlew :wear:installDebug
 ## 5. 녹화 데이터 가져오기
 
 ```powershell
-adb pull /sdcard/Android/data/com.watchout.wear/files/gestures data/gestures
+adb pull /sdcard/Android/data/com.watchout.mobile.tools/files/gestures data/gestures
 ```
 
 `data/`는 `.gitignore`에 있어서 커밋되지 않는다. 팀 공유 드라이브에 올린다.
@@ -107,5 +107,5 @@ timestamp_ms,ax,ay,az,gx,gy,gz
 ## 6. 다음 단계
 
 - [ ] 실제 워치에서 기준값 조정, 제스처별 데이터 모으기 (#41)
-- [ ] 인식 결과를 MQTT로 로봇카에 보내기: `GestureToolViewModel.onGestureRecognized()`에 추가 (#42)
+- [ ] 인식 결과를 MQTT로 로봇카에 보내기: `GestureToolViewModel.onGestureRecognized()`(`android/wear/src/tools`)에 추가 (#42)
 - [ ] TFLite 모델 학습 → `TFLiteGestureRecognizer`로 교체 (#44)
