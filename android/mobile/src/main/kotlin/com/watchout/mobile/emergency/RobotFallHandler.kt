@@ -73,7 +73,9 @@ sealed interface RobotFallOutcome {
  * 안전장치
  * - 폰이 **직접 보낸 낙상 의심**과 시각이 같고, [MAX_WAIT_MILLIS] 안에 온 결과만 받는다.
  *   로봇카 MQTT는 같은 Wi-Fi 누구나 쓸 수 있어서, 가짜 "쓰러짐 확인"으로 진짜 문자가 나가는 걸 막는다.
- * - 결과 하나를 처리하면 기억을 지운다. 같은 결과가 두 번 와도(QoS 1 재전송) 한 번만 알린다.
+ * - 보낸 낙상 의심을 **시각(ts)마다 따로** 기억한다(최대 [MAX_PENDING]개). 로봇카가 "보러 오기"를 확인하는 중에
+ *   진짜 낙상 의심을 또 보내도, 먼저 보낸 것의 결과를 "다른 낙상"으로 버리지 않는다 (전에는 새 것으로 덮어썼다).
+ * - 결과 하나를 처리하면 그 낙상 의심만 잊는다. 같은 결과가 두 번 와도(QoS 1 재전송) 한 번만 알린다.
  * - 안드로이드 기능에 기대지 않아서 PC에서 테스트할 수 있다. 번호·문자 내용은 로그에 남기지 않는다.
  *
  * @param currentUid 로그인한 환자 uid. 로그아웃 상태면 null
@@ -89,31 +91,37 @@ class RobotFallHandler(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) {
+    /** 결과를 기다리는 낙상 의심 하나와 보낸 시각 */
+    private class Pending(val suspected: FallSuspected, val sentAt: Long)
+
     private val lock = Any()
-    private var pending: FallSuspected? = null
-    private var pendingAt = 0L
+
+    /** 시각(ts) → 결과를 기다리는 낙상 의심. 보낸 순서대로 */
+    private val pending = LinkedHashMap<Long, Pending>()
 
     /** 폰이 로봇카로 낙상 의심을 보냈다. 이 값과 맞는 결과만 나중에 받는다. */
     fun onFallForwarded(json: String) {
         val suspected = CarProtocol.parseFallSuspected(json) ?: return
         synchronized(lock) {
-            pending = suspected
-            pendingAt = clock()
+            pending.remove(suspected.ts) // 같은 시각을 다시 보내면 새로 센다
+            pending[suspected.ts] = Pending(suspected, clock())
+            while (pending.size > MAX_PENDING) pending.remove(pending.keys.first())
         }
     }
 
-    /** 지금 결과를 기다리는 낙상 의심이 어디서 왔나 ("sensor", "samsung", "check"…). 없으면 null */
-    fun pendingSource(): String? = synchronized(lock) { pending?.source }
+    /** 시각 [ts]의 낙상 의심이 어디서 왔나 ("sensor", "samsung", "check"…). 기다리는 것이 아니면 null */
+    fun pendingSource(ts: Long?): String? = synchronized(lock) { ts?.let { pending[it] }?.suspected?.source }
 
     /** 로봇카 결과를 처리한다. 확정이면 알림·문자를 보낸다. */
     suspend fun onResult(result: FallResult): RobotFallOutcome {
-        // 1) 내가 보낸 낙상 의심과 맞는 결과인가? 맞으면 기억을 지운다(한 번만 처리)
+        // 1) 내가 보낸 낙상 의심과 맞는 결과인가? 맞으면 그것만 잊는다(한 번만 처리)
         val suspected: FallSuspected = synchronized(lock) {
-            val p = pending ?: return RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED)
-            if (result.ts != p.ts) return RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH)
-            pending = null
-            if (clock() - pendingAt > MAX_WAIT_MILLIS) return RobotFallOutcome.Ignored(IgnoreReason.STALE)
-            p
+            if (pending.isEmpty()) return RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED)
+            val p = result.ts?.let { pending.remove(it) } ?: return RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH)
+            val now = clock()
+            pending.values.removeAll { now - it.sentAt > MAX_WAIT_MILLIS } // 오래된 것도 같이 정리
+            if (now - p.sentAt > MAX_WAIT_MILLIS) return RobotFallOutcome.Ignored(IgnoreReason.STALE)
+            p.suspected
         }
         // 2) 로봇카가 쓰러진 모습을 보지 못했다 → 알리지 않는다 (사진도 보내지 않는다)
         if (!result.confirmed) return RobotFallOutcome.NotConfirmed
@@ -174,6 +182,9 @@ class RobotFallHandler(
     companion object {
         /** 낙상 의심을 보낸 뒤 결과를 기다리는 최대 시간 (로봇카가 다가가 확인하는 시간 포함) */
         const val MAX_WAIT_MILLIS = 5 * 60 * 1000L
+
+        /** 한꺼번에 기다리는 낙상 의심 수. 넘으면 가장 오래된 것부터 잊는다 */
+        const val MAX_PENDING = 8
 
         /** Base64 사진을 JPEG으로. 깨졌거나 너무 크면 null (사진 없이 알린다) */
         fun decodePhoto(b64: String?): AlertPhoto? {
