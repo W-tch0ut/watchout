@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 개발 도구 워치 앱 "WatchOut 도구"(com.watchout.mobile.tools)에만 들어가는 매니페스트 (#180).
+     첫 화면(ToolsActivity)만 둔다. 폰·Firebase가 필요 없어서 감지 서비스·알림 엿보기·Data Layer 받기와
+     그 권한(포그라운드 서비스·알림·마이크 등)은 넣지 않는다. 공용 부분은 src/main/AndroidManifest.xml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".ToolsActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

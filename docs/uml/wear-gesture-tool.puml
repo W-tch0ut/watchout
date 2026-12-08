@@ -1,16 +1,43 @@
 ' 워치 제스처 툴 (:wear 모듈) — 클래스 구조와 인식·녹화 흐름
+' #180: :wear는 product flavor로 앱 두 개를 만든다.
+'   app   (com.watchout.mobile)       MainActivity — 실제 앱. 감지·로봇카·내 제스처·채팅 + 폰이 필요한 개발자 모드
+'   tools (com.watchout.mobile.tools) ToolsActivity — "WatchOut 도구". 폰·Firebase 없이 도는 개발 도구
+' 코드: 공용 android/wear/src/main, 도구 전용 android/wear/src/tools, 실제 앱 매니페스트 android/wear/src/app
 @startuml
 skinparam classAttributeIconSize 0
 
-package "com.watchout.wear" {
+package "src/app 매니페스트 → 실제 앱 (com.watchout.mobile)" {
     class MainActivity {
         + onCreate(savedInstanceState: Bundle?): Unit
+        - showOverLockScreen(on: Boolean): Unit
     }
+    note bottom of MainActivity
+        코드는 src/main (FallFlow·PhoneLink가 화면을 열 때 부른다).
+        매니페스트 등록(런처)은 src/app에만 있다.
+        개발자 모드: 음성 명령·낙상 데모·워치 제스처 등록·찬 손
+    end note
+}
+
+package "src/tools → 도구 앱 WatchOut 도구 (com.watchout.mobile.tools)" {
+    class ToolsActivity {
+        + onCreate(savedInstanceState: Bundle?): Unit
+        + onDestroy(): Unit
+        - tools(): GestureToolViewModel
+    }
+
+    class ToolsMenuScreen <<Composable>> {
+        + ToolsMenuScreen(vm: GestureToolViewModel, sensorsAvailable: Boolean, onBeaconTest: () -> Unit, onRecognize: () -> Unit, onCollect: () -> Unit, onSamsungCollect: () -> Unit): Unit
+    }
+
+    class "GestureToolScreens.kt: RecognizeScreen / CollectScreen / RecordScreen" as ToolScreens <<Composable>>
+    class SamsungCollectScreen <<Composable>>
 
     class GestureToolViewModel {
         - streamer: SensorStreamer
         - store: RecordingStore
         - recognizer: RuleBasedGestureRecognizer
+        - recorder: ContinuousRecorder
+        + storagePath: String
         + hand: WearingHand
         + lastResult: GestureResult?
         + history: List<GestureResult>
@@ -29,24 +56,6 @@ package "com.watchout.wear" {
         + startSession(withPpg: Boolean): Unit
         + stopSession(): Unit
         - onGestureRecognized(result: GestureResult): Unit
-    }
-
-    class SensorStreamer {
-        - sensorManager: SensorManager
-        - latestGyro: FloatArray
-        - rateLimiter: SampleRateLimiter
-        - listener: ((SensorSample) -> Unit)?
-        - pressureListener: ((Long, Float) -> Unit)?
-        + isAvailable: Boolean
-        + start(onPressure: ((Long, Float) -> Unit)?, handler: Handler?, onSample: (SensorSample) -> Unit): Boolean
-        + stop(): Unit
-        + onSensorChanged(event: SensorEvent): Unit
-        + {static} hasMotionSensors(context: Context): Boolean
-    }
-
-    class HandPref <<object>> {
-        + get(context: Context): WearingHand
-        + set(context: Context, hand: WearingHand): Unit
     }
 
     class RecordingStore {
@@ -74,9 +83,9 @@ package "com.watchout.wear" {
         + counts: AtomicIntegerArray
         + start(hand: WearingHand, withPpg: Boolean): File?
         + stop(): Unit
+        + takePpgRange(): Pair<Int, Int>?
         + onSensorChanged(event: SensorEvent): Unit
     }
-
 
     class SessionState <<data>> {
         + fileName: String
@@ -88,8 +97,35 @@ package "com.watchout.wear" {
     }
 }
 
-package "com.watchout.wear.demo (자세한 구조: demo-watch-car.puml)" {
+package "src/main (두 앱 공용, com.watchout.wear)" {
+    class SensorStreamer {
+        - sensorManager: SensorManager
+        - latestGyro: FloatArray
+        - rateLimiter: SampleRateLimiter
+        - listener: ((SensorSample) -> Unit)?
+        - pressureListener: ((Long, Float) -> Unit)?
+        - wornListener: ((Boolean) -> Unit)?
+        + isAvailable: Boolean
+        + start(onPressure: ((Long, Float) -> Unit)?, onWorn: ((Boolean) -> Unit)?, handler: Handler?, onSample: (SensorSample) -> Unit): Boolean
+        + stop(): Unit
+        + onSensorChanged(event: SensorEvent): Unit
+        + {static} hasMotionSensors(context: Context): Boolean
+    }
+
+    class HandPref <<object>> {
+        + get(context: Context): WearingHand
+        + set(context: Context, hand: WearingHand): Unit
+    }
+}
+
+package "com.watchout.wear.demo (src/main 공용. 자세한 구조: demo-watch-car.puml, watch-beacon.puml)" {
     class Haptics <<object>>
+    class Beacon <<object>>
+    class DemoState <<object>>
+}
+
+package "com.watchout.wear.ui (src/main 공용)" {
+    class BeaconOverlay <<Composable>>
 }
 
 package "com.watchout.wear.voice (자세한 구조: watch-voice.puml)" {
@@ -105,9 +141,19 @@ package "com.watchout.gesture (:gesture)" {
     class ClockConverter
 }
 
-MainActivity --> GestureToolViewModel : 개발자 화면에서만 만든다
 MainActivity --> SensorStreamer : hasMotionSensors()
-GestureToolViewModel --> HandPref : 찬 손 읽기·저장
+MainActivity --> HandPref : 개발자 메뉴 찬 손 바꾸기
+ToolsActivity --> GestureToolViewModel : 액티비티에 붙여 화면끼리 나눠 씀
+ToolsActivity --> SensorStreamer : hasMotionSensors()
+ToolsActivity --> ToolsMenuScreen
+ToolsActivity --> ToolScreens
+ToolsActivity --> SamsungCollectScreen
+ToolsActivity --> Beacon : 💡 빛 신호 테스트 start(test=true) / 눌러서 stop
+ToolsActivity --> BeaconOverlay : DemoState.beacon 그리기
+Beacon --> DemoState : beacon 상태
+ToolScreens --> GestureToolViewModel
+SamsungCollectScreen --> GestureToolViewModel
+GestureToolViewModel --> HandPref : 찬 손 읽기·저장 (도구 앱 저장소)
 GestureToolViewModel --> Haptics : 진동
 MainActivity --> VoiceViewModel : 음성 명령 화면 (#69)
 GestureToolViewModel *-- SensorStreamer

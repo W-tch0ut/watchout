@@ -1,3 +1,5 @@
+// 음성 명령 화면 (#69, 개발자 모드): 가운데 동그란 버튼을 누르고 있는 동안만 듣고, 손을 떼면 명령을 보낸다.
+// 상태와 동작은 voice/VoiceViewModel에 있다.
 package com.watchout.wear.ui
 
 import android.Manifest
@@ -68,7 +70,7 @@ fun VoiceScreen(vm: VoiceViewModel) {
                 Text(
                     "이 워치는 기기 안 음성 인식을 지원하지 않아요.\n목소리를 밖으로 보내지 않기 위해 음성 명령을 끕니다.",
                     style = MaterialTheme.typography.caption2,
-                    color = Color(0xFFFF8A80),
+                    color = WarnPink,
                     textAlign = TextAlign.Center,
                 )
                 return@Column
@@ -97,12 +99,14 @@ fun VoiceScreen(vm: VoiceViewModel) {
             Text(
                 text = vm.lastCommandJson ?: "보낸 명령 없음",
                 style = MaterialTheme.typography.caption3,
-                color = if (vm.lastCommandJson != null) Color(0xFF8AB4F8) else Color.Gray,
+                color = if (vm.lastCommandJson != null) Blue else Color.Gray,
                 textAlign = TextAlign.Center,
             )
         }
     }
 }
+
+// ── 내부 도움 함수 ──
 
 private fun statusText(state: VoiceUiState, micGranted: Boolean): String = when {
     !micGranted -> "버튼을 눌러 마이크를 허용해 주세요"
@@ -127,7 +131,7 @@ private fun TalkButton(listening: Boolean, onPress: () -> Boolean, onRelease: ()
             .padding(vertical = 8.dp)
             .size(76.dp)
             .clip(CircleShape)
-            .background(if (listening) Color(0xFFFF5252) else Color(0xFF8AB4F8))
+            .background(if (listening) Red else Blue)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {

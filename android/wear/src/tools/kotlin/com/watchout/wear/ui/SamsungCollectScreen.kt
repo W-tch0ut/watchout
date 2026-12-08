@@ -1,6 +1,7 @@
+// "WatchOut 도구" 앱(src/tools, #180)의 "삼성 제스처 수집" 화면: 들어오면 연속 기록(ContinuousRecorder)을 시작하고 나가면 멈춘다.
+// 유니버설 제스처가 눌러 버리지 않게 누를 것을 두지 않고 뒤로 가기도 무시한다 (밀어서 나가기만).
 package com.watchout.wear.ui
 
-import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +29,9 @@ import androidx.core.content.ContextCompat
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import com.watchout.wear.GestureToolViewModel
+
+/** 1초 변화폭이 이보다 크면 초록색으로 보여준다 (핀치 약 2500, 주먹 약 12000 — docs/samsung-gesture-collect.md) */
+private const val PPG_BIG_CHANGE = 2000
 
 /**
  * 삼성 제스처 수집 화면.
@@ -89,7 +93,7 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
             Text("준비 중…", style = MaterialTheme.typography.title3)
             return@Column
         }
-        Text("● 기록 중 ${s.elapsedSec}초", color = Color(0xFFFF5252), style = MaterialTheme.typography.title3)
+        Text("● 기록 중 ${s.elapsedSec}초", color = Red, style = MaterialTheme.typography.title3)
         Text(
             "가속 ${s.acc} · 자이로 ${s.gyro}\n" +
                 if (s.ppgOn) "심박 ${s.ppg}개" else "심박 기록 안 함 (${if (vm.ppgSensorName == null) "센서 없음" else "권한 없음"})",
@@ -106,7 +110,7 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
             )
         }
         if (blockedBacks > 0) {
-            Text("뒤로 가기 무시함 ${blockedBacks}번", style = MaterialTheme.typography.caption3, color = Color(0xFFFFB74D))
+            Text("뒤로 가기 무시함 ${blockedBacks}번", style = MaterialTheme.typography.caption3, color = Orange)
         }
         Text(
             "유니버설 제스처를 하세요\n끝내려면 밀어서 나가기",
@@ -117,10 +121,3 @@ fun SamsungCollectScreen(vm: GestureToolViewModel) {
         Text(s.fileName, style = MaterialTheme.typography.caption3, color = Color.DarkGray)
     }
 }
-
-/** 1초 변화폭이 이보다 크면 초록색으로 보여준다 (핀치 약 2500, 주먹 약 12000 — docs/samsung-gesture-collect.md) */
-private const val PPG_BIG_CHANGE = 2000
-
-/** 심박 센서 권한. Android 16(API 36)부터 이름이 바뀌었다 */
-private fun heartRatePermission(): String =
-    if (android.os.Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS

@@ -123,7 +123,7 @@ demo\.venv\Scripts\python -m demo.car
 ```powershell
 cd android
 .\gradlew :mobile:installDebug   # 폰 (USB 또는 무선 디버깅으로 연결)
-.\gradlew :wear:installDebug     # 워치
+.\gradlew :wear:installAppDebug  # 워치 (실제 앱)
 ```
 
 ### 4. 시연

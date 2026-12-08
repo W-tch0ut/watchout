@@ -20,7 +20,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$remoteDir = "/sdcard/Android/data/com.watchout.wear/files/sessions"
+$remoteDir = "/sdcard/Android/data/com.watchout.mobile.tools/files/sessions"  # WatchOut 도구 앱 (#180)
 
 if (-not (Test-Path $Adb)) { throw "adb를 찾을 수 없어요: $Adb" }
 

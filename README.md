@@ -165,7 +165,7 @@ flowchart LR
 # 폰·워치 앱 (android 폴더, 폰·워치는 USB 또는 무선 디버깅으로 연결)
 cd android
 .\gradlew :mobile:installDebug
-.\gradlew :wear:installDebug
+.\gradlew :wear:installAppDebug    # 도구 앱은 :wear:installToolsDebug
 
 # PC 데모 로봇카 (리포 폴더)
 python -m venv demo\.venv

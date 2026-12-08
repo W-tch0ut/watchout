@@ -1,3 +1,5 @@
+// 빛 신호 화면 (#102): 화면 전체를 흰/검으로 깜빡여 로봇카 팔 카메라가 사용자를 찾게 한다.
+// 깜빡이는 동안 화면 켜짐 유지·최대 밝기, 누르면 끄기. 깜빡임 시각은 demo/Beacon이 정한다.
 package com.watchout.wear.ui
 
 import android.view.WindowManager

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- :wear 모듈 lint 설정 (#180).
+     src/main의 실제 앱 코드(PhoneLink·ServiceNotifications의 알림)는 도구 앱(tools)에도 같이 컴파일되지만
+     도구 앱에서는 부르지 않는다. 도구 앱 매니페스트에는 알림 권한이 없어서 lintToolsDebug가 이것을 오류로 본다.
+     lint 설정은 모듈 하나에 하나뿐이라(앱마다 따로 못 둠) 이 두 파일의 알림 권한 검사만 끈다.
+     실제 앱은 src/app/AndroidManifest.xml에서 POST_NOTIFICATIONS·USE_FULL_SCREEN_INTENT를 선언한다. -->
+<lint>
+    <issue id="MissingPermission">
+        <ignore path="**/demo/PhoneLink.kt" />
+        <ignore path="**/demo/ServiceNotifications.kt" />
+    </issue>
+    <issue id="NotificationPermission">
+        <ignore path="**/demo/PhoneLink.kt" />
+        <ignore path="**/demo/ServiceNotifications.kt" />
+    </issue>
+</lint>

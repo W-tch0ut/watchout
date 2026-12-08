@@ -1,3 +1,6 @@
+// 삼성 유니버설 제스처 수집용 연속 기록기 ("WatchOut 도구" 앱의 "삼성 제스처 수집", src/tools, #180).
+// 화면이 켜져 있는 동안 가속도·자이로(200Hz 요청)와 심박 광센서(PPG)를 실제 시각과 함께 session__*.csv로 쓴다.
+// 나중에 PC(tools/collect_samsung_gestures.ps1)가 삼성 인식 로그 시각에 맞춰 잘라 라벨을 붙인다.
 package com.watchout.wear
 
 import android.content.Context
@@ -9,6 +12,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import com.watchout.gesture.ClockConverter
+import com.watchout.gesture.Ppg
 import com.watchout.gesture.SessionCsv
 import com.watchout.gesture.WearingHand
 import java.io.BufferedWriter
@@ -36,16 +40,20 @@ import java.util.concurrent.atomic.AtomicIntegerArray
  */
 class ContinuousRecorder(context: Context) : SensorEventListener {
 
+    // ── 센서·저장 위치 ──
+
     private val sensorManager = context.getSystemService(SensorManager::class.java)
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroscope: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
     /** 삼성 심박 원시 신호 센서. 기종에 따라 없을 수 있다. */
     val ppgSensor: Sensor? = sensorManager.getSensorList(Sensor.TYPE_ALL)
-        .firstOrNull { it.stringType == PPG_STRING_TYPE }
+        .firstOrNull { it.stringType == Ppg.STRING_TYPE }
 
     val directory: File = (context.getExternalFilesDir(DIR_NAME) ?: File(context.filesDir, DIR_NAME))
         .apply { mkdirs() }
+
+    // ── 화면에 보여줄 진행 상황 ──
 
     /** [acc, gyr, ppg] 받은 개수. 화면에서 기록이 잘 되는지 보여주는 용도 */
     val counts = AtomicIntegerArray(3)
@@ -55,17 +63,7 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
     private val ppgMin = AtomicInteger(Int.MAX_VALUE)
     private val ppgMax = AtomicInteger(Int.MIN_VALUE)
 
-    /**
-     * 최근 심박 광센서 값(풀어낸 정수)과, 지난번 부른 뒤 얼마나 변했는지(최대-최소). 값이 없으면 null.
-     * 부를 때마다 변화폭을 새로 센다. 손가락을 움직이면 변화폭이 확 커지는지 화면에서 보려고 쓴다.
-     */
-    fun takePpgRange(): Pair<Int, Int>? {
-        val latest = ppgLatest.get()
-        val lo = ppgMin.getAndSet(Int.MAX_VALUE)
-        val hi = ppgMax.getAndSet(Int.MIN_VALUE)
-        if (latest == NO_PPG) return null
-        return latest to if (hi >= lo) hi - lo else 0
-    }
+    // ── 기록 상태 ──
 
     private var thread: HandlerThread? = null
 
@@ -76,6 +74,8 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
 
     /** onSensorChanged 전용 (기록 스레드에서만 쓴다) */
     private val lineBuffer = StringBuilder(128)
+
+    // ── 시작·멈춤 ──
 
     /**
      * 기록을 시작한다.
@@ -132,6 +132,20 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
         }
     }
 
+    /**
+     * 최근 심박 광센서 값(풀어낸 정수)과, 지난번 부른 뒤 얼마나 변했는지(최대-최소). 값이 없으면 null.
+     * 부를 때마다 변화폭을 새로 센다. 손가락을 움직이면 변화폭이 확 커지는지 화면에서 보려고 쓴다.
+     */
+    fun takePpgRange(): Pair<Int, Int>? {
+        val latest = ppgLatest.get()
+        val lo = ppgMin.getAndSet(Int.MAX_VALUE)
+        val hi = ppgMax.getAndSet(Int.MIN_VALUE)
+        if (latest == NO_PPG) return null
+        return latest to if (hi >= lo) hi - lo else 0
+    }
+
+    // ── 센서 값 받기 (기록 스레드) ──
+
     override fun onSensorChanged(event: SensorEvent) {
         val out = writer ?: return
         val c = clock ?: return
@@ -146,7 +160,7 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
         out.append(lineBuffer)
         counts.incrementAndGet(index)
         if (index == 2) {
-            com.watchout.gesture.Ppg.decode(event.values)?.toInt()?.let { v ->
+            Ppg.decode(event.values)?.toInt()?.let { v ->
                 ppgLatest.set(v)
                 ppgMin.accumulateAndGet(v, ::minOf)
                 ppgMax.accumulateAndGet(v, ::maxOf)
@@ -159,7 +173,6 @@ class ContinuousRecorder(context: Context) : SensorEventListener {
     companion object {
         const val DIR_NAME = "sessions"
         const val IMU_PERIOD_US = 5_000 // 200Hz
-        const val PPG_STRING_TYPE = com.watchout.gesture.Ppg.STRING_TYPE
         private const val WRITE_BUFFER_CHARS = 64 * 1024
         private const val NO_PPG = Int.MIN_VALUE
     }

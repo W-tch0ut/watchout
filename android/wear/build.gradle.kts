@@ -1,6 +1,9 @@
-// Wear OS 워치 앱.
-// 지금 단계: 제스처 판독 툴 (실시간 인식 결과 표시 + 학습 데이터 수집)
-// + 데모(#42): 백그라운드 제스처·낙상 감지 (로봇카 연결·제스처 등록 조작은 폰 앱, Data Layer로 주고받는다)
+// Wear OS 워치 앱. 같은 코드에서 앱 두 개를 만든다 (product flavor, #180):
+// - app   (com.watchout.mobile):       실제로 쓰는 앱. 감지 서비스·낙상·로봇카·내 제스처·채팅·음성 + 폰이 필요한 개발자 모드
+// - tools (com.watchout.mobile.tools): "WatchOut 도구". 폰·Firebase 없이 도는 개발 도구
+//   (실시간 인식·데이터 모으기·삼성 제스처 수집·빛 신호 테스트). 두 앱을 한 워치에 같이 설치할 수 있다.
+// 공용 코드는 src/main, 도구 전용 코드는 src/tools, 실제 앱의 매니페스트(서비스·권한·화면)는 src/app에 있다.
+// 실제 앱 기능: 데모(#42): 백그라운드 제스처·낙상 감지 (로봇카 연결·제스처 등록 조작은 폰 앱, Data Layer로 주고받는다)
 // + 음성 명령(#69): 누른 채로 말하면 기기 안에서 알아듣고 명령 JSON을 만든다 → 폰을 거쳐 로봇카로
 plugins {
     alias(libs.plugins.android.application)
@@ -23,6 +26,19 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    // 실제 앱(app)과 개발 도구 앱(tools). 빌드: :wear:assembleAppDebug / :wear:assembleToolsDebug
+    flavorDimensions += "app"
+    productFlavors {
+        create("app") {
+            dimension = "app"
+        }
+        create("tools") {
+            dimension = "app"
+            // 다른 앱으로 설치된다. 폰 앱과 이름이 달라 Data Layer로는 서로 보이지 않는다 (도구 앱은 폰이 필요 없다)
+            applicationIdSuffix = ".tools"
+        }
     }
 
     buildTypes {
