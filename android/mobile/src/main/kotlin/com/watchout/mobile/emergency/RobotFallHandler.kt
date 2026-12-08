@@ -75,7 +75,8 @@ sealed interface RobotFallOutcome {
  *   로봇카 MQTT는 같은 Wi-Fi 누구나 쓸 수 있어서, 가짜 "쓰러짐 확인"으로 진짜 문자가 나가는 걸 막는다.
  * - 보낸 낙상 의심을 **시각(ts)마다 따로** 기억한다(최대 [MAX_PENDING]개). 로봇카가 "보러 오기"를 확인하는 중에
  *   진짜 낙상 의심을 또 보내도, 먼저 보낸 것의 결과를 "다른 낙상"으로 버리지 않는다 (전에는 새 것으로 덮어썼다).
- * - 결과 하나를 처리하면 그 낙상 의심만 잊는다. 같은 결과가 두 번 와도(QoS 1 재전송) 한 번만 알린다.
+ * - 로봇카는 확인 중에 온 낙상 의심을 버린다(지금 확인이 같은 사람을 보므로, #181). 그래서 결과 하나를 처리하면
+ *   그 낙상 의심과 **그 뒤에 보낸 것들**을 같이 잊는다. 같은 결과가 두 번 와도(QoS 1 재전송) 한 번만 알린다.
  * - 안드로이드 기능에 기대지 않아서 PC에서 테스트할 수 있다. 번호·문자 내용은 로그에 남기지 않는다.
  *
  * @param currentUid 로그인한 환자 uid. 로그아웃 상태면 null
@@ -117,7 +118,11 @@ class RobotFallHandler(
         // 1) 내가 보낸 낙상 의심과 맞는 결과인가? 맞으면 그것만 잊는다(한 번만 처리)
         val suspected: FallSuspected = synchronized(lock) {
             if (pending.isEmpty()) return RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED)
-            val p = result.ts?.let { pending.remove(it) } ?: return RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH)
+            val ts = result.ts
+            val p = ts?.let { pending.remove(it) } ?: return RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH)
+            // 이 확인 중에 보낸 뒤 낙상 의심은 로봇카가 버린다 (지금 확인이 같은 사람을 보므로, 2026-12-08 팀 결정 #181).
+            // 이 결과로 같이 확인된 것으로 보고 잊는다
+            pending.keys.removeAll { it > ts }
             val now = clock()
             pending.values.removeAll { now - it.sentAt > MAX_WAIT_MILLIS } // 오래된 것도 같이 정리
             if (now - p.sentAt > MAX_WAIT_MILLIS) return RobotFallOutcome.Ignored(IgnoreReason.STALE)

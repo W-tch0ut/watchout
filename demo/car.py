@@ -33,7 +33,6 @@ from amqtt.broker import Broker
 
 from demo import protocol
 from demo.alert import Profile, compose_message, is_blocked
-from demo.fall_queue import keep_waiting
 from demo.outbox import save_to_outbox
 
 # ── 설정 ──────────────────────────────────────────────
@@ -138,9 +137,6 @@ class DemoCar:
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
         self.busy = threading.Lock()
-        # 낙상 확인 중에 온 낙상 의심 하나 (끝나면 이어서 확인한다. 전에는 버렸다)
-        self.waiting_lock = threading.Lock()
-        self.waiting: protocol.FallEvent | None = None
 
     # ---------- MQTT ----------
 
@@ -197,23 +193,15 @@ class DemoCar:
     # ---------- 낙상 ----------
 
     def _handle_fall(self, event: protocol.FallEvent) -> None:
-        # busy 확인과 기다려 두기를 waiting_lock 안에서 한다.
-        # 끝내는 쪽도 이 잠금 안에서 busy를 놓으므로
-        # 끝나는 순간에 온 낙상 의심이 기다리기만 하고 잊히는 일이 없다
-        with self.waiting_lock:
-            if not self.busy.acquire(blocking=False):
-                self.waiting = keep_waiting(self.waiting, event)
-                log(f"⏳ 낙상 확인 중이라 {self.waiting.source} 낙상 의심을 기다려 둡니다")
-                return
-        while event is not None:
+        # 확인 중에 온 낙상 의심은 버린다: 지금 하는 확인이 같은 사람을 카메라로 보므로
+        # 뒤 것도 같이 확인된다 (2026-12-08 팀 결정, #181). 폰은 먼저 것의 결과로 둘 다 정리한다
+        if not self.busy.acquire(blocking=False):
+            log(f"⏭ 낙상을 확인하는 중이라 이번 신호({event.source})는 지금 확인으로 같이 봅니다")
+            return
+        try:
             self._check_fall(event)
-            # 기다려 둔 것이 있으면 busy를 놓지 않고 이어서 확인한다
-            with self.waiting_lock:
-                event, self.waiting = self.waiting, None
-                if event is None:
-                    self.busy.release()
-            if event is not None:
-                log(f"▶ 기다려 둔 낙상 의심({event.source})을 이어서 확인합니다")
+        finally:
+            self.busy.release()
 
     def _check_fall(self, event: protocol.FallEvent) -> None:
         """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다"""

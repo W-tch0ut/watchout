@@ -124,7 +124,6 @@
 |---|---|
 | `demo/protocol.py` | MQTT 토픽·메시지 규약 (`CarProtocol.kt`와 짝, car/·voice/도 씀) |
 | `demo/car.py` | PC가 로봇카 흉내 (`python -m demo.car --vision deny`) |
-| `demo/fall_queue.py` | 낙상 확인 중에 온 낙상 의심 중 무엇을 기다려 둘지 (진짜 낙상이 보러 오기보다 먼저) |
 | `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
 | `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
 | `tools/fall_model/train_export.py` | 낙상 모델 학습·내보내기 (sklearn, `tools/requirements-ml.txt`) |
