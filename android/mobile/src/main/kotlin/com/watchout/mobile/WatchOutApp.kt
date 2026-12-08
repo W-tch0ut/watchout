@@ -1,6 +1,8 @@
+// 앱 시작점(Application)과 앱 전체가 함께 쓰는 부품 보관함([AppContainer]).
+// 저장소·로봇카·워치·문자·푸시·백업 부품을 한 번만 만들어 모든 화면이 나눠 쓴다 (#42, #77, #78, #110, #113).
+
 package com.watchout.mobile
 
-import com.watchout.mobile.dev.DevMode
 import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
@@ -21,6 +23,7 @@ import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
 import com.watchout.mobile.chat.ChatHub
 import com.watchout.mobile.chat.PetProfile
+import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.emergency.RobotFallHandler
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
 import com.watchout.mobile.guardian.GuardianRepository
@@ -47,6 +50,7 @@ import kotlinx.coroutines.tasks.await
  * (by lazy: 처음 쓸 때 만든다)
  */
 class AppContainer(context: Context) {
+    // ── 계정 · 보호자 · 연결 · 알림 (Firebase) ──
     val authRepository: AuthRepository by lazy { FirebaseAuthRepository(FirebaseAuth.getInstance()) }
     val guardianRepository: GuardianRepository by lazy {
         FirestoreGuardianRepository(FirebaseFirestore.getInstance())
@@ -56,15 +60,19 @@ class AppContainer(context: Context) {
     }
     val linkRepository: LinkRepository by lazy { FirestoreLinkRepository(FirebaseFirestore.getInstance()) }
     val alertRepository: AlertRepository by lazy { FirestoreAlertRepository(FirebaseFirestore.getInstance()) }
-    val smsSender: SmsSender by lazy { AndroidSmsSender(context) }
     val googleSignIn: GoogleSignInHelper by lazy { GoogleSignInHelper(context.applicationContext) }
 
-    // 로봇카 찾기(Wi-Fi)·워치 연결(Data Layer)·응급 문자 설정 (#42 데모)
+    // ── 로봇카 · 워치 ──
+    // 로봇카 찾기(Wi-Fi)·워치 연결(Data Layer) (#42 데모)
     val carFinder: CarFinder by lazy { WifiCarFinder(context.applicationContext) }
     val watchRepository: WatchRepository by lazy { DataLayerWatchRepository(context.applicationContext) }
     val carSession: CarSession by lazy { ServiceCarSession(context.applicationContext) }
+
+    // ── 응급 문자 ──
+    val smsSender: SmsSender by lazy { AndroidSmsSender(context) }
     val smsSettingsStore: SmsSettingsStore by lazy { PrefsSmsSettingsStore(context.applicationContext) }
 
+    // ── 가족 응급 푸시 ──
     // 가족 응급 푸시(#77): 로그인하면 이 폰의 푸시 주소(FCM 토큰)를 내 계정 아래에 저장한다.
     // google-services.json이 없는 빌드에서는 토큰을 못 받아서(null) 아무것도 안 한다.
     val pushRegistrar: PushRegistrar by lazy {
@@ -74,6 +82,7 @@ class AppContainer(context: Context) {
         )
     }
 
+    // ── 내 이름 · 튜토리얼 · 백업 ──
     // 앱에서 쓰는 내 이름 (#113, 구글 계정 이름 대신)
     val nameStore: NameStore by lazy { PrefsNameStore(context.applicationContext) }
 
@@ -83,6 +92,7 @@ class AppContainer(context: Context) {
         BackupManager(guardianRepository, smsSettingsStore, WatchGestureTransfer(context.applicationContext), names = nameStore)
     }
 
+    // ── 응급 처리 ──
     // 로봇카가 쓰러짐을 확정하면 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
     val robotFallHandler: RobotFallHandler by lazy {
         RobotFallHandler(

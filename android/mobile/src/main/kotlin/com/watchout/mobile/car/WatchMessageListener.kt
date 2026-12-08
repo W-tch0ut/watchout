@@ -1,6 +1,6 @@
+// 워치가 보낸 것을 받는 서비스 (앱이 닫혀 있어도 구글 플레이 서비스가 깨운다).
+// 명령·낙상 의심 → 로봇카(CarConnectionService), 제스처 등록 진행·목록·백업 → CarHub, 채팅·음성 → ChatHub (#71·#113).
 package com.watchout.mobile.car
-
-import com.watchout.mobile.chat.ChatHub
 
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -11,14 +11,18 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
 import com.watchout.gesture.WatchLink
+import com.watchout.mobile.chat.ChatHub
 
 /**
  * 워치가 보낸 것을 받는다. 앱 화면이 닫혀 있어도 시스템(구글 플레이 서비스)이 깨워서 알려준다.
  *
  * - 명령·낙상 의심 → 로봇카로 전달 ([CarConnectionService])
- * - 제스처 등록 진행 상황, 내 제스처 목록 → [CarHub] (화면이 본다)
+ * - 제스처 등록 진행 상황, 내 제스처 목록·백업 → [CarHub] (화면이 본다)
+ * - 채팅 글·음성 → [ChatHub] (펫 채팅, #113)
  */
 class WatchMessageListener : WearableListenerService() {
+
+    // ── 워치 메시지 (한 번 보내는 것) ──
 
     override fun onMessageReceived(event: MessageEvent) {
         val text = String(event.data, Charsets.UTF_8)
@@ -50,6 +54,8 @@ class WatchMessageListener : WearableListenerService() {
         }
     }
 
+    // ── 워치 데이터 (마지막 값이 남는 것) ──
+
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != WatchLink.PATH_GESTURES) continue
@@ -57,6 +63,8 @@ class WatchMessageListener : WearableListenerService() {
             CarHub.gestures.value = WatchLink.parseGestureList(text)
         }
     }
+
+    // ── 내부 도움 함수 ──
 
     /** "✋ 부르기 → 이리 와 (다가오기)" 처럼 기록할 한 줄 */
     private fun describeCommand(json: String): String {

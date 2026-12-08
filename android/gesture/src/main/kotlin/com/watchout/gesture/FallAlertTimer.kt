@@ -1,3 +1,5 @@
+// 낙상 의심 뒤 "괜찮으세요?" 10초 카운트다운과 취소 판정 (#45, CLAUDE.md "괜찮아요 취소").
+// 시각을 밖에서 받아 계산만 한다. 진동·화면은 워치 FallFlow가 맡는다.
 package com.watchout.gesture
 
 /**
@@ -10,9 +12,13 @@ class FallAlertTimer(private val countdownMs: Long = 10_000) {
 
     enum class Phase { IDLE, COUNTDOWN, CANCELLED, SEND }
 
+    // ── 상태 ──
+
     var phase = Phase.IDLE
         private set
     private var startedMs = 0L
+
+    // ── 공개 API ──
 
     fun start(nowMs: Long) {
         if (phase == Phase.COUNTDOWN) return // 이미 묻는 중이면 다시 시작하지 않는다

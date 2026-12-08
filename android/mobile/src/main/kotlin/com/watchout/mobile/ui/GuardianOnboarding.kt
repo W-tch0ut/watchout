@@ -1,3 +1,5 @@
+// 보호자 모드 첫 실행 튜토리얼 화면 (#113): 가족 연결 · 알림 권한 · 채팅 안내.
+
 package com.watchout.mobile.ui
 
 import android.Manifest

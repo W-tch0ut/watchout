@@ -1,3 +1,4 @@
+// SamsungFallWatcher 테스트: 실제 워치에서 조사한 삼성 알림 모양으로 보러 오기·취소·보내기 판단 (#45).
 package com.watchout.gesture
 
 import com.watchout.gesture.SamsungFallWatcher.Decision

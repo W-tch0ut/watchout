@@ -1,3 +1,4 @@
+// 되돌릴 수 없는 일(보호자 삭제·로봇카 연결 끊기·계정 초기화) 앞에서 따라 써야 하는 문장 (#113).
 package com.watchout.mobile.safety
 
 import com.watchout.mobile.guardian.Guardian

@@ -1,3 +1,6 @@
+// Firebase Authentication으로 로그인·회원가입·비밀번호 재설정을 하는 실제 저장소.
+// 토큰은 Firebase SDK가 보관하고 우리 코드는 직접 다루지 않는다.
+
 package com.watchout.mobile.auth
 
 import com.google.firebase.FirebaseNetworkException

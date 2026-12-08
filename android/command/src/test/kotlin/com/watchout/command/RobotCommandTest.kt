@@ -1,3 +1,4 @@
+// RobotCommand 테스트: 명령 JSON이 CLAUDE.md "명령 메시지 형식"과 글자 하나까지 같은지, 서버 AI 값 검사(fromWire).
 package com.watchout.command
 
 import org.junit.jupiter.api.Assertions.assertEquals

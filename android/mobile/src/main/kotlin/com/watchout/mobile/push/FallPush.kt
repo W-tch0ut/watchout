@@ -1,3 +1,5 @@
+// 보호자 폰에 오는 낙상 푸시(FCM data 메시지) 한 건을 읽고 알림 글자를 만든다 (#77).
+// 서버 firebase/functions/fallPush.js의 buildFallData와 키가 같아야 한다.
 package com.watchout.mobile.push
 
 /**

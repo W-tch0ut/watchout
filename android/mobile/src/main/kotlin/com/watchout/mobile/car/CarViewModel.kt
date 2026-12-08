@@ -1,3 +1,5 @@
+// 🚗 로봇카 화면의 두뇌: 찾기·연결·끊기·다시 시도, 📣 이리 와 · ✋ 멈춰 · 🎮 다른 명령, 개발용 낙상 시험 (#78·#124·#139·#141).
+// CarSession(연결 약속)과 ServiceCarSession(실제: CarConnectionService), CarUiState(화면에 그릴 것), CarViewModel.
 package com.watchout.mobile.car
 
 import android.content.Context
@@ -21,6 +23,8 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+// ── 로봇카 연결 약속 (실제·가짜) ──
 
 /** 로봇카 연결을 켜고 끄는 "약속". 실제는 [ServiceCarSession], 테스트는 가짜 */
 interface CarSession {
@@ -83,6 +87,8 @@ class ServiceCarSession(context: Context) : CarSession {
     }
 }
 
+// ── 화면 상태와 두뇌 ──
+
 /** 로봇카 화면이 그릴 내용 */
 data class CarUiState(
     val scanning: Boolean = false,
@@ -121,6 +127,8 @@ class CarViewModel(
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
     }
 
+    // ── 찾기·연결 ──
+
     fun scan() {
         if (_state.value.scanning) return
         _state.update { it.copy(scanning = true, scanMessage = "로봇카를 찾는 중… (4초)") }
@@ -158,6 +166,8 @@ class CarViewModel(
         link.car?.let(session::connect)
     }
 
+    // ── 개발용 시험 (개발자 모드에서만 보임) ──
+
     /** 개발용 낙상 테스트 (#78). 로봇카에 연결돼 있을 때만 보낸다 */
     fun testFall() {
         val message = when {
@@ -180,6 +190,8 @@ class CarViewModel(
             _state.update { it.copy(samsungSimMessage = message) }
         }
     }
+
+    // ── 명령 버튼 ──
 
     /** 📣 이리 와 (#124): 로봇카가 사용자에게 온다. 워치가 연결돼 있으면 워치도 깜빡인다 (#125) */
     fun callCar() {
@@ -228,6 +240,7 @@ class CarViewModel(
     }
 
     companion object {
+        /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
 

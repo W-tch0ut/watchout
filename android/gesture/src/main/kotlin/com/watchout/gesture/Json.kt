@@ -1,3 +1,5 @@
+// 아주 작은 JSON 도구: 한 단계짜리 객체 만들기(obj, quote)와 읽기(parseFlat).
+// 순수 Kotlin 모듈이라 org.json을 못 써서 직접 만들었다. CarProtocol·WatchLink·BeaconBlinker가 쓴다.
 package com.watchout.gesture
 
 /**
@@ -8,6 +10,9 @@ package com.watchout.gesture
  * 메시지 전체를 버리지 않게 (CLAUDE.md: 받는 쪽은 모르는 필드를 무시한다).
  */
 object Json {
+    // ── 쓰기 ──
+
+    /** 한 단계짜리 JSON 객체 글자를 만든다. 넣은 순서를 지킨다. 숫자가 무한·NaN이면 null */
     fun obj(values: Map<String, Any?>): String = values.entries.joinToString(",", "{", "}") { (k, v) ->
         "${quote(k)}:${value(v)}"
     }
@@ -35,6 +40,8 @@ object Json {
         }
         append('"')
     }
+
+    // ── 읽기 ──
 
     /** 한 단계짜리 JSON 객체를 읽는다. 숫자는 Long 또는 Double, 배열·객체 값은 null. 형식이 틀리면 예외 */
     fun parseFlat(text: String): Map<String, Any?> {

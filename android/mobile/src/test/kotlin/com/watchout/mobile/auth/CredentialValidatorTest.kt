@@ -1,3 +1,5 @@
+// [CredentialValidator] 테스트: 이메일·비밀번호 입력 검사.
+
 package com.watchout.mobile.auth
 
 import org.junit.jupiter.api.Assertions.assertEquals

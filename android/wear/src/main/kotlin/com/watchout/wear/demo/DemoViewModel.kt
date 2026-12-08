@@ -1,3 +1,5 @@
+// 사용자 화면용 ViewModel: 내 제스처 목록·삭제·화면 볼 때만(#141), 개발자 모드(제목 7번 누르기),
+// 낙상 감지 켜기/끄기·테스트, 워치 혼자 제스처 등록(개발자 모드).
 package com.watchout.wear.demo
 
 import android.app.Application
@@ -30,11 +32,11 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     private val store = CustomGestureStore(app)
     private val prefs = app.getSharedPreferences(WatchOutService.PREFS, Context.MODE_PRIVATE)
 
-    // ---------- 로봇카 (연결은 폰 앱이 한다. 개발자 모드 버튼 명령만 폰을 거쳐 보낸다) ----------
+    // ── 로봇카 (연결은 폰 앱이 한다. 개발자 모드 버튼 명령만 폰을 거쳐 보낸다) ──
 
     fun send(cmd: CarCommand) = WatchOutService.send(getApplication(), cmd)
 
-    // ---------- 낙상 ----------
+    // ── 낙상 ──
 
     var fallDetectionOn by mutableStateOf(prefs.getBoolean(WatchOutService.KEY_FALL_ON, true))
         private set
@@ -47,7 +49,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     fun testFall() = WatchOutService.testFall(getApplication())
     fun cancelFall() = WatchOutService.cancelFall(getApplication())
 
-    // ---------- 개발자 모드 ----------
+    // ── 개발자 모드 ──
 
     /** 켜져 있으면 메뉴에 개발 도구(낙상 테스트, 실시간 인식, 데이터 모으기 등)가 보인다 */
     var devMode by mutableStateOf(prefs.getBoolean(WatchOutService.KEY_DEV_MODE, false))
@@ -75,7 +77,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { putBoolean(WatchOutService.KEY_DEV_MODE, on) }
     }
 
-    // ---------- 내 제스처 ----------
+    // ── 내 제스처 ──
 
     /** 화면이 켜져 있을 때만 제스처를 받는다 (기본 켜짐) */
     var gestureScreenOnly by mutableStateOf(prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true))
@@ -110,6 +112,8 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
         gestures = store.load()
     }
 
+    // ── 워치 혼자 제스처 등록 (개발자 모드) ──
+
     /** 등록 진행 상황 */
     sealed interface RegPhase {
         data object Ready : RegPhase
@@ -143,7 +147,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     fun recordSample() {
         if (regJob?.isActive == true) return
         regJob = viewModelScope.launch {
-            for (s in 3 downTo 1) {
+            for (s in COUNTDOWN_SECONDS downTo 1) {
                 regPhase = RegPhase.Countdown(s)
                 delay(1000)
             }
@@ -170,6 +174,9 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() = endRegistration()
 
     companion object {
+        /** 시연마다 세는 초 */
+        private const val COUNTDOWN_SECONDS = 3
+
         /** 제스처 이름 후보 → 추천 명령 (폰과 같은 목록) */
         val NAME_PRESETS: List<Pair<String, CarCommand>> = GesturePresets.ALL
     }

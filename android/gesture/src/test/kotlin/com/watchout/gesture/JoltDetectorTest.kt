@@ -1,3 +1,4 @@
+// JoltDetector(보러 오기) 테스트: 충격 + 가만히, 충격 + 기압계 큰 변화, 손목 방향 25°, 착용·쿨다운 (#141).
 package com.watchout.gesture
 
 import com.watchout.gesture.JoltDetector.Reason
@@ -28,7 +29,7 @@ class JoltDetectorTest {
     private fun jolts(tl: Timeline, d: JoltDetector = JoltDetector()) =
         tl.samples.mapNotNull { s -> d.onSample(s)?.let { s.timestampMs to it } }
 
-    // ---------- 충격 + 가만히 ----------
+    // ── 충격 + 가만히 ──
 
     @Test
     fun `넘어진 뒤 15초 가만히 있으면 보러 온다`() {
@@ -127,7 +128,7 @@ class JoltDetectorTest {
         assertEquals(emptyList<JoltDetector.Jolt>(), out)
     }
 
-    // ---------- 충격 + 기압계 큰 변화 ----------
+    // ── 충격 + 기압계 큰 변화 ──
 
     private fun joltsWithHeight(tl: BaroTimeline): List<JoltDetector.Jolt> {
         val h = HeightTracker()

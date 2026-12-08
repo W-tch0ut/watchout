@@ -1,3 +1,5 @@
+// 삼성 제스처 수집용 연속 기록(session__<시각>.csv) 파일 형식과 센서 시각 → 실제 시각 변환 (CLAUDE.md "제스처 데이터").
+// SessionCsv(정보 줄·한 줄 만들기), ClockConverter(부팅 후 경과 ns → epoch ms). 워치 ContinuousRecorder가 쓴다.
 package com.watchout.gesture
 
 /**
@@ -15,11 +17,16 @@ package com.watchout.gesture
  * ```
  */
 object SessionCsv {
+    // ── 형식 상수 ──
+
     const val HEADER = "epoch_ms,sensor,values..."
     const val ACC = "acc"
     const val GYRO = "gyr"
     const val PPG = "ppg"
 
+    // ── 줄 만들기 ──
+
+    /** 첫 줄(`#` 정보 줄). 값 안의 쉼표는 띄어쓰기로 바꾼다 */
     fun infoLine(info: Map<String, String>): String =
         "# watchout session v1," + info.entries.joinToString(",") { "${it.key}=${it.value.replace(',', ' ')}" }
 

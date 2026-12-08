@@ -1,3 +1,5 @@
+// 보호자 연락처 입력 검사와 전화번호 정리·표시 (#49, 순수 함수). 같은 규칙이 Firestore 보안 규칙에도 있다.
+
 package com.watchout.mobile.guardian
 
 /** 검사 결과: 통과(정리된 값) 또는 실패(이유) */

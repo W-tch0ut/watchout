@@ -1,3 +1,4 @@
+// RobotFallHandler 시험: 맞는 결과만 받기, 확정 때 알림·문자, 사진 읽기 (#45·#78).
 package com.watchout.mobile.emergency
 
 import com.watchout.gesture.CarProtocol

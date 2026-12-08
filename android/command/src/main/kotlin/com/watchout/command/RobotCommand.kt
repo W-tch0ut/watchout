@@ -1,3 +1,6 @@
+// 펫 채팅·음성 명령이 쓰는 로봇카 명령 메시지 (#69, #113, CLAUDE.md "명령 메시지 형식").
+// RobotCommand(명령 종류와 JSON), GrabTarget(가져올 물건 5개), CommandSender(보내는 길),
+// fromWire(서버 AI가 준 값을 정해진 명령·범위로 검사). 제스처·버튼 명령은 gesture 모듈의 CarCommand.
 package com.watchout.command
 
 /**
@@ -56,6 +59,8 @@ sealed interface RobotCommand {
     }
 }
 
+// ── 가져올 물건 ──
+
 /**
  * 로봇팔로 가져올 수 있는 물건.
  *
@@ -71,15 +76,19 @@ enum class GrabTarget(val id: String, val label: String, val words: List<String>
     CUP("cup", "컵", listOf("컵", "물컵")),
 }
 
+// ── 보내는 길 ──
+
 /**
  * 명령을 로봇카로 보내는 길.
  *
- * 실제 통신(BLE 또는 MQTT)은 #42에서 정한다. 그 전까지 워치 앱은 화면·로그에 JSON만 보여 주는
- * 구현을 쓰고, #42가 끝나면 구현만 바꿔 끼운다. 해석기·화면 코드는 바꿀 필요가 없다.
+ * 워치 음성 명령은 폰을 거쳐 로봇카로 보내는 구현(wear `PhoneCommandSender`, MQTT는 폰이 맡음 #42)을 쓴다.
+ * 보내는 방법이 바뀌어도 구현만 바꿔 끼우면 되고, 해석기·화면 코드는 바꿀 필요가 없다.
  */
 fun interface CommandSender {
     fun send(command: RobotCommand)
 }
+
+// ── 서버 AI가 준 값 검사 ──
 
 /** 서버 AI가 준 명령의 최대 범위 (firebase/functions/petChat.js의 MAX_ANGLE·MAX_DIST_CM과 같은 값) */
 private const val MAX_ANGLE = 180

@@ -1,3 +1,4 @@
+// SessionCsv·ClockConverter 테스트: 연속 기록 한 줄 형식과 센서 시각 → 실제 시각 변환.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

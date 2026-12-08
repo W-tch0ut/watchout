@@ -1,3 +1,6 @@
+// 워치·폰 빛 신호(#102)의 시간 계산: 지금 밝아야 하나 어두워야 하나, 언제 끝나나.
+// 화면 그리기는 워치(wear Beacon)·폰(mobile PhoneBeacon)이 하고, 여기는 순수 계산이라 PC에서 테스트한다.
+// 로봇카 도착하면 끄기(#105), 폰에서 보낸 명령으로 켜고 끄기(#125), 시간으로 안 끄기(#157·#172).
 package com.watchout.gesture
 
 /**
@@ -31,6 +34,8 @@ class BeaconBlinker(
 
     enum class Light { OFF, BRIGHT, DARK }
 
+    // ── 상태 ──
+
     /** 깜빡이는 중인가 (시간이 끝났거나 멈췄으면 false) */
     var active = false
         private set
@@ -38,6 +43,8 @@ class BeaconBlinker(
 
     /** 깜빡이기 시작한 뒤 로봇카가 한 번이라도 움직였나 ([onCarState]) */
     private var carMoved = false
+
+    // ── 켜기·끄기 ──
 
     /** 깜빡임을 (다시) 시작한다. 깜빡이는 중에 다시 부르면 처음부터 다시 센다 ("이리 와"를 또 보냈을 때) */
     fun start(nowMs: Long) {
@@ -55,7 +62,7 @@ class BeaconBlinker(
      * - "서 있는 상태"는 [CarProtocol.isCarFree]와 같은 목록을 쓴다 (idle·arrived·stopped·not_found 등).
      *   목록을 따로 두면 로봇카에 새 상태가 생길 때 한쪽만 고치게 되기 때문이다.
      * - 시작 직후의 서 있는 상태는 무시한다. "이리 와"가 아직 로봇카에 닿기 전이라 출발 전(또는 지난번 도착) 상태이기 때문이다.
-     * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 지금처럼 20초 뒤 꺼진다.
+     * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 시간 끝([maxDurationMs])이나 화면 누름으로만 꺼진다.
      */
     fun onCarState(state: String?): Boolean {
         if (!active || state == null) return false
@@ -74,6 +81,8 @@ class BeaconBlinker(
         active = false
         return was
     }
+
+    // ── 화면이 부르는 시간 계산 ──
 
     /**
      * 지금 화면 밝기. 최대 시간이 지났으면 여기서 멈추고 [Light.OFF]를 준다.
@@ -107,6 +116,9 @@ class BeaconBlinker(
     }
 
     companion object {
+        // ── 빛 신호 규격 (CLAUDE.md "워치 빛 신호") ──
+
+        /** 흰 화면·검은 화면 한 번의 길이. 1초에 2번 깜빡인다 */
         const val HALF_PERIOD_MS = 250L
 
         const val MAX_DURATION_MS = 20_000L
@@ -117,10 +129,14 @@ class BeaconBlinker(
          * [Long.MAX_VALUE] 그대로 주면 남은 시간 계산(시작 시각 + 이 값)에서 넘칠 수 있어 4로 나눈다.
          */
         const val NO_TIMEOUT_MS = Long.MAX_VALUE / 4
+
+        /** 광과민성 발작을 막는 상한. 이보다 빠른 깜빡임은 [BeaconBlinker]를 만들 때 막는다 */
         const val MAX_FLASHES_PER_SECOND = 3
 
         /** 예전 "빛 신호 테스트" 시간(60초). 지금 앱은 [NO_TIMEOUT_MS]를 쓰고, 테스트에서 "아주 오래 지나도"를 셀 때만 쓴다 */
         const val TEST_DURATION_MS = 60_000L
+
+        // ── 어떤 명령이 빛을 켜고 끄나 ──
 
         /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
         fun startsFor(wireCmd: String?): Boolean = wireCmd == "approach"

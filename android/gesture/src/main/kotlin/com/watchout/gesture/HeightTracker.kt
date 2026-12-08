@@ -1,3 +1,6 @@
+// 워치 기압계로 손목 높이가 얼마나 내려갔는지 본다 (#45, #141).
+// dropSince: 충격 전후 높이(FallDetector 높이 경로, 워치 앱은 지금 안 씀), dropBetween: 긴 구간 큰 변화(JoltDetector 보러 오기).
+// 기압 원본은 메모리에 40초만 두고 저장하거나 보내지 않는다.
 package com.watchout.gesture
 
 /**
@@ -17,11 +20,15 @@ package com.watchout.gesture
  * 데이터는 [KEEP_MS]만 기억하고 버린다 (원본 기압 값은 저장하거나 보내지 않는다).
  */
 class HeightTracker {
+    // ── 상태 (최근 [KEEP_MS] 동안의 기압 값) ──
+
     private val times = ArrayDeque<Long>()
     private val pressures = ArrayDeque<Float>()
 
     /** 마지막 기압 값의 시각 (없으면 null) */
     val lastMs: Long? get() = times.lastOrNull()
+
+    // ── 공개 API ──
 
     /** @param hPa 기압 (Android pressure 센서 단위 hPa) */
     fun onPressure(tMs: Long, hPa: Float) {
@@ -72,6 +79,9 @@ class HeightTracker {
         pressures.clear()
     }
 
+    // ── 내부 계산 ──
+
+    /** [fromMs]~[toMs] 기압 평균 (hPa). 그 구간에 값이 없으면 null */
     private fun mean(fromMs: Long, toMs: Long): Float? {
         var sum = 0.0
         var n = 0
@@ -90,11 +100,15 @@ class HeightTracker {
         private const val PA_PER_HPA = 100f
         /** 보러 오기가 충격 12초 전 ~ 20초 뒤를 보므로 그보다 넉넉히 기억한다 */
         const val KEEP_MS = 40_000L
+        /** [dropSince]: 충격 전 높이를 찾는 구간과 충격 후 평균 구간 */
         const val BEFORE_MS = 4_000L
         const val AFTER_MS = 700L
+
+        /** [dropSince]: 충격 전 구간을 이만큼씩 나눠 평균 낸다 */
         private const val BUCKET_MS = 500L
         /** 충격 바로 앞(넘어지는 중)은 "전 높이"에 넣지 않는다 */
         private const val GAP_MS = 300L
+        /** 마지막 기압 값이 이보다 오래됐으면 기압계가 멈춘 것으로 본다 */
         private const val LIVE_MS = 2_000L
     }
 }

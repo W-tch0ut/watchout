@@ -1,15 +1,14 @@
+// 🚗 로봇카 화면들 (#113·#124·#138·#139·#153).
+// CarScreen(연결 상자·명령 버튼·개발용 시험·최근 일), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
 package com.watchout.mobile.ui
 
-import com.watchout.mobile.car.CarUiState
-import androidx.compose.foundation.layout.ColumnScope
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,23 +16,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -43,10 +44,13 @@ import com.watchout.gesture.CarButton
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarLinkState
+import com.watchout.mobile.car.CarUiState
 import com.watchout.mobile.car.CarViewModel
 import com.watchout.mobile.car.PhoneBeacon
 import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.safety.SafetyPhrase
+
+// ── 화면 ──
 
 /**
  * 로봇카 화면 (본인 모드).
@@ -191,6 +195,8 @@ fun CarRequiredScreen(vm: CarViewModel) {
         CarFinder(state, vm)
     }
 }
+
+// ── 화면 조각 ──
 
 /** [로봇카 찾기] 버튼과 찾은 로봇카 목록. 누르면 연결한다 */
 @Composable

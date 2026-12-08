@@ -1,3 +1,6 @@
+// 서버 함수 부르기 (#113, #118): 공통 호출([CloudFunctions]), 펫 AI petChat([CloudPetBrain]),
+// 음성 받아쓰기 transcribe([CloudTranscriber]). 녹음은 저장하지 않는다.
+
 package com.watchout.mobile.chat
 
 import android.content.Context

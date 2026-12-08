@@ -1,3 +1,5 @@
+// 💬 채팅 화면 부품 (#113): 아이콘, 로봇카 프로필 사진, 말풍선 줄, "생각하는 중" 줄, 녹음 음파.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.animation.core.RepeatMode
@@ -47,9 +49,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 채팅 화면 부품 (#113): 카카오톡처럼 프로필 사진·말풍선·시각, "생각하는 중", 녹음 음파 */
+// ── 아이콘 ──
 
-
+/** SVG 경로 글자로 흰색 24dp 아이콘을 만든다 */
 private fun vector(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
     .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
     .build()
@@ -81,6 +83,8 @@ private val PawIcon: ImageVector by lazy {
     )
 }
 
+// ── 프로필 사진 ──
+
 /** 로봇카 프로필 사진. 정하지 않았으면 발바닥 그림 */
 @Composable
 fun PetAvatarView(image: ImageBitmap?, size: Dp = 40.dp) {
@@ -96,8 +100,11 @@ fun PetAvatarView(image: ImageBitmap?, size: Dp = 40.dp) {
     }
 }
 
+// ── 말풍선 ──
+
 private val TIME = SimpleDateFormat("a h:mm", Locale.KOREA)
 
+/** 말풍선 옆 시각 ("오후 3:05"). 시각을 모르면(0) 빈 글자 */
 fun chatTime(ms: Long): String = if (ms <= 0) "" else TIME.format(Date(ms))
 
 /** 말풍선 한 줄: 펫은 왼쪽(프로필·이름), 나는 오른쪽. 시각은 말풍선 옆 아래 */
@@ -176,6 +183,8 @@ private fun TimeText(ms: Long) {
         Text(t, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
     }
 }
+
+// ── 녹음 ──
 
 /**
  * 녹음 음파: 최근 소리 크기(0~1)를 막대로 그린다 (카카오톡·ChatGPT 음성 입력처럼).

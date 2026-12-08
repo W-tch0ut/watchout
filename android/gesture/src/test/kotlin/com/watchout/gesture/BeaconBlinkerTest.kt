@@ -1,3 +1,4 @@
+// BeaconBlinker 테스트: 250ms 깜빡임, 1초 3번 상한, 로봇카 도착하면 끄기(#105), 시간으로 안 끄기(#157·#172).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -113,7 +114,7 @@ class BeaconBlinkerTest {
         assertNull(BeaconBlinker.wireCmdOf("이상한 글자"))
     }
 
-    // ---------- 로봇카가 도착하면 끄기 (#105) ----------
+    // ── 로봇카가 도착하면 끄기 (#105) ──
 
     @Test
     fun `로봇카가 움직였다가 멈추면 끈다`() {
@@ -190,7 +191,7 @@ class BeaconBlinkerTest {
         assertTrue(b.active)
     }
 
-    // ---------- 시간으로 꺼지지 않음 (워치 #172, 폰 #157) ----------
+    // ── 시간으로 꺼지지 않음 (워치 #172, 폰 #157) ──
 
     @Test
     fun `끝나는 시간 없음이면 하루가 지나도 계속 깜빡인다`() {

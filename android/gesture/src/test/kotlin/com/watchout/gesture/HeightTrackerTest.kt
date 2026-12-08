@@ -1,3 +1,4 @@
+// HeightTracker 테스트: 기압계로 손목이 내려간 높이(dropSince·dropBetween)와 기압계 살아 있음 판단.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

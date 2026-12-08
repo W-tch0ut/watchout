@@ -1,3 +1,4 @@
+// WatchLink·CarScanner 테스트: 폰 ↔ 워치 메시지 만들기·읽기, 빛 신호 알림(#125), 로봇카 UDP 찾기.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

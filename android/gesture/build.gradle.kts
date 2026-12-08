@@ -1,6 +1,6 @@
-// 제스처 인식 로직만 담은 순수 Kotlin 모듈.
+// 워치 센서 판단(제스처·낙상·보러 오기)과 폰 ↔ 워치 ↔ 로봇카 메시지 규약을 담은 순수 Kotlin 모듈.
 // 안드로이드에 의존하지 않아서 PC(JVM)에서 바로 단위 테스트할 수 있다.
-// 워치 앱(:wear)과 나중에 만들 폰 앱(:mobile)이 이 모듈을 가져다 쓴다.
+// 워치 앱(:wear)과 폰 앱(:mobile)이 이 모듈을 가져다 쓴다.
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {

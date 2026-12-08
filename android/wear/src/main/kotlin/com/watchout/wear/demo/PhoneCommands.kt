@@ -1,3 +1,5 @@
+// 로봇카 명령을 폰으로 보내는 한 길 (제스처·버튼·음성 공용, #42).
+// 보내기 → 화면 기록 → 빛 신호 켜기/끄기(#102)를 늘 같은 순서로 한다.
 package com.watchout.wear.demo
 
 import android.content.Context

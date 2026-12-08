@@ -1,3 +1,6 @@
+// 보호자 모드 화면 조립 (#50, #113): 처음이면 보호자 튜토리얼, 아니면 🔔 알림 / 💬 채팅 / ⚙️ 설정 탭.
+// 연결된 가족(환자) 한 명에게 채팅을 묻고, 로봇카 이름·사진은 그 가족이 정한 것을 따른다.
+
 package com.watchout.mobile
 
 import androidx.compose.runtime.Composable
@@ -39,6 +42,8 @@ fun GuardianMode(
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+
+    // ── ViewModel · 돌보는 가족 ──
     val myName by rememberUpdatedState(user.shownName)
     val homeVm: GuardianHomeViewModel = viewModel(
         key = "home:$sessionKey",
@@ -59,6 +64,7 @@ fun GuardianMode(
     val petName by PetProfile.name.collectAsStateWithLifecycle()
     val petImage by PetProfile.image.collectAsStateWithLifecycle()
 
+    // ── 튜토리얼 ──
     // 처음이면 보호자 튜토리얼 (가족 연결 · 알림 · 채팅)
     val onboardingKey = "guardian:${user.uid}"
     var onboarded by remember(user.uid) { mutableStateOf(container.onboardingStore.isDone(onboardingKey)) }
@@ -68,6 +74,7 @@ fun GuardianMode(
     }
     val family: @Composable () -> Unit = { FamilySection(homeVm, nameOf) }
 
+    // ── 화면 ──
     if (!onboarded) {
         GuardianOnboardingScreen(linked = patientUid != null, family = family, onFinish = { setOnboarded(true) })
         return

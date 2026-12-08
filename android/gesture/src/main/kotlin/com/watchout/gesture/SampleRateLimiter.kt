@@ -1,3 +1,4 @@
+// 센서 값이 너무 자주 들어오면 일정 간격(워치 SensorStreamer는 18ms)으로 솎아낸다 (CLAUDE.md "제스처 데이터" 50Hz).
 package com.watchout.gesture
 
 /**

@@ -1,3 +1,5 @@
+// 공통 작은 화면: 불러오는 중, 모드 고르기 화면, 탭 맨 위 앱 이름 줄([AppTitle], 개발자 모드 숨은 버튼 #139).
+
 package com.watchout.mobile.ui
 
 import android.widget.Toast
@@ -85,6 +87,8 @@ fun RoleSelectScreen(
         }
     }
 }
+
+// ── 탭 맨 위 앱 이름 ──
 
 /**
  * 탭 화면 맨 위 줄: 앱 이름 (#113). 계정·[모드 바꾸기]·[로그아웃]은 두 모드 모두 ⚙️ 설정 탭에만 있다.

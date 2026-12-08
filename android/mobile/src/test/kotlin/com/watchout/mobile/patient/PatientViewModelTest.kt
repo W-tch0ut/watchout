@@ -1,3 +1,5 @@
+// [PatientViewModel] 테스트 (#50): 초대 코드, 테스트 응급 알림(알림·문자), 연결 끊기.
+
 package com.watchout.mobile.patient
 
 import com.watchout.mobile.MainDispatcherExtension

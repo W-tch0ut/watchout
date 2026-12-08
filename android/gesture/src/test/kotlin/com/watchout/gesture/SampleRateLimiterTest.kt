@@ -1,3 +1,4 @@
+// SampleRateLimiter 테스트: 첫 값은 늘 받고(예전 오버플로 버그), 간격보다 가까운 값은 버린다.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

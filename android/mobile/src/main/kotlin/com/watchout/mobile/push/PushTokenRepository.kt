@@ -1,3 +1,4 @@
+// 푸시 토큰 저장소 (#77). PushTokenRepository(약속)와 Firestore users/{uid}/pushTokens/{token} 구현.
 package com.watchout.mobile.push
 
 import com.google.firebase.firestore.FieldValue

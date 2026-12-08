@@ -1,15 +1,21 @@
+// 백업 데이터와 순서 (#110, #113): 백업 내용([BackupData])과 JSON 변환([BackupCodec]),
+// 워치 제스처 주고받기 약속([GestureTransfer]), 백업 만들기·불러오기·계정 초기화([BackupManager]).
+
 package com.watchout.mobile.backup
 
 import com.watchout.mobile.guardian.Guardian
 import com.watchout.mobile.guardian.GuardianRepository
 import com.watchout.mobile.guardian.GuardianValidation
 import com.watchout.mobile.guardian.GuardianValidator
+import com.watchout.mobile.profile.NameStore
 import com.watchout.mobile.sms.SmsSettings
 import com.watchout.mobile.sms.SmsSettingsStore
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+
+// ── 백업 내용과 JSON ──
 
 /**
  * 백업에 담는 것 (#110). 폰·워치를 바꿔도 옮길 수 있게.
@@ -76,6 +82,8 @@ object BackupCodec {
     }
 }
 
+// ── 워치 제스처 주고받기 ──
+
 /** 워치의 제스처를 통째로 받아 오고 넣는 길 (실제: Data Layer 메시지, 테스트: 가짜) */
 interface GestureTransfer {
     /** 워치의 제스처 파일 내용. 워치가 없거나 답이 없으면 null */
@@ -84,6 +92,8 @@ interface GestureTransfer {
     /** 워치의 제스처를 이것으로 바꾼다. "[]"이면 모두 지운다. 워치에 보냈으면 true */
     suspend fun importToWatch(json: String): Boolean
 }
+
+// ── 백업 만들기 · 불러오기 · 초기화 ──
 
 /** 불러오기 결과 (화면에 보여줄 요약) */
 data class RestoreResult(
@@ -109,7 +119,7 @@ class BackupManager(
     private val gestures: GestureTransfer,
     private val now: () -> Long = System::currentTimeMillis,
     /** 내 이름 저장소 (#113). 백업에 이름도 담고 되살린다 */
-    private val names: com.watchout.mobile.profile.NameStore? = null,
+    private val names: NameStore? = null,
 ) {
 
     /** 지금 데이터를 모아 비밀번호로 잠근 백업 파일 내용을 만든다 */
@@ -137,12 +147,22 @@ class BackupManager(
         val hasSms = data.sms.name.isNotBlank() || data.sms.address.isNotBlank() || data.sms.note.isNotBlank()
         if (hasSms) sms.save(data.sms)
 
+        val (added, skipped) = restoreGuardians(uid, data.guardians)
+
+        val gestureResult = data.gesturesJson?.let { gestures.importToWatch(it) }
+        val name = data.name?.let { NameStore.clean(it) }
+        if (name != null) names?.set(uid, name)
+        return RestoreResult(hasSms, added, skipped, gestureResult, nameRestored = name != null && names != null)
+    }
+
+    /** 지금 목록에 없는 번호만 더한다. (더한 수, 건너뛴 수) */
+    private suspend fun restoreGuardians(uid: String, backup: List<Guardian>): Pair<Int, Int> {
         val existing = guardians.observe(uid).first()
         val phones = existing.map { it.phone }.toMutableSet()
         var count = existing.size
         var added = 0
         var skipped = 0
-        for (g in data.guardians) {
+        for (g in backup) {
             if (g.phone in phones || count >= GuardianValidator.MAX_GUARDIANS) {
                 skipped++
                 continue
@@ -158,11 +178,7 @@ class BackupManager(
             count++
             added++
         }
-
-        val gestureResult = data.gesturesJson?.let { gestures.importToWatch(it) }
-        val name = data.name?.let { com.watchout.mobile.profile.NameStore.clean(it) }
-        if (name != null) names?.set(uid, name)
-        return RestoreResult(hasSms, added, skipped, gestureResult, nameRestored = name != null && names != null)
+        return added to skipped
     }
 
     /** 계정 초기화: 보호자 연락처·응급 문자·워치 제스처를 지운다 (로그인·역할은 그대로) */

@@ -1,3 +1,5 @@
+// 사용자 역할(모드) [UserRole]과 Firestore 값 변환, 역할 화면 오류 [ProfileError].
+
 package com.watchout.mobile.profile
 
 /**

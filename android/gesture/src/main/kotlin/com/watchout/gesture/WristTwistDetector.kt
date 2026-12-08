@@ -1,3 +1,6 @@
+// 손목 빠르게 두 번 돌리기 → 낙상 확인 "괜찮으세요?"를 화면 누르지 않고 끄기 (#141).
+// 한 축 70% 이상인 반 바퀴 4개가 같은 축에서 번갈아 1초 안, 하나하나 ≥ 7rad/s, 평균 ≥ 15rad/s.
+// 기준값은 CLAUDE.md "충격(낙상 의심) 감지"의 취소 규칙과 같아야 한다.
 package com.watchout.gesture
 
 import kotlin.math.abs
@@ -35,8 +38,12 @@ class WristTwistDetector(
         require(turnRadS >= minRadS) { "turnRadS는 minRadS 이상이어야 한다" }
     }
 
+    /** 끝난 반 바퀴 하나 */
     private data class Turn(val startMs: Long, val axis: Int, val positive: Boolean, val maxRadS: Float)
 
+    // ── 상태 ──
+
+    /** 이어지고 있는 반 바퀴들 (최대 [requiredTurns]개) */
     private val turns = ArrayDeque<Turn>()
 
     // 지금 반 바퀴
@@ -48,6 +55,8 @@ class WristTwistDetector(
 
     /** 지금까지 이어진 반 바퀴 수 (테스트·기록용) */
     val turnCount: Int get() = turns.size
+
+    // ── 공개 API ──
 
     /** 처음부터 다시 (물어보기가 끝났을 때) */
     fun reset() {
@@ -79,6 +88,8 @@ class WristTwistDetector(
         turnMax = max(turnMax, mag)
         return done
     }
+
+    // ── 내부 계산 ──
 
     /** 반 바퀴가 끝났다. 이어 붙이고, 넷이 차면 판단한다 */
     private fun endTurn(): Boolean {

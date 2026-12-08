@@ -1,3 +1,5 @@
+// 학습용 제스처 녹화 한 번(GestureRecording)과 그 CSV 파일 형식 (#41, CLAUDE.md "제스처 데이터").
+// CSV 쓰기·읽기, 파일 이름 `<제스처id>__yyyyMMdd-HHmmss-SSS.csv` 만들기·읽기.
 package com.watchout.gesture
 
 import java.time.Instant
@@ -8,7 +10,7 @@ import java.util.Locale
 /**
  * 학습용으로 녹화한 제스처 한 번.
  *
- * CSV 형식 (팀 합의 전 제안):
+ * CSV 형식 (CLAUDE.md "제스처 데이터"):
  * ```
  * # label=push,hand=LEFT,rate_hz=50,started_at=2026-11-27T10:15:30.120+09:00
  * timestamp_ms,ax,ay,az,gx,gy,gz
@@ -25,6 +27,9 @@ data class GestureRecording(
     val samples: List<SensorSample>,
     val rateHz: Int = 50,
 ) {
+    // ── 저장 ──
+
+    /** 녹화를 CSV 글자로 만든다 (위 형식) */
     fun toCsv(): String = buildString {
         val startedAt = DateTimeFormatter.ISO_OFFSET_DATE_TIME
             .format(Instant.ofEpochMilli(startedAtEpochMs).atZone(ZoneId.systemDefault()))
@@ -48,7 +53,10 @@ data class GestureRecording(
     }
 
     companion object {
+        /** CSV 헤더 줄 */
         const val HEADER = "timestamp_ms,ax,ay,az,gx,gy,gz"
+
+        // ── 읽기 ──
 
         /**
          * [toCsv]로 저장한 내용을 다시 읽는다. PC에서 녹화 파일을 분석하거나 학습할 때 쓴다.

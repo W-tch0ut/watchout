@@ -1,3 +1,4 @@
+// CheckInQueue 시험: 바쁠 때 보러 오기를 2분까지 기다렸다 보내기 (#141).
 package com.watchout.mobile.car
 
 import org.junit.jupiter.api.Assertions.assertEquals

@@ -1,3 +1,6 @@
+// 감지 서비스의 센서 쪽 (전용 스레드, #113). 센서 값마다 낙상 의심(FallDetector), 보러 오기(JoltDetector),
+// "괜찮으세요?" 중 손목 두 번 돌리기(WristTwistDetector), 내 제스처 비교(DtwMatcher)를 하고 결과를 메인 스레드로 알린다.
+// 개발자 모드에서는 기준값 맞추기용 요약을 logcat에 남긴다 (원본 값은 남기지 않음, #141).
 package com.watchout.wear.demo
 
 import android.content.Context
@@ -50,6 +53,8 @@ class DetectionPipeline(
         fun onTwistDismiss()
     }
 
+    // ── 상태 ──
+
     private val main = Handler(Looper.getMainLooper())
     private val streamer = SensorStreamer(context)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -60,6 +65,8 @@ class DetectionPipeline(
     @Volatile
     var running = false
         private set
+
+    // ── 감지기 ──
 
     private val segmenter = MotionSegmenter()
 
@@ -84,6 +91,8 @@ class DetectionPipeline(
     private var gesturesVersion = -1
     private var hand = WearingHand.LEFT
     private var lastHitMs = Long.MIN_VALUE / 2
+
+    // ── 시작·멈춤 (메인 스레드) ──
 
     /** 감지 시작 (메인 스레드). 찬 손 설정은 이때 한 번 읽는다 */
     fun start() {
@@ -126,18 +135,38 @@ class DetectionPipeline(
         main.post { if (running) block() }
     }
 
+    // ── 센서 값마다 (센서 스레드) ──
+
+    /** 순서: 낙상·보러 오기 → 충격 요약 → 움직임 요약 → 손목 두 번 돌리기 → 내 제스처 */
     private fun onSample(s: SensorSample) {
-        if (settings.fallOn) {
-            fallDetector.onSample(s)?.let { g -> postMain { listener.onFallSuspected(g) } }
-            // "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다 (#45, #141). 충격 뒤 17초 이상 지나서 나오므로,
-            // 같은 넘어짐으로 이미 "괜찮으세요?"(2.5초 뒤 시작)가 떴으면 그쪽이 맡는다 (로봇카에 두 번 요청하지 않게)
-            joltDetector.onSample(s)?.let { jolt ->
-                if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 %s %.1fg".format(jolt.reason, jolt.impactG))
-                postMain { if (DemoState.fall == null) listener.onJolt(jolt) }
-            }
-        }
-        // 큰 충격마다 요약(크기·가벼움·높이)을 logcat에 남긴다 (기준값 맞추기용, 원본 값은 남기지 않음)
-        // 화면 로그(🚗 화면)에는 개발자 모드일 때만 보여준다
+        if (settings.fallOn) checkFall(s)
+        probeImpact(s)
+        // 개발자 모드: 1초마다 움직임 요약을 logcat에 남긴다 ("가만히"·"큰 움직임" 기준 재기, #141). 원본 값은 남기지 않음
+        // 껐다 켜면 끊긴 사이를 한 구간으로 묶지 않게 처음부터 다시 센다
+        if (settings.devMode) motionProbe.onSample(s)?.let { Log.i("WatchOutMotion", it.toString()) } else motionProbe.reset()
+        checkTwist(s)
+        matchGesture(s)
+    }
+
+    /** 낙상 의심과 "보러 오기" */
+    private fun checkFall(s: SensorSample) {
+        fallDetector.onSample(s)?.let { g -> postMain { listener.onFallSuspected(g) } }
+        // "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다 (#45, #141). 충격 뒤 17초 이상 지나서 나오므로,
+        // 같은 넘어짐으로 이미 "괜찮으세요?"(2.5초 뒤 시작)가 떴으면 그쪽이 맡는다 (로봇카에 두 번 요청하지 않게)
+        joltDetector.onSample(s)?.let(::lookIn)
+    }
+
+    /** "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다. 낙상 처리 중이면 그쪽이 맡는다 */
+    private fun lookIn(jolt: JoltDetector.Jolt) {
+        if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 %s %.1fg".format(jolt.reason, jolt.impactG))
+        postMain { if (DemoState.fall == null) listener.onJolt(jolt) }
+    }
+
+    /**
+     * 큰 충격마다 요약(크기·가벼움·높이)을 logcat에 남긴다 (기준값 맞추기용, 원본 값은 남기지 않음).
+     * 화면 로그(🚗 화면)에는 개발자 모드일 때만 보여준다
+     */
+    private fun probeImpact(s: SensorSample) {
         impactProbe.onSample(s)?.let { sum ->
             // 2.5초 뒤 손목이 얼마나 내려가 있는지도 같이 남긴다 (기압계가 없으면 "높이 ?")
             val at = s.timestampMs
@@ -149,10 +178,10 @@ class DetectionPipeline(
                 if (settings.devMode) postMain { DemoState.log("· 충격 $line") }
             }, PROBE_HEIGHT_DELAY_MS)
         }
-        // 개발자 모드: 1초마다 움직임 요약을 logcat에 남긴다 ("가만히"·"큰 움직임" 기준 재기, #141). 원본 값은 남기지 않음
-        // 껐다 켜면 끊긴 사이를 한 구간으로 묶지 않게 처음부터 다시 센다
-        if (settings.devMode) motionProbe.onSample(s)?.let { Log.i("WatchOutMotion", it.toString()) } else motionProbe.reset()
-        // "괜찮으세요?"를 묻는 동안만 손목 두 번 돌리기를 본다
+    }
+
+    /** "괜찮으세요?"를 묻는 동안만 손목 두 번 돌리기를 본다 (#141) */
+    private fun checkTwist(s: SensorSample) {
         if (DemoState.fall?.phase == FallUi.Phase.ASKING) {
             if (twist.onSample(s)) {
                 if (settings.devMode) Log.i("WatchOutTwist", "두 번 돌리기 완료")
@@ -161,6 +190,10 @@ class DetectionPipeline(
         } else {
             twist.reset()
         }
+    }
+
+    /** 동작 하나가 끝날 때마다 "내 제스처"와 비교한다. 등록 중·낙상 처리 중에는 쉰다 */
+    private fun matchGesture(s: SensorSample) {
         if (DemoState.registering || DemoState.fall != null) return
         val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
         if (gesturesVersion != DemoState.gesturesVersion) {

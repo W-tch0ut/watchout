@@ -1,3 +1,4 @@
+// GestureViewModel 시험: 제스처 목록·등록 흐름·삭제 (#41).
 package com.watchout.mobile.gesture
 
 import com.watchout.gesture.CarCommand

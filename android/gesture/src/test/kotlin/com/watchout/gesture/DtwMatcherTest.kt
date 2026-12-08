@@ -1,3 +1,4 @@
+// DtwMatcher(내 제스처) 테스트: 등록·비교, 기준 거리 상한(가만히 있음), 화면 볼 때 넓히기(#141), 약한 동작 거르기.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

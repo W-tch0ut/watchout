@@ -1,3 +1,6 @@
+// 본인(환자) 첫 실행 튜토리얼 화면 (#110, #113): 단계 안내 + 실제 탭 화면 + 이전·건너뛰기·다음.
+// 첫 인사(백업 불러오기)와 워치 사용 고르기 단계 화면도 여기 있다.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -24,19 +27,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
 import com.watchout.mobile.backup.SettingsViewModel
 import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.onboarding.OnboardingFacts
 import com.watchout.mobile.onboarding.OnboardingRules
 import com.watchout.mobile.onboarding.OnboardingStep
+import kotlinx.coroutines.delay
 
 /**
  * 첫 실행 튜토리얼 (#110). 위에는 단계 안내, 가운데는 **실제 탭 화면**([content]), 아래는 이전·건너뛰기·다음.
@@ -61,6 +64,8 @@ fun OnboardingScreen(
     val (pos, total) = OnboardingRules.position(step, facts.usesWatch)
     val alreadySetUp = OnboardingRules.blocker(OnboardingStep.GUARDIANS, facts) == null &&
         OnboardingRules.blocker(OnboardingStep.SMS, facts) == null
+    // 다음 단계로, 마지막이면 끝내기 ([건너뛰기]와 [다음]이 같이 쓴다)
+    val goNext = { if (next == null) onFinish() else stepName = next.name }
 
     Scaffold(
         topBar = {
@@ -90,10 +95,10 @@ fun OnboardingScreen(
                         }
                         Spacer(Modifier.weight(1f))
                         if (OnboardingRules.canSkip(step)) {
-                            TextButton(onClick = { if (next == null) onFinish() else stepName = next.name }) { Text("건너뛰기") }
+                            TextButton(onClick = goNext) { Text("건너뛰기") }
                         }
                         Button(
-                            onClick = { if (next == null) onFinish() else stepName = next.name },
+                            onClick = goNext,
                             enabled = blocker == null,
                         ) { Text(if (next == null) "시작하기 🎉" else "다음") }
                     }
@@ -117,6 +122,9 @@ fun OnboardingScreen(
     }
 }
 
+// ── 단계 화면 (탭 화면을 쓰지 않는 단계) ──
+
+/** 첫 인사: 진행 순서, 이미 설정된 계정이면 바로 시작, 백업 불러오기 */
 @Composable
 private fun WelcomeStep(settingsVm: SettingsViewModel, alreadySetUp: Boolean, onFinish: () -> Unit) {
     Column(
@@ -163,7 +171,7 @@ private fun WatchStep(usesWatch: Boolean?, watch: WatchRepository, onChoose: (Bo
         while (usesWatch == true) {
             connected = watch.isWatchConnected()
             installed = connected == true && watch.isWatchAppInstalled()
-            delay(3_000)
+            delay(WATCH_CHECK_MS)
         }
     }
     Column(
@@ -213,3 +221,6 @@ private fun WatchStep(usesWatch: Boolean?, watch: WatchRepository, onChoose: (Bo
         }
     }
 }
+
+/** 워치 연결·앱 설치 상태를 다시 확인하는 간격 */
+private const val WATCH_CHECK_MS = 3_000L

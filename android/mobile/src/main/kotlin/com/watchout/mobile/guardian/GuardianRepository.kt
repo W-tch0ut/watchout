@@ -1,3 +1,5 @@
+// 보호자 연락처 저장소의 약속(인터페이스). 실제 구현은 Firestore, 테스트는 가짜 저장소.
+
 package com.watchout.mobile.guardian
 
 import kotlinx.coroutines.flow.Flow

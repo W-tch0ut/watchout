@@ -1,3 +1,6 @@
+// 로그인한 뒤의 화면 흐름 (#113): 이름 정하기 → 모드 고르기 → 본인([PatientMode]) / 보호자([GuardianMode]).
+// 계정마다 한 번 하는 일(채팅 기록 열기·푸시 주소·이름 맞추기)과 로그아웃 정리, 앱 이름 상태([AppNameState]).
+
 package com.watchout.mobile
 
 import androidx.activity.ComponentActivity
@@ -39,11 +42,14 @@ typealias NameOf = @Composable (uid: String, fallback: String) -> String
 fun SignedInApp(container: AppContainer, activity: ComponentActivity, current: AppUser, sessionKey: String) {
     val scope = rememberCoroutineScope()
 
+    // ── 계정마다 한 번 ──
+
     // 채팅 기록은 계정마다 따로 (#113)
     LaunchedEffect(current.uid) { ChatHub.useAccount(activity, current.uid) }
     // 가족 응급 푸시(#77): 로그인한 계정 아래에 이 폰의 푸시 주소를 저장한다
     LaunchedEffect(current.uid) { container.pushRegistrar.register(current.uid) }
 
+    // ── 로그아웃 ──
     val onSignOut: () -> Unit = {
         // 이 계정으로 돌던 것을 멈춘다 (같은 계정으로 다시 로그인해도 새로 시작하게)
         GuardianRelay.stopInbox()
@@ -56,6 +62,7 @@ fun SignedInApp(container: AppContainer, activity: ComponentActivity, current: A
         }
     }
 
+    // ── 모드 · 설정 · 이름 상태 ──
     val roleVm: RoleViewModel = viewModel(
         key = "role:$sessionKey",
         factory = RoleViewModel.factory(current.uid, container.profileRepository),
@@ -85,6 +92,7 @@ fun SignedInApp(container: AppContainer, activity: ComponentActivity, current: A
         live ?: fallback
     }
 
+    // ── 화면 고르기 ──
     when {
         roleState.isLoading || !name.checked -> LoadingScreen()
         name.value == null -> NameSetupScreen(
@@ -122,6 +130,11 @@ fun SignedInApp(container: AppContainer, activity: ComponentActivity, current: A
     }
 }
 
+// ── 앱 이름 상태 ──
+
+/** 서버 이름을 기다리는 최대 시간. 넘으면 이름 화면을 띄운다 */
+private const val REMOTE_NAME_WAIT_MS = 5_000L
+
 /**
  * 앱에서 쓰는 내 이름 (#113). 구글 계정 이름 대신 사용자가 정한다.
  * 폰에 없으면 서버 프로필의 이름을 먼저 보고(새 폰에서 로그인해도 다시 묻지 않게), 정한 이름은 서버에도 올린다
@@ -147,12 +160,13 @@ class AppNameState internal constructor(private val container: AppContainer, pri
     }
 }
 
+/** [AppNameState]를 만들고, 폰에 없으면 서버 이름을 받아 오고, 정한 이름은 서버에도 올린다 */
 @Composable
 private fun rememberAppName(container: AppContainer, uid: String): AppNameState {
     val state = remember(uid) { AppNameState(container, uid) }
     LaunchedEffect(uid) {
         if (state.value == null) {
-            val remote = withTimeoutOrNull(5_000) { container.profileRepository.observeName(uid).first() }
+            val remote = withTimeoutOrNull(REMOTE_NAME_WAIT_MS) { container.profileRepository.observeName(uid).first() }
             remote?.let { NameStore.clean(it) }?.let(state::save)
         }
         state.checked = true

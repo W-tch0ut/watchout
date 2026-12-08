@@ -1,3 +1,5 @@
+// [GuardianViewModel] 테스트 (#49): 연락처 추가·수정·삭제와 오류 안내.
+
 package com.watchout.mobile.guardian
 
 import com.watchout.mobile.MainDispatcherExtension

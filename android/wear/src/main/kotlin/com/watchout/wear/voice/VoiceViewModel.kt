@@ -1,3 +1,5 @@
+// 음성 명령 화면(#69, 개발자 모드)의 상태와 동작: 누르는 동안 듣기 → VoiceConversation으로 해석 → 명령 전송 + 진동.
+// 받아쓴 글자는 화면에만 보여 주고 로그·서버로 보내지 않는다.
 package com.watchout.wear.voice
 
 import android.app.Application

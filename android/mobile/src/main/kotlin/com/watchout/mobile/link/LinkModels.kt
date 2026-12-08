@@ -1,3 +1,5 @@
+// 환자 ↔ 보호자 연결에 쓰는 값들 (#50·#114·#138).
+// InviteCode(6자리 초대 코드 규칙), LinkedPatient·LinkedGuardian, LinkError(한국어 안내)·LinkException.
 package com.watchout.mobile.link
 
 import java.security.SecureRandom

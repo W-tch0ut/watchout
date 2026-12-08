@@ -1,3 +1,5 @@
+// 보호자 모드의 아래 탭 틀 (#113): 🔔 알림 / 💬 채팅 / ⚙️ 설정.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Box
@@ -21,7 +23,7 @@ enum class GuardianTab(val icon: String, val label: String) {
     SETTINGS("⚙️", "설정"),
 }
 
-/** 보호자 모드 첫 화면: 아래 탭으로 가족(연결·알림) / 채팅 / 설정을 오간다 */
+/** 보호자 모드 첫 화면: 아래 탭으로 알림 / 채팅 / 설정(연결된 가족 포함)을 오간다 */
 @Composable
 fun GuardianModeHome(content: @Composable (GuardianTab) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(GuardianTab.FAMILY) }

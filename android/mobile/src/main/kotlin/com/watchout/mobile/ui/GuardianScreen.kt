@@ -1,3 +1,6 @@
+// 본인(환자) 모드의 보호자 연락처 화면 (#49, #50, #114): 연락처 추가·수정·삭제, 초대 코드,
+// 테스트 응급 알림과 그 확인·결과 창. 문자 권한 묻기 도움 함수도 여기 있다.
+
 package com.watchout.mobile.ui
 
 import android.Manifest
@@ -15,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import com.watchout.mobile.safety.SafetyPhrase
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,13 +44,14 @@ import com.watchout.mobile.guardian.Guardian
 import com.watchout.mobile.guardian.GuardianEditor
 import com.watchout.mobile.guardian.GuardianValidator
 import com.watchout.mobile.guardian.GuardianViewModel
-import com.watchout.mobile.patient.EmergencyResult
 import com.watchout.mobile.link.InviteCode
+import com.watchout.mobile.patient.EmergencyResult
 import com.watchout.mobile.patient.InviteResult
 import com.watchout.mobile.patient.PatientViewModel
+import com.watchout.mobile.safety.SafetyPhrase
 
 /**
- * 본인(환자) 모드의 첫 화면.
+ * 본인(환자) 모드의 보호자 연락처 화면 (⚙️ 설정 → 👪 보호자 연락처, 튜토리얼 보호자 단계).
  * - 보호자 연락처 등록·수정·삭제 (#49)
  * - 연락처마다 [초대 코드]: 보호자 앱과 연결할 6자리 코드를 화면에 보여 준다. 문자는 보내지 않는다 (#50, #114)
  * - [테스트 응급 알림]: 보호자 앱 알림 + 보호자 번호로 실제 문자 + 119 시뮬레이션 (#50)
@@ -171,6 +174,8 @@ fun GuardianScreen(
     patient.emergency?.let { EmergencyResultDialog(it, guardians.size, onClose = patientVm::dismissEmergency) }
 }
 
+// ── 문자 권한 ──
+
 /**
  * 문자 권한이 있으면 바로 [action]을 하고, 없으면 먼저 물어본 뒤 한다.
  * 거절해도 [action]은 한다: ViewModel이 권한을 다시 확인해서 문자만 빼고 진행한다.
@@ -194,6 +199,8 @@ internal fun rememberSmsPermission(): (() -> Unit) -> Unit {
         }
     }
 }
+
+// ── 연락처 한 줄 ──
 
 @Composable
 private fun GuardianRow(
@@ -227,6 +234,8 @@ private fun GuardianRow(
         }
     }
 }
+
+// ── 창: 테스트 응급 알림 · 초대 코드 · 결과 · 추가/수정 ──
 
 @Composable
 private fun EmergencyConfirmDialog(guardianCount: Int, onSend: (moving: Boolean) -> Unit, onCancel: () -> Unit) {

@@ -1,3 +1,5 @@
+// 폰 → 워치로 보내는 유일한 길 (Wear OS Data Layer) (#105·#113).
+// send(한 번 보내는 메시지), putData(마지막 값을 남기는 데이터), 역할·로봇카 연결 상태 올리기.
 package com.watchout.mobile.car
 
 import android.content.Context

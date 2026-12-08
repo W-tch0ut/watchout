@@ -1,3 +1,5 @@
+// 응급 알림 한 건과 그 주변 값들 (#50).
+// AlertSource(누가 만들었나), AlertPhoto(작은 JPEG), EmergencyAlert·NewAlert, AlertError, AlertFormat(화면 글자).
 package com.watchout.mobile.alert
 
 import java.time.Instant
@@ -9,7 +11,7 @@ enum class AlertSource(val firestoreValue: String) {
     /** 환자 모드의 [테스트 응급 알림] 버튼 (로봇카 없이 데모) */
     TEST("test"),
 
-    /** 로봇카가 워치 충격 + 카메라 확인으로 쓰러짐을 확정 (다음 단계에서 연결) */
+    /** 로봇카가 워치 충격 + 카메라 확인으로 쓰러짐을 확정 ([com.watchout.mobile.emergency.RobotFallHandler], #78) */
     ROBOT("robot"),
     ;
 
@@ -68,8 +70,6 @@ data class NewAlert(
 enum class AlertError(val message: String) {
     SEND_FAILED("응급 알림을 저장하지 못했어요. 인터넷 연결을 확인해 주세요."),
     ACK_FAILED("확인 표시를 하지 못했어요. 다시 시도해 주세요."),
-    LOAD_FAILED("알림을 불러오지 못했어요."),
-    PHOTO_TOO_BIG("사진이 너무 커요."),
 }
 
 /** 화면에 보여줄 글자 만들기. 안드로이드에 기대지 않아서 PC에서 테스트할 수 있다. */

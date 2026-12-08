@@ -1,3 +1,5 @@
+// 💬 펫 채팅 탭 화면 (#113): 대화 목록, 글자 입력, 🎤 녹음 → 받아쓰기.
+
 package com.watchout.mobile.ui
 
 import android.Manifest
@@ -60,6 +62,8 @@ fun ChatScreen() {
     val listening by ChatHub.listening.collectAsStateWithLifecycle()
     val avatar by PetProfile.image.collectAsStateWithLifecycle()
     val petName by PetProfile.name.collectAsStateWithLifecycle()
+
+    // ── 글자 보내기 ──
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
@@ -106,6 +110,7 @@ fun ChatScreen() {
     }
     DisposableEffect(Unit) { onDispose { recorder.stopQuietly() } }
 
+    // ── 화면 ──
     val waiting = thinking || listening
     LaunchedEffect(messages.size, waiting) {
         val last = messages.size + (if (waiting) 1 else 0) - 1
@@ -133,7 +138,7 @@ fun ChatScreen() {
             } else {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it.take(200) },
+                    onValueChange = { input = it.take(INPUT_MAX) },
                     placeholder = { Text("메시지 입력") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -159,5 +164,11 @@ fun ChatScreen() {
     }
 }
 
+/** 음파 막대 수 */
 private const val WAVE_BARS = 28
+
+/** 음파를 새로 그리는 간격 */
 private const val WAVE_TICK_MS = 70L
+
+/** 입력 글자 수 상한 */
+private const val INPUT_MAX = 200

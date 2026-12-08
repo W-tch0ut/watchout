@@ -1,3 +1,4 @@
+// CarButtons 테스트: 모든 CarCommand에 버튼이 하나씩, 멈춰는 따로, 버튼 글자 규칙 (#137).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

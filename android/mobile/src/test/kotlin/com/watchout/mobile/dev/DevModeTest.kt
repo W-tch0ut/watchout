@@ -1,3 +1,4 @@
+// DevMode 시험: 제목 누르기 안내 문구 (#139).
 package com.watchout.mobile.dev
 
 import org.junit.jupiter.api.Assertions.assertEquals

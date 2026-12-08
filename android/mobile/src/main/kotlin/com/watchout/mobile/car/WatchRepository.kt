@@ -1,3 +1,5 @@
+// 폰 ↔ 워치 연결의 약속(WatchRepository)과 실제 구현(DataLayerWatchRepository).
+// 워치 연결·워치 앱 설치 확인(#113), 메시지 보내기, 제스처 목록 다시 읽기, 등록 진행 지우기.
 package com.watchout.mobile.car
 
 import android.content.Context

@@ -1,3 +1,5 @@
+// ChatEngine(펫 채팅 #113) 테스트: 낱말로 알아들으면 AI에 안 묻기, 오프라인 답장, 로봇카 미연결 안내,
+// 서버 명령 검사(fromWire), "어떤 물건?" 대답 (#138).
 package com.watchout.command
 
 import kotlinx.coroutines.test.runTest

@@ -1,7 +1,10 @@
+// 👪 보호자 탭의 갤럭시 워치 낙상 감지(SOS) 안내 카드 (#45). 닫으면 SamsungGuidePrefs에 기억한다.
 package com.watchout.mobile.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
@@ -12,14 +15,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.Row
-import androidx.compose.runtime.remember
-import android.content.Context
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -99,6 +100,8 @@ private fun GuideSection(title: String, body: String) {
         Text(body, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+// ── 닫았는지 기억 ──
 
 /** 갤럭시 낙상 감지 안내 카드를 닫았는지 (폰 안에 기억) */
 object SamsungGuidePrefs {

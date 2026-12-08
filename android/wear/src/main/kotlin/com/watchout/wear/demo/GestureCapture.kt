@@ -1,3 +1,5 @@
+// 내 제스처 등록의 시연 녹화 한 번: 센서 켜기 → 2.5초 녹화 → 동작 구간 찾기 → 모양(템플릿) 만들기.
+// 워치 혼자 등록(DemoViewModel)과 폰에서 시작한 등록(RemoteRegistrar)이 함께 쓴다.
 package com.watchout.wear.demo
 
 import android.content.Context

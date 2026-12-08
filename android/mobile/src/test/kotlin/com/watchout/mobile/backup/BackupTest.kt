@@ -1,3 +1,5 @@
+// 백업 테스트 (#110): 암호화·JSON 변환, 내보내기·불러오기(중복 번호·최대 인원), 계정 초기화.
+
 package com.watchout.mobile.backup
 
 import com.watchout.mobile.guardian.Guardian

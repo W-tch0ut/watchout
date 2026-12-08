@@ -1,3 +1,4 @@
+// MotionProbe(개발자 모드 측정 도구) 테스트: 1초 구간 요약과 낙상 "정지" 기준 비교.
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals

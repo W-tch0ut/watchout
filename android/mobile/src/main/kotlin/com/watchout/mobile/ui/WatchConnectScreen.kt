@@ -1,3 +1,4 @@
+// ✋ 제스처 탭을 덮는 "워치 연결하기" 안내 화면 (#139). Galaxy Wearable 열기·다시 확인·탭 숨기기.
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

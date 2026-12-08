@@ -1,3 +1,5 @@
+// 펫 채팅 기록을 Firestore `users/{uid}/chatMessages`에 올리고 되살리고 지운다 (#113).
+
 package com.watchout.mobile.chat
 
 import com.google.firebase.firestore.FirebaseFirestore
@@ -11,8 +13,14 @@ import kotlinx.coroutines.tasks.await
  * 한 줄 = 문서 하나, 키는 [ChatCodec] (보안 규칙 firebase/firestore.rules와 같아야 한다).
  */
 object ChatCloud {
+    /** 되살릴 최근 줄 수 */
     private const val RESTORE_LIMIT = 500L
+
+    /** 한 줄 글자 수 상한 (보안 규칙과 같게) */
     const val MAX_TEXT = 1000
+
+    /** 지울 때 한 번에 지우는 문서 수 (Firestore 묶음 쓰기 한도 500 안) */
+    private const val DELETE_BATCH = 400L
     private val db get() = FirebaseFirestore.getInstance()
     private fun col(uid: String) = db.collection("users").document(uid).collection("chatMessages")
 
@@ -32,7 +40,7 @@ object ChatCloud {
     suspend fun clear(uid: String) {
         runCatching {
             while (true) {
-                val docs = col(uid).limit(400).get().await().documents
+                val docs = col(uid).limit(DELETE_BATCH).get().await().documents
                 if (docs.isEmpty()) break
                 val batch = db.batch()
                 docs.forEach { batch.delete(it.reference) }

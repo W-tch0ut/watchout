@@ -1,3 +1,5 @@
+// 로그인 저장소의 약속(인터페이스). 실제 구현은 [FirebaseAuthRepository], 테스트는 가짜 저장소.
+
 package com.watchout.mobile.auth
 
 import kotlinx.coroutines.flow.StateFlow

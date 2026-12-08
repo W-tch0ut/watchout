@@ -1,3 +1,5 @@
+// 폰(💬 채팅·🚗 로봇카 탭 버튼)에서 로봇카로 명령을 보내는 한 길 (#124·#125·#148).
+// 보낸 뒤 워치에 빛 신호 알림을 보내고, 받은 워치가 없으면 폰 빛 신호(PhoneBeacon)를 켠다.
 package com.watchout.mobile.car
 
 import android.content.Context

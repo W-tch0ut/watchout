@@ -1,3 +1,4 @@
+// SafetyPhrase 시험: 따라 쓸 문장과 비교 규칙 (#113).
 package com.watchout.mobile.safety
 
 import com.watchout.mobile.guardian.Guardian

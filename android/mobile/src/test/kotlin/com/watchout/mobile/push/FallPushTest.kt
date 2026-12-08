@@ -1,3 +1,4 @@
+// FallPush 시험: FCM data 읽기와 알림 글자 (#77).
 package com.watchout.mobile.push
 
 import org.junit.jupiter.api.Assertions.assertEquals

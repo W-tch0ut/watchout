@@ -1,3 +1,6 @@
+// 버튼을 누르고 말하는 한 번 한 번을 잇는 대화 상태 (#69, #138).
+// 중간 받아쓰기에서 멈춤은 한 번만 보내기, "어떤 물건?" 뒤 1분 안의 짧은 대답만 물건으로 받기.
+// 워치 음성(VoiceViewModel)과 펫 채팅(ChatEngine)이 같이 쓴다.
 package com.watchout.command
 
 /**
@@ -20,6 +23,8 @@ package com.watchout.command
  */
 class VoiceConversation(private val now: () -> Long = System::currentTimeMillis) {
 
+    // ── 상태 ──
+
     /** "어떤 물건?"을 물은 시각. 대답을 기다리지 않으면 null */
     private var askedAtMs: Long? = null
 
@@ -29,6 +34,8 @@ class VoiceConversation(private val now: () -> Long = System::currentTimeMillis)
 
     /** 이번 한 마디에서 이미 stop을 보냈는가 */
     private var stopSentThisTurn = false
+
+    // ── 공개 API ──
 
     /** 버튼을 눌러 새로 듣기 시작할 때 부른다. */
     fun startTurn() {

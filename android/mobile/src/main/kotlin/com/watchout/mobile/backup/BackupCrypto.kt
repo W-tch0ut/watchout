@@ -1,3 +1,5 @@
+// 백업 파일을 사용자 비밀번호로 잠그고 여는 암호화 (#110, PBKDF2 + AES-256-GCM).
+
 package com.watchout.mobile.backup
 
 import org.json.JSONException

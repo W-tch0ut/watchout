@@ -1,3 +1,4 @@
+// 워치 앱의 알림 채널 id와 알림 id 목록. 겹치면 서로 덮으니 새 알림은 여기에 겹치지 않게 추가한다.
 package com.watchout.wear.demo
 
 /**

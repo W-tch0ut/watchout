@@ -1,3 +1,5 @@
+// 테스트 도우미: 가속도 크기와 손목 높이(→ 기압)를 정하는 가짜 시간 흐름 (20ms 간격).
+// HeightTracker·FallDetector·JoltDetector 테스트가 원본 센서 데이터 대신 쓴다.
 package com.watchout.gesture
 
 /**
@@ -11,8 +13,10 @@ class BaroTimeline(startHeightM: Float = 0.8f) {
     var heightM = startHeightM
     val steps = mutableListOf<Step>()
 
-    /** [ms] 동안 가속도 [accelG], 높이는 [toHeightM]까지 고르게 바뀐다 (null이면 그대로) */
-    /** @param tilted true면 손목이 90° 돌아간 자세 (중력이 X축으로). 넘어진 뒤 손목 방향이 바뀐 것을 흉내 낸다 */
+    /**
+     * [ms] 동안 가속도 [accelG], 높이는 [toHeightM]까지 고르게 바뀐다 (null이면 그대로)
+     * @param tilted true면 손목이 90° 돌아간 자세 (중력이 X축으로). 넘어진 뒤 손목 방향이 바뀐 것을 흉내 낸다
+     */
     fun hold(ms: Long, accelG: Float, toHeightM: Float? = null, gyro: Float = 0f, tilted: Boolean = false) {
         val from = heightM
         val to = toHeightM ?: heightM

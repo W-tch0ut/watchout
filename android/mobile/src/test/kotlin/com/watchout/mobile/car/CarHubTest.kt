@@ -1,3 +1,4 @@
+// CarHub 시험: 로봇카 status 문구를 기록에 남기는 규칙 (#142).
 package com.watchout.mobile.car
 
 import org.junit.jupiter.api.Assertions.assertEquals

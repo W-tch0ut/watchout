@@ -29,7 +29,17 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+# ── 설정 ──────────────────────────────────────────────
+
 GRAVITY = 9.81
+
+# 삼성 "HR Raw Sensor"는 정수(광센서 원시 값)를 float 배열에 비트 그대로 넣어서 보낸다.
+# 실수로 읽으면 2.9e-39 같은 아주 작은 수가 되므로, 비트를 int32로 다시 풀어야 한다.
+# 팀 워치(SM-R935N)에서 확인: 채널 1~5가 광센서 값으로 크게 변한다.
+# 2097152(2^21)는 "값 없음" 표시다.
+PPG_CHANNEL = 1
+PPG_EMPTY = 2_097_152
+
 
 # 유니버설 제스처 "동작 → 제스처" 대응. 팀 워치(SM-R935N)의 설정에서 확인한 값이다.
 #   엄지 검지 맞대기 → 다음 항목, 두 번 맞대기 → 이전 항목, 주먹 쥐기 → 한 번 누르기,
@@ -54,6 +64,9 @@ _ACTIVATION_RE = re.compile(
 Sample = tuple[int, tuple[float, ...]]  # (epoch_ms, 값들)
 
 
+# ── 데이터 ────────────────────────────────────────────
+
+
 @dataclass(frozen=True)
 class SamsungEvent:
     """삼성이 제스처를 인식한 순간 하나."""
@@ -75,6 +88,9 @@ class WindowStats:
     peak_acc_dev: float  # |가속도 크기 - 중력| 최댓값 (m/s²)
     acc_axis_range: tuple[float, float, float]  # 축별 (최대 - 최소)
     ppg_range: float | None  # 심박 원시 신호 채널 PPG_CHANNEL의 (최대 - 최소). 기록 안 했으면 None
+
+
+# ── 워치 로그 읽기 ────────────────────────────────────
 
 
 def parse_logcat(
@@ -126,6 +142,9 @@ def count_unmapped_actions(
     return counts
 
 
+# ── 세션 파일 읽기·자르기 ─────────────────────────────
+
+
 def parse_session(lines: Iterable[str]) -> dict[str, list[Sample]]:
     """세션 파일(`epoch_ms,sensor,값...`)을 센서별 시간순 목록으로 읽는다."""
     out: dict[str, list[Sample]] = {}
@@ -153,6 +172,9 @@ def cut_window(
     return [s for s in samples if start <= s[0] <= end]
 
 
+# ── 구간 요약 ─────────────────────────────────────────
+
+
 def window_stats(
     event: SamsungEvent,
     session: dict[str, list[Sample]],
@@ -177,14 +199,6 @@ def window_stats(
         acc_axis_range=_axis(lambda i: max(v[i] for _, v in acc) - min(v[i] for _, v in acc)),
         ppg_range=_ppg_range(ppg),
     )
-
-
-# 삼성 "HR Raw Sensor"는 정수(광센서 원시 값)를 float 배열에 비트 그대로 넣어서 보낸다.
-# 실수로 읽으면 2.9e-39 같은 아주 작은 수가 되므로, 비트를 int32로 다시 풀어야 한다.
-# 팀 워치(SM-R935N)에서 확인: 채널 1~5가 광센서 값으로 크게 변한다.
-# 2097152(2^21)는 "값 없음" 표시다.
-PPG_CHANNEL = 1
-PPG_EMPTY = 2_097_152
 
 
 def decode_ppg(value: float) -> int:
@@ -219,6 +233,9 @@ def summarize(stats: list[WindowStats]) -> str:
     return "\n".join(rows)
 
 
+# ── 구간 저장 ─────────────────────────────────────────
+
+
 def write_window(
     out_dir: Path,
     event: SamsungEvent,
@@ -249,6 +266,9 @@ def write_window(
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+# ── 실행 ──────────────────────────────────────────────
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -307,6 +327,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         print(f"구간 {len(stats)}개를 {args.out} 에 저장했습니다.")
     return 0
+
+
+# ── 내부 도우미 ───────────────────────────────────────
 
 
 def _read_lines(path: Path) -> list[str]:

@@ -1,3 +1,5 @@
+// 폰 빛 신호 화면 (#148·#153). PhoneBeacon이 켜져 있는 동안 앱 맨 위를 흰/검으로 깜빡이고,
+// 누르면 끄고 로봇카에 멈춤을 보낸다(테스트는 끄기만). 떠 있는 동안 화면 켜짐·밝기 최대.
 package com.watchout.mobile.ui
 
 import android.view.WindowManager

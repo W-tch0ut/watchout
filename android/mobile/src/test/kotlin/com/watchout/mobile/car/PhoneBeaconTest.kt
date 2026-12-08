@@ -1,3 +1,4 @@
+// PhoneBeacon 시험: 폰 빛 신호를 켜고 끄는 규칙 (#148·#153·#157).
 package com.watchout.mobile.car
 
 import com.watchout.gesture.BeaconBlinker

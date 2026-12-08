@@ -1,3 +1,5 @@
+// 보호자 연락처 화면의 두뇌 (#49): 목록 구독, 추가·수정 창([GuardianEditor]), 저장·삭제.
+
 package com.watchout.mobile.guardian
 
 import androidx.lifecycle.ViewModel
@@ -35,6 +37,8 @@ class GuardianViewModel(
     private val repo: GuardianRepository,
 ) : ViewModel() {
 
+    // ── 상태 ──
+
     private val _listError = MutableStateFlow<GuardianError?>(null)
 
     /** 목록 불러오기·삭제 실패 안내 */
@@ -49,6 +53,8 @@ class GuardianViewModel(
 
     private val _editor = MutableStateFlow<GuardianEditor?>(null)
     val editor: StateFlow<GuardianEditor?> = _editor.asStateFlow()
+
+    // ── 추가·수정 창 ──
 
     fun startAdd() {
         if (guardians.value.size >= GuardianValidator.MAX_GUARDIANS) {
@@ -77,9 +83,7 @@ class GuardianViewModel(
         _editor.value = null
     }
 
-    fun dismissListError() {
-        _listError.value = null
-    }
+    // ── 저장 · 삭제 ──
 
     /** 입력값 검사 → 통과하면 저장 → 성공하면 창 닫기 */
     fun save() {
@@ -116,6 +120,10 @@ class GuardianViewModel(
                 _listError.value = GuardianError.DELETE_FAILED
             }
         }
+    }
+
+    fun dismissListError() {
+        _listError.value = null
     }
 
     companion object {

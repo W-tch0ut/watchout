@@ -1,3 +1,5 @@
+// 규칙 기반 제스처 인식의 이름표와 결과 모양: Gesture(제스처 목록), GestureResult(인식 결과),
+// GestureFeatures(판단 근거 특징값), Vec3(축 3개 값). 인식 자체는 GestureRecognizer.kt.
 package com.watchout.gesture
 
 /**

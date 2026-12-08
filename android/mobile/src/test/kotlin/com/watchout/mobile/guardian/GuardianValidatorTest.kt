@@ -1,3 +1,5 @@
+// [GuardianValidator] 테스트 (#49): 연락처 입력 검사와 전화번호 정리.
+
 package com.watchout.mobile.guardian
 
 import org.junit.jupiter.api.Assertions.assertEquals

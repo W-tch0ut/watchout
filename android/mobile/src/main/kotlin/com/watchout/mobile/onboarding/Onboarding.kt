@@ -1,3 +1,6 @@
+// 본인(환자) 첫 실행 튜토리얼 (#110, #113): 단계([OnboardingStep]), 넘어갈 수 있는지 규칙([OnboardingRules]),
+// 튜토리얼 완료·워치 사용 여부 저장([OnboardingStore], [PrefsOnboardingStore]).
+
 package com.watchout.mobile.onboarding
 
 import android.content.Context

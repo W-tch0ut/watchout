@@ -1,3 +1,4 @@
+// InviteCode 시험: 6자리 코드 만들기·정리·만료·바꾸기 (#50·#138).
 package com.watchout.mobile.link
 
 import org.junit.jupiter.api.Assertions.assertEquals

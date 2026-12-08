@@ -1,3 +1,5 @@
+// 사용자가 등록한 "내 제스처"를 워치 안 파일(custom_gestures.json)에 저장한다.
+// 읽기·쓰기·추가·삭제, 폰 백업용 내보내기/불러오기(#110). 모양(템플릿)만 저장하고 센서 원본은 저장하지 않는다.
 package com.watchout.wear.demo
 
 import android.content.Context
@@ -15,10 +17,22 @@ class CustomGestureStore(context: Context) {
 
     private val file = File(context.filesDir, "custom_gestures.json")
 
+    // ── 읽기·쓰기 ──
+
     fun load(): List<CustomGesture> {
         if (!file.exists()) return emptyList()
         return parse(file.readText()) ?: emptyList()
     }
+
+    fun save(gestures: List<CustomGesture>) {
+        file.writeText(toJson(gestures, digits = null))
+    }
+
+    fun add(gesture: CustomGesture) = save(load().filterNot { it.id == gesture.id } + gesture)
+
+    fun delete(id: String) = save(load().filterNot { it.id == id })
+
+    // ── 백업 (#110) ──
 
     /** 백업용으로 제스처 전체를 JSON으로 (#110). 소수점 4자리로 줄여 폰에 보낼 메시지 크기를 줄인다 */
     fun exportJson(): String = toJson(load(), digits = 4)
@@ -32,6 +46,8 @@ class CustomGestureStore(context: Context) {
         save(list)
         return list.size
     }
+
+    // ── JSON 변환 ──
 
     private fun parse(text: String): List<CustomGesture>? {
         return runCatching {
@@ -54,10 +70,6 @@ class CustomGestureStore(context: Context) {
         }.getOrNull()
     }
 
-    fun save(gestures: List<CustomGesture>) {
-        file.writeText(toJson(gestures, digits = null))
-    }
-
     /** @param digits 소수점 자리수 (null이면 그대로) */
     private fun toJson(gestures: List<CustomGesture>, digits: Int?): String {
         val scale = digits?.let { Math.pow(10.0, it.toDouble()) }
@@ -78,8 +90,4 @@ class CustomGestureStore(context: Context) {
         }
         return arr.toString()
     }
-
-    fun add(gesture: CustomGesture) = save(load().filterNot { it.id == gesture.id } + gesture)
-
-    fun delete(id: String) = save(load().filterNot { it.id == id })
 }

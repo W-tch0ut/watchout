@@ -1,3 +1,6 @@
+// 보호자 모드의 두뇌 (#50): 연결된 가족과 가족별 응급 알림을 실시간으로 합치고,
+// 초대 코드로 가족 연결, 알림 확인, 연결 끊기를 한다.
+
 package com.watchout.mobile.family
 
 import androidx.lifecycle.ViewModel
@@ -82,6 +85,8 @@ class GuardianHomeViewModel(
 
     private val _state = MutableStateFlow(GuardianHomeUiState())
     val state: StateFlow<GuardianHomeUiState> = _state.asStateFlow()
+
+    // ── 가족 · 알림 구독 ──
 
     init {
         linkRepo.observePatients(uid)

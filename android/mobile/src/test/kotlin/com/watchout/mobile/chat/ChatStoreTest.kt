@@ -1,3 +1,5 @@
+// [ChatStore] 테스트 (#113): 채팅 기록 저장·읽기·최대 줄 수·깨진 파일.
+
 package com.watchout.mobile.chat
 
 import com.watchout.command.ChatMessage

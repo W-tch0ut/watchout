@@ -1,3 +1,6 @@
+// 연결 문지기 (#139): 로봇카 연결 전에는 앱 전체를 막고([CarGate]), 워치가 없으면 ✋ 탭을 막는다([TabGate]).
+// 안드로이드에 의존하지 않아 JUnit으로 시험한다.
+
 package com.watchout.mobile.ui
 
 import com.watchout.gesture.LinkState

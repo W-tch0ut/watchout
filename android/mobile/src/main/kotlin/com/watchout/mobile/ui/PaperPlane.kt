@@ -1,3 +1,4 @@
+// 종이비행기(보내기) 아이콘 하나. 채팅 화면의 보내기 버튼이 쓴다.
 package com.watchout.mobile.ui
 
 import androidx.compose.ui.graphics.Color

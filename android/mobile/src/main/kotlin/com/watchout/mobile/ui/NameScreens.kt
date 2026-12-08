@@ -1,3 +1,5 @@
+// 앱 이름 화면 (#113): 처음 로그인 뒤 이름 정하기([NameSetupScreen])와 설정의 이름 수정 창.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

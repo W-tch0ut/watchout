@@ -1,3 +1,5 @@
+// 문장을 똑같이 따라 써야 눌리는 확인 창 (#113): 보호자 삭제·로봇카 끊기·계정 초기화에 쓴다.
+
 package com.watchout.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement

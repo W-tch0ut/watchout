@@ -1,3 +1,4 @@
+// SmsMessages 시험: 휴대폰 번호 검사, 응급 문자 문구 (#50).
 package com.watchout.mobile.sms
 
 import org.junit.jupiter.api.Assertions.assertFalse

@@ -1,3 +1,5 @@
+// 워치 센서 읽기: 가속도·자이로 50Hz를 SensorSample로 묶고, 기압·착용 여부·심박 광센서(PPG)도 같이 넘긴다.
+// 감지 서비스(DetectionPipeline), 제스처 등록(GestureCapture), 개발 도구가 함께 쓴다 (#41, #45, #141).
 package com.watchout.wear
 
 import android.content.Context

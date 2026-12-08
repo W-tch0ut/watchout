@@ -1,3 +1,5 @@
+// 같은 Wi-Fi에서 로봇카 찾기 (#34 UDP 47474 방송 듣기).
+// CarFinder(약속, 테스트는 가짜)와 WifiCarFinder(찾는 동안만 MulticastLock을 잡고 CarScanner로 듣기).
 package com.watchout.mobile.car
 
 import android.content.Context

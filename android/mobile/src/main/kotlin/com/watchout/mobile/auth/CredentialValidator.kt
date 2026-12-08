@@ -1,3 +1,5 @@
+// 이메일·비밀번호를 서버에 보내기 전에 앱에서 먼저 검사하는 규칙 (순수 함수).
+
 package com.watchout.mobile.auth
 
 /**

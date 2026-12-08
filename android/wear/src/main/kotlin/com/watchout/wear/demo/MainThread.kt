@@ -1,3 +1,4 @@
+// 화면(메인) 스레드 도움 함수: onMain(다른 스레드에서 DemoState를 바꿀 때)과 isMainThread.
 package com.watchout.wear.demo
 
 import android.os.Handler

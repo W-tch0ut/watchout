@@ -1,3 +1,6 @@
+// 로그인 관련 데이터: 로그인한 사용자([AppUser]), 오류와 한국어 안내([AuthError]),
+// Firebase 오류 코드 → [AuthError] 변환([AuthErrorMapper], 순수 함수라 PC에서 테스트).
+
 package com.watchout.mobile.auth
 
 /** 로그인한 사용자. 화면에 필요한 최소 정보만 담는다. */

@@ -1,3 +1,4 @@
+// SmsTemplate·SmsViewModel 시험: 문자 본문 모양, 설정 고치기·저장 (#78).
 package com.watchout.mobile.sms
 
 import org.junit.jupiter.api.Assertions.assertEquals

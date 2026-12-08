@@ -1,3 +1,6 @@
+// 본인(환자) 모드의 "연결 + 응급" 두뇌 (#50, #113, #114): 보호자 초대 코드 만들기, 연결 끊기,
+// 테스트 응급 알림(앱 알림 + 문자 + 119 시뮬레이션), 보호자 삭제 알림 문자.
+
 package com.watchout.mobile.patient
 
 import androidx.lifecycle.ViewModel
@@ -95,6 +98,8 @@ class PatientViewModel(
             .launchIn(viewModelScope)
     }
 
+    // ── 초대 코드 ──
+
     /** 보호자 연락처 [guardian] 앞으로 초대 코드를 만들어 화면에 보여 준다. 문자는 보내지 않는다. */
     fun createInvite(guardian: Guardian) {
         val guardianId = guardian.id ?: return
@@ -112,6 +117,8 @@ class PatientViewModel(
             }
         }
     }
+
+    // ── 테스트 응급 알림 ──
 
     /**
      * [테스트 응급 알림]. 로봇카가 쓰러짐을 확정한 상황을 흉내 낸다.
@@ -147,21 +154,10 @@ class PatientViewModel(
         }
     }
 
+    // ── 연결 끊기 · 삭제 알림 ──
+
     /** 이 연락처([guardianId])로 연결된 보호자 계정과의 연결을 모두 끊는다. 연락처를 지울 때도 부른다. */
-    fun unlink(guardianId: String) {
-        val targets = _state.value.linkedGuardians.filter { it.guardianId == guardianId }
-        viewModelScope.launch {
-            targets.forEach { target ->
-                try {
-                    linkRepo.removeGuardianLink(uid, target.guardianUid)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    _state.update { it.copy(errorMessage = LinkError.UNLINK_FAILED.message) }
-                }
-            }
-        }
-    }
+    fun unlink(guardianId: String) = removeLinks(_state.value.linkedGuardians.filter { it.guardianId == guardianId })
 
     /** 보호자 연락처를 지운 뒤, 그 보호자에게 언제 지웠는지 문자로 알린다 (#113 삭제 안전장치) */
     fun notifyRemoved(guardian: Guardian) {
@@ -169,8 +165,20 @@ class PatientViewModel(
     }
 
     /** 연결된 보호자 계정을 모두 끊는다 (계정 초기화, #113). 연락처를 지워도 연결은 따로 남아 있어서 */
-    fun unlinkAll() {
-        val targets = _state.value.linkedGuardians
+    fun unlinkAll() = removeLinks(_state.value.linkedGuardians)
+
+    // ── 창 닫기 ──
+
+    fun dismissInvite() = _state.update { it.copy(invite = null) }
+
+    fun dismissEmergency() = _state.update { it.copy(emergency = null) }
+
+    fun dismissError() = _state.update { it.copy(errorMessage = null) }
+
+    // ── 내부 도움 함수 ──
+
+    /** 보호자 계정 연결들을 끊는다. 하나가 실패해도 나머지는 끊고, 실패하면 안내한다 */
+    private fun removeLinks(targets: List<LinkedGuardian>) {
         viewModelScope.launch {
             targets.forEach { target ->
                 try {
@@ -183,12 +191,6 @@ class PatientViewModel(
             }
         }
     }
-
-    fun dismissInvite() = _state.update { it.copy(invite = null) }
-
-    fun dismissEmergency() = _state.update { it.copy(emergency = null) }
-
-    fun dismissError() = _state.update { it.copy(errorMessage = null) }
 
     /** 권한이 없거나 보내다 실패하면 false. 번호·내용은 로그에 남기지 않는다. */
     private fun trySms(phone: String, text: String): Boolean {

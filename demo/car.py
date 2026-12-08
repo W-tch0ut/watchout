@@ -1,6 +1,6 @@
-"""WatchOut 데모 로봇카 (PC에서 실행).
+"""PC 데모 로봇카: 진짜 로봇카 대신 PC가 로봇카 역할을 한다 (#34, #78, #126).
 
-진짜 로봇카 대신 PC가 로봇카 역할을 한다. 폰·워치 데모를 로봇카 없이 끝까지 보여주기 위한 것이다.
+폰·워치 데모를 로봇카 없이 끝까지 보여주기 위한 것이다. 메시지 형식은 demo/protocol.py를 따른다.
 
 1. MQTT 브로커를 연다 (포트 1883).
 2. 같은 Wi-Fi에 "나 여기 있어요"를 1초마다 방송한다 → 폰 앱의 '로봇카 찾기'에 나타난다.
@@ -12,6 +12,7 @@
 실행 (저장소 폴더에서):
     demo\\.venv\\Scripts\\python -m demo.car
     demo\\.venv\\Scripts\\python -m demo.car --vision ask   # 쓰러짐 확인을 직접 y/n
+    demo\\.venv\\Scripts\\python -m demo.car --vision deny  # 늘 '쓰러지지 않음'
 
 처음 실행하면 Windows 방화벽이 Python의 네트워크 허용을 물어본다. '허용'해야 폰이 접속할 수 있다.
 """
@@ -34,9 +35,14 @@ from demo import protocol
 from demo.alert import Profile, compose_message, is_blocked
 from demo.outbox import save_to_outbox
 
+# ── 설정 ──────────────────────────────────────────────
+
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
 MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
+
+
+# ── 도우미 (로그·주소·설정 파일·방송) ──────────────────
 
 
 def log(msg: str) -> None:
@@ -71,6 +77,9 @@ def announce_forever(car_id: str, name: str, host: str, port: int, stop: threadi
                 except OSError:
                     pass
             stop.wait(1.0)
+
+
+# ── 카메라 (사진은 이 PC 안에만) ──────────────────────
 
 
 def capture_photo(path: Path) -> Path | None:
@@ -114,7 +123,12 @@ def small_jpeg(path: Path | None) -> bytes | None:
     return buf.tobytes() if ok else None
 
 
+# ── 데모 로봇카 ──────────────────────────────────────
+
+
 class DemoCar:
+    """MQTT로 폰과 이야기하는 가짜 로봇카: 명령은 화면에 보여 주고, 낙상 의심은 확인해서 답한다."""
+
     def __init__(self, args: argparse.Namespace, config: dict):
         self.args = args
         self.config = config
@@ -243,6 +257,9 @@ class DemoCar:
             confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg
         )
         self.client.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
+
+
+# ── 실행 ──────────────────────────────────────────────
 
 
 async def run(args: argparse.Namespace) -> None:

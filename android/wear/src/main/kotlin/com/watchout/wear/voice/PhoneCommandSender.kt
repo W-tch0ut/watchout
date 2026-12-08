@@ -1,3 +1,5 @@
+// 음성 명령(RobotCommand)을 source:"voice"를 붙여 폰으로 보낸다 → 폰이 로봇카에 전달 (#42, #69).
+// 실제 보내기·화면 기록·빛 신호는 demo.PhoneCommands가 제스처 명령과 같은 길로 한다.
 package com.watchout.wear.voice
 
 import android.content.Context

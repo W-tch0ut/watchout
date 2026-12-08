@@ -1,3 +1,5 @@
+// 모드(본인/보호자) 고르기의 상태([RoleUiState])와 두뇌([RoleViewModel]).
+
 package com.watchout.mobile.profile
 
 import androidx.lifecycle.ViewModel
@@ -38,7 +40,7 @@ data class RoleUiState(
 
 /**
  * 로그인한 사용자([uid]) 한 명의 모드(본인/보호자)를 정하는 "두뇌".
- * 저장된 역할을 실시간으로 받아서, MainActivity가 어떤 화면을 그릴지 정하게 한다.
+ * 저장된 역할을 실시간으로 받아서, SignedInApp이 어떤 화면을 그릴지 정하게 한다.
  */
 class RoleViewModel(
     private val uid: String,
