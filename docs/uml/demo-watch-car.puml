@@ -49,6 +49,10 @@ package "com.watchout.wear.demo" {
         + start(): Unit
         + stop(): Unit
         - onSample(s: SensorSample): Unit
+        - checkFall(s: SensorSample): Unit
+        - probeImpact(s: SensorSample): Unit
+        - checkTwist(s: SensorSample): Unit
+        - matchGesture(s: SensorSample): Unit
     }
     class FallFlow {
         - checkInAt: Long?
@@ -109,9 +113,18 @@ package "com.watchout.wear.demo" {
     }
     class PhoneLink <<object>> {
         + sendToPhone(context: Context, path: String, text: String): Unit
-        + publishGestures(context: Context): Unit
-        + applyStatus(context: Context, json: String): Unit
+        + sendBytesToPhone(context: Context, path: String, bytes: ByteArray): Unit
         + onAppOpened(context: Context): Unit
+        + applyStatus(context: Context, json: String): Unit
+        + applyChat(json: String): Unit
+        + applyPetAvatar(bytes: ByteArray?): Unit
+        + applyRole(context: Context, role: String): Unit
+        + isGuardian(context: Context): Boolean
+        + publishGestures(context: Context): Unit
+        + exportGestures(context: Context): Unit
+        + importGestures(context: Context, json: String): Unit
+        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean): Unit
+        + cancelNotification(context: Context, id: Int): Unit
     }
     class PhoneLinkListener
     class RemoteRegistrar <<object>> {
@@ -128,9 +141,11 @@ package "com.watchout.wear.demo" {
         + {static} WAIT_MS: Long
         + start(context: Context, answerOk: Boolean): Unit
     }
-    note bottom of SamsungFallSim : 개발자 모드 "갤럭시 낙상 알림 흉내" (#141)
-폰 🚗 탭 버튼 → /watchout/msg/samsung_sim
-삼성 알림과 같은 정보를 넣고 30초 대신 5초
+    note bottom of SamsungFallSim
+    개발자 모드 "갤럭시 낙상 알림 흉내" (#141)
+    폰 🚗 탭 버튼 → /watchout/msg/samsung_sim
+    삼성 알림과 같은 정보를 넣고 30초 대신 5초
+    end note
     class Haptics <<object>> {
         + pulse(context: Context, pattern: LongArray): Unit
         + oneShot(context: Context, ms: Long): Unit
@@ -141,6 +156,8 @@ package "com.watchout.wear.demo" {
         + save(gestures: List<CustomGesture>): Unit
         + add(gesture: CustomGesture): Unit
         + delete(id: String): Unit
+        + exportJson(): String
+        + importJson(text: String): Int?
     }
     class DemoViewModel {
         + gestures: List<CustomGesture>
@@ -280,10 +297,12 @@ package "com.watchout.gesture (:gesture)" {
         STILL
         DROP
     }
-    note bottom of JoltDetector : 충격 > 1.6g 뒤 (2초 빼고) 15초 가만히(자이로 ≤ 0.1rad/s)
-또는 충격 앞 10초 평균보다 뒤 5~20초 평균이 0.6m 넘게 낮음
-손목 방향이 25° 넘게 바뀌었을 때만
-벗어 놓았으면 안 부름, 5분에 한 번 (#141)
+    note bottom of JoltDetector
+    충격 > 1.6g 뒤 (2초 빼고) 15초 가만히(자이로 ≤ 0.1rad/s)
+    또는 충격 앞 10초 평균보다 뒤 5~20초 평균이 0.6m 넘게 낮음
+    손목 방향이 25° 넘게 바뀌었을 때만
+    벗어 놓았으면 안 부름, 5분에 한 번 (#141)
+    end note
     class TapCounter {
         - required: Int
         - gapMs: Long
@@ -317,8 +336,10 @@ JoltDetector --> HeightTracker
 DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
 DetectionPipeline --> CustomGestureStore
 DetectionPipeline --> DemoState
-note right of DetectionPipeline : 개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
+note right of DetectionPipeline
+개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
 1초마다 MotionProbe 움직임 요약(WatchOutMotion, #141)을 logcat에. 원본 값은 남기지 않음
+end note
 SensorStreamer --> Ppg : 심박 원시 값 풀기
 FallFlow *-- FallAlertTimer
 FallFlow --> ServiceNotifications
@@ -326,10 +347,12 @@ FallFlow --> PhoneLink : 낙상 의심을 폰으로
 FallFlow --> CarProtocol
 FallFlow --> DemoState
 FallFlow --> Haptics
-note bottom of FallFlow : 물을 때: 전체 화면 알림 → 앱 앞으로(다른 앱 위에 표시 허용 시) → 1초 뒤 화면 켜기(15초).
+note bottom of FallFlow
+물을 때: 전체 화면 알림 → 앱 앞으로(다른 앱 위에 표시 허용 시) → 1초 뒤 화면 켜기(15초).
 묻는 동안 화면이 켜질 때마다 앱을 다시 앞으로 (손바닥으로 덮으면 시계 화면으로 가서).
 "확인하러 가는 중"은 3분, "낙상 아님"은 30초 뒤 저절로 닫힌다.
 감지가 꺼지면 카운트다운 화면·알림도 정리한다 (#138)
+end note
 ServiceNotifications --> Notifications
 PhoneCommands --> PhoneLink : 명령을 폰으로
 PhoneCommands --> CarProtocol
@@ -373,9 +396,12 @@ participant "로봇카\n(데모 PC)" as CAR
 
 alt ① 우리 워치 감지 (빠름, 약 3초)
     사용자 -> SVC : 넘어짐 (또는 개발자 모드 낙상 테스트)
-    SVC -> SVC : FallDetector (자유낙하 또는 손목 0.4m↓ → 충격 → 2.5초 정지)\n→ "괜찮으세요?" 팝업, FallAlertTimer 10초
+    SVC -> SVC : FallDetector (자유낙하 → 충격 → 2.5초 정지, 기압계 높이는 안 씀 #141)\n→ "괜찮으세요?" 팝업, FallAlertTimer 10초
     alt 10초 안에 "괜찮아요"
         SVC -> SVC : 취소, 아무에게도 알리지 않음
+    else 10초 안에 손목 두 번 돌리기 (#141)
+        SVC -> SVC : 취소, 보호자에게 알리지 않음
+        SVC -> PHONE : 그래도 조용히 보러 오기 (source "check")
     else 응답 없음
         SVC -> PHONE : /watchout/msg/fall (source "sensor")
     end
@@ -391,11 +417,9 @@ else ② 갤럭시 워치 낙상 감지 (느리지만 정확, #45)
         SVC -> PHONE : /watchout/msg/fall (source "samsung")
     end
 else ③ 🐶 보러 오기 (#45, #141, 묻지 않음)
-    사용자 -> SVC : 충격 뒤 15초 가만히, 또는 충격 뒤 손목이 0.6m 넘게 내려가 있음
-(JoltDetector. 워치를 벗어 놓았으면 안 부름, 5분에 한 번, 이미 "괜찮으세요?" 중이면 그쪽이 맡음)
+    사용자 -> SVC : 충격 뒤 15초 가만히, 또는 충격 뒤 손목이 0.6m 넘게 내려가 있음\n(JoltDetector. 워치를 벗어 놓았으면 안 부름, 5분에 한 번, 이미 "괜찮으세요?" 중이면 그쪽이 맡음)
     SVC -> PHONE : /watchout/msg/fall (source "check")
-    PHONE -> PHONE : 로봇카가 하던 일이 있으면 CheckInQueue에 넣고
-2분 안에 한가해지면(state가 idle·arrived 등) 그때 보냄, 2분 지나면 버림
+    PHONE -> PHONE : 로봇카가 하던 일이 있으면 CheckInQueue에 넣고\n2분 안에 한가해지면(state가 idle·arrived 등) 그때 보냄, 2분 지나면 버림
 end
 
 PHONE -> PHONE : RobotFallHandler가 보낸 낙상 의심(ts, source)을 기억

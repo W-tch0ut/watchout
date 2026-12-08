@@ -110,8 +110,10 @@ VoiceResult <|.. NotUnderstood
 Understood --> RobotCommand
 VoiceCommandParser --> VoiceResult
 VoiceConversation --> VoiceCommandParser
-note right of VoiceConversation : "어떤 물건?" 뒤 1분 안의 짧은 대답(answerTarget)만
+note right of VoiceConversation
+"어떤 물건?" 뒤 1분 안의 짧은 대답(answerTarget)만
 물건으로 본다 ("내일 약속"의 "약"은 아님, #138)
+end note
 
 CommandSender <|.. PhoneCommandSender
 VoiceScreen --> VoiceViewModel

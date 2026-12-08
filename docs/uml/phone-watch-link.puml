@@ -47,9 +47,11 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + brokerUri: String
         + key: String
     }
-    note right of CarInfo : key = "id@host:port" (#126)
-같은 id(demo-car)로 켠 두 PC를 다른 차로 본다.
-찾기 목록·목록 화면 key·다시 연결 판단에 쓴다
+    note right of CarInfo
+    key = "id@host:port" (#126)
+    같은 id(demo-car)로 켠 두 PC를 다른 차로 본다.
+    찾기 목록·목록 화면 key·다시 연결 판단에 쓴다
+    end note
     class RegState <<data>> {
         + phase: RegPhase
         + name: String
@@ -124,7 +126,10 @@ package "com.watchout.mobile (폰)" {
         + events: MutableStateFlow<List<String>>
         + gestures: MutableStateFlow<List<GestureSummary>?>
         + reg: MutableStateFlow<RegState?>
+        + gestureExport: MutableStateFlow<String?>
         + log(message: String): Unit
+        + logCarStatus(message: String): Boolean
+        + resetCarStatus(): Unit
     }
     class CarConnectionService {
         - link: CarLink?
@@ -134,8 +139,12 @@ package "com.watchout.mobile (폰)" {
         - fallHandler: RobotFallHandler
         - checkInQueue: CheckInQueue
         - ongoing(carName: String?): Notification
+        - send(topicOf: (String) -> String, json: String): Boolean
+        - sendFall(json: String): Boolean
+        - sendFallResultToWatch(result: FallResult, message: String): Unit
         - holdCheckIn(json: String): Unit
         - sendWaitingCheckIn(): Unit
+        + notifyFall(title: String, text: String): Unit
         + onCarOnline(online: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + {static} connect(context: Context, car: CarInfo): Unit
@@ -143,18 +152,21 @@ package "com.watchout.mobile (폰)" {
         + {static} forwardCommand(json: String): ForwardResult
         + {static} forwardFall(json: String): ForwardResult
     }
-    note right of CarConnectionService : 연결 문제 알림은 없다 (#164, 예전 #138 알림 삭제).
-상시 알림은 포그라운드 서비스라 남기되 글자 고정·조용히
+    note right of CarConnectionService
+    연결 문제 알림은 없다 (#164, 예전 #138 알림 삭제).
+    상시 알림은 포그라운드 서비스라 남기되 글자 고정·조용히
+    end note
     class CheckInQueue {
         - waitMs: Long
         + waiting: Boolean
         + hold(checkIn: String, nowMs: Long): Unit
         + onCarState(state: String?, nowMs: Long): String?
         + expire(nowMs: Long): Boolean
-        + clear(): Unit
     }
-    note right of CheckInQueue : 로봇카가 바쁠 때 온 "보러 오기"(source check)를
-2분까지 기다렸다가 한가해지면 보낸다 (#141)
+    note right of CheckInQueue
+    로봇카가 바쁠 때 온 "보러 오기"(source check)를
+    2분까지 기다렸다가 한가해지면 보낸다 (#141)
+    end note
     class PhoneCarCommands <<object>> {
         + send(context: Context, json: String): ForwardResult
     }
@@ -221,12 +233,15 @@ package "com.watchout.mobile (폰)" {
     }
     class WatchBridge <<object>> {
         + send(context: Context, path: String, text: String): Boolean
+        + putData(context: Context, path: String, fill: DataMap.() -> Unit): Unit
+        + publishRole(context: Context, role: String): Unit
         + publishStatus(context: Context, state: CarLinkState): Unit
     }
     interface WatchRepository {
         + gestures: StateFlow<List<GestureSummary>?>
         + regState: StateFlow<RegState?>
         + isWatchConnected(): Boolean
+        + isWatchAppInstalled(): Boolean
         + sendMessage(path: String, text: String): Boolean
         + refreshGestures(): Unit
         + clearRegState(): Unit
@@ -320,9 +335,11 @@ CarLinkListener <|.. CarConnectionService
 CarLink --> CarLinkListener : 연결·끊김·상태를 알림
 CarLink *-- LinkWatchdog
 LinkWatchdog --> Verdict
-note right of LinkWatchdog : #126 Paho만 믿지 않는다.
+note right of LinkWatchdog
+#126 Paho만 믿지 않는다.
 5초마다 자기한테 ping, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
 차 유언 online:false → CAR_OFFLINE
+end note
 CarConnectionService --> CarHub
 CarConnectionService *-- CheckInQueue : 바쁠 때 보러 오기 기다림 (#141)
 CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
@@ -345,10 +362,12 @@ PhoneBeacon --> PhoneBeaconFrame
 PhoneBeaconOverlay --> PhoneBeacon : active·frame
 PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop (테스트는 안 보냄)
 CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드, #153)
-note bottom of PhoneBeacon : 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
+note bottom of PhoneBeacon
+워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
 깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker
 (자세한 것은 watch-beacon.puml)
 CarFinder <|.. WifiCarFinder
+end note
 WifiCarFinder --> CarScanner
 CarScanner --> CarInfo : key로 한 번씩만
 CarButtons *-- CarButtonGroup
@@ -369,8 +388,10 @@ PatientHome --> SmsViewModel
 PhoneLinkListener --> PhoneLink
 PhoneLinkListener --> RemoteRegistrar
 PhoneLinkListener --> WatchOutService
-note right of PhoneLinkListener : MSG_BEACON → Beacon.onCommandSent (#125)
+note right of PhoneLinkListener
+MSG_BEACON → Beacon.onCommandSent (#125)
 클래스는 watch-beacon.puml
+end note
 PhoneLink --> WatchOutService : 연결되면 시작·끊기면 멈춤
 WatchOutService *-- FallFlow
 WatchOutService --> PhoneCommands
@@ -396,6 +417,7 @@ UI -> SVC : connect(car)
 SVC -> CAR : MQTT 연결, status·fall/result 구독
 SVC -> DL : /watchout/status {"state":"connected",...}
 DL -> W : applyStatus → 감지 서비스 시작
+
 == 손짓 ==
 사용자 -> W : "부르기" 손짓 (센서)
 W -> W : MotionSegmenter → DtwMatcher.match
@@ -437,24 +459,23 @@ DL -> PHONE : "등록했어요 ✓", 목록 갱신
 
 @startuml phone-watch-link-liveness
 title 로봇카 연결이 정말 살아 있는지 확인 (#126)
-participant "CarConnectionService
-(폰)" as SVC
-participant "CarLink
-+ LinkWatchdog (폰)" as LINK
-participant "MQTT 브로커
-(차 mosquitto / 데모 amqtt)" as B
-participant "차 프로그램
-(watchout_car_node / demo.car)" as CAR
+participant "CarConnectionService\n(폰)" as SVC
+participant "CarLink\n+ LinkWatchdog (폰)" as LINK
+participant "MQTT 브로커\n(차 mosquitto / 데모 amqtt)" as B
+participant "차 프로그램\n(watchout_car_node / demo.car)" as CAR
+
 
 == 차가 켜질 때 ==
 CAR -> B : will_set(online, {"online":false}, retain) — 유언 맡기기
 CAR -> B : 접속 → online {"online":true} (retained, 출생 신고)
+
 
 == 폰 연결 ==
 LINK -> B : 접속(새 client id), status·fall/result·online·ping/{id} 구독
 B --> LINK : online {"online":true} (붙여 둔 것)
 LINK -> LINK : watchdog.onConnected(now)
 LINK -> SVC : onConnected → "연결됨"
+
 
 == 평소 (5초마다) ==
 loop tick
@@ -463,6 +484,7 @@ loop tick
     B --> LINK : 되돌아옴 → watchdog.onHeard(now)
 end
 
+
 == 폰↔브로커가 끊겼는데 Paho가 모를 때 (이슈 #126) ==
 LINK -x B : ping (안 돌아옴, 또는 폰이 잠들어 타이머가 멈춤)
 LINK -> LINK : check(now) = NO_REPLY (15초 넘게 못 들음)
@@ -470,6 +492,7 @@ LINK -> SVC : onDisconnected("로봇카 응답 없음 · 다시 연결하는 중
 SVC -> SVC : 상태 ERROR → 명령을 SENT로 보고하지 않음
 LINK -> LINK : reopen: 옛 연결 버리고 open()
 LINK -> B : 새로 접속 → onConnected → "연결됨"
+
 
 == 차 프로그램만 죽었을 때 ==
 CAR -x B : 갑자기 끊김 (또는 Ctrl+C면 스스로 {"online":false})
