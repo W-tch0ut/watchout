@@ -263,3 +263,13 @@ def test_default_car_name_tells_two_demo_pcs_apart():
     assert protocol.default_car_name("192.168.0.68") == "데모 로봇카(PC .68)"
     assert protocol.default_car_name("192.168.0.68") != protocol.default_car_name("192.168.0.34")
     assert protocol.default_car_name("my-pc.local") == "데모 로봇카(PC my-pc.local)"
+
+
+def test_drive_command_round_trip():
+    """조이스틱 조종 (#205): 폰 CarProtocol.drive와 같은 모양. 값은 args로 간다."""
+    cmd = protocol.parse_command(protocol.drive(0.2, -0.1, 0.5, ts=123))
+    assert cmd.cmd == protocol.DRIVE_CMD == "drive"
+    assert cmd.source == "button"
+    assert cmd.ts == 123
+    assert cmd.args == {"vx": 0.2, "vy": -0.1, "wz": 0.5}
+    assert cmd.description == "🎮 조종 중"

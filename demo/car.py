@@ -40,6 +40,8 @@ from demo.outbox import save_to_outbox
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
 MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
+DRIVE_HOLD_S = 0.5  # 조이스틱(drive, #205): 이만큼 안에 다음 drive가 없으면 조종이 끝난 것으로 본다
+DRIVE_REPORT_GAP_S = 2.0  # 같은 답(장애물)은 이만큼에 한 번만
 
 
 # ── 도우미 (로그·주소·설정 파일·방송) ──────────────────
@@ -137,6 +139,8 @@ class DemoCar:
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
         self.busy = threading.Lock()
+        self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
+        self._blocked_said = 0.0
 
     # ---------- MQTT ----------
 
@@ -175,6 +179,10 @@ class DemoCar:
     # ---------- 명령 ----------
 
     def _handle_command(self, cmd: protocol.Command) -> None:
+        if cmd.cmd == protocol.DRIVE_CMD:
+            self._handle_drive(cmd)
+            return
+        self._drive_until = 0.0
         who = f"제스처 '{cmd.gesture}'" if cmd.gesture else "버튼"
         icon = "🦾" if cmd.cmd == "grab" else "🚗"
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
@@ -185,6 +193,28 @@ class DemoCar:
             # 폰이 로봇카를 늘 "바쁨"으로 보고 "쿵!" 보러 오기(#45)를 보내지 않는다.
             # 낙상 확인 중(busy)이면 그 상태를 덮어쓰지 않는다.
             threading.Timer(MOVE_DEMO_S, self._done_moving).start()
+
+    def _handle_drive(self, cmd: protocol.Command) -> None:
+        """조이스틱 조종 (#205). 1초에 약 7번 오므로 처음에만 보여 주고 이어지는 동안은 조용히.
+        --blocked-ahead면 앞으로 가려 할 때 실제 차처럼 "장애물 때문에 못 가요"로 답한다
+        (폰 알림 시험)."""
+        now = time.monotonic()
+        vx = cmd.args.get("vx", 0)
+        forward = isinstance(vx, int | float) and not isinstance(vx, bool) and vx > 0
+        if self.args.blocked_ahead and forward:
+            if now - self._blocked_said >= DRIVE_REPORT_GAP_S:
+                self._blocked_said = now
+                log(f"🚧 [조이스틱] 앞으로 → {protocol.DRIVE_BLOCKED_MSG}")
+                self._status("stopped", protocol.DRIVE_BLOCKED_MSG)
+            return
+        if now >= self._drive_until:
+            log(
+                f"🎮 [조이스틱] 조종 시작 (vx={cmd.args.get('vx')}, vy={cmd.args.get('vy')}, "
+                f"wz={cmd.args.get('wz')})"
+            )
+            self._status("moving", cmd.description)
+            threading.Timer(MOVE_DEMO_S, self._done_moving).start()
+        self._drive_until = now + DRIVE_HOLD_S
 
     def _done_moving(self) -> None:
         if not self.busy.locked():
@@ -313,6 +343,11 @@ def main() -> None:
         choices=["auto", "ask", "deny"],
         default="auto",
         help="쓰러짐 확인 방식 (데모. 실제 비전 AI는 S2 담당 #46)",
+    )
+    parser.add_argument(
+        "--blocked-ahead",
+        action="store_true",
+        help="조이스틱으로 앞으로 가려 하면 장애물 때문에 못 간다고 답한다 (폰 알림 시험, #205)",
     )
     args = parser.parse_args()
     try:

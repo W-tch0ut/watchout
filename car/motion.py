@@ -15,6 +15,10 @@ car/watchout_car_node.py가 ROS2 /controller/cmd_vel로 보낸다.
 - 로봇팔(grab)은 아직 차가 못 한다 → 계획 없음(None).
 - 집으로(go_home)는 한 번의 움직임이 아니라서 여기서 계획하지 않는다(None).
   차 노드가 car/home_return.py로 처리한다.
+- 조이스틱 조종(drive, #205)은 "이 속도로 DRIVE_HOLD_S초만"이다. 폰이 손가락이 닿아 있는 동안
+  그보다 자주 다시 보내서 이어 가고, 손을 떼면 stop을 보낸다.
+  메시지가 끊기면 DRIVE_HOLD_S 안에 스스로 선다.
+  앞으로 갈 때는 다른 명령과 똑같이 장애물 판단을 거치고, 뒤·옆은 더 느리게만 허용한다.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
-from demo.protocol import Command
+from demo.protocol import DRIVE_CMD, Command
 
 # 2026-11-30 최소리(#80 실차 시험): 0.03m/s도 바퀴가 돈다 (전에 안 돈 건 전원선 접촉 불량).
 # 0.15m/s 주행에서 0.66m부터 감속, 39.5cm에서 멈췄다.
@@ -45,6 +49,14 @@ MAX_STRAFE_SPEED_MPS = 0.15
 # 이 거리 이하는 "정밀 이동": 천천히 간다 (#122, 성완님 요청)
 PRECISE_MAX_CM = 10.0
 PRECISE_SPEED_MPS = 0.05
+# 조이스틱 조종 (#205). 폰은 이보다 자주(0.15초마다) 다시 보낸다. 끊기면 이 시간 안에 선다
+DRIVE_HOLD_S = 0.5
+# 조이스틱 속도 상한: 앞은 위 MAX_LINEAR_SPEED_MPS, 뒤·옆은 카메라가 못 봐서 느리게
+MAX_DRIVE_BACK_MPS = 0.15
+MAX_DRIVE_TURN_RAD_S = 1.0
+# 이보다 작은 값은 0으로 본다 (손가락 떨림)
+DRIVE_DEADBAND = 0.01
+DRIVE_LABEL = "🎮 조종 중"
 
 
 class MotionKind(Enum):
@@ -87,6 +99,9 @@ class Motion:
     angle_rad: float = 0.0
     """회전(turn)에서 돌 각도 (왼쪽 +). 0이 아니면 car/car_driver.py가 실제로 돈 각도(자이로)로
     멈춘다. duration_s는 보낸 속도로 셈한 예상 시간이다."""
+    continuous: bool = False
+    """조이스틱 조종(drive, #205)인가. 다음 drive가 오면 처음부터 다시 시작하지 않고 이어 간다
+    (장애물 판단 기억을 지우지 않는다, car/car_driver.py의 CarDriver.renew)."""
 
     @property
     def uses_obstacle_check(self) -> bool:
@@ -119,6 +134,8 @@ def plan_motion(
         return _plan_turn(cmd.args.get("angle_deg"), lim)
     if cmd.cmd == "strafe":
         return _plan_strafe(cmd.args.get("dist_cm"), lim)
+    if cmd.cmd == DRIVE_CMD:
+        return plan_drive(cmd.args)
     return None
 
 
@@ -186,6 +203,43 @@ def _plan_turn(angle_deg: object, lim: MotionLimits) -> Motion | None:
         f"{side}으로 {deg:g}° 돕니다",
         angle_rad=sign * math.radians(deg),
     )
+
+
+def _speed(value: object, low: float, high: float) -> float | None:
+    """조이스틱 속도 하나: 숫자가 아니면 None, 범위 밖은 자르고, 아주 작으면 0."""
+    if value is None:
+        return 0.0  # 안 보낸 축은 0
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    v = min(max(float(value), low), high)
+    return 0.0 if abs(v) < DRIVE_DEADBAND else v
+
+
+def plan_drive(args: dict) -> Motion | None:
+    """조이스틱 조종 (#205): {"vx": 앞 + m/s, "vy": 왼쪽 + m/s, "wz": 왼쪽 + rad/s}.
+
+    - 앞은 MAX_LINEAR_SPEED_MPS, 뒤·옆은 MAX_DRIVE_BACK_MPS, 회전은 MAX_DRIVE_TURN_RAD_S까지 자른다.
+    - 셋 다 0이면 멈춤(STOP).
+    - 앞으로 가는 값이 있으면 FORWARD라서 장애물 판단(#80)을 거친다.
+      옆·회전을 같이 줘도 앞이 막히면 선다.
+    - 숫자가 아닌 값이 있으면 None (모르는 명령처럼 무시).
+    """
+    vx = _speed(args.get("vx"), -MAX_DRIVE_BACK_MPS, MAX_LINEAR_SPEED_MPS)
+    vy = _speed(args.get("vy"), -MAX_DRIVE_BACK_MPS, MAX_DRIVE_BACK_MPS)
+    wz = _speed(args.get("wz"), -MAX_DRIVE_TURN_RAD_S, MAX_DRIVE_TURN_RAD_S)
+    if vx is None or vy is None or wz is None:
+        return None
+    if vx == 0.0 and vy == 0.0 and wz == 0.0:
+        return STOP
+    if vx > 0:
+        kind = MotionKind.FORWARD
+    elif vx < 0:
+        kind = MotionKind.BACKWARD
+    elif vy != 0.0:
+        kind = MotionKind.STRAFE
+    else:
+        kind = MotionKind.TURN  # angle_rad 0: 각도가 아니라 시간(DRIVE_HOLD_S)으로 끝난다
+    return Motion(kind, vx, wz, DRIVE_HOLD_S, DRIVE_LABEL, linear_y=vy, continuous=True)
 
 
 def unsupported_message(cmd: Command) -> str:

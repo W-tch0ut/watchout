@@ -1,5 +1,5 @@
 // 🚗 로봇카 화면들 (#113·#124·#138·#139·#153·#189).
-// CarScreen(연결 상자·명령 버튼·개발용 시험·최근 일), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
+// CarScreen(연결 상자·명령 버튼·🕹 조이스틱(#205)·개발용 시험·최근 일), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
 package com.watchout.mobile.ui
 
 import android.Manifest
@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -114,44 +115,59 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             // (예전처럼 고정 Column 아래에 "최근 일" 목록만 weight(1f)로 두면, 다른 명령을 펼쳤을 때
             //  그 목록이 0 높이로 눌리고 넘친 버튼은 화면 밖으로 잘려 스크롤할 수 없었다)
             val stop = CarButtons.STOP
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CommandButtons(
-                            enabled = state.canCommand,
-                            message = state.commandMessage,
-                            onCall = vm::callCar,
-                            onStop = vm::stopCar,
-                        )
-                    }
-                }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MoreCommands(enabled = state.canCommand, onPress = vm::press)
-                    }
-                }
-                if (dev) {
-                    // 개발자 모드에서만 보임 (#139, 제목 7번 누르기): 워치 없이 #78 흐름 확인
+            // 조종 중에는 목록 위에 반투명 조종 층(DriveOverlay)이 겹친다. 큰 ✋ 멈춰는 이 상자 밖이라 늘 누를 수 있다
+            Box(Modifier.weight(1f)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
-                                Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
-                            }
-                            state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                            // 갤럭시 낙상 알림 흉내 (#141): 진짜로 넘어지지 않고 삼성 알림 뒤 흐름을 시험 (30초 대신 5초, 삼성 SOS 안 나감)
-                            OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = false) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("⌚ 갤럭시 낙상 알림 흉내 (응답 없음)")
-                            }
-                            OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = true) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("⌚ 갤럭시 낙상 알림 흉내 (괜찮아요)")
-                            }
-                            state.samsungSimMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CommandButtons(
+                                enabled = state.canCommand,
+                                message = state.commandMessage,
+                                onCall = vm::callCar,
+                                onStop = vm::stopCar,
+                            )
                         }
                     }
+                    item {
+                        // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작·낙상 확인 뒤에만 화면 위에 조이스틱이 나온다
+                        DrivePad(drive = state.drive, connected = state.canCommand, onStart = vm::startDriving)
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MoreCommands(enabled = state.canCommand, onPress = vm::press)
+                        }
+                    }
+                    if (dev) {
+                        // 개발자 모드에서만 보임 (#139, 제목 7번 누르기): 워치 없이 #78 흐름 확인
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
+                                    Text("🆘 낙상 테스트 (개발용 · 워치 없이)")
+                                }
+                                state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                // 갤럭시 낙상 알림 흉내 (#141): 진짜로 넘어지지 않고 삼성 알림 뒤 흐름을 시험 (30초 대신 5초, 삼성 SOS 안 나감)
+                                OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = false) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("⌚ 갤럭시 낙상 알림 흉내 (응답 없음)")
+                                }
+                                OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = true) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("⌚ 갤럭시 낙상 알림 흉내 (괜찮아요)")
+                                }
+                                state.samsungSimMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    item { Text("최근 일", style = MaterialTheme.typography.titleSmall) }
+                    if (state.events.isEmpty()) item { Text("워치로 손짓하면 여기에 기록돼요", style = MaterialTheme.typography.bodySmall) }
+                    items(state.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
-                item { Text("최근 일", style = MaterialTheme.typography.titleSmall) }
-                if (state.events.isEmpty()) item { Text("워치로 손짓하면 여기에 기록돼요", style = MaterialTheme.typography.bodySmall) }
-                items(state.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (state.drive.unlocked) { // 나타날 때 통통 튀는 것은 DriveOverlay가 한다
+                    DriveOverlay(
+                        drive = state.drive,
+                        onEnd = { vm.endDriving() },
+                        onInput = vm::setDriveInput,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             // 목록을 아래로 내려 봤어도 멈춰는 늘 화면에 있다 (멈춤 명령이 가장 먼저, CLAUDE.md)
             Button(
@@ -253,7 +269,7 @@ private fun CommandButtons(enabled: Boolean, message: String?, onCall: () -> Uni
 }
 
 /**
- * 🎮 다른 명령: [CarButtons.GROUPS]의 모든 버튼 (움직이기·함께하기·가져오기).
+ * 🎮 다른 명령: [CarButtons.PHONE_GROUPS]의 버튼 (함께하기·가져오기). 움직이기는 위 🕹 조이스틱이 맡는다 (#205).
  * 평소엔 접어 둬서 "최근 일" 칸을 가리지 않는다. 펼친 상태는 화면을 돌려도 남는다.
  * 한 줄에 [PER_ROW]개씩 같은 너비로 둔다 (마지막 줄이 모자라면 빈칸으로 채워 너비를 맞춘다).
  * 멈춰는 여기에 없고 늘 위에 크게 있다.
@@ -266,7 +282,7 @@ private fun MoreCommands(enabled: Boolean, onPress: (CarButton) -> Unit) {
     }
     if (!open) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        CarButtons.GROUPS.forEach { group ->
+        CarButtons.PHONE_GROUPS.forEach { group ->
             Text(group.title, style = MaterialTheme.typography.labelMedium)
             group.buttons.chunked(PER_ROW).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {

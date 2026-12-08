@@ -3,9 +3,11 @@
 package com.watchout.mobile.car
 
 import com.watchout.gesture.CarInfo
+import com.watchout.gesture.CarStatus
 import com.watchout.gesture.GestureSummary
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.RegState
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
@@ -58,6 +60,18 @@ object CarHub {
 
     /** 백업하려고 워치에 달라고 한 제스처 전체(JSON). 받기 전에는 null (#110) */
     val gestureExport = MutableStateFlow<String?>(null)
+
+    /**
+     * 로봇카가 보낸 status 하나하나 (#205). [link]는 같은 값이면 다시 알리지 않아서,
+     * 조종 중 "장애물 때문에 못 가요"가 2초 뒤 또 와도 화면이 모른다. 그래서 받을 때마다 흘려보낸다.
+     */
+    val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
+
+    /**
+     * 낙상 때 로봇카가 사람을 찾아가 확인을 마친 시각 (#205). 이때부터 조이스틱으로 로봇카를 움직여 살펴볼 수 있다.
+     * 아직 없으면 null. "쿵!" 보러 오기에서 괜찮았던 것은 넣지 않는다.
+     */
+    val fallFound = MutableStateFlow<Long?>(null)
 
     // ── 최근 일 기록 ──
 
