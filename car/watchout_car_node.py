@@ -10,7 +10,7 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   없으면 --embedded-broker로 이 노드 안에서 연다.
 - 명령: car/motion.py → car/car_driver.py(+ #80 StopPolicy) → 0.1초마다 cmd_vel
 - 낙상 의심: car/fall_check.py (다가가기 → 컬러 사진 → 판단 → 결과·사진은 확정일 때만)
-  그동안 팔 손목 카메라를 켜서 판단 뒤 30초까지 녹화하고, 확정일 때만 남긴다
+  그동안 팔 손목 카메라를 켜서 녹화하고, 확정이면 처음 5분을 남긴다
   (car/dispatch_recorder.py, #199).
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
@@ -265,7 +265,7 @@ class WatchOutCarNode(Node):
         if self._gyro is not None:
             self.create_subscription(Imu, IMU_TOPIC, self._on_imu, qos_profile_sensor_data)
         self.create_timer(CONTROL_PERIOD_S, self._on_timer)
-        # 출동 영상 (#199): 낙상 신호부터 판단 뒤 30초까지 팔 손목 카메라를 녹화한다
+        # 출동 영상 (#199): 낙상 신호부터 팔 손목 카메라를 녹화해, 확정이면 처음 5분을 남긴다
         self._recorder = DispatchRecorder(Path(args.clip_dir)) if args.record_dispatch else None
         self._wrist_lock = threading.Lock()
         self._wrist_jpeg: bytes | None = None

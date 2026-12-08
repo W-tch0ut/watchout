@@ -1,7 +1,9 @@
-"""출동 영상 녹화 (#199): 낙상 신호를 받은 때부터 판단 뒤 30초까지 팔 손목 카메라를 녹화한다.
+"""출동 영상 녹화 (#199): 낙상 신호를 받은 때부터 처음 5분 동안 팔 손목 카메라를 녹화한다.
 
 언제 녹화하고 무엇을 남기나 (2026-12-08 팀 합의, #199·#200)
-- 낙상 신호를 받으면 시작하고, `fall/result`를 보낸 뒤 **30초**에 끝낸다. 길어도 **5분**에서 끊는다.
+- 낙상 신호를 받으면 시작한다. 쓰러짐이 **확정**되면 시작부터 **5분**까지 찍는다
+  (2026-12-08 주영님과 합의, 처음엔 판단 뒤 30초였음). 확정이 아니면 그 자리에서 끝낸다.
+  결과가 안 와도 5분에서 끊는다.
 - 쓰러짐이 **확정**이면 보낼 칸(outbox)에 옮겨 둔다. 서버로 올리는 일은 SW팀 모듈이 맡는다(#200).
   모듈이 생기기 전에는 outbox에 **하루**만 두고 지운다(올릴 길이 없는 영상을 오래 두지 않게).
 - 확정이 아니면(낙상 아님·확인 실패) **바로 지운다**.
@@ -29,8 +31,7 @@ import numpy as np
 
 from car.video_stamp import KST, stamp_time
 
-TAIL_AFTER_RESULT_S = 30.0  # 판단(결과 보냄) 뒤 더 찍는 시간
-MAX_CLIP_S = 300.0  # 한 영상 최대 길이
+CLIP_S = 300.0  # 확정이면 낙상 신호부터 이만큼 찍는다 (한 영상 최대 길이)
 FRAMES_PER_S = 10  # 팔 카메라가 1초에 10장 보낸다
 FRAME_INTERVAL_S = 1.0 / FRAMES_PER_S
 # 화면이 늦게 오면 앞 화면을 이만큼까지 되풀이해 실제 시간과 맞춘다 (5초).
@@ -57,9 +58,9 @@ class ClipPlan:
             self.confirmed = confirmed
 
     def is_over(self, now: float) -> bool:
-        if now - self.started_at >= MAX_CLIP_S:
-            return True
-        return self.result_at is not None and now - self.result_at >= TAIL_AFTER_RESULT_S
+        if self.result_at is not None and not self.confirmed:
+            return True  # 확정이 아니면 더 찍지 않는다 (영상은 지운다)
+        return now - self.started_at >= CLIP_S
 
     @property
     def keep(self) -> bool:

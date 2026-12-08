@@ -54,7 +54,7 @@ DispatchRecorder --> ClipOutcome
 DispatchRecorder ..> video_stamp : stamp_time()
 
 note right of ClipPlan
-  결과 뒤 30초 또는 시작 뒤 5분에 끝.
+  확정이면 시작 뒤 5분에 끝, 확정 아님이면 바로 끝.
   확정 결과가 있을 때만 남긴다.
 end note
 
@@ -86,7 +86,7 @@ end
 Fall -> Fall : 다가가기 → 사진 → 판단
 Fall -> Phone : fall/result
 Fall -> Rec : on_result(confirmed)
-... 30초 ...
+... 확정: 시작부터 5분까지 / 아님: 바로 ...
 Rec --> Loop : ClipOutcome (남김 / 지움)
 Loop -> Arm : {"cmd":"camera","on":false}
 @enduml

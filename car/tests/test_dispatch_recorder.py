@@ -7,11 +7,10 @@ import numpy as np
 import pytest
 
 from car.dispatch_recorder import (
+    CLIP_S,
     FRAME_INTERVAL_S,
-    MAX_CLIP_S,
     MAX_REPEAT,
     OUTBOX_KEEP_S,
-    TAIL_AFTER_RESULT_S,
     ClipPlan,
     DispatchRecorder,
     clip_name,
@@ -86,17 +85,23 @@ def record_for(recorder, clock, seconds: float) -> None:
 # ---------- 시간 판단 ----------
 
 
-def test_plan_ends_30_seconds_after_the_result():
+def test_confirmed_plan_records_the_first_five_minutes():
     plan = ClipPlan(started_at=0.0)
     plan.on_result(20.0, confirmed=True)
-    assert not plan.is_over(20.0 + TAIL_AFTER_RESULT_S - 0.1)
-    assert plan.is_over(20.0 + TAIL_AFTER_RESULT_S)
+    assert not plan.is_over(CLIP_S - 0.1)
+    assert plan.is_over(CLIP_S)
+
+
+def test_not_confirmed_plan_ends_at_once():
+    plan = ClipPlan(started_at=0.0)
+    plan.on_result(20.0, confirmed=False)
+    assert plan.is_over(20.0)
 
 
 def test_plan_stops_at_five_minutes_even_without_a_result():
     plan = ClipPlan(started_at=0.0)
-    assert not plan.is_over(MAX_CLIP_S - 0.1)
-    assert plan.is_over(MAX_CLIP_S)
+    assert not plan.is_over(CLIP_S - 0.1)
+    assert plan.is_over(CLIP_S)
     assert not plan.keep  # 결과 없이 끝난 영상은 남기지 않는다
 
 
@@ -118,7 +123,7 @@ def test_confirmed_clip_goes_to_outbox_and_leaves_no_work_file(recorder, clock):
     recorder.start()
     record_for(recorder, clock, 10.0)
     recorder.on_result(confirmed=True)
-    record_for(recorder, clock, TAIL_AFTER_RESULT_S - 1.0)
+    record_for(recorder, clock, CLIP_S - 10.0 - 1.0)
     assert recorder.active
 
     clock.now += 1.01  # 0.1초씩 더한 소수 오차를 넘게
@@ -126,7 +131,7 @@ def test_confirmed_clip_goes_to_outbox_and_leaves_no_work_file(recorder, clock):
 
     assert outcome is not None and outcome.kept
     assert outcome.path is not None and outcome.path.parent == recorder.outbox_dir
-    assert outcome.frames == pytest.approx(10 * (10 + TAIL_AFTER_RESULT_S - 1), abs=2)
+    assert outcome.frames == pytest.approx(10 * CLIP_S, abs=12)
     assert list(recorder.work_dir.iterdir()) == []
     assert not recorder.active
 
@@ -135,7 +140,8 @@ def test_not_confirmed_clip_is_deleted_right_away(recorder, clock):
     recorder.start()
     record_for(recorder, clock, 5.0)
     recorder.on_result(confirmed=False)
-    record_for(recorder, clock, TAIL_AFTER_RESULT_S + 0.5)
+    clock.now += 0.1
+    recorder.tick()
 
     assert not recorder.active
     assert list(recorder.work_dir.iterdir()) == []
@@ -144,7 +150,7 @@ def test_not_confirmed_clip_is_deleted_right_away(recorder, clock):
 
 def test_clip_without_result_is_deleted_after_five_minutes(recorder, clock):
     recorder.start()
-    record_for(recorder, clock, MAX_CLIP_S + 0.5)
+    record_for(recorder, clock, CLIP_S + 0.5)
 
     assert not recorder.active
     assert list(recorder.outbox_dir.iterdir()) == []
@@ -153,7 +159,7 @@ def test_clip_without_result_is_deleted_after_five_minutes(recorder, clock):
 def test_confirmed_clip_without_any_frame_keeps_nothing(recorder, clock):
     recorder.start()  # 팔 카메라가 꺼져 있어 화면이 하나도 안 옴
     recorder.on_result(confirmed=True)
-    clock.now += TAIL_AFTER_RESULT_S
+    clock.now += CLIP_S
     outcome = recorder.tick()
 
     assert outcome is not None and not outcome.kept and outcome.frames == 0
@@ -225,7 +231,7 @@ def test_finalize_failure_still_keeps_the_video(tmp_path, clock):
     rec.start()
     record_for(rec, clock, 1.0)
     rec.on_result(confirmed=True)
-    clock.now += TAIL_AFTER_RESULT_S
+    clock.now += CLIP_S
     outcome = rec.tick()
     assert outcome is not None and outcome.kept and outcome.path.exists()
 
@@ -274,7 +280,7 @@ def test_late_frames_are_repeated_so_the_video_keeps_real_time(recorder, clock):
         clock.now += 1 / 8
         recorder.add_frame(FRAME)
     recorder.on_result(confirmed=True)
-    clock.now += TAIL_AFTER_RESULT_S
+    clock.now += CLIP_S
     outcome = recorder.tick()
     assert outcome is not None and outcome.frames == 11  # 0~1초 = 칸 0~10
 
@@ -284,6 +290,6 @@ def test_a_long_camera_gap_is_filled_only_up_to_the_limit(recorder, clock):
     clock.now += 60.0  # 카메라가 1분 동안 안 옴
     recorder.add_frame(FRAME)
     recorder.on_result(confirmed=True)
-    clock.now += TAIL_AFTER_RESULT_S
+    clock.now += CLIP_S
     outcome = recorder.tick()
     assert outcome is not None and outcome.frames == MAX_REPEAT
