@@ -148,8 +148,9 @@ class RobotFallHandlerTest {
     }
 
     @Test
-    fun `보러 오는 중에 진짜 낙상 의심을 또 보내도 먼저 것의 결과를 버리지 않는다`() = runBlocking {
-        // 2026-12-07 재현: check를 확인하는 중에 5초 뒤 samsung을 보내면 check 결과가 "다른 낙상"으로 버려졌다
+    fun `보러 오는 중에 진짜 낙상 의심을 또 보내도 먼저 것의 결과를 받고 뒤 것도 같이 정리한다`() = runBlocking {
+        // 2026-12-07 재현: check를 확인하는 중에 5초 뒤 samsung을 보내면 check 결과가 "다른 낙상"으로 버려졌다.
+        // 로봇카는 확인 중에 온 뒤 것을 버리고(지금 확인이 같은 사람을 봄, 2026-12-08 팀 결정 #181) 먼저 것만 답한다
         val checkTs = fallTs
         val realTs = fallTs + 5_000
         handler.onFallForwarded(CarProtocol.fallSuspected(checkTs, 2.6f, CarProtocol.SOURCE_CHECK))
@@ -161,11 +162,19 @@ class RobotFallHandlerTest {
         val outcome = handler.onResult(confirmed(ts = checkTs))
         assertTrue(outcome is RobotFallOutcome.Notified)
         assertEquals(null, handler.pendingSource(checkTs))
-        assertEquals("samsung", handler.pendingSource(realTs)) // 뒤 것은 계속 기다린다
+        assertEquals(null, handler.pendingSource(realTs)) // 뒤 것은 이 확인으로 같이 끝났다
 
-        // 뒤 것의 결과도 따로 받는다
-        assertEquals(RobotFallOutcome.NotConfirmed, handler.onResult(confirmed(ts = realTs).copy(confirmed = false)))
+        // 그래서 뒤 것의 결과가 따로 와도 다시 알리지 않는다
         assertEquals(RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED), handler.onResult(confirmed(ts = realTs)))
+    }
+
+    @Test
+    fun `결과보다 먼저 보낸 낙상 의심은 남겨 둔다`() = runBlocking {
+        forward(fallTs)
+        forward(fallTs + 5_000)
+
+        assertTrue(handler.onResult(confirmed(ts = fallTs + 5_000)) is RobotFallOutcome.Notified)
+        assertEquals("sensor", handler.pendingSource(fallTs))
     }
 
     @Test

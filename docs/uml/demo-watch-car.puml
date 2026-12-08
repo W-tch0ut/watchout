@@ -483,9 +483,9 @@ PHONE -> CAR : MQTT fall {"event":"fall_suspected","source":…}
 CAR -> CAR : 다가가기 → 카메라 사진 → 쓰러짐 확인 (영상은 로봇카 안에서만)
 CAR -> PHONE : fall/result {"confirmed", "ts", "moving", "photo_b64"(확정일 때만)}
 note over CAR, PHONE
-확인 중에 또 온 낙상 의심: 데모카는 하나 기다려 두었다가 이어서 확인한다
-(진짜 낙상 의심이 check보다 먼저, demo/fall_queue.py). 폰은 보낸 낙상 의심을
-ts마다 따로 기억해서(최대 8개) 먼저 것의 결과도 받는다 (RobotFallHandler)
+확인 중에 또 온 낙상 의심은 로봇카가 버린다 (지금 확인이 같은 사람을 봄, #181).
+폰은 보낸 낙상 의심을 ts마다 따로 기억해서(최대 8개) 먼저 것의 결과를 받고,
+그 결과로 뒤에 보낸 것들도 같이 잊는다 (RobotFallHandler)
 end note
 alt 쓰러짐 확인
     PHONE -> PHONE : 보호자 앱 알림(사진) + 보호자 문자 + 119 시뮬레이션 (#78)\n문자 "상황"은 source에 따라 (충격 Xg / 갤럭시 낙상 감지 / 쿵 보러 감)
