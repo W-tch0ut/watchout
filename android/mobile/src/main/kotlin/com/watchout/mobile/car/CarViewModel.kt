@@ -51,11 +51,20 @@ interface CarSession {
      * 워치가 받았으면 true (워치가 없으면 false).
      */
     suspend fun simulateSamsungFall(answerOk: Boolean): Boolean = false
+
+    /** 이 로봇카에 저장한 MQTT 아이디·비밀번호 (#189). 없으면 null */
+    fun savedLogin(car: CarInfo): CarLogin?
+
+    /** 이 로봇카의 MQTT 아이디·비밀번호를 저장한다 (#189). 다음 연결부터 쓴다 */
+    fun saveLogin(car: CarInfo, login: CarLogin)
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
 class ServiceCarSession(context: Context) : CarSession {
     private val app = context.applicationContext
+    private val logins: CarLoginStore = PrefsCarLoginStore(app)
+    override fun savedLogin(car: CarInfo): CarLogin? = logins.get(car.id)
+    override fun saveLogin(car: CarInfo, login: CarLogin) = logins.save(car.id, login)
     override val link: StateFlow<CarLinkState> = CarHub.link
     override val events: StateFlow<List<String>> = CarHub.events
     override fun connect(car: CarInfo) = CarConnectionService.connect(app, car)
@@ -105,7 +114,14 @@ data class CarUiState(
     val samsungSimMessage: String? = null,
     /** 로봇카 명령 버튼(📣 이리 와 · ✋ 멈춰 #124, 🎮 다른 명령)을 누른 결과 안내. 누르기 전에는 null */
     val commandMessage: String? = null,
+    /** 로봇카 비밀번호 팝업에서 [연결]을 눌렀는데 입력이 잘못됐을 때 (#189) */
+    val loginError: String? = null,
+    /** 로봇카 비밀번호 팝업을 [나중에]로 닫았나. 차가 다시 거절하면 다시 뜬다 */
+    val loginDismissed: Boolean = false,
 ) {
+    /** 로봇카 비밀번호 팝업을 띄울까 (#189) */
+    val showLogin: Boolean get() = link.loginPrompt != null && link.car != null && !loginDismissed
+
     /** 폰 버튼으로 로봇카에 명령을 보낼 수 있나 (연결됐을 때만) */
     val canCommand: Boolean get() = link.state == LinkState.CONNECTED
 }
@@ -123,7 +139,13 @@ class CarViewModel(
     val state: StateFlow<CarUiState> = _state.asStateFlow()
 
     init {
-        session.link.onEach { l -> _state.update { it.copy(link = l) } }.launchIn(viewModelScope)
+        session.link.onEach { l ->
+            _state.update {
+                // 차가 새로 거절했으면(다시 시도 뒤 등) 닫았던 팝업을 다시 띄운다
+                val newPrompt = l.loginPrompt != null && it.link.loginPrompt == null
+                it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt)
+            }
+        }.launchIn(viewModelScope)
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
     }
 
@@ -165,6 +187,30 @@ class CarViewModel(
         if (link.state == LinkState.CONNECTED) return
         link.car?.let(session::connect)
     }
+
+    // ── 로봇카 비밀번호 (#189, 차 쪽 #135) ──
+
+    /** 팝업에 미리 채울 아이디 (저장한 것). 비밀번호는 미리 채우지 않는다 */
+    fun savedLoginUser(): String = _state.value.link.car?.let(session::savedLogin)?.user.orEmpty()
+
+    /**
+     * 팝업의 [연결]: 입력을 검사하고, 맞으면 이 로봇카에 저장한 뒤 바로 다시 연결한다.
+     * @return 저장하고 연결을 시작했으면 true (팝업을 닫아도 됨)
+     */
+    fun submitLogin(user: String, password: String): Boolean {
+        val car = _state.value.link.car ?: return false
+        CarLogin.validate(user, password)?.let { error ->
+            _state.update { it.copy(loginError = error) }
+            return false
+        }
+        session.saveLogin(car, CarLogin(user.trim(), password))
+        _state.update { it.copy(loginError = null, loginDismissed = false) }
+        session.connect(car)
+        return true
+    }
+
+    /** 팝업의 [나중에]: 닫기만 한다. [다시 시도]를 눌러 차가 또 거절하면 다시 뜬다 */
+    fun dismissLogin() = _state.update { it.copy(loginDismissed = true, loginError = null) }
 
     // ── 개발용 시험 (개발자 모드에서만 보임) ──
 

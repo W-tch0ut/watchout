@@ -93,6 +93,7 @@
 |---|---|
 | `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스, 메시지 나눠 주기, 명령·낙상 보내기 |
 | `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping), 살아 있는지 판단 |
+| `CarLogin.kt` · `ui/CarLoginDialog.kt` | 차 MQTT 아이디·비밀번호(차마다 저장, 입력 검사)와 거절됐을 때 뜨는 입력 팝업 (#189) |
 | `CarFinder.kt` · `CarHub.kt` · `CarViewModel.kt` | 로봇카 찾기, 앱 전체 로봇카 상태, 🚗 화면 두뇌 |
 | `CheckInQueue.kt` | 로봇카가 바쁠 때 "보러 오기"를 2분까지 들고 있기 |
 | `PhoneCarCommands.kt` · `PhoneBeacon.kt` | 폰에서 명령 보내기 한 길, 폰 빛 신호 |

@@ -27,6 +27,13 @@ private class FakeSession : CarSession {
         disconnects++
         link.value = CarLinkState()
     }
+    /** 저장한 로봇카 아이디·비밀번호 (#189) */
+    val logins = mutableMapOf<String, CarLogin>()
+    override fun savedLogin(car: CarInfo): CarLogin? = logins[car.id]
+    override fun saveLogin(car: CarInfo, login: CarLogin) {
+        logins[car.id] = login
+    }
+
     var testFalls = 0
     override fun testFall(): Boolean {
         testFalls++
@@ -254,5 +261,62 @@ class CarViewModelTest {
         vm.simulateSamsungFall(answerOk = true)
         assertEquals(listOf(false, true), session.samsungSims)
         assertTrue(vm.state.value.samsungSimMessage!!.contains("워치가 연결돼 있지 않아요"))
+    }
+
+    // ── 로봇카 비밀번호 (#189) ──
+
+    private fun rejected(prompt: LoginPrompt) =
+        CarLinkState(LinkState.ERROR, car, "로봇카 비밀번호가 필요해요", loginPrompt = prompt)
+
+    @Test
+    fun `차가 비밀번호로 거절하면 팝업을 띄우고, 평소에는 띄우지 않는다`() {
+        session.link.value = CarLinkState(LinkState.ERROR, car, "연결 실패")
+        assertFalse(vm.state.value.showLogin)
+
+        session.link.value = rejected(LoginPrompt.REQUIRED)
+        assertTrue(vm.state.value.showLogin)
+    }
+
+    @Test
+    fun `잘못 입력하면 저장·연결하지 않고 까닭을 보여 준다`() {
+        session.link.value = rejected(LoginPrompt.REQUIRED)
+
+        assertFalse(vm.submitLogin("watchout", ""))
+
+        assertEquals("비밀번호를 입력해 주세요", vm.state.value.loginError)
+        assertTrue(session.logins.isEmpty())
+        assertTrue(session.connected.isEmpty())
+    }
+
+    @Test
+    fun `맞게 입력하면 이 차에 저장하고 바로 다시 연결한다`() {
+        session.link.value = rejected(LoginPrompt.WRONG)
+
+        assertTrue(vm.submitLogin("  watchout ", "s3cret"))
+
+        assertEquals(CarLogin("watchout", "s3cret"), session.logins[car.id]) // 아이디 앞뒤 빈칸은 뺀다
+        assertEquals(listOf(car), session.connected)
+        assertEquals(null, vm.state.value.loginError)
+        assertFalse(vm.state.value.showLogin) // 연결 중으로 바뀌어 팝업이 닫힌다
+    }
+
+    @Test
+    fun `팝업에는 저장한 아이디만 채운다`() {
+        session.logins[car.id] = CarLogin("watchout", "s3cret")
+        session.link.value = rejected(LoginPrompt.WRONG)
+
+        assertEquals("watchout", vm.savedLoginUser())
+    }
+
+    @Test
+    fun `나중에로 닫아도 다시 시도해서 또 거절되면 다시 뜬다`() {
+        session.link.value = rejected(LoginPrompt.REQUIRED)
+        vm.dismissLogin()
+        assertFalse(vm.state.value.showLogin)
+
+        vm.retry() // 가짜 세션은 연결 중으로 바뀐다
+        session.link.value = rejected(LoginPrompt.REQUIRED)
+
+        assertTrue(vm.state.value.showLogin)
     }
 }

@@ -1,4 +1,4 @@
-// 🚗 로봇카 화면들 (#113·#124·#138·#139·#153).
+// 🚗 로봇카 화면들 (#113·#124·#138·#139·#153·#189).
 // CarScreen(연결 상자·명령 버튼·개발용 시험·최근 일), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
 package com.watchout.mobile.ui
 
@@ -86,6 +86,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             }
         }
         LinkCard(state.link, onDisconnect = if (manage) onDisconnect else null, onRetry = vm::retry)
+        CarLoginDialogHost(state, vm) // 차에 비밀번호가 걸려 있으면 (#189)
         if (confirmDisconnect) {
             TypedConfirmDialog(
                 title = "로봇카 연결을 끊을까요?",
@@ -192,6 +193,7 @@ fun CarRequiredScreen(vm: CarViewModel) {
             style = MaterialTheme.typography.bodyMedium,
         )
         LinkCard(state.link, onDisconnect = null, onRetry = vm::retry)
+        CarLoginDialogHost(state, vm) // 처음 연결하는 차에 비밀번호가 걸려 있으면 (#189)
         CarFinder(state, vm)
     }
 }
