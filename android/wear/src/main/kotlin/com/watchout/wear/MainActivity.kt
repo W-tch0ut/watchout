@@ -60,6 +60,9 @@ class MainActivity : ComponentActivity() {
 
     /** 낙상을 묻는 동안만 잠금 화면 위에 보이고 화면을 켠다. 평소에는 보통 앱처럼 둔다 */
     private fun showOverLockScreen(on: Boolean) {
+        // 빛 신호가 깜빡이는 동안은 BeaconOverlay가 켠 "화면 켜짐 유지"를 지우지 않는다.
+        // 손목을 내렸다 올리면 onStart가 다시 불리는데, 전에는 여기서 그 설정을 지워서 화면이 어두워졌다
+        if (!on && DemoState.beacon != null) return
         setShowWhenLocked(on)
         setTurnScreenOn(on)
         if (on) {
