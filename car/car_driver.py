@@ -40,11 +40,12 @@ HOLD_S = 1.0
 BLOCKING_REASONS = ("obstacle", "blind_spot")
 # 회전: 목표까지 이만큼 남으면 멈춘다 (멈출 때 조금 더 미끄러진다)
 TURN_TOLERANCE_RAD = math.radians(2.0)
-# 남은 각도가 이보다 작으면 남은 각도에 비례해 줄인다 (rad/s per rad)
-TURN_SLOW_RAD = math.radians(25.0)
+# 남은 각도가 이보다 작으면 남은 각도에 비례해 줄인다 (rad/s per rad).
+# 25°였을 때 끝에서 오래 느리게 돌다 팔 배터리 무게로 바퀴가 덜 돌고 웅 소리가 났다 (2026-12-07).
+TURN_SLOW_RAD = math.radians(15.0)
 TURN_SLOW_GAIN = 2.5
-# 이보다 느리면 바퀴가 거의 안 돈다 (#169 실물, 0.22rad/s)
-TURN_MIN_SPEED_RAD_S = 0.4
+# 이보다 느리면 바퀴가 거의 안 돈다 (#169 실물 0.22rad/s, 팔 배터리를 얹고는 0.4에서도 웅 소리)
+TURN_MIN_SPEED_RAD_S = 0.6
 # 미끄러짐·바퀴 멈춤에도 끝나게: 예상 시간의 이만큼 + 여유
 TURN_TIME_MARGIN = 2.0
 TURN_TIME_EXTRA_S = 1.0
