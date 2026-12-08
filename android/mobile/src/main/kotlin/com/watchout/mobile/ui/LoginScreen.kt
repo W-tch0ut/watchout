@@ -28,6 +28,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +54,8 @@ fun LoginScreen(vm: LoginViewModel, onGoogleClick: () -> Unit) {
 
     // 비밀번호 칸은 자기 글자 상자(TextFieldState)를 가진다. 두 방향으로 맞춰 준다.
     val passwordField = rememberTextFieldState()
+    // 비밀번호 보기 여부 (#191). 기본은 숨김. rememberSaveable: 화면을 돌려도 유지
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     // ① 사용자가 입력하면 → ViewModel에 알린다
     LaunchedEffect(passwordField) {
         snapshotFlow { passwordField.text.toString() }.collect(vm::onPasswordChange)
@@ -93,9 +98,12 @@ fun LoginScreen(vm: LoginViewModel, onGoogleClick: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         // 비밀번호 전용 입력칸: 입력한 글자를 ●●● 로 가리고, 복사·붙여넣기 메뉴에서 "복사"를 막는다.
+        // 오른쪽 눈 아이콘을 누르면 친 글자를 볼 수 있다 (#191). 보여도 "복사"는 계속 막힌다.
         OutlinedSecureTextField(
             state = passwordField,
             label = { Text("비밀번호") },
+            textObfuscationMode = PasswordVisibility.obfuscation(showPassword),
+            trailingIcon = { PasswordVisibilityButton(showPassword) { showPassword = !showPassword } },
             supportingText = {
                 if (isSignUp) Text("${CredentialValidator.MIN_PASSWORD_LENGTH}자 이상, 영문과 숫자를 섞어 주세요")
             },

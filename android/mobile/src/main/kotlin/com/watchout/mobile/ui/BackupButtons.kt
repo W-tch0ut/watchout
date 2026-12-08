@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.mobile.backup.BackupCrypto
@@ -172,15 +171,17 @@ private fun PasswordDialog(title: String, note: String, confirm: Boolean, onDone
     )
 }
 
-/** 글자를 ●로 가리는 비밀번호 한 칸 */
+/** 글자를 ●로 가리는 비밀번호 한 칸. 오른쪽 눈 아이콘으로 보기/숨기기 (#191) */
 @Composable
 private fun PasswordField(value: String, onChange: (String) -> Unit, label: String) {
+    var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
         singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
+        visualTransformation = PasswordVisibility.transformation(visible),
+        trailingIcon = { PasswordVisibilityButton(visible) { visible = !visible } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
 }
