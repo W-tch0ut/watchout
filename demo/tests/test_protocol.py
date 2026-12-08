@@ -20,6 +20,11 @@ def test_arm_topics_and_stop():
     assert json.loads(protocol.arm_stop()) == {"cmd": "stop", "source": "car"}
 
 
+def test_arm_camera_turns_the_wrist_camera_on_and_off():
+    assert json.loads(protocol.arm_camera(True)) == {"cmd": "camera", "on": True, "source": "car"}
+    assert json.loads(protocol.arm_camera(False))["on"] is False
+
+
 # ── 명령 읽기·설명 ──────────────────────────────────────
 
 

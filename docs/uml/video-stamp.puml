@@ -1,0 +1,17 @@
+@startuml
+' 출동 영상 화면에 블랙박스처럼 날짜·시간 찍기 (#199, car/video_stamp.py)
+title 출동 영상 날짜·시간 (video_stamp)
+
+class video_stamp <<module>> {
+    + KST: timezone {+09:00 고정}
+    + STAMP_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+    + format_stamp(epoch_s: float): str
+    + stamp_time(frame: ndarray, epoch_s: float): ndarray
+}
+
+note right of video_stamp
+  왼쪽 아래, 흰 글씨 + 검은 테두리.
+  글씨 크기는 화면 높이에 비례 (480줄 기준 0.7).
+  차 컨테이너 시계는 UTC → 한국 시간으로 바꿔 찍는다.
+end note
+@enduml

@@ -1,0 +1,92 @@
+@startuml
+' 출동 영상 녹화 (#199, car/dispatch_recorder.py)
+title 출동 영상 녹화 (DispatchRecorder)
+
+class ClipPlan {
+    + started_at: float
+    + result_at: float | None
+    + confirmed: bool
+    + on_result(now: float, confirmed: bool): None
+    + is_over(now: float): bool
+    + keep: bool
+}
+
+interface ClipWriter {
+    + write(frame: ndarray): None
+    + close(): None
+}
+
+class OpenCvClipWriter {
+    - _path: Path
+    - _fps: float
+    - _size: tuple | None
+    + write(frame: ndarray): None
+    + close(): None
+}
+
+class ClipOutcome {
+    + kept: bool
+    + frames: int
+    + path: Path | None
+}
+
+class DispatchRecorder {
+    + work_dir: Path
+    + outbox_dir: Path
+    - _plan: ClipPlan | None
+    - _writer: ClipWriter | None
+    - _next_slot: int
+    - _lock: Lock
+    + active: bool
+    + start(): ClipOutcome | None
+    + on_result(confirmed: bool): None
+    + add_frame(frame: ndarray): bool
+    + tick(): ClipOutcome | None
+    + abandon(): ClipOutcome | None
+    + close(): ClipOutcome | None
+    + prune_outbox(): list[Path]
+}
+
+ClipWriter <|.. OpenCvClipWriter
+DispatchRecorder *-- ClipPlan
+DispatchRecorder o-- ClipWriter
+DispatchRecorder --> ClipOutcome
+DispatchRecorder ..> video_stamp : stamp_time()
+
+note right of ClipPlan
+  결과 뒤 30초 또는 시작 뒤 5분에 끝.
+  확정 결과가 있을 때만 남긴다.
+end note
+
+note bottom of DispatchRecorder
+  0.1초마다 한 칸. 늦게 온 화면은 되풀이해(최대 5초)
+  영상 길이를 실제 시간과 맞춘다.
+  확정 → faststart 뒤 outbox (하루 뒤 지움, 올리기는 #200)
+  아님·실패 → 바로 지움. 켤 때 work에 남은 파일도 지움.
+end note
+@enduml
+
+@startuml
+' 출동 영상: 차 노드 흐름 (#199)
+title 출동 영상 흐름 (차 노드)
+participant "폰" as Phone
+participant "WatchOutCarNode\n(낙상 스레드)" as Fall
+participant "DispatchRecorder" as Rec
+participant "녹화 스레드" as Loop
+participant "팔 서비스" as Arm
+
+Phone -> Fall : fall (MQTT)
+Fall -> Rec : start()
+Fall -> Arm : arm/cmd {"cmd":"camera","on":true}
+Arm --> Loop : /arm/wrist_cam/image/compressed (JPEG, 10장/초)
+loop 0.05초마다
+    Loop -> Rec : add_frame(화면) — 날짜·시간 찍기
+    Loop -> Rec : tick()
+end
+Fall -> Fall : 다가가기 → 사진 → 판단
+Fall -> Phone : fall/result
+Fall -> Rec : on_result(confirmed)
+... 30초 ...
+Rec --> Loop : ClipOutcome (남김 / 지움)
+Loop -> Arm : {"cmd":"camera","on":false}
+@enduml
