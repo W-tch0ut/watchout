@@ -29,6 +29,8 @@
 | 파일 | 하는 일 |
 |---|---|
 | `CustomGestures.kt` | "내 제스처" DTW 등록·비교, 녹화에서 동작 구간 꺼내기 |
+| `GestureGate.kt` | 제스처 문지기(#44): 동작 하나가 제스처인지 평소 움직임인지 점수 (모델 파일은 녹화 뒤에) |
+| `src/test/.../tools/GateDataDump.kt` | PC 도구: 워치 녹화 → 문지기 특징 표 (`.\gradlew :gesture:gateData`) |
 | `MotionSegmenter.kt` | 연속 센서 값에서 동작 하나 구간 자르기 |
 | `GestureRecognizer.kt` · `Gesture.kt` | 규칙 기반 제스처 인식기 (녹화 도구용) |
 | `GestureRecording.kt` | 학습용 녹화 CSV 쓰기·읽기 |
@@ -125,6 +127,7 @@
 | `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
 | `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
 | `tools/fall_model/train_export.py` | 낙상 모델 학습·내보내기 (sklearn, `tools/requirements-ml.txt`) |
+| `tools/gesture_gate/train_gate.py` | 제스처 문지기 학습·성적·내보내기 ([gesture-gate.md](gesture-gate.md)) |
 | `tools/tree_export.py` | 학습한 트리 모델 → 워치가 읽는 글자 형식 (두 학습이 같이 씀) |
 | `tools/make_home_marker_sheet.py` | 집 ArUco 마커 A4 PDF 만들기 |
 | `firebase/functions/index.js` | 서버 함수 4개 연결 |

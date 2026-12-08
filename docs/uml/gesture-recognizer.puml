@@ -100,11 +100,15 @@ class RuleBasedGestureRecognizer {
     + {static} firstLobeIntegral(times: List<Long>, values: List<Float>, startThreshold: Float): Float
 }
 
-class TFLiteGestureRecognizer <<다음 단계 #44>> {
-    - interpreter: Interpreter
-    + onSample(sample: SensorSample): GestureResult?
-    + reset(): Unit
+class GestureGate {
+    + cut: Double
+    + check(frames: List<MotionFrame>): Result
 }
+note right of GestureGate
+#44: 고정 제스처 분류(TFLite)는 하지 않기로 했다 (2026-12-03,
+직접 등록하는 "내 제스처"를 지키려고). 대신 동작 구간이 제스처인지
+평소 움직임인지만 가르는 문지기 (자세히는 gesture-gate.puml)
+end note
 
 class MotionSegmenter {
     - config: SegmenterConfig
@@ -199,7 +203,7 @@ class SampleRateLimiter {
 }
 
 GestureRecognizer <|.. RuleBasedGestureRecognizer
-GestureRecognizer <|.. TFLiteGestureRecognizer
+GestureGate --> MotionFrame : MotionSegmenter가 자른 구간
 RuleBasedGestureRecognizer *-- MotionSegmenter
 RuleBasedGestureRecognizer *-- RuleConfig
 MotionSegmenter *-- SegmenterConfig

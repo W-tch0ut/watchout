@@ -30,7 +30,7 @@ data class CustomMatch(val gesture: CustomGesture, val distance: Float)
  *
  * - 학습이 필요 없다. 등록한 동작 모양(템플릿)과 새 동작이 얼마나 닮았는지 거리를 잰다.
  * - DTW는 빠르게 하든 천천히 하든 시간 축을 늘였다 줄였다 맞춰서 비교한다.
- * - 데이터가 많이 모이면 TFLite 모델(#44)로 바꾼다.
+ * - 학습 모델은 이 앞에서 "제스처냐 평소 움직임이냐"만 가르는 문지기([GestureGate], #44)로 쓴다.
  *
  * 동작 구간은 [MotionSegmenter]가 자른 프레임(중력을 뺀 가속도 + 자이로 + 심박 광센서 변화)을 쓴다.
  *

@@ -10,8 +10,9 @@ import kotlin.math.min
 /**
  * 센서 값을 하나씩 받아서 제스처를 알려주는 인식기.
  *
- * 지금은 [RuleBasedGestureRecognizer]를 쓴다. 데이터가 모이면 같은 인터페이스로
- * TFLite 모델 인식기를 만들어 갈아끼운다. 그래서 워치 앱 코드는 바꿀 필요가 없다.
+ * [RuleBasedGestureRecognizer]를 쓴다. 도구 앱의 실시간 인식·녹화 화면용이다.
+ * 실제 로봇카 조종은 사용자가 등록한 "내 제스처"([DtwMatcher])로 하고, 학습 모델은 그 앞의
+ * 문지기([GestureGate], #44)로만 쓴다 (고정 제스처 분류는 하지 않기로 함, 2026-12-03).
  */
 interface GestureRecognizer {
     /** @return 동작 하나가 끝났으면 결과, 아니면 null */

@@ -17,6 +17,7 @@ import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallDetector
 import com.watchout.gesture.FallModelDetector
+import com.watchout.gesture.GestureGate
 import com.watchout.gesture.HeightTracker
 import com.watchout.gesture.ImpactProbe
 import com.watchout.gesture.JoltDetector
@@ -83,6 +84,11 @@ class DetectionPipeline(
     // ── 감지기 ──
 
     private val segmenter = MotionSegmenter()
+    // 제스처 문지기 (#44). 학습한 파일(gesture_gate.txt)이 있을 때만. 지금은 점수만 남기고 막지는 않는다
+    // (우리 워치 녹화로 학습한 뒤 하루 차 보고 막을지 정한다)
+    private val gate: GestureGate? = runCatching { GestureGate.load() }
+        .onFailure { Log.e("WatchOutGate", "문지기 모델을 못 읽음", it) }
+        .getOrNull()
 
     // 기압계 손목 높이. "보러 오기"의 큰 변화(0.6m 넘게 내려감)와 충격 요약 로그에만 쓴다 (#141)
     private val height = HeightTracker()
@@ -259,6 +265,9 @@ class DetectionPipeline(
         }
         // 한 번 알아들으면 잠깐 쉰다. 손짓 하나가 여러 번 잡히거나, 손을 내리는 동작이 또 잡히지 않게
         if (s.timestampMs - lastHitMs < HIT_COOLDOWN_MS) return
+        gate?.check(frames)?.let { r ->
+            Log.i("WatchOutGate", "문지기 %.2f %s".format(r.score, if (r.pass) "통과" else "막을 것"))
+        }
         val shape = DtwMatcher.shape(frames)
         // 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서 기준을 넓힌다 (#141)
         val slack = if (settings.gestureScreenOnly) DtwMatcher.SCREEN_ON_SLACK else 1f

@@ -1,0 +1,105 @@
+' 학습한 트리 모델 (#163 낙상, #44 제스처 문지기): PC에서 학습 → 글자 파일 → 워치에서 계산
+' 코드: android/gesture/.../{GradientTrees,GestureGate,FallModel}.kt, android/gesture/src/test/.../tools/GateDataDump.kt,
+'       tools/tree_export.py, tools/gesture_gate/train_gate.py, tools/fall_model/train_export.py
+' 문서: docs/gesture-gate.md
+@startuml gesture-gate
+package "com.watchout.gesture (:gesture, 워치·폰 공용)" {
+    class GradientTrees {
+        + name: String
+        + nFeatures: Int
+        - baseline: Double
+        - trees: List<Tree>
+        - ref: DoubleArray
+        + proba(x: DoubleArray): Double
+        + rank(p: Double): Double
+        + {static} read(lines: Iterator<String>): GradientTrees
+        + {static} header(line: String, kind: String): Map<String, String>
+    }
+    class GestureGate {
+        - trees: GradientTrees
+        + cut: Double
+        + keep: Double
+        + check(frames: List<MotionFrame>): Result
+        + {static} load(): GestureGate?
+        + {static} parse(input: InputStream): GestureGate
+    }
+    class "GestureGate.Result" as GateResult <<data>> {
+        + proba: Double
+        + score: Double
+        + pass: Boolean
+    }
+    class GestureGateFeatures <<object>> {
+        + COUNT: Int = 63
+        + names: List<String>
+        + of(frames: List<MotionFrame>): DoubleArray
+    }
+    class FallModel {
+        - v1: GradientTrees
+        - v2: GradientTrees
+        + score(w: Window): Score
+    }
+    class MotionSegmenter
+    class DtwMatcher <<object>> {
+        + extractSegment(samples, hand): List<MotionFrame>?
+    }
+}
+
+package "PC 도구 (:gesture test 소스, Gradle gateData)" {
+    class GateDataDump <<object>> {
+        + fromRecording(name: String, text: String): Row?
+        + fromSession(name: String, text: String): Pair<List<Row>, Long>
+        + sessionSamples(text: String): Pair<List<SensorSample>, WearingHand>
+        + table(rows: List<Row>, sessionMs: Long): String
+        + run(inDir: File, log: (String) -> Unit): String
+    }
+}
+
+package "PC 학습 (Python, tools/)" {
+    class tree_export <<module>> {
+        + tree_rows(nodes): list[str]
+        + quantile_ref(neg_probs): ndarray
+        + rank(ref, p): ndarray
+        + write_model(out, name, n_features, baseline, trees, ref): None
+        + sklearn_parts(model): tuple
+    }
+    class train_gate <<module>> {
+        + read_table(path): Table
+        + cut_for_keep(pos_ranks, keep): float
+        + report_rows(t, ranks): list[dict]
+        + warnings_for(t): list[str]
+        + train(t, keep, out_path): None
+    }
+    class train_export <<module>> {
+        + candidates(acc): list[int]
+        + v1feats(X): ndarray
+        + v2feats(X): ndarray
+        + train(trials, session, memo, out, vectors): None
+    }
+}
+
+package "com.watchout.wear.demo (워치 앱)" {
+    class DetectionPipeline {
+        - gate: GestureGate?
+        - fallModel: FallModelDetector?
+    }
+}
+
+GestureGate *-- GradientTrees
+FallModel *-- GradientTrees : v1·v2
+GestureGate --> GestureGateFeatures
+GestureGate --> GateResult
+DetectionPipeline *-- GestureGate : 동작마다 점수만 기록 (막지 않음)
+DetectionPipeline --> MotionSegmenter
+GateDataDump --> GestureGateFeatures : 워치와 같은 특징
+GateDataDump --> MotionSegmenter : 연속 기록 → 평소 움직임
+GateDataDump --> DtwMatcher : 제스처 녹화 → 동작 하나
+train_gate --> tree_export
+train_export --> tree_export
+GateDataDump ..> train_gate : gate_table.csv
+train_gate ..> GestureGate : gesture_gate.txt
+train_export ..> FallModel : fall_model.txt
+note bottom of GestureGate
+학습한 파일(resources/gesture_gate.txt)이 없으면 load()는 null.
+우리 워치 녹화가 모이면 만든다 (docs/gesture-gate.md)
+end note
+@enduml
