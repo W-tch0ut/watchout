@@ -89,13 +89,13 @@ class RobotFallHandlerTest {
 
     @Test
     fun `쿵 보러 오기는 어디서 왔는지 알고, 쓰러져 있으면 그렇게 적어 알린다 (#45)`() = runBlocking {
-        assertEquals(null, handler.pendingSource())
+        assertEquals(null, handler.pendingSource(fallTs))
         handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 2.6f, CarProtocol.SOURCE_CHECK))
-        assertEquals(CarProtocol.SOURCE_CHECK, handler.pendingSource())
+        assertEquals(CarProtocol.SOURCE_CHECK, handler.pendingSource(fallTs))
 
         handler.onResult(confirmed())
 
-        assertEquals(null, handler.pendingSource()) // 한 번 처리하면 잊는다
+        assertEquals(null, handler.pendingSource(fallTs)) // 한 번 처리하면 잊는다
         assertTrue(sms.sent.first().second.contains("- 상황: 워치에 큰 충격(쿵)이 있어 로봇카가 보러 감"))
     }
 
@@ -145,6 +145,46 @@ class RobotFallHandlerTest {
 
         assertEquals(RobotFallOutcome.Ignored(IgnoreReason.STALE), handler.onResult(confirmed()))
         assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `보러 오는 중에 진짜 낙상 의심을 또 보내도 먼저 것의 결과를 버리지 않는다`() = runBlocking {
+        // 2026-12-07 재현: check를 확인하는 중에 5초 뒤 samsung을 보내면 check 결과가 "다른 낙상"으로 버려졌다
+        val checkTs = fallTs
+        val realTs = fallTs + 5_000
+        handler.onFallForwarded(CarProtocol.fallSuspected(checkTs, 2.6f, CarProtocol.SOURCE_CHECK))
+        handler.onFallForwarded(CarProtocol.fallSuspected(realTs, 0f, "samsung"))
+        assertEquals(CarProtocol.SOURCE_CHECK, handler.pendingSource(checkTs))
+        assertEquals("samsung", handler.pendingSource(realTs))
+
+        // 로봇카가 먼저 온 check에 "쓰러짐 확인"으로 답하면 알린다
+        val outcome = handler.onResult(confirmed(ts = checkTs))
+        assertTrue(outcome is RobotFallOutcome.Notified)
+        assertEquals(null, handler.pendingSource(checkTs))
+        assertEquals("samsung", handler.pendingSource(realTs)) // 뒤 것은 계속 기다린다
+
+        // 뒤 것의 결과도 따로 받는다
+        assertEquals(RobotFallOutcome.NotConfirmed, handler.onResult(confirmed(ts = realTs).copy(confirmed = false)))
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.NOT_REQUESTED), handler.onResult(confirmed(ts = realTs)))
+    }
+
+    @Test
+    fun `기다리는 낙상 의심이 너무 많으면 가장 오래된 것부터 잊는다`() = runBlocking {
+        repeat(RobotFallHandler.MAX_PENDING + 1) { forward(fallTs + it) }
+
+        assertEquals(null, handler.pendingSource(fallTs))
+        assertEquals(RobotFallOutcome.Ignored(IgnoreReason.TS_MISMATCH), handler.onResult(confirmed(ts = fallTs)))
+        assertTrue(handler.onResult(confirmed(ts = fallTs + 1)) is RobotFallOutcome.Notified)
+    }
+
+    @Test
+    fun `결과를 받을 때 5분 넘게 기다린 다른 낙상 의심은 정리한다`() = runBlocking {
+        forward(fallTs)
+        now += RobotFallHandler.MAX_WAIT_MILLIS + 1
+        forward(fallTs + 1)
+
+        assertTrue(handler.onResult(confirmed(ts = fallTs + 1)) is RobotFallOutcome.Notified)
+        assertEquals(null, handler.pendingSource(fallTs))
     }
 
     @Test

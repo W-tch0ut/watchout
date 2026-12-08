@@ -144,10 +144,12 @@ package "com.watchout.mobile.emergency" {
         - alertRepo: AlertRepository
         - sms: SmsSender
         - settings: SmsSettingsStore
-        - pending: FallSuspected?
+        - pending: LinkedHashMap<Long, Pending>
         + onFallForwarded(json: String): Unit
+        + pendingSource(ts: Long?): String?
         + onResult(result: FallResult): RobotFallOutcome
         + {static} MAX_WAIT_MILLIS: Long
+        + {static} MAX_PENDING: Int
         + {static} decodePhoto(b64: String?): AlertPhoto?
     }
     interface RobotFallOutcome

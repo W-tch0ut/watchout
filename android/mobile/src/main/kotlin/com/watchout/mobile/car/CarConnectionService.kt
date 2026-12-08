@@ -173,7 +173,7 @@ class CarConnectionService : Service(), CarLink.Listener {
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
         scope.launch {
-            val checkIn = fallHandler.pendingSource() == CarProtocol.SOURCE_CHECK
+            val checkIn = fallHandler.pendingSource(result.ts) == CarProtocol.SOURCE_CHECK
             // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다)
             val outcome = fallHandler.onResult(result)
             if (checkIn && outcome == RobotFallOutcome.NotConfirmed) {
