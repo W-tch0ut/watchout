@@ -171,7 +171,7 @@ def test_turn_stops_when_gyro_says_the_angle_is_reached():
 
 
 def test_turn_slows_only_near_the_end_and_never_below_the_minimum():
-    # 팔 배터리를 얹으면 느린 회전에서 바퀴가 덜 돌고 웅 소리가 난다 (2026-12-07)
+    # 팔 배터리를 얹으면 느린 회전에서 바퀴가 덜 돈다 (2026-12-07)
     d = CarDriver(FakeGate())
     d.start(LEFT_90, 0.0)
 
