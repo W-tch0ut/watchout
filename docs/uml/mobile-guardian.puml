@@ -68,6 +68,7 @@ package "com.watchout.mobile.alert" {
     enum AlertSource {
         TEST
         ROBOT
+        UNCHECKED
     }
     interface AlertRepository {
         + observe(patientUid: String): Flow<List<EmergencyAlert>>
@@ -158,10 +159,13 @@ package "com.watchout.mobile.emergency" {
         + onFallForwarded(json: String): Unit
         + pendingSource(ts: Long?): String?
         + onResult(result: FallResult): RobotFallOutcome
+        + onNotDelivered(suspected: FallSuspected): RobotFallOutcome
+        - notifyGuardians(uid: String, suspected: FallSuspected, alert: NewAlert, moving: Boolean?, confirmed: Boolean): Notified
         - loadGuardiansWithRetry(uid: String): List<Guardian>?
         + {static} MAX_WAIT_MILLIS: Long
         + {static} MAX_PENDING: Int
         + {static} decodePhoto(b64: String?): AlertPhoto?
+        + {static} shouldNotifyUnchecked(source: String?): Boolean
     }
     interface RobotFallOutcome
     class Ignored {

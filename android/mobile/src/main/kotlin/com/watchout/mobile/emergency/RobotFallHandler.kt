@@ -136,11 +136,44 @@ class RobotFallHandler(
         if (!result.confirmed) return RobotFallOutcome.NotConfirmed
 
         val uid = currentUid() ?: return RobotFallOutcome.NotSignedIn
-        val moving = result.moving ?: false
+        return notifyGuardians(
+            uid = uid,
+            suspected = suspected,
+            alert = NewAlert(moving = result.moving ?: false, source = AlertSource.ROBOT, photo = decodePhoto(result.photoB64)),
+            moving = result.moving,
+            confirmed = true,
+        )
+    }
 
+    /**
+     * 로봇카로 보내지 못한 낙상 의심을 보호자에게 알린다 (#224, 2026-12-09 사용자 결정).
+     * 로봇카가 꺼져 있거나 연결이 끊겨 카메라로 확인할 수 없으니, 쓰러짐 "확인"이 아니라 "낙상 의심(확인 못 함)"으로 알린다.
+     * 앱 알림은 [AlertSource.UNCHECKED](사진·움직임 없음), 문자 머리말은 [SmsTemplate.UNCHECKED_HEADER].
+     * 알릴 낙상 의심인지([shouldNotifyUnchecked])는 부르는 쪽([FallRouter])이 정한다.
+     */
+    suspend fun onNotDelivered(suspected: FallSuspected): RobotFallOutcome {
+        synchronized(lock) { pending.remove(suspected.ts) } // 결과가 오지 않을 낙상 의심이다
+        val uid = currentUid() ?: return RobotFallOutcome.NotSignedIn
+        return notifyGuardians(
+            uid = uid,
+            suspected = suspected,
+            alert = NewAlert(moving = false, source = AlertSource.UNCHECKED, photo = null),
+            moving = null,
+            confirmed = false,
+        )
+    }
+
+    /** ① 보호자 앱 알림 ② 보호자 번호로 문자. 119는 시뮬레이션 */
+    private suspend fun notifyGuardians(
+        uid: String,
+        suspected: FallSuspected,
+        alert: NewAlert,
+        moving: Boolean?,
+        confirmed: Boolean,
+    ): RobotFallOutcome.Notified {
         // 3) 보호자 앱 알림 (사진은 쓰러짐이 확정됐을 때만)
         val saved = try {
-            alertRepo.create(uid, NewAlert(moving = moving, source = AlertSource.ROBOT, photo = decodePhoto(result.photoB64)))
+            alertRepo.create(uid, alert)
             true
         } catch (ce: CancellationException) {
             throw ce
@@ -155,14 +188,15 @@ class RobotFallHandler(
             s = settings.load(),
             time = LocalDateTime.ofInstant(Instant.ofEpochMilli(suspected.ts), zone),
             impactG = suspected.impactG,
-            confirmedBy = "로봇카 카메라로 쓰러짐 확인",
-            moving = result.moving,
+            confirmedBy = if (confirmed) "로봇카 카메라로 쓰러짐 확인" else SmsTemplate.UNCHECKED_BY,
+            moving = moving,
             // 갤럭시 워치 기본 낙상 감지로 시작됐으면 충격값 대신 그렇게 적는다 (#45)
             trigger = when (suspected.source) {
                 SamsungFallWatcher.SOURCE -> SmsTemplate.SAMSUNG_TRIGGER
                 CarProtocol.SOURCE_CHECK -> SmsTemplate.CHECK_TRIGGER // "쿵!" 보러 와서 확인 (#45)
                 else -> null
             },
+            header = if (confirmed) SmsTemplate.CONFIRMED_HEADER else SmsTemplate.UNCHECKED_HEADER,
         )
         val noPermission = !sms.canSend()
         var sent = 0
@@ -215,6 +249,13 @@ class RobotFallHandler(
 
         /** 다시 읽기 전에 쉬는 시간 (잠깐 끊긴 인터넷이 돌아오게) */
         const val GUARDIAN_RETRY_MS = 1_000L
+
+        /**
+         * 로봇카로 못 보냈을 때 보호자에게 알릴 낙상 의심인가 (#224): 워치 충격 감지(sensor)와 갤럭시 낙상(samsung)만.
+         * 보러 오기(check)는 근거가 약해 묻지도 않았으니 알리지 않고, 시험 버튼(test_button·phone_test)은 진짜 문자를 보내지 않는다.
+         */
+        fun shouldNotifyUnchecked(source: String?): Boolean =
+            source == CarProtocol.SOURCE_SENSOR || source == SamsungFallWatcher.SOURCE
 
         /** Base64 사진을 JPEG으로. 깨졌거나 너무 크면 null (사진 없이 알린다) */
         fun decodePhoto(b64: String?): AlertPhoto? {

@@ -40,8 +40,18 @@ object SmsTemplate {
     /** 워치 "쿵!" 뒤 로봇카가 보러 가서 쓰러짐을 확인했을 때 (#45) */
     const val CHECK_TRIGGER = "워치에 큰 충격(쿵)이 있어 로봇카가 보러 감"
 
+    /** 첫 줄: 로봇카 카메라로 쓰러짐을 확인했을 때 */
+    const val CONFIRMED_HEADER = "[WatchOut] 낙상사고가 일어났습니다."
+
+    /** 첫 줄: 로봇카가 확인하러 가지 못한 낙상 의심 (#224) */
+    const val UNCHECKED_HEADER = "[WatchOut] 낙상이 의심됩니다. 로봇카가 확인하지 못했어요."
+
+    /** "상황" 줄 끝: 로봇카가 확인하러 가지 못함 (#224) */
+    const val UNCHECKED_BY = "로봇카에 연결되지 않아 카메라로 확인하지 못함"
+
     /**
      * @param trigger "상황" 줄 앞부분. null이면 "워치 충격 Xg, 10초간 응답 없음"
+     * @param header 첫 줄 ([CONFIRMED_HEADER] 또는 [UNCHECKED_HEADER])
      */
     fun compose(
         s: SmsSettings,
@@ -50,9 +60,10 @@ object SmsTemplate {
         confirmedBy: String,
         moving: Boolean?,
         trigger: String? = null,
+        header: String = CONFIRMED_HEADER,
     ): String {
         val lines = mutableListOf(
-            "[WatchOut] 낙상사고가 일어났습니다.",
+            header,
             "- 대상: ${s.name.ifBlank { "(이름 없음)" }}",
             "- 시각: ${time.format(TIME)}",
             "- 장소: ${s.address.ifBlank { "(주소 없음)" }}",

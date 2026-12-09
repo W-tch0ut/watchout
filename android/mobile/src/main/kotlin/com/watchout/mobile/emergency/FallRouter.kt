@@ -18,12 +18,15 @@ data class PhoneAlert(val title: String, val text: String)
  * @property log 🚗 탭 "최근 일"에 남길 한 줄
  * @property alert 폰 알림 (없으면 null: 보러 오기는 조용히)
  * @property watchReply 워치에 [com.watchout.gesture.WatchLink.MSG_FALL_RESULT]로 돌려줄 JSON (없으면 null)
+ * @property unchecked 로봇카로 못 보내 보호자에게 "확인 못 한 낙상 의심"으로 알릴 것 (#224). 부르는 쪽이
+ *   [FallRouter.notifyUnchecked]로 알린다 (인터넷·문자가 걸려 여기서 바로 하지 않는다)
  */
 data class FallRoute(
     val result: ForwardResult,
     val log: String,
     val alert: PhoneAlert? = null,
     val watchReply: String? = null,
+    val unchecked: FallSuspected? = null,
 )
 
 /**
@@ -83,12 +86,29 @@ class FallRouter(
                 alert = PhoneAlert(FALL_TITLE, "$why 로봇카가 확인하러 가요"),
             )
         }
+        // 로봇카가 못 가면 아무도 모르게 된다 → 진짜 낙상 의심이면 보호자에게도 알린다 (#224, 2026-12-09 사용자 결정)
+        val unchecked = suspected?.takeIf { RobotFallHandler.shouldNotifyUnchecked(it.source) }
         return FallRoute(
             result = ForwardResult.NOT_CONNECTED,
             log = "🆘 낙상 의심 (로봇카 연결 안 됨 · 확인하러 못 감)",
-            alert = PhoneAlert(NOT_DELIVERED_TITLE, "$why $NOT_DELIVERED"),
+            alert = PhoneAlert(NOT_DELIVERED_TITLE, "$why $NOT_DELIVERED" + if (unchecked != null) ". $NOTIFYING" else ""),
             watchReply = if (fromWatch) notDeliveredForWatch(suspected) else null,
+            unchecked = unchecked,
         )
+    }
+
+    /**
+     * 로봇카가 확인하지 못한 낙상 의심을 보호자에게 알린다 (#224). [forward]가 [FallRoute.unchecked]를 줬을 때 부른다.
+     * @return 알린 뒤 폰 알림을 바꿀 내용 (같은 알림 자리에 덮어쓴다)
+     */
+    suspend fun notifyUnchecked(suspected: FallSuspected): ResultRoute {
+        val (title, text) = when (val outcome = handler.onNotDelivered(suspected)) {
+            RobotFallOutcome.NotSignedIn -> NOT_DELIVERED_TITLE to
+                "$NOT_DELIVERED. 로그인하지 않아 보호자에게도 알리지 못했어요. 앱에서 로그인해 주세요"
+            is RobotFallOutcome.Notified -> UNCHECKED_NOTIFIED_TITLE to "$NOT_DELIVERED. ${describe(outcome)}"
+            else -> NOT_DELIVERED_TITLE to NOT_DELIVERED // 위 둘 말고는 나오지 않는다
+        }
+        return ResultRoute("📨 $title", PhoneAlert(title, text))
     }
 
     /** 보러 오기: 로봇카가 바쁘면 기다리게 하고, 아니면 보낸다. 폰 알림·워치 결과는 없다 (조용히, #45) */
@@ -162,6 +182,12 @@ class FallRouter(
 
         const val FALL_TITLE = "⚠ 낙상 의심"
         const val NOT_DELIVERED_TITLE = "⚠ 낙상 의심 — 로봇카가 못 가요"
+
+        /** 로봇카가 못 가서 보호자에게 대신 알렸을 때 (#224) */
+        const val UNCHECKED_NOTIFIED_TITLE = "⚠ 낙상 의심 — 보호자에게 알렸어요"
+
+        /** 보호자에게 알리기 시작했을 때 붙이는 말 (#224) */
+        const val NOTIFYING = "보호자에게 알리는 중이에요"
 
         /** 낙상 의심을 로봇카로 보내지 못했을 때 폰·워치에 보이는 말 (#216) */
         const val NOT_DELIVERED = "로봇카에 연결되지 않아 확인하러 못 가요"
