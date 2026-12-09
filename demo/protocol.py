@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 # ── 설정 ──────────────────────────────────────────────
@@ -78,7 +80,7 @@ def status_topic(car_id: str) -> str:
 
 
 def arm_cmd_topic(car_id: str) -> str:
-    """차 → 팔 (grab, release, pose, stop …). 형식은 #92."""
+    """차 → 팔 (grab, release, pose, stop …). 형식은 arm/arm_service.py (#123)."""
     return f"watchout/cars/{car_id}/arm/cmd"
 
 
@@ -290,6 +292,56 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+# ── 브로커 아이디·비밀번호 (#135) ─────────────────────
+# 비밀번호는 코드·깃허브에 적지 않고 환경변수로만 받는다.
+# 차에서는 커밋하지 않는 ~/shared/mqtt.env(권한 600)에 둔다.
+MQTT_USER_ENV = "WATCHOUT_MQTT_USER"
+MQTT_PASS_ENV = "WATCHOUT_MQTT_PASS"
+# 브로커가 아이디·비밀번호 때문에 거절했을 때의 답 (MQTT 3.1.1의 4·5, MQTT 5의 134·135)
+LOGIN_REFUSED_CODES = frozenset({4, 5, 134, 135})
+
+
+def mqtt_login(env: Mapping[str, str] | None = None) -> tuple[str, str] | None:
+    """환경변수에서 아이디·비밀번호를 읽는다. 둘 다 없으면 None(지금처럼 비밀번호 없이 접속).
+
+    하나만 있거나 아이디에 빈칸이 있으면 ValueError — 시작할 때 바로 알리려고.
+    오류 글에는 비밀번호를 넣지 않는다.
+    """
+    env = os.environ if env is None else env
+    user = env.get(MQTT_USER_ENV, "")
+    password = env.get(MQTT_PASS_ENV, "")
+    if not user and not password:
+        return None
+    if not user:
+        raise ValueError(f"{MQTT_PASS_ENV}만 있고 {MQTT_USER_ENV}가 없어요")
+    if not password:
+        raise ValueError(f"{MQTT_USER_ENV}만 있고 {MQTT_PASS_ENV}가 없어요")
+    if user != user.strip() or any(c.isspace() for c in user):
+        raise ValueError(f"{MQTT_USER_ENV}에 빈칸이 있어요 (mqtt.env 줄 끝 공백 확인)")
+    return user, password
+
+
+def use_mqtt_login(client, env: Mapping[str, str] | None = None) -> bool:
+    """접속하기 **전에** 부른다: 아이디·비밀번호가 정해져 있으면 client에 넣고 True."""
+    login = mqtt_login(env)
+    if login is None:
+        return False
+    client.username_pw_set(*login)
+    return True
+
+
+def login_refused(reason_code) -> bool:
+    """접속 답(reason_code)이 '아이디·비밀번호가 틀렸거나 허락 안 됨'이면 True."""
+    return getattr(reason_code, "value", reason_code) in LOGIN_REFUSED_CODES
+
+
+def connect_failed(reason_code) -> bool:
+    """접속 답이 실패인지 (paho ReasonCode면 is_failure, 숫자면 0이 아니면 실패)."""
+    if hasattr(reason_code, "is_failure"):
+        return bool(reason_code.is_failure)
+    return reason_code != 0
 
 
 def set_online_will(client, car_id: str) -> None:

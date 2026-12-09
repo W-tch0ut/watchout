@@ -150,13 +150,12 @@ CAR_MQTT_HOST = os.environ.get(
     "MOBILE_ARM_MQTT_HOST", "localhost"
 )  # 팔 프로그램이 차 Pi 안에서 돌면 localhost
 CAR_MQTT_PORT = 1883
-# MQTT 아이디 · 비밀번호 (지금 차 브로커는 비밀번호 없음. 걸게 되면 코드에 쓰지 말고 .env 나 환경변수로)
-CAR_MQTT_USER = os.environ.get("MOBILE_ARM_MQTT_USER")
-CAR_MQTT_PASS = os.environ.get("MOBILE_ARM_MQTT_PASS")
+# MQTT 아이디 · 비밀번호: 코드에 쓰지 않는다. 환경변수로만 받고 mqtt_login.py 가 읽는다 (#135)
+#   차: WATCHOUT_MQTT_USER · WATCHOUT_MQTT_PASS (~/shared/mqtt.env), PC: MOBILE_ARM_MQTT_USER · _PASS
 
-# ── 폰의 grab(집어 와) 명령 받기 (#82 노드가 넘겨 줌) — ⚠ 형식은 이슈 W-tch0ut/watchout#92 초안. PM 확정 후 맞추기
+# ── 팔 명령 토픽 (차 노드가 넘겨 줌). 형식은 #92 에서 시작해 #123 팔 서비스(arm_service.py)로 확정 — CLAUDE.md 표
 ARM_CMD_TOPIC = f"watchout/cars/{CAR_ID}/arm/cmd"  # #82 → 팔: {"cmd":"grab","target":"cup","id":...} · {"cmd":"stop"}
-ARM_STATUS_TOPIC = f"watchout/cars/{CAR_ID}/arm/status"  # 팔 → #82: working(진행) · done(handed/holding/failed/stopped)
+ARM_STATUS_TOPIC = f"watchout/cars/{CAR_ID}/arm/status"  # 팔 → 차: working(진행) · done(picked/failed/released/stopped …, arm_service.py)
 GRAB_TIMEOUT_S = 180  # grab 하나에 최대 몇 초 (넘으면 실패로 끝내고 알림). 가상 세계만 약 73초 걸림
 # (팔이 안전하게 천천히 움직임) → 실제 차 이동 · 인식까지 더해 넉넉히. 실물에서 재고 조정
 # 팀 target 이름(#34) → 카메라가 아는 이름. 빈 목록 = 기본 모델이 모름 (학습 필요: 13_train.py)

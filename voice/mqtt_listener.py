@@ -62,6 +62,11 @@ def main(argv: list[str] | None = None) -> int:
     announcer = Announcer(speaker, time.monotonic)
 
     def on_connect(client, userdata, flags, reason_code, properties):
+        if protocol.connect_failed(reason_code):
+            refused = protocol.login_refused(reason_code)
+            why = " 아이디·비밀번호 확인 (~/shared/mqtt.env)" if refused else ""
+            print(f"[소리 안내] 접속 거절 ({reason_code}).{why}")
+            return
         client.subscribe(topics(args.id))
         where = f"{args.mqtt_host}:{args.mqtt_port}"
         print(f"[소리 안내] 연결됨 ({reason_code}): {where}, 차 {args.id}")
@@ -76,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = on_message
+    protocol.use_mqtt_login(client)  # 환경변수 WATCHOUT_MQTT_USER·PASS가 있으면 (#135)
     client.connect_async(args.mqtt_host, args.mqtt_port, keepalive=30)
     try:
         client.loop_forever(retry_first_connection=True)  # 방송국이 늦게 켜져도 계속 다시 시도

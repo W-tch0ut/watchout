@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from demo import protocol
 
 # ── 토픽 ────────────────────────────────────────────
@@ -273,3 +275,49 @@ def test_drive_command_round_trip():
     assert cmd.ts == 123
     assert cmd.args == {"vx": 0.2, "vy": -0.1, "wz": 0.5}
     assert cmd.description == "🎮 조종 중"
+
+
+# ── 브로커 아이디·비밀번호 (#135) ──
+
+
+class _FakeClient:
+    """username_pw_set 만 기록하는 가짜 MQTT client"""
+
+    def __init__(self):
+        self.login = None
+
+    def username_pw_set(self, user, password):
+        self.login = (user, password)
+
+
+def test_no_login_env_means_no_password():
+    assert protocol.mqtt_login({}) is None
+    client = _FakeClient()
+    assert protocol.use_mqtt_login(client, {}) is False
+    assert client.login is None  # 지금처럼 비밀번호 없이 접속
+
+
+def test_login_env_is_used():
+    env = {"WATCHOUT_MQTT_USER": "car", "WATCHOUT_MQTT_PASS": "p a$$ 1"}
+    client = _FakeClient()
+    assert protocol.use_mqtt_login(client, env) is True
+    assert client.login == ("car", "p a$$ 1")  # 비밀번호는 빈칸·기호도 그대로
+
+
+def test_half_login_env_fails_without_showing_password():
+    with pytest.raises(ValueError, match="WATCHOUT_MQTT_PASS"):
+        protocol.mqtt_login({"WATCHOUT_MQTT_USER": "car"})
+    with pytest.raises(ValueError) as err:
+        protocol.mqtt_login({"WATCHOUT_MQTT_PASS": "secret123"})
+    assert "secret123" not in str(err.value)
+
+
+def test_user_with_space_fails():
+    with pytest.raises(ValueError, match="빈칸"):
+        protocol.mqtt_login({"WATCHOUT_MQTT_USER": "car ", "WATCHOUT_MQTT_PASS": "x"})
+
+
+def test_login_refused_codes():
+    assert protocol.login_refused(5) and protocol.login_refused(134)
+    assert not protocol.login_refused(0) and not protocol.login_refused(3)
+    assert protocol.connect_failed(5) and not protocol.connect_failed(0)

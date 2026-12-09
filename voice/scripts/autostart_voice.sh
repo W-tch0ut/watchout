@@ -14,6 +14,8 @@ PY="$ROOT/.venv/bin/python"
 DEVICE="${WATCHOUT_SPEAKER:-MAX98357A}"
 CAR_ID="${WATCHOUT_CAR_ID:-wo-pi}"
 LOG="$(dirname "$0")/autostart_voice.log"
+# MQTT 아이디·비밀번호 (#135): 차 노드와 같은 파일. 없으면 비밀번호 없이 접속한다.
+MQTT_ENV="${WATCHOUT_MQTT_ENV:-$HOME/shared/mqtt.env}"
 # 스피커(앰프)가 준비될 때까지 기다리는 횟수와 간격 (5초 x 60번 = 최대 5분)
 TRIES=60
 WAIT_S=5
@@ -31,6 +33,11 @@ i=0
 while [ "$i" -lt "$TRIES" ]; do
     if aplay -l 2>/dev/null | grep -q MAX98357A; then
         cd "$ROOT" || exit 1
+        if [ -f "$MQTT_ENV" ]; then
+            set -a
+            . "$MQTT_ENV"
+            set +a
+        fi
         # -u: 출력을 바로 로그에 쓴다 (연결됨·끊김 확인용)
         nohup "$PY" -u -m voice.mqtt_listener --id "$CAR_ID" --speaker-device "$DEVICE" \
             >>"$LOG" 2>&1 &

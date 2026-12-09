@@ -7,7 +7,8 @@
     service.handle({"cmd": "grab", "target": "cup", "id": "a1b2c3d4"})   # 받은 명령 넣기
     service.handle({"cmd": "stop"})                                       # 언제든 멈춤 (가장 먼저)
 
-⚠ 토픽 · 메시지 형식은 이슈 W-tch0ut/watchout#92 의 초안. PM 확정 후 config 와 _status() 만 맞추면 된다.
+옛 방식 (#92 초안: 찾기부터 건네기까지 팔이 혼자 함). 지금 차에서는 단계를 나눈 팔 서비스
+(arm_service.py · scripts/30_arm_service.py, #123)를 쓴다. 이 파일은 가상 세계 시험용으로 남긴다.
 안전: 한 번에 grab 하나만. 실행 중 다른 grab 은 거절. stop 은 움직이는 '도중에도' 팔 · 차를 멈춘다.
 """
 
@@ -156,8 +157,9 @@ class MqttGrabLink:
         self.log = log
         self.service = None
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="mobile_arm_grab")
-        if config.CAR_MQTT_USER:  # 비밀번호는 환경변수에서만
-            self.client.username_pw_set(config.CAR_MQTT_USER, config.CAR_MQTT_PASS)
+        from mqtt_login import use_mqtt_login
+
+        use_mqtt_login(self.client)  # 브로커에 비밀번호를 걸었으면 (환경변수에서만 읽음, #135)
         self.client.on_message = self._on_message
         self.client.connect(config.CAR_MQTT_HOST, config.CAR_MQTT_PORT, keepalive=30)
         self.client.subscribe(config.ARM_CMD_TOPIC, qos=1)

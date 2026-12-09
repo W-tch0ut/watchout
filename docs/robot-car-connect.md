@@ -112,6 +112,7 @@ PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야
    sudo systemctl restart mosquitto
    ```
 
+   비밀번호를 걸려면 아래 "MQTT 비밀번호 켜기·끄기"를 본다.
    mosquitto를 설치할 수 없으면 노드를 `--embedded-broker`로 실행한다 (컨테이너에 `amqtt` 설치 필요).
 2. **MQTT 라이브러리 (컨테이너 안)**: `docker exec h1-car python3 -m pip install paho-mqtt==2.2.0`
 3. **코드 (PC PowerShell, 리포 폴더에서)**: 차 본체 `~/shared`는 컨테이너의 `/home/ubuntu/shared`와 같은 폴더다.
@@ -125,6 +126,79 @@ PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야
 
    PC에서 `wo-pi.local`을 못 찾으면(`Could not resolve hostname`) 차에서 `hostname -I`로 IP(`192.168.0.…`)를 보고 IP로 접속한다.
    `172.17.…`은 도커 내부 주소라 쓰지 않는다. IP는 차를 다시 켜면 바뀔 수 있다.
+
+### MQTT 비밀번호 켜기·끄기 (#135)
+
+비밀번호가 없으면 같은 Wi-Fi의 누구나 차·팔에 명령(`move`, `grab`, 팔 `pose` …)을 보낼 수 있다. 그래서 브로커에 아이디·비밀번호를 건다.
+**비밀번호는 코드·깃허브·채팅에 적지 않는다.** 차 본체에서만 만들고, 커밋하지 않는 파일에 둔다.
+
+| 아이디 | 누가 쓰나 | 어디에 넣나 |
+|---|---|---|
+| `watchout-car` | 차 노드 · 팔 서비스 · 소리 안내 (모두 차 안) | 차 본체 `~/shared/mqtt.env` (권한 600) |
+| `watchout-phone` | 폰 앱 | 폰 🚗 로봇카 화면의 아이디·비밀번호 팝업 (#189) |
+
+`~/shared/mqtt.env` 모양 (컨테이너에서는 `/home/ubuntu/shared/mqtt.env`로 보인다):
+
+```
+WATCHOUT_MQTT_USER=watchout-car
+WATCHOUT_MQTT_PASS=<차에서 만든 긴 무작위 글자>
+```
+
+- 차 노드·소리 안내의 자동 실행 스크립트가 이 파일을 읽는다. 손으로 켤 때는 먼저 `set -a; . ~/shared/mqtt.env; set +a`
+  (컨테이너 안은 `/home/ubuntu/shared/mqtt.env`). 파일이 없으면 지금처럼 비밀번호 없이 접속한다.
+- 아이디만 있고 비밀번호가 없는 등 반쪽 설정이면 차 노드·팔 서비스가 켜지자마자 `MQTT 설정 오류`로 멈춘다.
+- 브로커가 거절하면 `MQTT connected` 대신 `MQTT refused (Bad user name or password)`가 찍힌다.
+- PC 데모(`demo/car.py`)·팔 프로그램(PC)도 같은 환경변수를 읽는다. 팔은 옛 이름 `MOBILE_ARM_MQTT_USER`·`_PASS`도 된다.
+
+**켜기** (차 본체 `ssh wo@<차 IP>`, 폰·소리 안내·팔 담당과 같은 날 함께):
+
+```
+umask 077
+# 1) 비밀번호 두 개를 무작위로 만든다 (화면·명령 기록에 남기지 않고 파일로만)
+CAR_PW=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
+PHONE_PW=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
+printf 'WATCHOUT_MQTT_USER=watchout-car
+WATCHOUT_MQTT_PASS=%s
+' "$CAR_PW" > ~/shared/mqtt.env
+printf 'watchout-car:%s
+watchout-phone:%s
+' "$CAR_PW" "$PHONE_PW" > /tmp/mqtt_passwd
+printf '%s
+' "$PHONE_PW" > ~/mqtt_phone_password.txt   # 폰에 한 번 넣고 지운다
+unset CAR_PW PHONE_PW
+# 2) mosquitto용 파일로 바꿔(해시) 옮긴다
+mosquitto_passwd -U /tmp/mqtt_passwd
+sudo install -o root -g mosquitto -m 640 /tmp/mqtt_passwd /etc/mosquitto/passwd && rm /tmp/mqtt_passwd
+# 3) 이름 없는 접속을 막는다
+printf 'listener 1883 0.0.0.0
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+' | sudo tee /etc/mosquitto/conf.d/watchout.conf
+sudo systemctl restart mosquitto
+# 4) 차 프로그램을 다시 켠다 (새 비밀번호로 접속)
+docker exec h1-car pkill -f car.watchout_car_node; sh ~/shared/watchout/car/scripts/autostart_car_node.sh
+pkill -f voice.mqtt_listener; sh ~/shared/watchout/voice/scripts/autostart_voice.sh
+```
+
+- 확인: `tail /tmp/car_node.log`(컨테이너 안)에 `MQTT connected (Success)`, 비밀번호 없이는 막히는지
+  `mosquitto_sub -h localhost -t '#' -C 1 -W 3` → `Connection error: Not authorized`.
+- 폰: 차에 붙으면 아이디·비밀번호 팝업이 뜬다 → `watchout-phone`과 `cat ~/mqtt_phone_password.txt` 값을 넣고, 넣은 뒤 `rm ~/mqtt_phone_password.txt`.
+- 팔 서비스(`30_arm_service.py`)는 켜기 전에 `set -a; . /home/ubuntu/shared/mqtt.env; set +a`.
+- 손으로 시험할 때 `mosquitto_pub`·`mosquitto_sub`는 비밀번호가 명령 줄에 남지 않게 설정 파일로 준다:
+  `printf -- '-u watchout-car
+-P %s
+' "$(grep PASS ~/shared/mqtt.env | cut -d= -f2-)" > ~/.config/mosquitto_pub` (`mosquitto_sub`도 같은 이름 파일, 권한 600).
+
+**되돌리기** (비밀번호 끄기): 차 쪽 프로그램은 `mqtt.env`가 있어도 비밀번호 없는 브로커에 그대로 붙는다.
+
+```
+printf 'listener 1883 0.0.0.0
+allow_anonymous true
+' | sudo tee /etc/mosquitto/conf.d/watchout.conf
+sudo systemctl restart mosquitto
+```
+
+비밀번호를 바꿀 때는 "켜기"를 처음부터 다시 한다(두 파일을 새로 만듦). 비밀번호가 새어 나갔다고 생각되면 바로 바꾼다.
 
 ### 실행 (터미널 5개)
 

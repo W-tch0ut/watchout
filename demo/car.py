@@ -147,6 +147,7 @@ class DemoCar:
     def start(self) -> None:
         # 갑자기 죽으면 브로커가 {"online": false}를 붙인다 (유언, #126). 접속 전에 정해 둔다.
         protocol.set_online_will(self.client, self.car_id)
+        protocol.use_mqtt_login(self.client)  # 환경변수에 아이디·비밀번호가 있으면 (#135)
         self.client.connect("127.0.0.1", self.args.port)
         self.client.loop_start()
 

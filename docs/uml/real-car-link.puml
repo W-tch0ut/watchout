@@ -227,6 +227,8 @@ note bottom of WatchOutCarNode
   MQTT: watchout/cars/{id}/cmd·fall·arm/status 받기, status·fall/result 보내기
   명령에 id가 있으면 그 명령의 status 답에 같은 id를 넣는다 (#122)
   online {"online":true}을 retained로 붙이고, 유언(Last Will)은 {"online":false} (#126)
+  접속 전 protocol.use_mqtt_login(): WATCHOUT_MQTT_USER·PASS 환경변수가 있으면 아이디·비밀번호로 (#135)
+  거절(MQTT 4·5)이면 "MQTT connected"를 찍지 않고 "MQTT refused" 오류만 남긴다
   UDP 47474로 1초마다 알리기
   ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다 (linear.x·linear.y·angular.z),
   ascamera depth0·rgb0, /odom(물건 앞에 가기 #169) 받기
