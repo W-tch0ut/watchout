@@ -1,0 +1,29 @@
+// WatchOut Storage 보안 규칙 (#200 보호자 응급 영상). 흐름은 docs/guardian-video.md.
+//
+// 적용: firebase deploy --only storage (merge 뒤, 사용자 허락). 이 파일이 기준이다.
+//
+// 원칙
+// - 기본은 전부 거부한다. 출동 영상 칸만 연다.
+// - 쓰기: 차 토큰(서버 함수 carVideoToken이 만든 것)의 car_patient·car_alert와 같은 칸에만, 새로 만들기만.
+//   덮어쓰기·지우기는 안 된다 (토큰을 훔쳐도 이미 올린 영상을 바꿀 수 없다). 7일 뒤 삭제는 버킷 수명 규칙.
+// - 읽기: users/{환자}/links/{나}가 있는 보호자만 (Firestore를 보는 규칙). 차 토큰으로는 볼 수 없다.
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // 출동 영상: dispatch/{환자 uid}/{알림 id}.mp4 (video/mp4, 30MB 이하)
+    match /dispatch/{patient}/{file} {
+      // resource == null: 이미 있는 파일 위에 다시 올리기(덮어쓰기)를 한 번 더 막는다
+      // (에뮬레이터에서 같은 이름 POST가 create로 통과했다, 2026-12-09)
+      allow create: if request.auth != null
+        && resource == null
+        && request.auth.token.car_patient == patient
+        && request.auth.token.car_alert + '.mp4' == file
+        && request.resource.contentType == 'video/mp4'
+        && request.resource.size <= 30 * 1024 * 1024;
+      allow get: if request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(patient)/links/$(request.auth.uid));
+    }
+  }
+}

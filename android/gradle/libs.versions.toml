@@ -47,6 +47,9 @@ firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 # 펫 채팅(#113): 서버 함수 petChat 부르기
 firebase-functions = { module = "com.google.firebase:firebase-functions" }
+# 보호자 응급 영상(#200): 실시간 프레임(Realtime Database)·출동 영상 다운로드(Storage)
+firebase-database = { module = "com.google.firebase:firebase-database" }
+firebase-storage = { module = "com.google.firebase:firebase-storage" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleId" }

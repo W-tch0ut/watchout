@@ -222,6 +222,7 @@ package "com.watchout.mobile (폰)" {
         + alert: PhoneAlert?
         + watchReply: String?
         + fallFound: Boolean
+        + outcome: RobotFallOutcome.Notified?
     }
     class FallNotifier <<object>> {
         + createChannel(context: Context): Unit

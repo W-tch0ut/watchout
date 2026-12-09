@@ -220,4 +220,20 @@ class CarProtocolTest {
 
         assertEquals("""{"cmd":"drive","vx":0.2,"vy":-0.1,"wz":0.5,"source":"button","ts":123}""", json)
     }
+
+    @Test
+    fun `영상 올리기 토큰 메시지는 문서(guardian-video)와 같은 모양이다 (#200)`() {
+        assertEquals("watchout/cars/wo-pi/video/auth", CarProtocol.videoAuthTopic("wo-pi"))
+        val json = CarProtocol.videoAuth("tok", "key", "b.appspot.com", "https://db.example", "p1", "a1", 1_796_000_000_000)
+
+        assertEquals(
+            """{"token":"tok","api_key":"key","bucket":"b.appspot.com","db_url":"https://db.example",""" +
+                """"patient":"p1","alert":"a1","ts":1796000000000}""",
+            json,
+        )
+        // 차가 읽는 parseFlat으로도 그대로 읽힌다
+        val m = Json.parseFlat(json)
+        assertEquals("p1", m["patient"])
+        assertEquals(1_796_000_000_000L, m["ts"])
+    }
 }

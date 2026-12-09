@@ -186,6 +186,7 @@ package "com.watchout.mobile.emergency" {
         + smsFailed: Int
         + noSmsPermission: Boolean
         + guardiansLoadFailed: Boolean
+        + alertId: String?
     }
     class NotConfirmed <<object>>
     class NotSignedIn <<object>>
@@ -270,7 +271,7 @@ package "com.watchout.mobile.ui" {
         + GuardianHomeScreen(vm: GuardianHomeViewModel, user: AppUser, ...): Unit
     }
     class AlertPhotoScreen <<Composable>> {
-        + AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit): Unit
+        + AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit, onLiveView: () -> Unit): Unit
     }
     class Zoom <<data>> {
         + scale: Float
@@ -315,6 +316,7 @@ GuardianScreen --> TestPhoto
 GuardianHomeScreen --> GuardianHomeViewModel
 GuardianHomeScreen --> AlertPhotoScreen : 사진을 누르면 (#198)
 AlertPhotoScreen --> PhotoZoom
+' 영상 버튼·실시간 영상 화면은 guardian-video-app.puml (#200)
 PhotoZoom --> Zoom
 
 RobotFallOutcome <|.. Ignored

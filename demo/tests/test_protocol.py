@@ -205,6 +205,10 @@ def test_online_message_round_trip():
     assert protocol.parse_online(protocol.online(False).encode("utf-8")) is False
 
 
+def test_video_auth_topic():
+    assert protocol.video_auth_topic("wo-pi") == "watchout/cars/wo-pi/video/auth"
+
+
 def test_bad_online_messages_are_ignored():
     for bad in ["", "not json", "[]", '{"online": "yes"}', '{"state": "idle"}']:
         assert protocol.parse_online(bad) is None

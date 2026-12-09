@@ -54,6 +54,7 @@ sealed interface RobotFallOutcome {
      * @property noSmsPermission 문자 권한이 없음
      * @property guardiansLoadFailed 보호자 목록을 (한 번 더 해 봐도) 읽지 못해 문자를 아무에게도 못 보냈다 (#216).
      *   "보호자 0명"과 다르다: 화면·알림에 "보호자 목록을 못 읽었어요"로 따로 알린다
+     * @property alertId 저장한 보호자 알림 id. 저장하지 못했으면 null (출동 영상 토큰에 쓴다, #200)
      */
     data class Notified(
         val alertSaved: Boolean,
@@ -61,6 +62,7 @@ sealed interface RobotFallOutcome {
         val smsFailed: Int,
         val noSmsPermission: Boolean,
         val guardiansLoadFailed: Boolean = false,
+        val alertId: String? = null,
     ) : RobotFallOutcome
 }
 
@@ -172,13 +174,12 @@ class RobotFallHandler(
         confirmed: Boolean,
     ): RobotFallOutcome.Notified {
         // 3) 보호자 앱 알림 (사진은 쓰러짐이 확정됐을 때만)
-        val saved = try {
+        val alertId = try {
             alertRepo.create(uid, alert)
-            true
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            false
+            null
         }
 
         // 4) 보호자 번호로 문자. 알림 저장이 실패해도 문자는 따로 보낸다 (하나라도 가는 게 중요)
@@ -203,11 +204,12 @@ class RobotFallHandler(
         guardians.orEmpty().forEach { if (trySms(it.phone, text)) sent++ }
 
         return RobotFallOutcome.Notified(
-            alertSaved = saved,
+            alertSaved = alertId != null,
             smsSent = sent,
             smsFailed = guardians.orEmpty().size - sent,
             noSmsPermission = noPermission,
             guardiansLoadFailed = guardians == null,
+            alertId = alertId,
         )
     }
 
@@ -254,8 +256,11 @@ class RobotFallHandler(
          * 로봇카로 못 보냈을 때 보호자에게 알릴 낙상 의심인가 (#224): 워치 충격 감지(sensor)와 갤럭시 낙상(samsung)만.
          * 보러 오기(check)는 근거가 약해 묻지도 않았으니 알리지 않고, 시험 버튼(test_button·phone_test)은 진짜 문자를 보내지 않는다.
          */
+        /** 우리 워치 충격 감지의 source */
+        const val SOURCE_SENSOR = "sensor"
+
         fun shouldNotifyUnchecked(source: String?): Boolean =
-            source == CarProtocol.SOURCE_SENSOR || source == SamsungFallWatcher.SOURCE
+            source == SOURCE_SENSOR || source == SamsungFallWatcher.SOURCE
 
         /** Base64 사진을 JPEG으로. 깨졌거나 너무 크면 null (사진 없이 알린다) */
         fun decodePhoto(b64: String?): AlertPhoto? {

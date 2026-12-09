@@ -19,6 +19,7 @@ import com.watchout.command.RobotCommand
  * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}` |
  * | `watchout/cars/{carId}/online` | 차 → 폰 | 차 프로그램이 살아 있나 `{"online":true}` / 유언 `{"online":false}` (retained, #126) |
  * | `watchout/cars/{carId}/ping/{clientId}` | 폰 → 폰 | 폰이 5초마다 자기한테 보내는 확인 편지 (QoS 0, #126) |
+ * | `watchout/cars/{carId}/video/auth` | 폰 → 차 | 출동 영상·실시간 영상을 서버에 올릴 토큰 ([videoAuth], #200) |
  *
  * 낙상 확인 결과(#78): 로봇카는 확인 결과와 응급 사진만 폰에 보낸다. 보호자 알림·문자는 **폰이** 보낸다(CLAUDE.md 팀 결정).
  * - `ts`·`impact_g`: 폰이 보낸 낙상 의심 값을 그대로 돌려준다. 폰은 자기가 보낸 낙상 의심과 맞는 결과만 받는다.
@@ -89,6 +90,9 @@ object CarProtocol {
 
     /** 폰이 자기한테 보내는 확인 편지 토픽. 폰마다 따로라서 다른 폰의 편지와 섞이지 않는다 (#126) */
     fun pingTopic(carId: String, clientId: String) = "watchout/cars/$carId/ping/$clientId"
+
+    /** 쓰러짐 확정 뒤 환자 폰이 차에 영상 올리기 토큰을 넘기는 토픽 (#200, docs/guardian-video.md). retained 아님 */
+    fun videoAuthTopic(carId: String) = "watchout/cars/$carId/video/auth"
 
     // ── 명령 (폰 → 차) ──
 
@@ -172,6 +176,35 @@ object CarProtocol {
     /** 워치에 넘길 결과: 사진은 빼고(워치는 쓰지 않고, 메시지 크기 제한도 있다) 확인 여부·안내만 */
     fun fallResultForWatch(result: FallResult): String =
         Json.obj(linkedMapOf("confirmed" to result.confirmed, "msg" to result.message))
+
+    // ── 영상 올리기 토큰 (폰 → 차, #200) ──
+
+    /**
+     * 차가 그 환자·그 알림 칸에만 영상을 올릴 수 있게 넘기는 값 (docs/guardian-video.md).
+     * `{"token":…,"api_key":…,"bucket":…,"db_url":…,"patient":…,"alert":…,"ts":낙상 의심 ts}`
+     * [token]은 서버 함수 carVideoToken이 만든 짧게 쓰는 토큰이다. 로그·기록에 남기지 않는다.
+     * [apiKey]·[bucket]·[dbUrl]은 앱의 Firebase 설정 값(비밀이 아님). 차 코드에 적지 않으려고 같이 보낸다.
+     */
+    fun videoAuth(
+        token: String,
+        apiKey: String,
+        bucket: String,
+        dbUrl: String,
+        patient: String,
+        alert: String,
+        ts: Long,
+    ): String =
+        Json.obj(
+            linkedMapOf(
+                "token" to token,
+                "api_key" to apiKey,
+                "bucket" to bucket,
+                "db_url" to dbUrl,
+                "patient" to patient,
+                "alert" to alert,
+                "ts" to ts,
+            ),
+        )
 
     // ── 로봇카 상태·살아 있음 (차 → 폰) ──
 

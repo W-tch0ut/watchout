@@ -32,12 +32,14 @@ data class FallRoute(
 /**
  * 로봇카 결과 하나를 처리한 뒤 할 일.
  * @property fallFound 로봇카가 사람에게 가서 확인을 마쳤다 → 조이스틱을 열어 준다 (#205)
+ * @property outcome 보호자에게 알린 결과 (확정일 때만). 출동 영상 토큰을 차에 넘길 때 알림 id를 쓴다 (#200)
  */
 data class ResultRoute(
     val log: String,
     val alert: PhoneAlert? = null,
     val watchReply: String? = null,
     val fallFound: Boolean = false,
+    val outcome: RobotFallOutcome.Notified? = null,
 )
 
 /**
@@ -173,7 +175,13 @@ class FallRouter(
             is RobotFallOutcome.Notified -> "쓰러짐 확인 → 보호자에게 알렸어요" to describe(outcome)
         }
         // 로봇카가 낙상 의심에 따라 사람에게 가서 확인을 마쳤다 → 이제 조이스틱으로 움직여 살펴볼 수 있다 (#205)
-        return ResultRoute("📨 $title", PhoneAlert(title, text), forWatch(result, title), fallFound = true)
+        return ResultRoute(
+            "📨 $title",
+            PhoneAlert(title, text),
+            forWatch(result, title),
+            fallFound = true,
+            outcome = outcome as? RobotFallOutcome.Notified,
+        )
     }
 
     companion object {

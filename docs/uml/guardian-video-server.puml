@@ -1,0 +1,169 @@
+@startuml
+' 보호자 응급 영상 — 서버 함수와 차의 cloud 모듈 (#200, docs/guardian-video.md)
+title 보호자 응급 영상: 서버 함수 (video.js) · 차 모듈 (cloud/)
+
+package "firebase/functions" {
+    class "video.js" as VideoJs <<module>> {
+        + TOKEN_WINDOW_MS: Number = 10분
+        + LIVE_WINDOW_MS: Number = 24시간
+        + LIVE_MS: Number = 3분
+        + cleanTokenRequest(data): {alertId}
+        + cleanStartRequest(data): {patientUid, alertId}
+        + cleanStopRequest(data): {patientUid}
+        + checkAlertForToken(alert, nowMs): Problem | null
+        + checkAlertForLive(alert, nowMs): Problem | null
+        + carUid(patientUid): String
+        + carClaims(patientUid, alertId): {car_patient, car_alert}
+        + liveUntil(nowMs): Number
+        + viewersAfterStart(viewers, guardianUid, nowMs): Object
+        + viewersAfterStop(viewers, guardianUid, nowMs): Object
+        + requestAfterStart(viewers, by): {until, by}
+        + requestAfterStop(viewers, guardianUid, nowMs): {viewers, request, nextViewer}
+    }
+    class "index.js" as IndexJs <<module>> {
+        + carVideoToken({alertId}): {token, expiresAt}
+        + startLiveView({patientUid, alertId}): {until}
+        + stopLiveView({patientUid}): {until}
+    }
+    IndexJs --> VideoJs
+}
+
+package "cloud (차에서 도는 SW 모듈)" {
+    class VideoAuth <<dataclass>> {
+        + token: str
+        + api_key: str
+        + bucket: str
+        + db_url: str
+        + patient: str
+        + alert: str
+        + ts: int
+        + short_alert: str
+    }
+
+    class FirebaseSession {
+        + auth: VideoAuth
+        + http: Http
+        + expired: bool
+        - _id_token: str | None
+        - _refresh_token: str | None
+        - _expires_at: float
+        + id_token(): str | None
+        + forget(): None
+        - _sign_in(now: float): bool
+        - _refresh(now: float): bool
+    }
+
+    class LiveRelay {
+        - _session: FirebaseSession
+        - _until_ms: int
+        - _last_sent_s: float | None
+        - _frame_left: bool
+        + active: bool
+        + viewer_name: str | None
+        + poll(): bool
+        + ready_for_frame(): bool
+        + offer_frame(jpeg: bytes): bool
+        + clear_if_idle(): None
+        + clear(): bool
+    }
+
+    class "_UploadJob" as UploadJob <<dataclass>> {
+        + session: FirebaseSession
+        + ts_ms: int
+        + wait_until: float
+        + tries: int
+        + next_try_at: float
+    }
+
+    class VideoService {
+        - _outbox: Path
+        - _session: FirebaseSession | None
+        - _relay: LiveRelay | None
+        - _jobs: list[_UploadJob]
+        - _frame: object | None
+        + on_auth(payload: bytes | str): bool
+        + start(): None
+        + on_clip_kept(path: Path | None): None
+        + wants_camera: bool
+        + watching: bool
+        + viewer_name: str | None
+        + offer_frame(frame: ndarray | bytes): bool
+        + close(): None
+        + live_step(): None
+        + upload_step(): None
+    }
+
+    class "auth.py" as AuthPy <<module>> {
+        + parse_video_auth(payload: bytes | str): VideoAuth | None
+        + urllib_http(method, url, headers, body, timeout): tuple[int, bytes]
+    }
+    class "clip_upload.py" as ClipUpload <<module>> {
+        + find_clip(outbox_dir: Path, fall_ts_ms: int): Path | None
+        + upload_clip(session: FirebaseSession, path: Path): bool
+    }
+    class "live_relay.py" as LiveRelayPy <<module>> {
+        + encode_frame(frame_or_jpeg): bytes | None
+    }
+
+    FirebaseSession o-- VideoAuth
+    LiveRelay o-- FirebaseSession
+    UploadJob o-- FirebaseSession
+    VideoService *-- LiveRelay
+    VideoService *-- UploadJob
+    VideoService --> AuthPy
+    VideoService --> ClipUpload
+    VideoService --> LiveRelayPy
+    AuthPy --> VideoAuth
+    ClipUpload --> FirebaseSession
+}
+
+note bottom of VideoService
+  차 노드(#199)는 이것 하나만 쓴다. 공개 메서드는 예외를 내지 않는다.
+  스레드: video-live(1초마다 request, 초당 5장) · video-upload(30초 간격 최대 5번)
+end note
+@enduml
+
+@startuml
+' 출동 영상 올리기와 실시간 영상 흐름 (#200)
+title 보호자 응급 영상 흐름
+
+actor "보호자 폰" as Guardian
+participant "환자 폰" as Patient
+participant "서버 함수\n(index.js + video.js)" as Fn
+database "Firestore" as FS
+database "Realtime DB\nlive/{환자}" as RTDB
+database "Storage\ndispatch/{환자}" as Storage
+participant "차 노드" as Car
+participant "VideoService\n(cloud)" as Svc
+
+== 쓰러짐 확정 → 출동 영상 ==
+Car -> Patient : fall/result {confirmed: true}
+Patient -> FS : users/{환자}/alerts/{알림} (source "robot")
+Patient -> Fn : carVideoToken({alertId})
+Fn -> FS : 알림 읽기 (본인 칸, 10분 안)
+Fn --> Patient : {token, expiresAt}
+Patient -> Car : MQTT video/auth {token, api_key, bucket, db_url, patient, alert, ts}
+Car -> Svc : on_auth(payload)
+Svc -> Svc : signInWithCustomToken → ID 토큰 (메모리만)
+Car -> Svc : on_clip_kept(path) (녹화 끝나 outbox에)
+Svc -> Svc : find_clip(ts 앞 15초 ~ 뒤 5분)
+Svc -> Storage : POST dispatch/{환자}/{알림}.mp4 (새로 만들기만)
+Svc -> Svc : 올리면 차에서 지움 (실패면 30초 뒤, 최대 5번)
+
+== 실시간 영상 (최대 3분) ==
+Guardian -> Fn : startLiveView({patientUid, alertId})
+Fn -> FS : links/{보호자} · 알림(24시간 안)
+Fn -> RTDB : viewers/{보호자} = 지금+3분, request = {until, by}
+Fn --> Guardian : {until}
+loop 1초마다
+  Svc -> RTDB : GET request
+end
+Car -> Svc : wants_camera? → 팔 카메라 켜기
+Car -> Svc : offer_frame(frame)
+Svc -> RTDB : PUT frame {jpg, ts} (480px, 품질 60, 초당 5장)
+RTDB --> Guardian : frame 바뀜 → 그림 바꾸기
+Guardian -> Fn : stopLiveView({patientUid})
+Fn -> RTDB : viewers/{보호자} 지우기, request.until = 지금
+Svc -> RTDB : GET request (until 지남)
+Svc -> RTDB : DELETE frame (마지막 장면도 남기지 않음)
+@enduml

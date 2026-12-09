@@ -64,6 +64,8 @@ fun GuardianHomeScreen(
     val s by vm.state.collectAsStateWithLifecycle()
     // 사진을 눌러 크게 보는 중인 알림 (#198). 목록이 바뀌어도 같은 알림을 찾아 보여 준다
     var viewingKey by remember { mutableStateOf<String?>(null) }
+    // 실시간 영상을 보는 중인 알림 (#200). 닫으면 사진 화면으로 돌아간다
+    var liveKey by remember { mutableStateOf<String?>(null) }
     // 받은 알림은 이 화면에 보이면 확인한 것으로 한다 ([확인했어요]를 누르지 않아도, #113)
     LaunchedEffect(s.alerts) {
         s.alerts.filter { !it.alert.isAcknowledged && it.alert.id !in s.acking }.forEach(vm::acknowledge)
@@ -76,8 +78,17 @@ fun GuardianHomeScreen(
             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    s.alerts.firstOrNull { it.key == liveKey }?.let { item ->
+        LiveViewScreen(item, name = nameOf(item.alert.patientUid, item.patientName), onClose = { liveKey = null })
+        return
+    }
     s.alerts.firstOrNull { it.key == viewingKey }?.let { item ->
-        AlertPhotoScreen(item, name = nameOf(item.alert.patientUid, item.patientName), onClose = { viewingKey = null })
+        AlertPhotoScreen(
+            item,
+            name = nameOf(item.alert.patientUid, item.patientName),
+            onClose = { viewingKey = null },
+            onLiveView = { liveKey = item.key },
+        )
         return
     }
     Column(

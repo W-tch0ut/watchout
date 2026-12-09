@@ -67,7 +67,7 @@ class RobotFallHandlerTest {
 
         val outcome = handler.onResult(confirmed())
 
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false, alertId = "a1"), outcome)
         val (savedUid, alert) = alerts.created.single()
         assertEquals("patient", savedUid)
         assertEquals(AlertSource.ROBOT, alert.source)
@@ -241,7 +241,7 @@ class RobotFallHandlerTest {
 
         val outcome = handler.onResult(confirmed())
 
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 0, smsFailed = 2, noSmsPermission = true), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 0, smsFailed = 2, noSmsPermission = true, alertId = "a1"), outcome)
     }
 
     @Test
@@ -264,7 +264,7 @@ class RobotFallHandlerTest {
         val outcome = handler.onResult(confirmed())
 
         assertEquals(2, guardianLoads)
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false, alertId = "a1"), outcome)
     }
 
     @Test

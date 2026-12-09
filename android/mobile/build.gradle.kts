@@ -80,6 +80,9 @@ dependencies {
     implementation(libs.firebase.messaging)
     // 펫 채팅(#113): 못 알아들은 말을 서버 함수(petChat → OpenAI)로 해석
     implementation(libs.firebase.functions)
+    // 보호자 응급 영상(#200): 실시간 영상 프레임(Realtime Database), 출동 영상 받기(Storage)
+    implementation(libs.firebase.database)
+    implementation(libs.firebase.storage)
     // Firebase의 Task를 코루틴(await)으로 기다리기
     implementation(libs.kotlinx.coroutines.play.services)
 

@@ -6,8 +6,9 @@
  * - petChat, transcribe (#113, #118): 펫 채팅 해석·음성 받아쓰기 (OpenAI)
  * - wakePatientForGuardianChat (#113): 보호자 질문이 오면 환자 폰 깨우기
  * - createInvite, redeemInvite (#217): 초대 코드 만들기·쓰기 (틀린 코드는 사용자마다 10분에 5번까지)
+ * - carVideoToken, startLiveView, stopLiveView (#200): 보호자 응급 영상 (docs/guardian-video.md)
  * petChat·transcribe·createInvite·redeemInvite는 사용자(uid)마다 하루 횟수를 센다 (usage.js, #217).
- * Firebase 없이 도는 순수 로직은 각 파일(fallPush.js, petChat.js, invite.js, usage.js …)에 두고 테스트한다.
+ * Firebase 없이 도는 순수 로직은 각 파일(fallPush.js, petChat.js, invite.js, usage.js, video.js …)에 두고 테스트한다.
  *
  * 나중에 할 일 (#217): App Check(진짜 우리 앱에서 온 요청만 받기)는 콘솔 설정이 필요해 아직 켜지 않았다.
  * 켜면 onCall 옵션에 enforceAppCheck: true를 넣는다. 그 전까지는 로그인 + uid별 횟수로 막는다.
@@ -21,6 +22,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getDatabase } = require("firebase-admin/database");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { buildMessages, deadTokens, failureCodes } = require("./fallPush");
@@ -29,6 +32,7 @@ const { cleanAudio, cleanText, HINT } = require("./transcribe");
 const { buildWakeMessages } = require("./guardianChatWake");
 const invite = require("./invite");
 const { nextUsage, LIMIT_MESSAGES } = require("./usage");
+const video = require("./video");
 
 initializeApp();
 
@@ -340,4 +344,86 @@ exports.redeemInvite = onCall({ region: REGION, timeoutSeconds: 20, maxInstances
   }
   logger.info("invite redeemed");
   return result;
+});
+
+// ── 보호자 응급 영상 (#200) ────────────────────────────
+// 흐름·값은 docs/guardian-video.md, 판단은 video.js. 로그에는 uid·이름·토큰을 남기지 않는다.
+
+/** 요청 값 검사. 틀리면 invalid-argument */
+function cleanOr400(clean, data) {
+  try {
+    return clean(data);
+  } catch (e) {
+    throw new HttpsError("invalid-argument", e.message);
+  }
+}
+
+/** video.js의 {code, message} → HttpsError */
+function throwIf(problem) {
+  if (problem) throw new HttpsError(problem.code, problem.message);
+}
+
+/** 연결 문서 users/{환자}/links/{보호자}. 없으면 permission-denied */
+async function linkOf(patientUid, guardianUid) {
+  const link = await getFirestore().collection("users").doc(patientUid).collection("links").doc(guardianUid).get();
+  if (!link.exists) throw new HttpsError("permission-denied", "연결된 보호자만 볼 수 있어요");
+  return link;
+}
+
+function alertRef(patientUid, alertId) {
+  return getFirestore().collection("users").doc(patientUid).collection("alerts").doc(alertId);
+}
+
+// 환자 폰이 부른다: 차가 그 환자·그 알림 칸에만 쓸 수 있는 토큰 (1시간 안에 차가 로그인해야 한다).
+// 알림은 부른 사람의 칸(users/{나}/alerts)에서만 찾으므로 환자 본인만 받을 수 있다.
+// 서명에는 함수 서비스 계정의 "서비스 계정 토큰 생성자" 권한이 필요하다 (docs/guardian-video.md 배포 3).
+exports.carVideoToken = onCall({ region: REGION, timeoutSeconds: 10, maxInstances: 3 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+  const { alertId } = cleanOr400(video.cleanTokenRequest, request.data);
+  const patientUid = request.auth.uid;
+  const snap = await alertRef(patientUid, alertId).get();
+  const now = Date.now();
+  throwIf(video.checkAlertForToken(snap.exists ? snap.data() : null, now));
+  const token = await getAuth().createCustomToken(video.carUid(patientUid), video.carClaims(patientUid, alertId));
+  logger.info("car video token");
+  return { token, expiresAt: now + 3600 * 1000 };
+});
+
+// 보호자 폰이 부른다: 실시간 영상 3분 켜기 → {until}
+// Realtime Database 주소는 함수 환경(FIREBASE_CONFIG)의 기본 인스턴스를 쓴다.
+exports.startLiveView = onCall({ region: REGION, timeoutSeconds: 10, maxInstances: 3 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+  const { patientUid, alertId } = cleanOr400(video.cleanStartRequest, request.data);
+  const guardianUid = request.auth.uid;
+  const [link, snap] = await Promise.all([linkOf(patientUid, guardianUid), alertRef(patientUid, alertId).get()]);
+  const now = Date.now();
+  throwIf(video.checkAlertForLive(snap.exists ? snap.data() : null, now));
+
+  const live = getDatabase().ref(`live/${patientUid}`);
+  // viewers만 묶어 바꾼다 (frame은 1초에 5번 바뀌어 같이 묶으면 계속 다시 하게 된다)
+  const result = await live.child("viewers").transaction((viewers) => video.viewersAfterStart(viewers, guardianUid, now));
+  const viewers = result.snapshot.val() || {};
+  await live.child("request").set(video.requestAfterStart(viewers, link.get("guardianName")));
+  logger.info("live view start", { viewers: Object.keys(viewers).length });
+  return { until: viewers[guardianUid] ?? video.liveUntil(now) };
+});
+
+// 보호자 폰이 부른다: 내 실시간 영상 끄기. 남은 보호자가 없으면 request.until = 지금 → 차가 멈추고 프레임을 지운다
+exports.stopLiveView = onCall({ region: REGION, timeoutSeconds: 10, maxInstances: 3 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+  const { patientUid } = cleanOr400(video.cleanStopRequest, request.data);
+  const guardianUid = request.auth.uid;
+  await linkOf(patientUid, guardianUid);
+  const now = Date.now();
+
+  const live = getDatabase().ref(`live/${patientUid}`);
+  const result = await live.child("viewers").transaction((viewers) => video.viewersAfterStop(viewers, guardianUid, now));
+  const { request: next, nextViewer } = video.requestAfterStop(result.snapshot.val() || {}, guardianUid, now);
+  if (nextViewer) {
+    const other = await getFirestore().collection("users").doc(patientUid).collection("links").doc(nextViewer).get();
+    next.by = video.guardianName(other.exists ? other.get("guardianName") : undefined);
+  }
+  await live.child("request").set(next);
+  logger.info("live view stop", { others: nextViewer ? 1 : 0 });
+  return { until: next.until };
 });
