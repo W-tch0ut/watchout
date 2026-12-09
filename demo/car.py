@@ -120,6 +120,12 @@ class DemoCar:
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
+        # 보호자 응급 영상 (#200): --video면 웹캠으로 출동 영상·실시간 영상을 흉내 낸다
+        self.video = None
+        if getattr(args, "video", False):
+            from demo.video_camera import DemoVideo
+
+            self.video = DemoVideo(OUTBOX / "video")
 
     # ---------- MQTT ----------
 
@@ -129,10 +135,14 @@ class DemoCar:
         protocol.use_mqtt_login(self.client)  # 환경변수에 아이디·비밀번호가 있으면 (#135)
         self.client.connect("127.0.0.1", self.args.port)
         self.client.loop_start()
+        if self.video is not None:
+            self.video.start()
 
     def stop(self) -> None:
         # 정상 종료에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
         protocol.announce_offline(self.client, self.car_id)
+        if self.video is not None:
+            self.video.close()
         self.client.loop_stop()
         self.client.disconnect()
 
@@ -142,6 +152,8 @@ class DemoCar:
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
+        if self.video is not None:
+            client.subscribe(protocol.video_auth_topic(self.car_id), qos=1)
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained)
         self._status("idle", "대기 중")
 
@@ -158,6 +170,8 @@ class DemoCar:
             if event is not None:
                 # 낙상 처리는 오래 걸리므로 따로 돌린다 (그동안 '멈춰' 같은 명령도 받을 수 있게)
                 threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+        elif self.video is not None and message.topic == protocol.video_auth_topic(self.car_id):
+            self.video.on_auth(message.payload)  # 토큰은 화면·로그에 찍지 않는다
 
     # ---------- 명령 ----------
 
@@ -220,6 +234,8 @@ class DemoCar:
         """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다"""
         try:
             log(f"🆘 낙상 의심 수신 (충격 {event.impact_g:.1f}g, {event.source})")
+            if self.video is not None:
+                self.video.on_fall()  # 출동 영상 녹화 시작 (확정이 아니면 지움)
             self._status("moving", "사용자에게 가는 중")
             log("🚗 사용자를 찾아 다가가는 중… (데모: 3초)")
             time.sleep(3)
@@ -229,12 +245,17 @@ class DemoCar:
             confirmed = self._vision_check()
             if not confirmed:
                 log("👀 쓰러진 모습이 아님 → 알리지 않음 (사진도 보내지 않음)")
+                if self.video is not None:
+                    self.video.on_result(False)
                 self._result(False, "쓰러진 모습이 보이지 않았어요", event)
                 return
             moving = False  # 데모: 움직임 판단은 비전 AI(#46)가 맡는다
             log("✅ 쓰러짐 확인 → 폰에 결과·사진 전달 (보호자 알림·문자는 폰이 보냄)")
             self._simulate_119(event, photo, moving)
             self._result(True, "로봇카 카메라로 쓰러짐 확인", event, moving, small_jpeg(photo))
+            if self.video is not None:
+                self.video.on_result(True)
+                log("📹 출동 영상 녹화 중 (낙상 신호부터 5분) — 폰이 토큰을 주면 서버에 올립니다")
         finally:
             self._status("idle", "대기 중")
 
@@ -324,6 +345,11 @@ def main() -> None:
         "--blocked-ahead",
         action="store_true",
         help="조이스틱으로 앞으로 가려 하면 장애물 때문에 못 간다고 답한다 (폰 알림 시험, #205)",
+    )
+    parser.add_argument(
+        "--video",
+        action="store_true",
+        help="보호자 응급 영상(#200) 흉내: 웹캠으로 출동 영상 녹화·실시간 영상 (서버 배포 뒤 동작)",
     )
     args = parser.parse_args()
     try:

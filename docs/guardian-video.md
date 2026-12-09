@@ -90,3 +90,7 @@ video.close()             # 끝낼 때
 3. 함수 서비스 계정에 **서비스 계정 토큰 생성자**(`roles/iam.serviceAccountTokenCreator`) 권한 → custom token 서명에 필요
 4. `firebase deploy --only functions`
 5. 새 앱을 환자·보호자 폰에 설치, 차에 `cloud/` 포함된 코드 받기
+
+## 차 없이 시험하기 (PC 데모카)
+
+`python -m demo.car --vision deny --video`처럼 `--video`를 붙이면 PC 데모카가 웹캠(없으면 회색 그림)으로 같은 흐름을 흉내 낸다 (`demo/video_camera.py`, 녹화는 차와 같은 `DispatchRecorder`, 올리기는 `cloud.VideoService`). 쓰러짐 확정은 `--vision auto`(확정) 또는 `ask`(y/n)로 만든다. 서버(위 배포 1~4)가 있어야 실제로 올라가고 보인다.
