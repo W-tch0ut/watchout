@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -34,6 +35,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.watchout.mobile.alert.AlertFormat
+import com.watchout.mobile.alert.AlertSource
 import com.watchout.mobile.family.FamilyAlert
 
 /**
@@ -63,7 +65,8 @@ fun AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit) {
             TextButton(onClick = onClose) { Text("← 알림으로", color = Color.White) }
         }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("🚨 ${name}님 쓰러짐 확인", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            val test = if (a.source == AlertSource.TEST) " [테스트]" else "" // 카드와 같게
+            Text("🚨 ${name}님 쓰러짐 확인$test", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Text(
                 "${AlertFormat.time(a.createdAtMillis)} · ${AlertFormat.moving(a.moving)}",
                 color = Color.White.copy(alpha = 0.8f),
@@ -74,6 +77,7 @@ fun AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds() // 확대한 사진이 위 제목·아래 안내를 덮지 않게
                 .onSizeChanged { size = it }
                 .pointerInput(a.id) {
                     detectTransformGestures { _, pan, zoomChange, _ ->
