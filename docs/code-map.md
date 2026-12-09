@@ -125,6 +125,7 @@
 |---|---|
 | `demo/protocol.py` | MQTT 토픽·메시지 규약 (`CarProtocol.kt`와 짝, car/·voice/도 씀) |
 | `demo/car.py` | PC가 로봇카 흉내 (`python -m demo.car --vision deny`) |
+| `demo/discovery.py` | 차 찾기 방송·주소·내장 브로커 설정 (데모카가 쓰고, 차 노드도 바꿔 쓸 것 #218) |
 | `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
 | `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
 | `tools/fall_model/train_export.py` | 낙상 모델 학습·내보내기 (sklearn, `tools/requirements-ml.txt`) |

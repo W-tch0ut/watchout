@@ -43,8 +43,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 # ── 설정 ──────────────────────────────────────────────
@@ -64,7 +65,9 @@ GRAB_TARGETS: dict[str, str] = {
     "cup": "컵",
 }
 
-# 명령의 값이 아닌 꼬리표 필드 (어디서 왔는지, 언제)
+# 명령의 값이 아닌 꼬리표 필드 (어디서 왔는지, 언제).
+# id(#122)는 차 노드가 args에서 읽어 답에 다시 넣으므로 args에 남긴다.
+# 읽을 때는 Command.cmd_id를 쓴다
 _META_FIELDS = {"cmd", "source", "gesture", "ts"}
 
 
@@ -117,17 +120,27 @@ class Command:
     def description(self) -> str:
         return describe(self.cmd, self.args)
 
+    @property
+    def cmd_id(self) -> str | None:
+        """명령에 붙은 id (#122, 답에 같은 id를 넣는다). 없거나 글자가 아니면 None."""
+        value = self.args.get("id")
+        return value if isinstance(value, str) else None
+
 
 def parse_command(payload: bytes | str) -> Command | None:
-    """명령 메시지를 읽는다. 형식이 틀리면 None (차는 모르는 메시지를 무시한다)"""
+    """명령 메시지를 읽는다. 형식이 틀리면 None (차는 모르는 메시지를 무시한다).
+
+    꼬리표(ts 등) 값이 이상해도 명령은 버리지 않는다: `{"cmd":"stop","ts":null}`도 멈춤이다.
+    여기서 예외가 나면 MQTT 받는 스레드가 죽어 그 뒤 멈춤을 못 받는다 (#214).
+    """
     data = _load(payload)
     if not data or not isinstance(data.get("cmd"), str):
         return None
     return Command(
         cmd=data["cmd"],
         source=str(data.get("source", "")),
-        gesture=data.get("gesture"),
-        ts=int(data.get("ts", 0)),
+        gesture=data["gesture"] if isinstance(data.get("gesture"), str) else None,
+        ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
     )
 
@@ -239,13 +252,16 @@ class FallEvent:
 
 
 def parse_fall(payload: bytes | str) -> FallEvent | None:
-    """낙상 의심 메시지를 읽는다. 형식이 틀리면 None."""
+    """낙상 의심 메시지를 읽는다. 형식이 틀리면 None.
+
+    ts·impact_g 값이 이상해도 버리지 않고 0으로 읽는다 (낙상 확인은 해야 하므로, #214).
+    """
     data = _load(payload)
     if not data or data.get("event") != "fall_suspected":
         return None
     return FallEvent(
-        ts=int(data.get("ts", 0)),
-        impact_g=float(data.get("impact_g", 0.0)),
+        ts=_as_int(data.get("ts")),
+        impact_g=_as_float(data.get("impact_g")),
         source=str(data.get("source", "")),
     )
 
@@ -395,11 +411,54 @@ def default_car_name(host: str) -> str:
 # ── 내부 도우미 ───────────────────────────────────────
 
 
+def guard_callback(
+    handler: Callable[..., None], on_error: Callable[[BaseException], None]
+) -> Callable[..., None]:
+    """MQTT 콜백을 감싸 예외가 밖으로 나가지 않게 한다 (#214).
+
+    paho 2.x는 콜백 예외를 다시 던져 `loop_start` 스레드를 끝낸다. 연결은 살아 있어
+    `on_disconnect`(스스로 멈춤)도 불리지 않고, 그 뒤로 `stop`을 못 받는다.
+    예외는 [on_error]에 넘기고(로그용) 다음 메시지를 계속 받는다.
+    """
+
+    def guarded(*args: object, **kwargs: object) -> None:
+        try:
+            handler(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001 — 어떤 예외든 받는 스레드는 살아야 한다
+            on_error(e)
+
+    return guarded
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    """JSON 값 → 정수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    try:
+        number = float(value)  # type: ignore[arg-type]  # "123", 1.5 등
+    except (TypeError, ValueError):
+        return default
+    return int(number) if math.isfinite(number) else default
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    """JSON 값 → 실수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
 def _load(payload: bytes | str) -> dict | None:
     """JSON 객체로 읽는다. 글자가 깨졌거나 JSON 객체가 아니면 None."""
     try:
         text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
         data = json.loads(text)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     return data if isinstance(data, dict) else None

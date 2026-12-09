@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import socket
 import threading
 import time
 from datetime import datetime
@@ -33,6 +32,7 @@ from amqtt.broker import Broker
 
 from demo import protocol
 from demo.alert import Profile, compose_message, is_blocked
+from demo.discovery import announce_forever, broker_config, local_ip
 from demo.outbox import save_to_outbox
 
 # ── 설정 ──────────────────────────────────────────────
@@ -51,34 +51,12 @@ def log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
-def local_ip() -> str:
-    """같은 Wi-Fi에서 보이는 이 PC의 주소. (실제로 패킷을 보내지는 않는다)"""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
-
-
 def load_config() -> dict:
     path = HERE / "config.json"
     if not path.exists():
         path = HERE / "config.example.json"
         log(f"⚠ demo/config.json 이 없어서 예시 설정을 씁니다 ({path.name})")
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def announce_forever(car_id: str, name: str, host: str, port: int, stop: threading.Event) -> None:
-    """폰 앱이 찾을 수 있게 1초마다 방송한다."""
-    packet = protocol.discovery(car_id, name, host, port).encode("utf-8")
-    subnet = ".".join(host.split(".")[:3]) + ".255"  # 집 공유기는 보통 /24
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        while not stop.is_set():
-            for target in ("255.255.255.255", subnet):
-                try:
-                    s.sendto(packet, (target, protocol.DISCOVERY_PORT))
-                except OSError:
-                    pass
-            stop.wait(1.0)
 
 
 # ── 카메라 (사진은 이 PC 안에만) ──────────────────────
@@ -137,7 +115,8 @@ class DemoCar:
         self.car_id = args.id
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{args.id}")
         self.client.on_connect = self._on_connect
-        self.client.on_message = self._on_message
+        # 메시지 하나에서 예외가 나도 받는 스레드가 살아 있게 (그래야 그 뒤 '멈춰'를 받는다, #214)
+        self.client.on_message = protocol.guard_callback(self._on_message, self._on_callback_error)
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
@@ -156,6 +135,9 @@ class DemoCar:
         protocol.announce_offline(self.client, self.car_id)
         self.client.loop_stop()
         self.client.disconnect()
+
+    def _on_callback_error(self, error: BaseException) -> None:
+        log(f"⚠ 메시지 처리 중 오류 (계속 받습니다): {type(error).__name__}: {error}")
 
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
@@ -303,14 +285,7 @@ class DemoCar:
 
 async def run(args: argparse.Namespace) -> None:
     config = load_config()
-    broker = Broker(
-        {
-            "listeners": {"default": {"type": "tcp", "bind": f"0.0.0.0:{args.port}"}},
-            "plugins": {
-                "amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}
-            },
-        }
-    )
+    broker = Broker(broker_config(args.port))
     await broker.start()
     host = args.host or local_ip()
     # 같은 Wi-Fi에 데모카가 여러 대 켜져 있어도 폰 목록에서 구분되게 주소 끝자리를 붙인다 (#126)

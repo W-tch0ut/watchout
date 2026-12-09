@@ -48,7 +48,7 @@
 - **명령(`cmd`)**: `stop` · `approach`/`follow` (`target:"user"`) · `approach` + `target:"object"` + `x_cm`·`y_cm`(차 중심 기준 물건 위치, 앞·왼쪽 +. 가져오기 2단계라 차 쪽 도구만 보내고 폰은 보내지 않는다, #169) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `strafe` (`dist_cm`, 옆걸음 왼쪽 +, #122) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home` · `drive` (`vx`·`vy`·`wz`: 앞 +·왼쪽 +·왼쪽 돌기 +, m/s·rad/s. 폰 🕹 조이스틱이 손가락이 닿아 있는 동안 보내고 차는 한 번에 **0.5초**만 간다, #205)
 - **버튼 판** (#137): 폰 🚗 로봇카 탭(📣 이리 와 · ✋ 멈춰 + 🕹 조이스틱 + 🎮 다른 명령)과 워치 버튼은 `android/gesture/.../CarButtons.kt` 하나를 같이 쓴다(`source:"button"`). 위 명령마다 버튼이 하나씩 있고(옆걸음은 **10cm**, 가져오기는 물건 5개). 버튼 글자는 그림 + 6자 이하, 멈춰는 묶음에 넣지 않고 늘 따로 크게 둔다. 명령(`CarCommand`)을 새로 만들면 버튼도 넣는다(테스트가 확인). 폰은 앞뒤·옆걸음·돌기 버튼(`CarButtons.MOVE`) 대신 조이스틱을 쓰고 나머지 묶음(`PHONE_GROUPS`)만 보여 준다(#205), 워치는 그대로
 - **폰 조이스틱** (#205 `DriveControl`·`DrivePad`): 평소엔 **잠김**. 🎮 조종 시작을 누르면 열리고 **1분** 안 만지면 잠긴다. 낙상 때 로봇카가 확인을 마치면(`fall/result`, 무시한 결과 제외) **5분** 열린다(안 만지면 잠김). 조종 끝·연결 끊김에도 잠긴다. 잠겨 있으면 조이스틱이 안 보이고, 열리면 🚗 로봇카 화면 목록 위에 **반투명 조종 층**(`DriveOverlay`)이 겹쳐 뜬다(모바일 게임처럼, 조이스틱·돌기 버튼이 통통 튀며 나타남). 반투명 조이스틱(지름 120dp)은 **왼쪽 아래에 고정**(둘레 1.4배 안을 누르면 잡힘), 돌기 버튼 2개는 오른쪽 아래에 나란히 있고, 조종하는 동안 밑의 버튼은 눌리지 않는다(아래 큰 ✋ 멈춰는 층 밖이라 늘 눌림). 조이스틱 위아래 = 앞뒤, 좌우 = 옆걸음, 돌기 버튼 2개(누르는 동안, 위로 가다 옆으로 꺾이는 화살표) = 제자리 돌기. 가운데 **15%**는 0, 앞 최대 **0.25m/s**, 뒤·옆 **0.15m/s**, 돌기 **0.8rad/s**. 닿아 있는 동안 **150ms**마다 `drive`를 **QoS 0**으로 다시 보내고, 떼면 `stop`(QoS 1). 차는 `plan_drive`로 앞 0.3·뒤옆 0.15·돌기 1.0으로 한 번 더 자르고, 앞으로 가는 `drive`는 `StopPolicy`(장애물)를 따른다. 막혀 서면 **선 그 순간**(전에는 1초 더 밀어야 했음, 2026-12-09) `status` `stopped` + "🚧 앞에 장애물이 있어 앞으로 못 가요"(같은 말은 **2초**에 한 번, `DriveGuard`)를 보내고(조종은 끝내지 않아 돌기·옆걸음은 계속 됨), 폰은 빨간 알림 + 진동을 띄우고 **2.5초** 동안 앞으로 보내지 않는다(뒤·옆·돌기는 됨). 마지막 `stop`의 `ts`보다 이르거나 같은 `drive`는 버린다(늦게 도착한 옛 명령). 낙상 확인 중에는 받지 않는다. PC 데모 차는 `--blocked-ahead`로 앞이 막힌 척한다
-- `source`(`gesture`·`voice`·`button`·`chat`·`arm`), `gesture`, `ts`(epoch ms), `id`는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**한다.
+- `source`(`gesture`·`voice`·`button`·`chat`·`arm`), `gesture`, `ts`(epoch ms), `id`는 덧붙이는 정보다. `chat`은 펫 채팅(#113)에서 보낸 명령. 받는 쪽은 **모르는 필드와 모르는 명령은 무시**하고, 아는 필드 값이 이상해도(`"ts":null` 등) **예외를 내지 않는다**: 꼬리표 값은 기본값으로 읽고 명령은 버리지 않는다(`{"cmd":"stop","ts":null}`도 멈춤). MQTT 받는 콜백에서 예외가 나면 paho가 받는 스레드를 끝내 그 뒤 `stop`을 못 받는다(#214, `protocol.guard_callback`).
 - `fall/result`의 `ts`·`impact_g`는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다). `moving`·`photo_b64`(320×240 JPEG, Base64, 500KB 이하)는 **쓰러짐이 확정됐을 때만** 넣는다.
 - **확인 중에 또 온 낙상 의심**(예: `check` 확인 중 5초 뒤 `samsung`): 로봇카(차 노드·PC 데모카)는 **버린다**. 지금 하는 확인이 같은 사람을 카메라로 보므로 뒤 것도 같이 확인된다(2026-12-08 팀 결정, #181). 폰은 보낸 낙상 의심을 `ts`마다 따로 **최대 8개** 기억해서 먼저 것의 결과를 받고, 그 결과로 **그 뒤에 보낸 것들도 같이 잊는다**(`RobotFallHandler`, 5분 지나면 잊음)
 - 모든 메시지는 QoS 1(최소 한 번 전달)로 보낸다. 예외: 폰의 확인 편지(`ping`)와 조이스틱 `drive`는 QoS 0 (지난 편지·지난 속도는 쓸모없다. `drive`는 150ms마다 새로 가고, 손을 뗄 때 `stop`은 QoS 1).
@@ -249,6 +249,12 @@ PR을 올리거나 `main`/`dev`에 push하면 GitHub Actions(`.github/workflows/
 - 설정은 `pyproject.toml`에 있다. 규칙을 바꾸려면 팀과 합의 후 이 파일을 수정한다.
 - 처음 한 번 도구 설치: `pip install -r requirements-dev.txt`
 - **PR을 올리기 전에** 위 세 명령을 로컬에서 실행해 통과시킨다.
+- 로봇카 컨테이너는 Python **3.10**이라 ruff도 `target-version = "py310"`으로 두고(3.11 이상 문법으로 고치지 않게), CI가 `car`·`demo`·`voice` 테스트를 3.10 + NumPy 1.26으로도 돌린다(`Python 3.10 (car container)`, #214). 로컬: `uv run --no-project --python 3.10 --with pytest==9.2.0 --with paho-mqtt==2.2.0 --with numpy==1.26.4 --with sounddevice==0.5.6 -- python -m pytest car demo voice`
+
+### 서버 함수·설계 그림 (#214)
+- `firebase/functions` 테스트(`npm ci && npm test`, Node 22)를 CI가 돌린다(`Functions test`).
+- `docs/uml/*.puml` 문법을 CI가 검사한다(`UML syntax`, PlantUML 1.2024.3 = VS Code 확장과 같은 판). 한 줄 note·메시지(`note ... : 글`, `A -> B : 글`)와 `participant "이름"` 안에서 줄을 바꾸려면 실제 줄바꿈 대신 `
+`을 쓴다. 여러 줄은 `note ... end note`. 로컬: `java -jar <plantuml.jar> -checkonly -charset UTF-8 docs/uml/<파일>.puml`
 
 ### 테스트 작성 규칙
 - 함수·클래스를 만들면 **같은 PR에서** 테스트를 함께 작성한다.
