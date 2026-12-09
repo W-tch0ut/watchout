@@ -264,7 +264,7 @@ class RobotFallHandlerTest {
         val outcome = handler.onResult(confirmed())
 
         assertEquals(2, guardianLoads)
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false, alertId = "a1"), outcome)
     }
 
     @Test

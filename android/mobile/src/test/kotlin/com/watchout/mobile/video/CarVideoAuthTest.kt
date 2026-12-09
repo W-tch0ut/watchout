@@ -26,7 +26,7 @@ class CarVideoAuthTest {
         log = { logs += it },
     )
 
-    private fun notified(alertId: String?) = RobotFallOutcome.Notified(true, 1, 0, false, alertId)
+    private fun notified(alertId: String?) = RobotFallOutcome.Notified(alertSaved = true, smsSent = 1, smsFailed = 0, noSmsPermission = false, alertId = alertId)
 
     private fun run(outcome: RobotFallOutcome, ts: Long? = 1_796_000_000_000) = runBlocking {
         auth.onFallOutcome(outcome, ts) { published += it; connected }

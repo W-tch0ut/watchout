@@ -13,7 +13,7 @@ import com.google.firebase.database.ValueEventListener
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
-import com.watchout.mobile.chat.CloudFunctions
+import com.watchout.mobile.chat.FirebaseCloudCaller
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -24,13 +24,13 @@ import java.time.format.DateTimeFormatter
 
 /** 서버 함수 carVideoToken({alertId}) → 토큰 (환자 폰, [CarVideoAuth]가 쓴다). 토큰은 로그에 남기지 않는다 */
 suspend fun fetchCarVideoToken(alertId: String): String? =
-    CloudFunctions.call(VideoFirebase.FN_CAR_TOKEN, mapOf("alertId" to alertId))?.get("token") as? String
+    FirebaseCloudCaller().call(VideoFirebase.FN_CAR_TOKEN, mapOf("alertId" to alertId))?.get("token") as? String
 
 /** 실시간 영상: 서버 함수 startLiveView/stopLiveView + Realtime Database live/{환자}/frame */
 object FirebaseLiveViewApi : LiveViewApi {
     override suspend fun start(patientUid: String, alertId: String): Long {
         val data = try {
-            CloudFunctions.call(VideoFirebase.FN_START_LIVE, mapOf("patientUid" to patientUid, "alertId" to alertId))
+            FirebaseCloudCaller().call(VideoFirebase.FN_START_LIVE, mapOf("patientUid" to patientUid, "alertId" to alertId))
         } catch (e: FirebaseFunctionsException) {
             throw LiveViewException(e.code.name)
         }
@@ -38,7 +38,7 @@ object FirebaseLiveViewApi : LiveViewApi {
     }
 
     override suspend fun stop(patientUid: String) {
-        CloudFunctions.call(VideoFirebase.FN_STOP_LIVE, mapOf("patientUid" to patientUid))
+        FirebaseCloudCaller().call(VideoFirebase.FN_STOP_LIVE, mapOf("patientUid" to patientUid))
     }
 
     override fun frames(patientUid: String): Flow<LiveFrame?> = callbackFlow {
