@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
 from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
-from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_speeds  # noqa: E402
+from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_speeds, twist_goal  # noqa: E402
 from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from grab_service import camera_names  # noqa: E402
@@ -62,6 +62,9 @@ HIGH_ROLL_OFFSET_DEG = 12.0
 WIDE_ROLL_DEG = -85.0
 # high_wide 화면을 소프트웨어로 더 돌릴 각도 (0 또는 180). 화면이 뒤집혀 보이면 180으로
 WIDE_IMAGE_ROTATE = 0
+# twist(손목 비틀기)가 갈 수 있는 끝: 가르친 look 값에서 ± 이 각도 (#183). 관절 5는 한 바퀴 전체를
+# 돌 수 있어 상대값 twist를 여러 번 보내면 손목 카메라 선이 꼬인다. high(+12°)·high_wide(-85°)는 안쪽
+TWIST_LIMIT_DEG = 120.0
 # 손목(관절 4) 서보값이 커지면 카메라가 아래를 본다 (2026-12-02 실물 확인) → 위(+)로 가려면 줄인다
 WRIST_UP_SIGN = -1
 JPEG_QUALITY = 70
@@ -258,7 +261,13 @@ class RealActions:
     def twist(self, deg):
         def go():
             now = self._present(5)
-            self.skills._move({5: round(now + deg * TICKS_PER_DEG)}, f"손목 비틀기 {deg:+.0f}°")
+            # 가르친 look 값 ± TWIST_LIMIT_DEG 안에서만 (여러 번 보내 한 바퀴 돌면 카메라 선이 꼬임, #183)
+            center = self._taught_roll("look")
+            limit = round(TWIST_LIMIT_DEG * TICKS_PER_DEG)
+            goal = twist_goal(now, round(deg * TICKS_PER_DEG), center, limit)
+            if goal != round(now + deg * TICKS_PER_DEG):
+                self.log(f"  ⚠ 손목 비틀기 한계 ±{TWIST_LIMIT_DEG:g}° → 여기까지만")
+            self.skills._move({5: goal}, f"손목 비틀기 {deg:+.0f}°")
 
         self._act(go)
 

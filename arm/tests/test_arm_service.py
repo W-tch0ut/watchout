@@ -14,6 +14,7 @@ from arm_service import (  # noqa: E402
     GrabResult,
     Stopped,
     synced_speeds,
+    twist_goal,
 )
 
 WAIT = 2.0
@@ -310,6 +311,23 @@ def test_twist_with_limit():
     assert actions.calls == [("twist", -10.0)]
     assert done(sent, "w1")[0]["msg"] == "손목 비틀기 -10°"
     assert done(sent, "w2")[0]["reason"] == "bad_command"
+
+
+def test_twist_goal_stops_at_absolute_limit():
+    # 가운데 2000, 한계 ±1000칸. +45°(약 512칸)씩 여러 번 보내도 3000에서 멈춘다 (#183)
+    now = 2000
+    for _ in range(8):
+        now = twist_goal(now, 512, center=2000, limit=1000)
+    assert now == 3000
+    assert twist_goal(2000, -1500, center=2000, limit=1000) == 1000  # 반대쪽도
+    assert twist_goal(2000, 300, center=2000, limit=1000) == 2300  # 칸 안은 그대로
+
+
+def test_twist_goal_outside_window_only_moves_back():
+    # 손으로 돌려 이미 칸 밖(3200)이면: 더 멀어지는 건 제자리, 가운데 쪽은 그대로 간다
+    assert twist_goal(3200, 100, center=2000, limit=1000) == 3200
+    assert twist_goal(3200, -100, center=2000, limit=1000) == 3100
+    assert twist_goal(800, -50, center=2000, limit=1000) == 800
 
 
 def test_pan_keeps_pose_and_has_limit():

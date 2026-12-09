@@ -433,6 +433,23 @@ def synced_speeds(
     return out
 
 
+def twist_goal(now: int, delta: int, center: int, limit: int) -> int:
+    """손목 비틀기(관절 5) 목표 서보값. center ± limit 칸 밖으로는 보내지 않는다 (#183).
+
+    twist는 지금 위치 기준 상대값이라 +45°를 8번 보내면 한 바퀴 돌아 손목 카메라 선이 꼬인다.
+    관절 5 범위가 한 바퀴 전체(0~4095)라 Robot._clamp로는 막을 수 없어 여기서 막는다.
+    이미 칸 밖에 있으면(손으로 돌림 등) 갑자기 칸 안으로 크게 돌리지 않고,
+    가운데 쪽으로 가는 것만 그대로 하고 더 멀어지는 것은 제자리에 둔다.
+    """
+    lo, hi = center - limit, center + limit
+    goal = now + delta
+    if goal > hi:
+        return max(hi, min(now, goal))  # 넘치면 hi, 이미 넘쳐 있었으면 더 가지 않음
+    if goal < lo:
+        return min(lo, max(now, goal))  # 반대쪽도 같은 규칙
+    return goal
+
+
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
