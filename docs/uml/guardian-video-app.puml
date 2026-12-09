@@ -127,8 +127,7 @@ package "com.watchout.mobile.video" {
         + release(): Unit
         + SEND_EVERY_MS: Long
     }
-    note right of GuardianDrive : 손가락이 닿아 있는 동안 0.2초마다 {vx, vy, wz, seq}
-떼면·화면을 떠나면 0 속도 한 번 (#205)
+    note right of GuardianDrive : 손가락이 닿아 있는 동안 0.2초마다 {vx, vy, wz, seq}\n떼면·화면을 떠나면 0 속도 한 번 (#205)
     class DispatchVideo <<object>> {
         + storagePath(patientUid: String, alertId: String): String
         + fileName(createdAt: Long?, now: Long, zone: ZoneId): String
