@@ -62,6 +62,7 @@ package "car (하드웨어 없이 테스트)" {
         + finished: Finish | None
         + motion: Motion | None
         + linear_y: float
+        + blocked: bool
     }
     enum Finish {
         TIME_UP

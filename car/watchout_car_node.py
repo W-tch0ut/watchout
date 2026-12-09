@@ -14,7 +14,7 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   (car/dispatch_recorder.py, #199).
 - 조이스틱 조종 (#205): drive(vx·vy·wz)를 받으면 그 속도로 0.5초만 간다.
   폰이 손가락이 닿아 있는 동안 계속 보내 이어 가고(CarDriver.renew), 손을 떼면 stop.
-  앞이 막히면 서서 "장애물 때문에 못 가요"를 알린다.
+  앞이 막혀 서면 그 순간 "못 가요"를 알린다(CarDriver Tick.blocked, 조종은 끝내지 않음).
   같은 답은 2초에 한 번만, 멈춤보다 늦게 온 drive는 버린다 (car/drive_guard.py).
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
@@ -377,6 +377,8 @@ class WatchOutCarNode(Node):
         home_done: str | None = None
         object_done: str | None = None
         object_step: str | None = None
+        drive_blocked = False  # 조이스틱이 앞이 막혀 섰다 (#205)
+        drive_cmd: protocol.Command | None = None
         new_stage: HomeState | None = None
         with self._lock:
             # 계산을 시작할 때의 멈춤 번호. 보내기 전에 멈춤이 끼어들면 이 속도는 버려진다 (#182)
@@ -402,6 +404,10 @@ class WatchOutCarNode(Node):
             else:
                 tick = self._driver.tick(reading, now, yaw_rate=self._yaw_rate)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
+                if tick.blocked and tick.finished is None and not self._fall_busy.locked():
+                    active = self._driver.active
+                    if active is not None and active.continuous:
+                        drive_blocked, drive_cmd = True, self._active_cmd
             arm_lost = self._handoff.check(now)
             if not arm_lost:
                 self._record_sent(out, now)
@@ -430,6 +436,9 @@ class WatchOutCarNode(Node):
             self._on_object_finished(object_done)
         elif tick is not None and tick.finished is not None:
             self._on_motion_finished(tick)
+        elif drive_blocked:
+            # 조이스틱이 앞이 막혀 선 그 순간 알린다 (같은 말은 2초에 한 번, #205)
+            self._drive_status("stopped", protocol.DRIVE_BLOCKED_MSG, _cmd_id(drive_cmd))
         if go_home:
             self._start_home(None, auto=True)
 

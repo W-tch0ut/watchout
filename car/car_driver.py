@@ -22,6 +22,8 @@ ROS 노드는 이 값을 그대로 /controller/cmd_vel로 보낸다.
 
 조이스틱 조종(drive, #205)은 0.15초마다 새 움직임이 온다. start()로 받으면 매번 장애물 기억과
 "막혀 서 있던 시간"이 지워져서 막혀도 끝남(BLOCKED)이 안 나온다. 그래서 renew()로 이어 받는다.
+조이스틱은 막혀도 끝내지 않고(사각지대 기억을 지우지 않게, 돌기·옆은 계속 되게) 막힌 첫 tick부터
+Tick.blocked로 알린다. 전에는 HOLD_S(1초) 더 밀어야 "못 가요"가 나와 늦었다 (2026-12-09 실물).
 
 장애물 판단은 SpeedGate 자리에 끼운다. 실제 차에서는 car/stop_policy.py의 StopPolicy(최소리, #80),
 테스트에서는 가짜 판단을 끼운다.
@@ -87,6 +89,8 @@ class Tick:
     """끝난 움직임 (finished가 있을 때)."""
     linear_y: float = 0.0
     """옆 속도 (왼쪽 +, strafe일 때만)."""
+    blocked: bool = False
+    """이번 tick에 앞 장애물(obstacle·blind_spot) 때문에 앞으로 못 갔다 (조이스틱 알림용)."""
 
     @property
     def is_stop(self) -> bool:
@@ -177,17 +181,24 @@ class CarDriver:
         decision = self._gate.decide(reading, now)
         reason = _reason_text(decision.reason)
         ratio = min(max(float(decision.ratio), 0.0), 1.0)
-        if ratio == 0.0 and reason in BLOCKING_REASONS:
+        blocked = ratio == 0.0 and reason in BLOCKING_REASONS
+        # 조이스틱(continuous)은 막혀도 끝내지 않고 blocked로 바로 알린다.
+        # 손을 떼거나(stop) 0.5초 동안 drive가 안 오면 TIME_UP으로 끝난다.
+        if blocked and not motion.continuous:
             if self._blocked_since is None:
                 self._blocked_since = now
             elif now - self._blocked_since >= self._hold_s:
                 self.stop()
                 return Tick(0.0, 0.0, reason, Finish.BLOCKED, motion)
-        else:
+        elif not blocked:
             self._blocked_since = None
         # 옆 속도도 같이 줄인다 (조이스틱으로 앞+옆을 같이 줄 때, #205)
         return Tick(
-            motion.linear_x * ratio, motion.angular_z, reason, linear_y=motion.linear_y * ratio
+            motion.linear_x * ratio,
+            motion.angular_z,
+            reason,
+            linear_y=motion.linear_y * ratio,
+            blocked=blocked,
         )
 
     def _turn_tick(self, motion: Motion, now: float, yaw_rate: float | None) -> Tick:
