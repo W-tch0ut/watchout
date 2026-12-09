@@ -1,7 +1,7 @@
 @startuml guardian-video-app
 ' 폰 앱 (:mobile) — 보호자 응급 영상 (#200). 흐름·형식은 docs/guardian-video.md
 ' 환자 폰: 쓰러짐 확정 → carVideoToken → MQTT video/auth로 차에 넘김, "보호자가 보고 있어요" 띠
-' 보호자 폰: 응급 사진 화면의 [📹 실시간 영상 보기]·[⬇ 출동 영상 다운로드]
+' 보호자 폰: 응급 사진 화면의 [📹 실시간 영상 보기]·[⬇ 출동 영상 다운로드], 영상 위 🕹 조이스틱 (#205)
 title 보호자 응급 영상 — 앱 클래스 구조
 skinparam classAttributeIconSize 0
 
@@ -45,6 +45,7 @@ package "com.watchout.mobile.video" {
         + database(): FirebaseDatabase?
         + requestPath(patientUid: String): String
         + framePath(patientUid: String): String
+        + drivePath(patientUid: String): String
     }
     class CarVideoAuth {
         - currentUid: () -> String?
@@ -112,6 +113,21 @@ package "com.watchout.mobile.video" {
         + close(): Unit
         + leave(): Unit
     }
+    interface GuardianDriveApi {
+        + write(patientUid: String, value: Map<String, Any>): Unit
+    }
+    class FirebaseGuardianDriveApi <<object>>
+    class GuardianDrive {
+        - control: DriveControl
+        - input: DriveInput
+        - seq: Long
+        - moving: Boolean
+        + failed: StateFlow<Boolean>
+        + setInput(next: DriveInput): Unit
+        + release(): Unit
+        + SEND_EVERY_MS: Long
+    }
+    note right of GuardianDrive : 손가락이 닿아 있는 동안 0.2초마다 {vx, vy, wz, seq}\n떼면·화면을 떠나면 0 속도 한 번 (#205)
     class DispatchVideo <<object>> {
         + storagePath(patientUid: String, alertId: String): String
         + fileName(createdAt: Long?, now: Long, zone: ZoneId): String
@@ -140,7 +156,10 @@ package "com.watchout.mobile (화면)" {
         + AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit, onLiveView: () -> Unit): Unit
     }
     class LiveViewScreen <<Composable>> {
-        + LiveViewScreen(item: FamilyAlert, name: String, onClose: () -> Unit, api: LiveViewApi): Unit
+        + LiveViewScreen(item: FamilyAlert, name: String, onClose: () -> Unit, api: LiveViewApi, driveApi: GuardianDriveApi): Unit
+    }
+    class DriveOverlay <<Composable>> {
+        + DriveOverlay(drive: DriveUiState, onEnd: () -> Unit, onInput: (DriveInput) -> Unit): Unit
     }
 }
 
@@ -171,4 +190,9 @@ LiveViewApi <|.. FirebaseLiveViewApi
 LiveViewApi ..> LiveFrame
 FirebaseLiveViewApi ..> LiveViewException
 FirebaseLiveViewApi --> VideoFirebase
+LiveViewScreen *-- GuardianDrive : 🕹 보호자 조이스틱 (#205)
+LiveViewScreen --> DriveOverlay : 영상 위 반투명 조종 층
+GuardianDrive --> GuardianDriveApi
+GuardianDriveApi <|.. FirebaseGuardianDriveApi
+FirebaseGuardianDriveApi --> VideoFirebase : live/{환자}/drive
 @enduml

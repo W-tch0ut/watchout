@@ -25,6 +25,26 @@
           "$other": {
             ".validate": false
           }
+        },
+        "drive": {
+          ".read": "auth != null && auth.token.car_patient === $patient",
+          ".write": "auth != null && root.child('live').child($patient).child('viewers').child(auth.uid).isNumber() && root.child('live').child($patient).child('viewers').child(auth.uid).val() > now",
+          ".validate": "newData.hasChildren(['vx', 'vy', 'wz', 'seq'])",
+          "vx": {
+            ".validate": "newData.isNumber() && newData.val() >= -0.3 && newData.val() <= 0.3"
+          },
+          "vy": {
+            ".validate": "newData.isNumber() && newData.val() >= -0.15 && newData.val() <= 0.15"
+          },
+          "wz": {
+            ".validate": "newData.isNumber() && newData.val() >= -1.0 && newData.val() <= 1.0"
+          },
+          "seq": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     }

@@ -201,14 +201,13 @@ class FallRouterTest {
     // ── 로봇카 결과 ──
 
     @Test
-    fun `쓰러짐 확정이면 보호자에게 알렸다고 폰과 워치에 알리고 조이스틱을 연다`() = runTest {
+    fun `쓰러짐 확정이면 보호자에게 알렸다고 폰과 워치에 알린다`() = runTest {
         router.forward(fall(), fromWatch = true, transport = connected)
 
         val route = router.onResult(FallResult(true, "확인", ts = fallTs, moving = false))
 
         assertEquals("쓰러짐 확인 → 보호자에게 알렸어요", route.alert!!.title)
         assertTrue(route.alert!!.text.contains("문자 1명"))
-        assertTrue(route.fallFound)
         val reply = Json.parseFlat(route.watchReply!!)
         assertEquals(true, reply["confirmed"])
         assertEquals("쓰러짐 확인 → 보호자에게 알렸어요", reply["msg"])
@@ -222,7 +221,6 @@ class FallRouterTest {
 
         assertEquals(FallRouter.CHECK_OK, route.log)
         assertNull(route.alert)
-        assertFalse(route.fallFound)
         assertEquals(FallRouter.CHECK_OK, Json.parseFlat(route.watchReply!!)["msg"])
     }
 

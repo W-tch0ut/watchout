@@ -39,23 +39,6 @@ class DriveControlTest {
     }
 
     @Test
-    fun `낙상 확인 뒤에는 5분 동안 열린다`() {
-        drive.unlockAfterFall()
-        assertEquals(DriveUnlock.AFTER_FALL, drive.unlock)
-        clock += DriveControl.FALL_IDLE_MS - 1
-        assertTrue(drive.isUnlocked())
-        clock += 1
-        assertFalse(drive.isUnlocked())
-    }
-
-    @Test
-    fun `조종 중에 낙상 확인이 와도 조종 모드는 그대로`() {
-        drive.startManual()
-        drive.unlockAfterFall()
-        assertEquals(DriveUnlock.MANUAL, drive.unlock)
-    }
-
-    @Test
     fun `조종 끝을 누르면 잠긴다`() {
         drive.startManual()
         drive.lock()

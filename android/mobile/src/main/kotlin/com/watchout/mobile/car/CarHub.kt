@@ -67,11 +67,6 @@ object CarHub {
      */
     val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
 
-    /**
-     * 낙상 때 로봇카가 사람을 찾아가 확인을 마친 시각 (#205). 이때부터 조이스틱으로 로봇카를 움직여 살펴볼 수 있다.
-     * 아직 없으면 null. "쿵!" 보러 오기에서 괜찮았던 것은 넣지 않는다.
-     */
-    val fallFound = MutableStateFlow<Long?>(null)
 
     // ── 최근 일 기록 ──
 

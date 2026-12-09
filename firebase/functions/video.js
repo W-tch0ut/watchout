@@ -6,6 +6,7 @@
  *   차가 그 환자·그 알림 칸에만 쓸 수 있는 사용자 지정 토큰을 만든다.
  * - startLiveView / stopLiveView: 연결된 보호자가 실시간 영상(최대 3분)을 켜고 끈다.
  *   Realtime Database live/{환자}/viewers/{보호자} = 끝나는 시각(ms), live/{환자}/request = {until, by}.
+ *   보는 보호자는 live/{환자}/drive에 조이스틱 값을 쓰고(규칙이 검사, #205), 아무도 안 보면 stopLiveView가 지운다.
  * Firebase 없이 테스트할 수 있게 순수 함수만 둔다. 실제 호출은 index.js, 테스트는 video.test.js.
  */
 

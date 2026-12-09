@@ -125,7 +125,8 @@ class DemoCar:
         if getattr(args, "video", False):
             from demo.video_camera import DemoVideo
 
-            self.video = DemoVideo(OUTBOX / "video")
+            # 보호자가 실시간 영상 화면 조이스틱을 밀면 폰과 같은 drive 명령으로 받는다 (#205)
+            self.video = DemoVideo(OUTBOX / "video", on_drive=self._on_guardian_drive)
 
     # ---------- MQTT ----------
 
@@ -173,6 +174,12 @@ class DemoCar:
         elif self.video is not None and message.topic == protocol.video_auth_topic(self.car_id):
             self.video.on_auth(message.payload)  # 토큰은 화면·로그에 찍지 않는다
 
+    def _on_guardian_drive(self, payload: str) -> None:
+        """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
+        cmd = protocol.parse_command(payload)
+        if cmd is not None:
+            self._handle_command(cmd)
+
     # ---------- 명령 ----------
 
     def _handle_command(self, cmd: protocol.Command) -> None:
@@ -198,15 +205,22 @@ class DemoCar:
         now = time.monotonic()
         vx = cmd.args.get("vx", 0)
         forward = isinstance(vx, int | float) and not isinstance(vx, bool) and vx > 0
+        who = "보호자 조이스틱" if cmd.source == "guardian" else "조이스틱"
+        if all(cmd.args.get(k, 0) == 0 for k in ("vx", "vy", "wz")):
+            # 셋 다 0: 조종만 멈춘다 (보호자가 손을 뗌, #205). 실제 차의 plan_drive STOP과 같다
+            if self._drive_until > now:
+                log(f"🎮 [{who}] 손을 뗐어요 → 멈춤")
+            self._drive_until = 0.0
+            return
         if self.args.blocked_ahead and forward:
             if now - self._blocked_said >= DRIVE_REPORT_GAP_S:
                 self._blocked_said = now
-                log(f"🚧 [조이스틱] 앞으로 → {protocol.DRIVE_BLOCKED_MSG}")
+                log(f"🚧 [{who}] 앞으로 → {protocol.DRIVE_BLOCKED_MSG}")
                 self._status("stopped", protocol.DRIVE_BLOCKED_MSG)
             return
         if now >= self._drive_until:
             log(
-                f"🎮 [조이스틱] 조종 시작 (vx={cmd.args.get('vx')}, vy={cmd.args.get('vy')}, "
+                f"🎮 [{who}] 조종 시작 (vx={cmd.args.get('vx')}, vy={cmd.args.get('vy')}, "
                 f"wz={cmd.args.get('wz')})"
             )
             self._status("moving", cmd.description)

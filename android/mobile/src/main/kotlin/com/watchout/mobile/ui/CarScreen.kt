@@ -129,7 +129,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                         }
                     }
                     item {
-                        // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작·낙상 확인 뒤에만 화면 위에 조이스틱이 나온다
+                        // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작을 누를 때만 화면 위에 조이스틱이 나온다
                         DrivePad(drive = state.drive, connected = state.canCommand, onStart = vm::startDriving)
                     }
                     item {

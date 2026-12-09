@@ -83,9 +83,13 @@ class DemoVideo:
         open_camera: Callable[[], tuple[FrameSource, Callable[[], None]]] = webcam_source,
         recorder: DispatchRecorder | None = None,
         service: VideoService | None = None,
+        on_drive: Callable[[str], None] | None = None,
     ) -> None:
+        """on_drive: 보호자 실시간 영상 화면 조이스틱 → drive 명령(JSON 글) (#205)."""
         self.recorder = recorder or DispatchRecorder(root, finalize=reencode_h264)
-        self.service = service or VideoService(outbox_dir=self.recorder.outbox_dir)
+        self.service = service or VideoService(
+            outbox_dir=self.recorder.outbox_dir, on_drive=on_drive
+        )
         self._open_camera = open_camera
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None

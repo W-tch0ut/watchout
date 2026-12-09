@@ -74,8 +74,6 @@ interface CarSession {
     /** 로봇카 status 하나하나 (#205, 같은 값이 다시 와도 흘러온다) */
     val carStatus: Flow<CarStatus> get() = emptyFlow()
 
-    /** 낙상 때 로봇카가 사람을 찾아 확인을 마친 시각 (#205). 없으면 null */
-    val fallFound: Flow<Long?> get() = emptyFlow()
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -111,7 +109,6 @@ class ServiceCarSession(context: Context) : CarSession {
     ) == ForwardResult.SENT
 
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
-    override val fallFound: Flow<Long?> = CarHub.fallFound
 
     override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
         val got = WatchBridge.send(app, WatchLink.MSG_SAMSUNG_SIM, WatchLink.samsungSim(answerOk))
@@ -213,14 +210,6 @@ class CarViewModel(
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
         session.carStatus.onEach { s ->
             if (drive.onCarState(s.state, driving)) refreshDrive()
-        }.launchIn(viewModelScope)
-        session.fallFound.onEach { at ->
-            // 막 확인을 마친 낙상만 (앱을 나중에 열었을 때 옛 낙상으로 열리지 않게)
-            if (at != null && clock() - at < DriveControl.FALL_IDLE_MS && _state.value.canCommand) {
-                drive.unlockAfterFall()
-                refreshDrive(FALL_UNLOCKED)
-                watchDrive()
-            }
         }.launchIn(viewModelScope)
     }
 
@@ -458,7 +447,6 @@ class CarViewModel(
     companion object {
         // 🕹 조이스틱 안내 (#205)
         const val MANUAL_UNLOCKED = "조이스틱으로 움직여요. 1분 동안 안 만지면 다시 잠겨요"
-        const val FALL_UNLOCKED = "🆘 로봇카가 낙상을 확인했어요. 조이스틱으로 움직여 주변을 살펴볼 수 있어요"
         const val LOCKED_HINT = "🔒 잠겨 있어요. 🎮 조종 시작을 누른 뒤 움직여 주세요"
         const val AUTO_LOCKED = "🔒 한동안 안 만져서 조이스틱을 잠갔어요"
         const val LOCK_DISCONNECTED = "🔒 로봇카 연결이 끊겨 조이스틱을 잠갔어요"
