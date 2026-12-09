@@ -64,8 +64,11 @@ package "com.watchout.mobile.video" {
     }
     class LiveWatchObserver {
         - database: () -> FirebaseDatabase?
+        - retryMs: Long
+        - listenOnce(db: FirebaseDatabase, patientUid: String): Flow<LiveRequest?>
         + observe(patientUid: String): Flow<LiveRequest?>
     }
+    note right of LiveWatchObserver : 읽기가 거절·끊기면 30초 뒤 다시 듣는다\n(앱을 켠 뒤 서버가 준비돼도 띠가 뜨게)
     class VideoButtons <<object>> {
         + LIVE_MAX_AGE_MS: Long
         + DOWNLOAD_MAX_AGE_MS: Long
