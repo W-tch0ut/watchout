@@ -221,8 +221,9 @@ Hailo 칩은 기본적으로 **한 프로그램만** 잡을 수 있다. 두 번�
     폰 ──{"cmd":"grab","target":"cup"}──▶ #82 노드 ──arm/cmd──▶ 팔: 찾기 → 다가가기 → 집기 → 사람 찾기 → 건네기
     폰 ◀────────────── #82 노드 ◀──arm/status── 진행(working, 단계 이름) · 결과(done)
 
-⚠ 형식은 이슈 [W-tch0ut/watchout#92](https://github.com/W-tch0ut/watchout/issues/92) 의 **초안**. PM 확정 후 `config.py` 의
-`ARM_CMD_TOPIC` · `ARM_STATUS_TOPIC` 과 `grab_service._status()` 만 맞추면 된다.
+ℹ 이 표는 [W-tch0ut/watchout#92](https://github.com/W-tch0ut/watchout/issues/92) 의 **옛 초안**(팔이 혼자 찾기~건네기)이다.
+확정된 형식은 단계를 나눈 팔 서비스(`arm_service.py` · `scripts/30_arm_service.py`, #123)이고, CLAUDE.md "명령 메시지 형식" 표에 있다
+(`grab` → `picked`/`failed`, `release` → `released`/`holding`, `stop` → `stopped`). `grab_service.py` 는 가상 세계 시험용으로 남긴다.
 
 | 팔이 보내는 결과 (`result`) | 뜻 |
 |---|---|

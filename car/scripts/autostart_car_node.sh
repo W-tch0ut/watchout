@@ -15,6 +15,7 @@ CONTAINER=h1-car
 NODE=car.watchout_car_node
 WORKDIR=/home/ubuntu/shared/watchout
 WIFI_IF=${WIFI_IF:-wlan0}
+MQTT_ENV=/home/ubuntu/shared/mqtt.env
 LOG="$(dirname "$0")/autostart_car_node.log"
 # 컨테이너·Wi-Fi가 준비될 때까지 기다리는 횟수와 간격 (5초 x 60번 = 최대 5분)
 TRIES=60
@@ -89,5 +90,8 @@ if [ "$started_launch" -eq 1 ]; then
     sleep "$LAUNCH_SETTLE_S"
 fi
 
-start_in_container "python3 -m $NODE --vision deny --home-after-s 0 --home-start docked --host $HOST > /tmp/car_node.log 2>&1"
+# MQTT 아이디·비밀번호 (#135): 차 본체 ~/shared/mqtt.env(= 컨테이너 /home/ubuntu/shared/mqtt.env)가 있으면
+# 컨테이너 안에서 읽는다. 비밀번호가 명령 줄(ps)에 보이지 않게 파일을 그 자리에서 읽기만 한다. 없으면 비밀번호 없이.
+LOAD_ENV="if [ -f $MQTT_ENV ]; then set -a; . $MQTT_ENV; set +a; fi"
+start_in_container "$LOAD_ENV; python3 -m $NODE --vision deny --home-after-s 0 --home-start docked --host $HOST > /tmp/car_node.log 2>&1"
 say "started car node, host $HOST"

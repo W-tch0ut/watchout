@@ -171,8 +171,9 @@ class MqttCarLink:
         self.statuses = []  # 받은 status 답 (순서 번호, 내용) — 최근 50개만
         self._seq = 0  # 받은 답에 붙이는 순서 번호 (시계는 너무 거칠어서 안 씀)
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="mobile_arm")
-        if config.CAR_MQTT_USER:  # 브로커에 비밀번호를 걸었으면 (환경변수에서만 읽음)
-            self.client.username_pw_set(config.CAR_MQTT_USER, config.CAR_MQTT_PASS)
+        from mqtt_login import use_mqtt_login
+
+        use_mqtt_login(self.client)  # 브로커에 비밀번호를 걸었으면 (환경변수에서만 읽음, #135)
         self.client.on_message = self._on_message
         self.client.connect(config.CAR_MQTT_HOST, config.CAR_MQTT_PORT, keepalive=30)
         self.client.subscribe(self.status_topic, qos=1)

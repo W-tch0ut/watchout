@@ -25,6 +25,7 @@ from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_spe
 from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from grab_service import camera_names  # noqa: E402
+from mqtt_login import connect_failed, login_refused, mqtt_login, use_mqtt_login  # noqa: E402
 from soarm import Robot, RobotError  # noqa: E402
 from soarm.robot import deg_to_pos  # noqa: E402
 
@@ -316,6 +317,10 @@ def main():
     ap.add_argument("--mqtt-host", default=config.CAR_MQTT_HOST)
     ap.add_argument("--mqtt-port", type=int, default=config.CAR_MQTT_PORT)
     args = ap.parse_args()
+    try:
+        mqtt_login()  # 아이디·비밀번호 설정이 반쪽이면 팔 힘을 켜기 전에 바로 알린다 (#135)
+    except ValueError as e:
+        raise SystemExit(f"MQTT 설정 오류: {e}") from None
 
     import paho.mqtt.client as mqtt
 
@@ -333,6 +338,10 @@ def main():
     service = ArmService(actions, publish)
 
     def on_connect(c, userdata, flags, reason_code, properties):
+        if connect_failed(reason_code):  # 거절당하면 "MQTT connected" 를 찍지 않는다
+            why = " 아이디·비밀번호 확인 (~/shared/mqtt.env)" if login_refused(reason_code) else ""
+            print(f"MQTT refused ({reason_code}).{why}", flush=True)
+            return
         c.subscribe(config.ARM_CMD_TOPIC, qos=1)
         print(f"MQTT connected ({reason_code}), listening {config.ARM_CMD_TOPIC}", flush=True)
 
@@ -354,6 +363,8 @@ def main():
         on_disconnect,
         on_message,
     )
+    if use_mqtt_login(client):  # 환경변수에서만 읽는다 (#135)
+        print("MQTT login: 환경변수 아이디 사용 (비밀번호 숨김)", flush=True)
     client.connect(args.mqtt_host, args.mqtt_port, keepalive=15)
     client.loop_start()
     print(f"arm service ready ({'fake' if args.fake else bot.port})", flush=True)

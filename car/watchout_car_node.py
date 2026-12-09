@@ -523,6 +523,9 @@ class WatchOutCarNode(Node):
     def start_mqtt(self) -> None:
         # 노드가 갑자기 죽으면 mosquitto가 {"online": false}를 붙인다 (유언, #126)
         protocol.set_online_will(self.mqtt, self.car_id)
+        # 아이디·비밀번호는 환경변수(~/shared/mqtt.env)에서만 읽는다 (#135). 없으면 비밀번호 없이.
+        if protocol.use_mqtt_login(self.mqtt):
+            log(self, f"MQTT login: {protocol.MQTT_USER_ENV} (password hidden)")
         # 브로커가 아직 안 떴어도 노드가 죽지 않고, 뜰 때까지 MQTT 스레드가 다시 접속한다 (#182).
         # 접속 전에는 명령이 안 오니 차는 서 있다.
         # 자동 실행 스크립트는 "MQTT connected" 줄로 준비를 안다
@@ -537,6 +540,12 @@ class WatchOutCarNode(Node):
         self.mqtt.disconnect()
 
     def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties) -> None:
+        if protocol.connect_failed(reason_code):
+            # 거절당하면 "MQTT connected"를 찍지 않는다 (자동 실행 스크립트가 준비로 착각)
+            refused = protocol.login_refused(reason_code)
+            why = "아이디·비밀번호 확인 (~/shared/mqtt.env)" if refused else ""
+            self.get_logger().error(f"MQTT refused ({reason_code}) {why}")
+            return
         # 명령 토픽을 먼저 구독한다 (멈춤이 들어오는 길)
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
@@ -996,6 +1005,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    try:
+        protocol.mqtt_login()  # 아이디·비밀번호 설정이 반쪽이면 차를 켜기 전에 바로 알린다 (#135)
+    except ValueError as e:
+        raise SystemExit(f"MQTT 설정 오류: {e}") from None
     if os.environ.get("ROS_DOMAIN_ID") != TEAM_DOMAIN_ID:
         print(f"⚠ ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID')} (팀 값은 {TEAM_DOMAIN_ID})")
     if args.embedded_broker:
