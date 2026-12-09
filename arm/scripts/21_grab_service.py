@@ -6,7 +6,7 @@
 
 키보드 명령 (--sim): grab cup · grab phone · grab medicine · stop · reset(건넨 물체를 바닥에 되돌림) · q(끝)
 한 번 건네면 가상 물체는 사람 손에 있어서 바닥에 없다 → 다시 해 보려면 reset
-⚠ 메시지 형식은 이슈 W-tch0ut/watchout#92 초안 (config.ARM_CMD_TOPIC / ARM_STATUS_TOPIC). PM 확정 후 맞추기.
+옛 방식 (#92 초안) — 가상 세계 시험용. 차에서는 scripts/30_arm_service.py (#123) 를 쓴다.
 실물(팔 + 깊이 카메라 + 차) 은 11 과 같은 준비(자세 · 보정 · 차 연결)가 끝나면 연다.
 """
 
