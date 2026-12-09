@@ -263,17 +263,45 @@ def test_drive_stops_by_itself_when_messages_stop():
     assert t.finished is Finish.TIME_UP and t.is_stop
 
 
-def test_drive_blocked_even_while_renewing():
-    """이어 받아도 막혀 있던 시간이 쌓여서 끝남(BLOCKED)이 나온다 → 차가 "못 가요"를 알린다."""
-    d = CarDriver(FakeGate(ratio=0.0, reason="obstacle"), hold_s=1.0)
-    finished = None
-    for i in range(15):
+def test_drive_reports_blocked_at_once_and_keeps_going():
+    """조이스틱이 막히면 첫 tick부터 blocked로 알린다 (1초 더 밀지 않아도, 2026-12-09 실물).
+    끝내지는 않는다: 사각지대 기억을 지키고, 미는 동안 계속 앞으로 안 간다."""
+    gate = FakeGate(ratio=0.0, reason="obstacle")
+    d = CarDriver(gate, hold_s=1.0)
+    d.renew(DRIVE, 0.0)
+    first = d.tick(None, 0.05)
+    assert first.blocked and first.linear_x == 0.0 and first.finished is None
+    for i in range(1, 30):  # 3초 동안 계속 밀어도
         now = i * 0.1
         d.renew(DRIVE, now)
         t = d.tick(None, now + 0.05)
-        assert t.linear_x == 0.0  # 막혀 있으면 앞으로 안 간다
-        finished = finished or t.finished
-    assert finished is Finish.BLOCKED
+        assert t.blocked and t.linear_x == 0.0 and t.finished is None
+    assert gate.resets == 1  # 장애물 기억을 지우지 않는다
+    assert d.tick(None, 3.5).finished is Finish.TIME_UP  # 손을 떼면(drive가 안 오면) 끝
+
+
+def test_drive_turn_still_works_while_blocked():
+    """앞+돌기를 같이 밀면 앞은 막혀도 돌기는 그대로 (막힌 곳에서 몸을 돌려 나올 수 있게)."""
+    d = CarDriver(FakeGate(ratio=0.0, reason="blind_spot"))
+    d.renew(Motion(MotionKind.FORWARD, 0.2, 0.5, 0.5, "x", continuous=True), 0.0)
+    t = d.tick(None, 0.1)
+    assert t.blocked and t.linear_x == 0.0 and t.angular_z == pytest.approx(0.5)
+
+
+def test_slow_or_no_data_is_not_blocked():
+    """감속·카메라 값 없음은 장애물 알림이 아니다."""
+    for ratio, reason in ((0.5, "slow"), (0.0, "no_data")):
+        d = CarDriver(FakeGate(ratio=ratio, reason=reason))
+        d.renew(DRIVE, 0.0)
+        assert not d.tick(None, 0.1).blocked
+
+
+def test_button_forward_still_waits_hold_time_before_blocked_finish():
+    """버튼 앞으로(continuous 아님)는 예전처럼 1초 막혀 있어야 끝남(BLOCKED)."""
+    d = CarDriver(FakeGate(ratio=0.0, reason="obstacle"), hold_s=1.0)
+    d.start(FORWARD, 0.0)
+    assert d.tick(None, 0.1).finished is None
+    assert d.tick(None, 1.2).finished is Finish.BLOCKED
 
 
 def test_drive_back_after_block_is_allowed():
