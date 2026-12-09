@@ -5,7 +5,7 @@
     python -m voice.run --clips voice/clips
     > {"cmd": "approach", "target": "user"}     ← 워치에서 명령이 온 것처럼 (JSON 그대로)
     > cmd:grab                                   ← 짧게 쓰기
-    > state:grabbing                             ← 로봇카 상태가 바뀐 것처럼
+    > state:arrived                              ← 로봇카 상태가 바뀐 것처럼
 
 #42에서 통신이 정해지면, 명령을 받는 곳에서 Announcer.on_command()를,
 상태가 바뀌는 곳에서 Announcer.on_state()를 부르면 된다.

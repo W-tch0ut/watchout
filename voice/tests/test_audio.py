@@ -1,18 +1,22 @@
-"""audio 테스트: 기기 없이 확인할 수 있는 부분(소리 크기 줄이기, 형식 바꾸기, wav 읽기)만.
+"""audio 테스트: 기기 없이 확인할 수 있는 부분(소리 크기 줄이기, 형식 바꾸기, wav 읽기,
+소리 파일이 없을 때 조용히 있기)만.
 
 실제 녹음 파일 대신 코드 안에서 만든 짧은 숫자 데이터를 쓴다.
 """
 
 import array
 import io
+import subprocess
 import wave
 
 import pytest
 
+from voice.announcer import Phrase
 from voice.audio import (
     MAX_VOLUME,
     OUTPUT_CHANNELS,
     OUTPUT_RATE,
+    ClipSpeaker,
     clamp_volume,
     convert_pcm16,
     read_wav,
@@ -82,8 +86,8 @@ def test_convert_upsamples_with_linear_interpolation():
     assert samples(out) == [0, 500, 1000, 1000]
 
 
-def test_convert_espeak_rate_keeps_duration():
-    # espeak-ng 음성은 22050Hz. 0.1초(2205개) -> 48000Hz에서도 0.1초(4800개)
+def test_convert_22050hz_keeps_duration():
+    # 22050Hz 소리 0.1초(2205개) -> 48000Hz에서도 0.1초(4800개)
     out = convert_pcm16(pcm(*([1000] * 2205)), 22050, 1)
     assert len(samples(out)) == 4800 * 2
     assert set(samples(out)) == {1000}
@@ -91,3 +95,28 @@ def test_convert_espeak_rate_keeps_duration():
 
 def test_convert_empty_input():
     assert convert_pcm16(b"", 22050, 1) == b""
+
+
+def make_speaker(clips_dir, logs):
+    # 스레드는 큐를 기다리기만 한다. 테스트는 _load/_play를 직접 불러 스피커 없이 확인한다.
+    return ClipSpeaker(clips_dir, log=logs.append)
+
+
+def test_missing_clip_is_silent_and_logs_file_name(tmp_path, monkeypatch):
+    # 파일이 없으면 기계 목소리로 읽지 않는다 (#220, 로봇카는 펫 소리만)
+    def no_process(*args, **kwargs):
+        raise AssertionError("소리 파일이 없을 때 다른 프로그램을 부르면 안 된다")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    logs = []
+    speaker = make_speaker(tmp_path, logs)
+    phrase = Phrase("state_arrived", "도착했습니다", urgent=True)
+    assert speaker._load(phrase) is None
+    speaker._play(phrase)
+    assert logs == ["[안내] 도착했습니다 (소리 파일 없음: state_arrived.wav)"]
+
+
+def test_existing_clip_is_loaded(tmp_path):
+    (tmp_path / "cmd_stop.wav").write_bytes(make_wav())
+    speaker = make_speaker(tmp_path, [])
+    assert speaker._load(Phrase("cmd_stop", "멈출게요", urgent=True)) == make_wav()

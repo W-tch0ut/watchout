@@ -84,6 +84,18 @@ class make_clips <<module>> {
     + main(argv: list[str] | None): int
 }
 
+note right of announcer
+  차가 보내는 것만 둔다 (#220)
+  상태: moving · arrived · stopped · checking (idle은 소리 없음)
+  명령: stop · approach · follow · turn · move · strafe · grab · go_home
+  drive(조이스틱, 0.15초마다)는 일부러 뺀다
+end note
+
+note bottom of ClipSpeaker
+  <id>.wav(펫 소리)가 없으면 소리 없이 로그만
+  (문장을 기계 목소리로 읽지 않는다, #220)
+end note
+
 announcer --> Phrase
 Announcer --> announcer
 Announcer o-- Speaker
