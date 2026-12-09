@@ -292,9 +292,11 @@ class RealActions:
 
         return self._act(go)
 
-    def stop(self):
-        if not self._running.is_set():
-            self.bot.stop()  # 쉬는 중이면 바로 그 자리에 붙잡기 (동작 중이면 ArmSkills가 멈춘다)
+    def stop(self) -> bool:
+        if self._running.is_set():
+            return False  # 동작 중에는 ArmSkills에 정지를 맡기므로 여기서 확인할 수 없다
+        self.bot.stop()
+        return True
 
     def camera(self, on):
         self.stream.set(on)
