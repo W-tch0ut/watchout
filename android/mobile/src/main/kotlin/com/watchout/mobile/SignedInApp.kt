@@ -1,8 +1,9 @@
 // 로그인한 뒤의 화면 흐름 (#113): 이름 정하기 → 모드 고르기 → 본인([PatientMode]) / 보호자([GuardianMode]).
-// 계정마다 한 번 하는 일(채팅 기록 열기·푸시 주소·이름 맞추기)과 로그아웃 정리, 앱 이름 상태([AppNameState]).
+// 계정마다 한 번 하는 일(푸시 주소·이름 맞추기)과 로그아웃, 앱 이름 상태([AppNameState]). 채팅·보호자 질문은 AccountSession (#216).
 
 package com.watchout.mobile
 
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,8 +17,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.backup.SettingsViewModel
 import com.watchout.mobile.car.WatchBridge
-import com.watchout.mobile.chat.ChatHub
-import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.profile.NameStore
 import com.watchout.mobile.profile.RoleViewModel
 import com.watchout.mobile.profile.UserRole
@@ -25,6 +24,7 @@ import com.watchout.mobile.ui.BackupButtons
 import com.watchout.mobile.ui.LoadingScreen
 import com.watchout.mobile.ui.NameSetupScreen
 import com.watchout.mobile.ui.RoleSelectScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,7 +34,8 @@ typealias NameOf = @Composable (uid: String, fallback: String) -> String
 
 /**
  * 로그인한 뒤의 화면 (#113): 이름 정하기 → 모드 고르기 → [PatientMode] / [GuardianMode].
- * 계정마다 한 번만 하는 일(채팅 기록 열기, 푸시 주소 저장, 이름 맞추기)과 로그아웃 정리도 여기서 한다.
+ * 계정마다 한 번만 하는 일(푸시 주소 저장, 이름 맞추기)과 로그아웃도 여기서 한다.
+ * 채팅 기록 열기·보호자 질문 받기·로봇카 정보는 앱 수준 [com.watchout.mobile.session.AccountSession]이 맡는다 (#216).
  *
  * @param sessionKey 로그인할 때마다 바뀌는 값. ViewModel 이름표에 넣는다
  */
@@ -44,16 +45,14 @@ fun SignedInApp(container: AppContainer, activity: ComponentActivity, current: A
 
     // ── 계정마다 한 번 ──
 
-    // 채팅 기록은 계정마다 따로 (#113)
-    LaunchedEffect(current.uid) { ChatHub.useAccount(activity, current.uid) }
+    // 채팅 기록 열기·보호자 질문 받기·로봇카 정보는 앱 수준 세션(AccountSession, #216)이 계정·모드를 보고 맡는다
     // 가족 응급 푸시(#77): 로그인한 계정 아래에 이 폰의 푸시 주소를 저장한다
     LaunchedEffect(current.uid) { container.pushRegistrar.register(current.uid) }
 
     // ── 로그아웃 ──
     val onSignOut: () -> Unit = {
-        // 이 계정으로 돌던 것을 멈춘다 (같은 계정으로 다시 로그인해도 새로 시작하게)
-        GuardianRelay.stopInbox()
-        ChatHub.remote = null
+        // 이 계정으로 돌던 것(보호자 질문 받기 등)은 로그아웃되면 세션(AccountSession)이 멈춘다.
+        // 로봇카 연결은 끊지 않는다: 계정이 아니라 폰에 딸린 것이고, 로그아웃해도 워치 낙상은 로봇카가 확인하러 간다 (#216)
         scope.launch {
             // 로그아웃 전에 푸시 주소를 지운다 (로그아웃한 폰으로 가족 알림이 가지 않게)
             container.pushRegistrar.unregister(current.uid)
@@ -152,11 +151,14 @@ class AppNameState internal constructor(private val container: AppContainer, pri
     fun save(name: String) {
         container.nameStore.set(uid, name)
         value = name
+        container.accountSession.refresh() // 보호자 모드에서 묻는 사람 이름도 새 이름으로 (#216)
     }
 
     /** 폰에 저장된 이름을 다시 읽는다 (백업을 불러온 뒤) */
     fun reload() {
+        val before = value
         value = container.nameStore.get(uid)
+        if (value != before) container.accountSession.refresh()
     }
 }
 
@@ -171,8 +173,17 @@ private fun rememberAppName(container: AppContainer, uid: String): AppNameState 
         }
         state.checked = true
     }
+    // 실패하면 로그만 남긴다 (이름은 남기지 않는다). 다음에 앱을 열 때(이 화면이 다시 그려질 때) 다시 올린다 (#216)
     LaunchedEffect(uid, state.value) {
-        state.value?.let { runCatching { container.profileRepository.setName(uid, it) } }
+        state.value?.let { n ->
+            try {
+                container.profileRepository.setName(uid, n)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w("WatchOutName", "이름을 서버에 올리지 못했어요, 다음에 다시 올려요 (${e.javaClass.simpleName})")
+            }
+        }
     }
     return state
 }

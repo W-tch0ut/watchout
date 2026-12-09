@@ -1,10 +1,13 @@
 // 로봇카와의 MQTT 연결 하나 (Paho, QoS 1, 확인 편지만 QoS 0) (#34·#126).
 // 연결·다시 연결·보내기·받기를 전용 스레드 하나에서 하고, LinkWatchdog로 정말 살아 있는지 5초마다 확인한다.
+// 멈춤(stop)만은 그 줄에 서지 않고 따로 있는 급한 줄로 바로 나간다 (#216).
 package com.watchout.mobile.car
 
 import android.os.SystemClock
+import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
+import com.watchout.gesture.Json
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
 import org.eclipse.paho.client.mqttv3.MqttClient
@@ -14,6 +17,7 @@ import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 로봇카와의 MQTT 연결.
@@ -24,6 +28,10 @@ import java.util.concurrent.TimeUnit
  *   15초 넘게 아무것도 못 들었다고 하면 "응답 없음"을 알리고 연결을 통째로 새로 만든다.
  *   처음 연결이 실패했을 때도 5초마다 다시 시도한다 (Paho 자동 재연결은 한 번 붙은 뒤에만 돈다).
  * - 네트워크 작업은 전용 스레드 하나에서 한다. 화면 스레드를 막지 않는다.
+ * - **멈춤이 먼저 (#216).** QoS 1 보내기는 브로커의 답(PUBACK)을 최대 [waitMs] 기다리며 그 스레드를 잡고 있다.
+ *   그래서 `stop` 명령은 그 줄에 서지 않고 급한 줄([urgent])에서 바로 Paho에 넘긴다.
+ *   멈춤보다 먼저 줄 서 있었지만 아직 나가지 않은 명령(cmd 토픽)은 버린다 — 멈춘 뒤에 "이리 와"가 늦게 나가면 위험하다.
+ *   낙상 의심(fall 토픽) 등 다른 토픽은 버리지 않는다.
  *
  * 메시지는 QoS 1(최소 한 번 전달)로 보낸다. "멈춰" 같은 명령이 빠지면 안 되기 때문이다.
  * 확인 편지만 QoS 0이다 (지난 편지는 쓸모없다).
@@ -39,6 +47,8 @@ class CarLink(
     private val login: CarLogin? = null,
     /** 잠든 시간까지 세는 시계. 폰이 깨어나자마자 "오래 못 들었다"를 알 수 있다 */
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    /** 보내기·구독·접속이 답을 기다리는 최대 시간. 시험은 짧게 바꾼다 */
+    private val waitMs: Long = WAIT_MS,
 ) {
 
     interface Listener {
@@ -63,6 +73,15 @@ class CarLink(
     // ── 상태 ──
 
     private val io = Executors.newSingleThreadScheduledExecutor { Thread(it, "car-link") }
+
+    /** 멈춤 전용 줄 (#216). [io]가 앞 메시지의 답을 기다리느라 막혀 있어도 멈춤은 바로 나간다 */
+    private val urgent = Executors.newSingleThreadExecutor { Thread(it, "car-link-stop") }
+
+    /**
+     * 멈춤을 보낼 때마다 1씩 는다. cmd 토픽 메시지는 줄 설 때 이 값을 기억했다가, 차례가 왔을 때 값이 바뀌었으면
+     * (그사이 멈춤이 먼저 나갔으면) 보내지 않는다.
+     */
+    private val stopGeneration = AtomicLong()
     private val watchdog = LinkWatchdog()
 
     /**
@@ -124,7 +143,7 @@ class CarLink(
         val ping = CarProtocol.pingTopic(car.id, clientId)
         val c = MqttClient(car.brokerUri, clientId, MemoryPersistence())
         // 보내기·구독이 답을 영원히 기다리지 않게 한다. 기다리는 동안 통신 스레드가 막히면 감시도 멈춘다
-        c.timeToWait = WAIT_MS
+        c.timeToWait = waitMs
         c.setCallback(object : MqttCallbackExtended {
             override fun connectComplete(reconnect: Boolean, serverURI: String?) {
                 if (client !== c) return // 버린 연결
@@ -224,8 +243,10 @@ class CarLink(
     /**
      * 보내기를 줄 세운다. 지금 연결돼 있지 않으면 **false** (조용히 버리지 않는다, #126).
      * 보내다가 실패하면 [Listener.onSendFailed]로 알린다.
+     * `stop` 명령은 줄을 건너뛰어 바로 보낸다 (#216, [urgent]).
      */
-    fun send(topic: String, json: String): Boolean = publish(topic, json, QOS)
+    fun send(topic: String, json: String): Boolean =
+        if (isStop(json)) publishUrgent(topic, json) else publish(topic, json, QOS)
 
     /**
      * 조이스틱 조종(drive, #205)처럼 1초에 여러 번 보내는 메시지: QoS 0 (확인 편지와 같다).
@@ -237,7 +258,11 @@ class CarLink(
     private fun publish(topic: String, json: String, qos: Int): Boolean {
         val c = client
         if (closed || c == null || !c.isConnected) return false
+        // 명령은 줄 선 때의 멈춤 번호를 기억한다. 차례가 오기 전에 멈춤이 먼저 나갔으면 버린다
+        val generation = stopGeneration.get()
+        val isCommand = topic == CarProtocol.cmdTopic(car.id)
         io.execute {
+            if (isCommand && generation != stopGeneration.get()) return@execute
             try {
                 c.publish(topic, json.toByteArray(Charsets.UTF_8), qos, false)
             } catch (e: Exception) {
@@ -246,6 +271,25 @@ class CarLink(
         }
         return true
     }
+
+    /** 멈춤: [io] 줄을 건너뛰어 [urgent]에서 바로 보낸다. 앞에 줄 선 명령은 버리게 한다 */
+    private fun publishUrgent(topic: String, json: String): Boolean {
+        val c = client
+        if (closed || c == null || !c.isConnected) return false
+        stopGeneration.incrementAndGet()
+        urgent.execute {
+            try {
+                c.publish(topic, json.toByteArray(Charsets.UTF_8), QOS, false)
+            } catch (e: Exception) {
+                tell { onSendFailed(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+        return true
+    }
+
+    /** 로봇카 멈춤 명령인가 (`{"cmd":"stop",...}`) */
+    private fun isStop(json: String): Boolean =
+        runCatching { Json.parseFlat(json)["cmd"] == CarCommand.STOP.wireCmd }.getOrDefault(false)
 
     fun close() {
         closed = true
@@ -256,6 +300,7 @@ class CarLink(
             discard(c)
         }
         io.shutdown() // 5초 확인 타이머도 함께 멈춘다
+        urgent.shutdown()
     }
 
     private inline fun tell(block: Listener.() -> Unit) {

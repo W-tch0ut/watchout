@@ -24,7 +24,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.alert.TestPhoto
@@ -34,7 +37,6 @@ import com.watchout.mobile.car.CarHub
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarViewModel
 import com.watchout.mobile.chat.ChatHub
-import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.gesture.GestureViewModel
@@ -145,24 +147,21 @@ fun PatientMode(
     var watchConnected by remember { mutableStateOf<Boolean?>(null) }
     // 늘리면 바로 다시 확인한다 (워치 연결하기 화면의 [연결 다시 확인], #139)
     var watchCheck by remember { mutableIntStateOf(0) }
-    LaunchedEffect(watchCheck) {
-        while (true) {
-            watchConnected = container.watchRepository.isWatchConnected()
-            delay(WATCH_CHECK_MS)
+    // 화면이 보이는 동안만 확인한다 (#216: 앱을 뒤로 보내도 5초마다 블루투스를 묻던 것을 멈춘다)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(watchCheck, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                watchConnected = container.watchRepository.isWatchConnected()
+                delay(WATCH_CHECK_MS)
+            }
         }
     }
     val petName by PetProfile.name.collectAsStateWithLifecycle()
     val petImage by PetProfile.image.collectAsStateWithLifecycle()
 
-    // ── 채팅 · 로봇카 정보 (계정) ──
-    // 환자 모드: 채팅은 이 폰이 직접, 보호자 질문에 답하기, 로봇카 정보를 서버에도 (#113)
-    LaunchedEffect(user.uid) {
-        ChatHub.remote = null
-        PetProfile.syncUp(context, user.uid, container.profileRepository)
-    }
-    LaunchedEffect(user.uid, user.shownName) {
-        GuardianRelay.startInbox(context, user.uid, patientName = { user.shownName }, petName = { PetProfile.name.value })
-    }
+    // 채팅을 이 폰이 직접 하기, 보호자 질문에 답하기, 로봇카 정보를 서버와 맞추기는 화면이 아니라
+    // 앱 수준 세션(AccountSession, #216)이 계정·모드를 보고 켜고 끈다
 
     // ── 화면 ──
     val guardiansPage: @Composable () -> Unit = { GuardianScreen(vm = guardianVm, patientVm = patientVm) }
@@ -219,7 +218,7 @@ fun PatientMode(
                         onResetDone = {
                             smsVm.reload()
                             patientVm.unlinkAll() // 보호자 앱 연결도 끊는다 (연락처만 지우면 보호자가 계속 알림을 볼 수 있다)
-                            ChatHub.clear(context)
+                            ChatHub.clear()
                             setOnboarded(false) // 초기화하면 처음 설정부터 다시
                         },
                     )

@@ -126,6 +126,38 @@ package "com.watchout.mobile (화면 연결)" {
     class "GuardianMode()" as GM <<Composable>>
 }
 
+package "com.watchout.mobile.session (#216)" {
+    class AccountSession {
+        - users: Flow<String?>
+        - roleOf: (String) -> Flow<UserRole?>
+        - patientOf: (String) -> Flow<String?>
+        - targets: SessionTargets
+        + mode: SessionMode?
+        + start(): Job
+        + refresh(): Unit
+    }
+    interface SessionMode
+    class SignedOut <<object>>
+    class NoRole {
+        + uid: String
+    }
+    class Patient {
+        + uid: String
+    }
+    class Guardian {
+        + uid: String
+        + patientUid: String?
+    }
+    interface SessionTargets {
+        + openAccount(uid: String): Unit
+        + startPatient(uid: String): Unit
+        + startGuardian(uid: String, patientUid: String?): Unit
+        + pause(): Unit
+        + signedOut(): Unit
+    }
+    class AppSessionTargets
+}
+
 ProfileRepository <|.. FirestoreProfileRepository
 RoleViewModel o-- ProfileRepository
 RoleViewModel *-- RoleUiState
@@ -149,7 +181,24 @@ PM --> WatchConnectScreen : CONNECT_WATCH (✋)
 note bottom of CarGate : 로봇카가 연결되기 전(OFF, 또는 한 번도 안 붙은 채 연결 중·실패)에는\n앱 전체를 로봇카 연결하기로 막는다. 닫을 수 없다. 개발자 모드면 막지 않는다 (데모카, #139)
 note bottom of TabGate : ✋ 탭인데 워치가 없으면 워치 연결하기 (#139). 튜토리얼 안에서는 막지 않는다
 note bottom of WatchConnectScreen : [제스처 탭 숨기기] → usesWatch=false\n⚙️ 설정 → ⌚ 워치 · ✋ 제스처 탭에서 다시 켠다
-note bottom of SIA : 로그아웃하면 GuardianRelay.stopInbox(), ChatHub.remote = null\n(같은 계정으로 다시 로그인해도 새로 시작)
+note bottom of SIA : 로그아웃: 푸시 주소를 지운 뒤 로그아웃. 보호자 질문 받기·채팅 상대는\nAccountSession이 멈추고 비운다 (#216, 같은 계정으로 다시 로그인해도 새로 시작)
+note bottom of PM : 워치 연결 확인(몇 초마다)은 화면이 보이는 동안만 (repeatOnLifecycle STARTED, #216)
+SessionMode <|.. SignedOut
+SessionMode <|.. NoRole
+SessionMode <|.. Patient
+SessionMode <|.. Guardian
+AccountSession --> SessionMode
+AccountSession o-- SessionTargets
+SessionTargets <|.. AppSessionTargets
+AppNameState --> AccountSession : 저장·다시 읽기 뒤 refresh()
+note bottom of AccountSession
+앱이 켜질 때 WatchOutApp이 start (화면 없이 푸시로 깨어나도 같다).
+로그인한 계정·모드(users/{uid}.role)·보호자면 연결한 첫 가족을 보고
+채팅 계정 열기(ChatHub.useAccount)·보호자 질문 받기(GuardianRelay)·
+로봇카 이름과 사진(PetProfile)을 켜고 끈다 (pet-chat.puml).
+전에는 PatientMode·GuardianMode·SignedInApp의 LaunchedEffect가 맡았다.
+로그아웃해도 로봇카 연결 서비스는 끄지 않는다 (폰에 딸린 것, 워치 낙상은 계속 로봇카로)
+end note
 note bottom of TypedConfirmDialog : 보호자 삭제·로봇카 끊기·계정 초기화 (#113)\n문장을 똑같이 따라 써야 진행
 note bottom of PM : 탭: 🚗 로봇카 · 💬 채팅 · ✋ 제스처 · ⚙️ 설정\n보호자·문자·로봇카 연결은 ⚙️ 설정 안 (phone-watch-link.puml, mobile-onboarding-backup.puml)
 note bottom of GM : 탭: 🔔 알림 · 💬 채팅 · ⚙️ 설정 (mobile-guardian.puml)

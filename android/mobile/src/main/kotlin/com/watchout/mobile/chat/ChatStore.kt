@@ -10,7 +10,7 @@ import java.io.File
 /**
  * 펫 채팅 기록을 폰 안(앱 전용 저장소)에 저장한다 (#113). 앱을 껐다 켜도 대화가 남게.
  *
- * - 계정마다 파일이 따로 있다 ([ChatHub.useAccount]). 서버에도 같은 대화를 올린다 ([ChatCloud]).
+ * - 계정마다 파일이 따로 있다 ([ChatHub.useAccount]). 서버에도 같은 대화를 올린다 ([ChatCloudStore]).
  * - 최근 [KEEP]줄까지 남긴다 (카카오톡처럼 오래).
  * - 앱 백업·기기 이전에서는 빠진다(allowBackup=false).
  * - 계정 초기화([clear])하면 지운다.

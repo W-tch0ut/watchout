@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.chat.ChatHub
 import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.safety.SafetyPhrase
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -155,7 +157,8 @@ class PetEditor(
     val image: ImageBitmap?,
     val editable: Boolean,
     val onRename: (String) -> Unit = {},
-    val onPhoto: (Uri) -> Boolean = { false },
+    /** 사진 바꾸기 (사진 읽기·줄이기는 메인 스레드 밖에서, #216). 실패하면 false */
+    val onPhoto: suspend (Uri) -> Boolean = { false },
     val onClearPhoto: () -> Unit = {},
 )
 
@@ -185,8 +188,9 @@ internal fun PetInfoRow(pet: PetEditor) {
 private fun PetInfoDialog(pet: PetEditor, onClose: () -> Unit) {
     var name by remember { mutableStateOf(pet.name) }
     var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) failed = !pet.onPhoto(uri)
+        if (uri != null) scope.launch { failed = !pet.onPhoto(uri) }
     }
     AlertDialog(
         onDismissRequest = onClose,
@@ -260,7 +264,7 @@ internal fun ChatHistoryRows(petName: String) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
-                    ChatHub.clear(context)
+                    ChatHub.clear()
                     done = "채팅 기록을 지웠어요."
                 }) { Text("지우기", color = MaterialTheme.colorScheme.error) }
             },

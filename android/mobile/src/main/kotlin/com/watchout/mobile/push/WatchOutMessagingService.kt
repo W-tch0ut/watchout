@@ -6,7 +6,6 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.watchout.mobile.WatchOutApp
 import com.watchout.mobile.chat.ChatHub
-import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.PetProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,11 +40,12 @@ class WatchOutMessagingService : FirebaseMessagingService() {
         val user = container.authRepository.currentUser.value ?: return
         if (patientUid != user.uid) return // 이 폰에 로그인한 환자 앞으로 온 것만
         val name = container.nameStore.get(user.uid) ?: user.shownName
+        // 계정의 채팅·로봇카 이름은 앱이 켜질 때 세션(AccountSession)이 이미 열었다. 같은 계정이면 다시 열지 않는다
         PetProfile.useAccount(this, user.uid)
-        ChatHub.useAccount(this, user.uid)
+        ChatHub.useAccount(user.uid)
         // onMessageReceived가 끝나기 전에 답을 다 쓰도록 기다린다 (짧게)
         runBlocking {
-            withTimeoutOrNull(ANSWER_TIMEOUT_MS) { GuardianRelay.answerPending(this@WatchOutMessagingService, user.uid, name, PetProfile.name.value) }
+            withTimeoutOrNull(ANSWER_TIMEOUT_MS) { container.guardianRelay.answerPending(user.uid, name, PetProfile.name.value) }
         }
     }
 

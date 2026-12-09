@@ -1,5 +1,6 @@
 // 폰 ↔ 로봇카 MQTT 연결을 지키는 포그라운드 서비스 (#78·#126·#141·#164).
 // 로봇카 상태·낙상 결과를 받아 CarHub·워치·RobotFallHandler에 넘기고, 워치·폰 명령과 낙상 의심을 로봇카로 보낸다.
+// 마지막 로봇카를 기억해 죽었다 살아나도·폰을 다시 켜도 다시 붙는다 (#216). 낙상을 어떻게 다룰지는 FallRouter가 정한다.
 // 순서: 서비스 시작/끝 → 로봇카에서 온 것(CarLink.Listener) → 로봇카로 보내기 → "보러 오기" 기다리기
 //       → 연결 상태 알리기 → 폰 알림 → 밖에서 부르는 함수(companion).
 package com.watchout.mobile.car
@@ -14,16 +15,17 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
-import com.watchout.gesture.FallResult
 import com.watchout.gesture.LinkState
-import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.WatchLink
+import com.watchout.mobile.AppContainer
 import com.watchout.mobile.MainActivity
 import com.watchout.mobile.WatchOutApp
+import com.watchout.mobile.emergency.FallNotifier
+import com.watchout.mobile.emergency.FallRouter
 import com.watchout.mobile.emergency.RobotFallHandler
-import com.watchout.mobile.emergency.RobotFallOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +40,11 @@ import kotlinx.coroutines.launch
  * - 로봇카의 상태·낙상 확인 결과를 받아 [CarHub]와 워치에 알린다.
  * - 쓰러짐이 확정되면 [RobotFallHandler]가 보호자 앱 알림·문자·119 시뮬레이션을 한다 (#78).
  * - 워치가 보낸 명령·낙상 의심([WatchMessageListener])을 로봇카에 전달한다 ([forwardCommand]·[forwardFall]).
+ *   낙상 의심을 보낼지·기다릴지와 폰 알림·워치 결과 문구는 [FallRouter]가 정한다 (#216). 못 보냈으면 "확인하러 가요"
+ *   대신 "연결되지 않아 확인하러 못 가요"를 알린다. 서비스가 꺼져 있어도 [forwardFall]이 그렇게 알린다.
+ * - **다시 살아난다 (#216).** 연결한 차를 [LastCarStore]에 기억한다. 안드로이드가 서비스를 죽이면 START_STICKY로
+ *   다시 살아나 같은 차에 붙고, 폰을 다시 켜면 [CarBootReceiver]가 켠다. 사용자가 [연결 끊기]를 누를 때만 잊는다.
+ *   로그아웃해도 끄지 않는다: 로봇카 연결은 계정이 아니라 폰에 딸린 것이고, 로그인하지 않아도 로봇카는 확인하러 간다.
  * - 연결 문제는 따로 알리지 않는다 (#164). 예전(#138) "연결하지 못했어요" 알림은 앱을 꺼 둬도 자꾸 떠서 없앴다.
  *   연결 상태는 앱의 로봇카 탭에서 보고, 끊기면 [CarLink]가 스스로 다시 붙는다.
  * - 상시 알림은 안드로이드 규칙(포그라운드 서비스)이라 없앨 수 없다. 대신 글자를 고정하고 조용히 둔다 (#164).
@@ -49,15 +56,12 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     // ── 상태 ──
 
-    private var link: CarLink? = null
-    private var car: CarInfo? = null
-
-    /** 로봇카가 마지막으로 알려준 상태(state). "쿵!" 보러 오기를 보낼지 정할 때 쓴다 (#45) */
+    // 통신 스레드·워치 리스너·화면이 같이 읽는다 (#216)
     @Volatile
-    private var carState: String? = null
+    private var link: CarLink? = null
 
-    /** 로봇카가 바빠서 기다리는 "보러 오기" (#141). 워치 메시지·로봇카 메시지 스레드가 같이 쓰므로 [CheckInQueue]가 잠근다 */
-    private val checkInQueue = CheckInQueue(CHECK_IN_WAIT_MS)
+    @Volatile
+    private var car: CarInfo? = null
 
     /** 차 프로그램이 살아 있나 (`online`, #126). 아직 모르면 null → 살아 있다고 본다 */
     @Volatile
@@ -67,7 +71,10 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 차마다 저장한 MQTT 아이디·비밀번호 (#189) */
     private val loginStore: CarLoginStore by lazy { PrefsCarLoginStore(this) }
 
-    private val fallHandler: RobotFallHandler get() = (application as WatchOutApp).container.robotFallHandler
+    private val container: AppContainer get() = (application as WatchOutApp).container
+
+    /** 낙상 의심·결과의 길잡이 (보러 오기 기다림 포함, #141·#216). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
+    private val router: FallRouter get() = container.fallRouter
 
     // ── 서비스 시작·끝 ──
 
@@ -78,15 +85,15 @@ class CarConnectionService : Service(), CarLink.Listener {
         instance = this
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CH_ONGOING, "로봇카 연결", NotificationManager.IMPORTANCE_LOW))
-            createNotificationChannel(NotificationChannel(CH_FALL, "낙상 알림", NotificationManager.IMPORTANCE_HIGH))
             // 예전(#138) "로봇카 연결 문제" 알림과 채널은 지운다. 설정 화면에도 남지 않게 (#164)
             deleteNotificationChannel(OLD_CH_LINK)
             cancel(OLD_NOTIFY_LINK)
         }
+        FallNotifier.createChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val info = intent?.let {
+        val requested = intent?.let {
             CarInfo(
                 it.getStringExtra(EXTRA_ID) ?: return@let null,
                 it.getStringExtra(EXTRA_NAME) ?: "로봇카",
@@ -94,16 +101,14 @@ class CarConnectionService : Service(), CarLink.Listener {
                 it.getIntExtra(EXTRA_PORT, 1883),
             )
         }
-        val notification = ongoing(info?.name)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFY_ONGOING, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(NOTIFY_ONGOING, notification)
-        }
+        // 화면에서 고른 차가 없으면(안드로이드가 다시 살렸을 때 intent가 null, 부팅·워치 낙상의 resume) 마지막 차 (#216)
+        val info = requested ?: container.lastCarStore.get()
+        goForeground(info?.name)
         if (info == null) {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (requested != null) container.lastCarStore.save(requested)
         // 처음 연결하거나, 다른 로봇카로 바꿨거나(id가 같아도 주소가 다르면 다른 차),
         // 같은 차를 다시 눌렀는데 지금 통하지 않는다 (#126)
         if (car?.key != info.key || CarHub.link.value.state != LinkState.CONNECTED) {
@@ -113,7 +118,25 @@ class CarConnectionService : Service(), CarLink.Listener {
             setState(LinkState.CONNECTING, "연결 중…")
             link = CarLink(info, this, loginStore.get(info.id)).also { it.connect() }
         }
-        return START_NOT_STICKY
+        // 안드로이드가 메모리 때문에 죽여도 다시 살린다 (intent는 null로 온다 → 마지막 차)
+        return START_STICKY
+    }
+
+    /**
+     * 포그라운드로 올린다. 다시 살아난 때 등 안드로이드가 막으면(12+ 뒤에서 시작 제한) 그래도 연결은 해 본다:
+     * 포그라운드가 아니면 언젠가 다시 멈추겠지만, 그 사이 온 낙상은 로봇카로 넘길 수 있다.
+     */
+    private fun goForeground(carName: String?) {
+        val notification = ongoing(carName)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFY_ONGOING, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIFY_ONGOING, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "포그라운드로 올리지 못했어요: ${e.javaClass.simpleName}")
+        }
     }
 
     override fun onDestroy() {
@@ -121,6 +144,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         link?.close()
         link = null
         car = null
+        router.onCarGone()
         CarHub.link.value = CarLinkState()
         WatchBridge.publishStatus(this, CarHub.link.value)
         CarHub.log("⏹ 로봇카 연결 끊음")
@@ -172,11 +196,11 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
-        carState = status.state
         CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
-        sendWaitingCheckIn()
+        // 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141)
+        router.onCarState(status.state) { send(CarProtocol::fallTopic, it) }?.let(CarHub::log)
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
@@ -185,45 +209,15 @@ class CarConnectionService : Service(), CarLink.Listener {
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
         scope.launch {
-            val checkIn = fallHandler.pendingSource(result.ts) == CarProtocol.SOURCE_CHECK
-            // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다)
-            val outcome = fallHandler.onResult(result)
-            if (checkIn && outcome == RobotFallOutcome.NotConfirmed) {
-                // "쿵!" 보러 왔는데 괜찮았다 → 알림 없이 기록만 (#45)
-                CarHub.log(CHECK_OK)
-                sendFallResultToWatch(result, CHECK_OK)
-                return@launch
-            }
-            if (outcome is RobotFallOutcome.Ignored) {
-                CarHub.log("⚠ ${outcome.reason.message}")
-                return@launch // 가짜·지난 결과는 워치에도 알리지 않는다
-            }
+            // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다). 문구는 FallRouter가 정한다 (#216)
+            val route = router.onResult(result)
+            CarHub.log(route.log)
             // 로봇카가 낙상 의심에 따라 사람에게 가서 확인을 마쳤다 → 이제 조이스틱으로 움직여 살펴볼 수 있다 (#205)
-            CarHub.fallFound.value = System.currentTimeMillis()
-            val (title, text) = when (outcome) {
-                is RobotFallOutcome.Ignored -> return@launch // 위에서 이미 끝났다 (when이 모든 경우를 다루게)
-                RobotFallOutcome.NotConfirmed -> "쓰러진 모습이 보이지 않았어요" to "보호자에게 알리지 않았어요"
-                RobotFallOutcome.NotSignedIn -> "쓰러짐 확인 — 로그인이 필요해요" to
-                    "로그인하지 않아 보호자에게 알리지 못했어요. 앱에서 로그인해 주세요"
-                is RobotFallOutcome.Notified -> "쓰러짐 확인 → 보호자에게 알렸어요" to describe(outcome)
-            }
-            CarHub.log("📨 $title")
-            notifyFall(title, text)
-            sendFallResultToWatch(result, title)
+            if (route.fallFound) CarHub.fallFound.value = System.currentTimeMillis()
+            route.alert?.let { FallNotifier.show(this@CarConnectionService, it) }
+            // 사진은 워치로 보내지 않는다
+            route.watchReply?.let { WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, it) }
         }
-    }
-
-    /** 낙상 결과를 워치 화면에 보낼 한 줄([message])로 바꿔 넘긴다. 사진은 워치로 보내지 않는다 */
-    private suspend fun sendFallResultToWatch(result: FallResult, message: String) {
-        val forWatch = result.copy(message = message, photoB64 = null)
-        WatchBridge.send(this, WatchLink.MSG_FALL_RESULT, CarProtocol.fallResultForWatch(forWatch))
-    }
-
-    /** "앱 알림 ✓ · 문자 2명 · 🚑 119 연락(시뮬레이션)" 같은 한 줄 */
-    private fun describe(o: RobotFallOutcome.Notified): String {
-        val app = if (o.alertSaved) "앱 알림 ✓" else "앱 알림 실패"
-        val sms = if (o.noSmsPermission) "문자 권한 없음" else "문자 ${o.smsSent}명"
-        return "$app · $sms · 🚑 119 연락(시뮬레이션, 실제로 연락하지 않음)"
     }
 
     // ── 로봇카로 보내기 ──
@@ -238,27 +232,13 @@ class CarConnectionService : Service(), CarLink.Listener {
         return link?.send(topicOf(c.id), json) ?: false
     }
 
-    /** 낙상 의심(보러 오기 포함)을 로봇카로. 보내기 전에 기억해 둔다 → 이 낙상 의심과 맞는 로봇카 결과만 받는다 */
-    private fun sendFall(json: String): Boolean {
-        fallHandler.onFallForwarded(json)
-        return send(CarProtocol::fallTopic, json)
-    }
-
     // ── "보러 오기" 기다리기 (#141) ──
 
-    /** 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141) */
-    private fun sendWaitingCheckIn() {
-        val json = checkInQueue.onCarState(carState, System.currentTimeMillis()) ?: return
-        val sent = sendFall(json)
-        CarHub.log(if (sent) "🐶 로봇카가 일을 마쳐서 이제 보러 가요" else "🐶 보러 오기를 보내지 못했어요 (로봇카 연결 안 됨)")
-    }
-
-    /** 로봇카가 바쁘면 "보러 오기"를 [CheckInQueue]에 넣고, 2분 뒤에도 남아 있으면 버렸다고 남긴다 */
-    private fun holdCheckIn(json: String) {
-        checkInQueue.hold(json, System.currentTimeMillis())
+    /** 로봇카가 바빠 [FallRouter]가 "보러 오기"를 들고 있다 → 2분 뒤에도 남아 있으면 버렸다고 남긴다 */
+    private fun expireCheckInLater() {
         scope.launch {
-            delay(CHECK_IN_WAIT_MS + 500)
-            if (checkInQueue.expire(System.currentTimeMillis())) CarHub.log("🐶 로봇카가 2분 동안 바빠서 보러 가지 않았어요")
+            delay(router.checkInWaitMs + 500)
+            router.expireCheckIn()?.let(CarHub::log)
         }
     }
 
@@ -296,28 +276,11 @@ class CarConnectionService : Service(), CarLink.Listener {
         .setContentIntent(openApp())
         .build()
 
-    /** 낙상 의심·결과를 폰에도 알린다 (보호자 알림·문자는 폰이 보낸다, #78) */
-    fun notifyFall(title: String, text: String) {
-        getSystemService(NotificationManager::class.java).notify(
-            NOTIFY_FALL,
-            Notification.Builder(this, CH_FALL)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setStyle(Notification.BigTextStyle().bigText(text)) // 긴 안내도 펼쳐서 보이게
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setContentIntent(openApp())
-                .setAutoCancel(true)
-                .build(),
-        )
-    }
-
     companion object {
         // ── 알림 채널·번호, Intent 키 ──
         private const val CH_ONGOING = "car"
-        private const val CH_FALL = "fall"
         private const val NOTIFY_ONGOING = 1
-        private const val NOTIFY_FALL = 2
+        private const val TAG = "WatchOutCar"
 
         /** 예전(#138) 연결 문제 알림. 기능은 없앴고, 폰에 남아 있으면 지운다 (#164) */
         private const val OLD_NOTIFY_LINK = 3
@@ -336,19 +299,35 @@ class CarConnectionService : Service(), CarLink.Listener {
         const val LOGIN_REQUIRED = "로봇카 비밀번호가 필요해요"
         const val LOGIN_WRONG = "로봇카 아이디·비밀번호가 맞지 않아요"
 
-        /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
-        const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"
-
-        /** 로봇카가 바쁠 때 "보러 오기"를 기다리는 시간 ([CheckInQueue]) */
-        private const val CHECK_IN_WAIT_MS = CheckInQueue.DEFAULT_WAIT_MS
-
         // ── 밖에서 부르는 함수 (화면·워치 리스너·폰 명령) ──
 
         @Volatile
         private var instance: CarConnectionService? = null
 
+        /** 워치에 결과를 돌려주기 (블루투스를 기다리므로 부른 스레드를 막지 않게) */
+        private val replyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        private fun containerOf(context: Context): AppContainer = (context.applicationContext as WatchOutApp).container
+
         fun connect(context: Context, car: CarInfo) {
             context.startForegroundService(carIntent(context, car))
+        }
+
+        /**
+         * 기억해 둔 마지막 로봇카에 다시 붙는다 (#216: 부팅, 서비스 없이 온 워치 낙상).
+         * 기억한 차가 없거나 안드로이드가 뒤에서 켜기를 막으면 false (앱을 열면 다시 된다).
+         */
+        fun resume(context: Context): Boolean {
+            if (instance != null) return true
+            if (containerOf(context).lastCarStore.get() == null) return false
+            return try {
+                context.startForegroundService(Intent(context, CarConnectionService::class.java))
+                true
+            } catch (e: Exception) {
+                // 안드로이드 12+: 앱이 뒤에 있으면 포그라운드 서비스를 못 켤 수 있다 (ForegroundServiceStartNotAllowedException)
+                Log.w(TAG, "로봇카 연결 서비스를 다시 켜지 못했어요: ${e.javaClass.simpleName}")
+                false
+            }
         }
 
         /** 이 로봇카에 연결하라는 요청 (화면의 연결·다시 시도가 같이 쓴다) */
@@ -357,7 +336,9 @@ class CarConnectionService : Service(), CarLink.Listener {
                 .putExtra(EXTRA_ID, car.id).putExtra(EXTRA_NAME, car.name)
                 .putExtra(EXTRA_HOST, car.host).putExtra(EXTRA_PORT, car.port)
 
+        /** 사용자가 [연결 끊기]를 눌렀다: 마지막 차도 잊는다 (다시 살아나 붙지 않게, #216) */
         fun disconnect(context: Context) {
+            containerOf(context).lastCarStore.clear()
             context.stopService(Intent(context, CarConnectionService::class.java))
         }
 
@@ -379,29 +360,26 @@ class CarConnectionService : Service(), CarLink.Listener {
         }
 
         /**
-         * 워치가 보낸 낙상 의심을 로봇카로. 폰에도 알린다.
-         * "보러 오기"(source "check", #45·#141)는 로봇카가 한가할 때만 보낸다. 바쁘면 2분까지 기다렸다가 한가해지면 보낸다
-         * ([CheckInQueue]). 폰 알림은 띄우지 않는다.
+         * 워치(또는 폰 시험 버튼)가 보낸 낙상 의심을 로봇카로 (#216: [FallRouter]가 정하고 여기서 실행한다).
+         * - "보러 오기"(source "check", #45·#141)는 로봇카가 한가할 때만 보낸다. 바쁘면 2분까지 기다렸다가 보낸다. 폰 알림 없음.
+         * - 진짜 낙상 의심은 보낸 **결과에 따라** 폰에 알린다. 못 보냈으면 "로봇카에 연결되지 않아 확인하러 못 가요"를 띄우고,
+         *   워치가 보낸 것이면 워치에도 `delivered:false` 결과를 돌려준다.
+         * - 서비스가 꺼져 있으면(안드로이드가 죽였거나 아직 안 켬) 마지막 차로 다시 켜 보고, 이번 것은 못 보낸 것으로 알린다.
+         *
+         * @param fromWatch 워치가 보낸 것인가 (폰 시험 버튼이면 false: 워치에 결과를 돌려주지 않는다)
          */
-        fun forwardFall(json: String): ForwardResult {
-            val service = instance ?: return ForwardResult.NOT_CONNECTED
-            if (CarProtocol.isCheckIn(json)) {
-                if (!CarProtocol.isCarFree(service.carState)) {
-                    service.holdCheckIn(json)
-                    return ForwardResult.BUSY
-                }
-                return if (service.sendFall(json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
+        fun forwardFall(context: Context, json: String, fromWatch: Boolean): ForwardResult {
+            val app = context.applicationContext
+            val service = instance
+            if (service == null) resume(app) // 다음 것부터는 받게. 지금 것은 아래에서 "못 보냈어요"로 알린다
+            val route = containerOf(app).fallRouter.forward(json, fromWatch) { j ->
+                service?.send(CarProtocol::fallTopic, j) ?: false
             }
-            val samsung = CarProtocol.parseFallSuspected(json)?.source == SamsungFallWatcher.SOURCE
-            service.notifyFall(
-                "⚠ 낙상 의심",
-                if (samsung) {
-                    "갤럭시 워치 낙상 감지에 30초간 응답이 없어요. 로봇카가 확인하러 가요"
-                } else {
-                    "워치가 충격을 감지했고 10초간 응답이 없어요. 로봇카가 확인하러 가요"
-                },
-            )
-            return if (service.sendFall(json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
+            CarHub.log(route.log)
+            route.alert?.let { FallNotifier.show(app, it) }
+            route.watchReply?.let { reply -> replyScope.launch { WatchBridge.send(app, WatchLink.MSG_FALL_RESULT, reply) } }
+            if (route.result == ForwardResult.BUSY) service?.expireCheckInLater()
+            return route.result
         }
     }
 }
