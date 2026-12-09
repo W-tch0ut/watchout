@@ -5,6 +5,7 @@ package com.watchout.mobile.chat
 
 import android.util.Base64
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 import com.watchout.command.ChatEngine
 import com.watchout.command.ChatMessage
 import com.watchout.command.ChatRole
@@ -38,6 +39,16 @@ class FirebaseCloudCaller : CloudCaller {
 
     companion object {
         const val REGION = "asia-northeast3"
+
+        /**
+         * 서버가 "오늘 쓸 수 있는 횟수를 다 썼어요"(resource-exhausted)로 거절했으면 서버가 보낸 한국어 안내,
+         * 아니면 null (#217). 서버 함수는 사용자마다 하루 횟수를 센다 (firebase/functions/usage.js).
+         */
+        fun limitMessage(e: Throwable): String? =
+            (e as? FirebaseFunctionsException)
+                ?.takeIf { it.code == FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED }
+                ?.message
+                ?.takeIf { it.isNotBlank() }
     }
 }
 
@@ -52,7 +63,13 @@ class CloudPetBrain(private val caller: CloudCaller, private val isOnline: () ->
             "text" to text,
             "history" to history.map { mapOf("role" to if (it.role == ChatRole.USER) "user" else "pet", "text" to it.text) },
         )
-        val data = caller.call("petChat", request) ?: error("empty answer")
+        val data = try {
+            caller.call("petChat", request)
+        } catch (e: FirebaseFunctionsException) {
+            // 하루 횟수를 다 썼으면 서버 안내를 펫 답으로 보여 준다 (#217). 다른 실패는 ChatEngine이 안내한다
+            FirebaseCloudCaller.limitMessage(e)?.let { return PetAnswer(it, null) }
+            throw e
+        } ?: error("empty answer")
         val reply = (data["reply"] as? String)?.takeIf { it.isNotBlank() } ?: ChatEngine.NOT_UNDERSTOOD
         val command = (data["command"] as? Map<*, *>)
             ?.entries?.associate { (k, v) -> k.toString() to v }

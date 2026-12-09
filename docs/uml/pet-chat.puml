@@ -178,10 +178,17 @@ package "firebase functions" {
     class "petChat (onCall, OPENAI_API_KEY)" as PF
     class "petChat.js" as PJ {
         + cleanRequest(data): {text, history}
+        - cleanLine(text: String, max: Int): String
         + buildInput(req): input[]
         + parseReply(outputText): {reply, command}
     }
+    class "usage.js" as UJ {
+        + DAILY_LIMITS: {petChat: 300, transcribe: 100, …}
+        + nextUsage(doc, fn: String, nowMs: Number): {allowed, data}
+    }
     PF --> PJ
+    PF --> UJ : takeQuota → usage/{uid} (#217)
+    note bottom of PJ : 앞 대화는 assistant 턴이 아니라\n"""로 묶은 참고 글 하나로 넣는다 (#217)
 }
 
 CloudPetBrain --> PF : HTTPS (로그인 토큰)
@@ -264,6 +271,7 @@ else 🎤 바로 말하기 (폰 채팅의 🎤도 같은 길)
     사용자 -> W : 🎤 누르고 말하기 (VoiceRecorder, m4a 10초까지)
     W -> H : /watchout/msg/voice (녹음 바이트)
     H -> F : transcribe(audio base64) → OpenAI gpt-transcribe (languages ko)
+    note right of F : 하루 100번 넘으면 resource-exhausted\n→ 앱은 서버 안내를 그대로 보여 줌 (#217)
     F --> H : {text} (녹음은 저장하지 않음)
 end
 H -> E : handle(text)
@@ -271,7 +279,8 @@ alt 낱말로 알아들음 ("이리 와", "멈춰" …)
     E -> C : {"cmd":"approach","target":"user","source":"chat"}
 else 못 알아들음
     E -> F : petChat(text, 앞 대화 6줄)
-    F -> O : responses.create (json_schema strict)
+    F -> F : takeQuota (하루 300번, 넘으면 resource-exhausted → 펫이 안내, #217)
+    F -> O : responses.create (json_schema strict)\nsystem → 앞 대화(참고 글 하나) → 이번 말
     O --> F : {reply, cmd, target, …}
     F --> E : parseReply → 정해진 명령만
     E -> E : RobotCommand.fromWire (한 번 더 검사)
