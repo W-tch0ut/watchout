@@ -1,0 +1,171 @@
+@startuml guardian-video-app
+' 폰 앱 (:mobile) — 보호자 응급 영상 (#200). 흐름·형식은 docs/guardian-video.md
+' 환자 폰: 쓰러짐 확정 → carVideoToken → MQTT video/auth로 차에 넘김, "보호자가 보고 있어요" 띠
+' 보호자 폰: 응급 사진 화면의 [📹 실시간 영상 보기]·[⬇ 출동 영상 다운로드]
+title 보호자 응급 영상 — 앱 클래스 구조
+skinparam classAttributeIconSize 0
+
+package "com.watchout.gesture" {
+    class CarProtocol <<object>> {
+        + videoAuthTopic(carId: String): String
+        + videoAuth(token: String, apiKey: String, bucket: String, dbUrl: String, patient: String, alert: String, ts: Long): String
+    }
+}
+
+package "com.watchout.mobile.emergency" {
+    class RobotFallHandler {
+        + onResult(result: FallResult): RobotFallOutcome
+    }
+    class "RobotFallOutcome.Notified" as Notified {
+        + alertSaved: Boolean
+        + alertId: String?
+    }
+}
+
+package "com.watchout.mobile.car" {
+    class CarConnectionService {
+        + onFallResult(json: String): Unit
+        - send(topicOf: (String) -> String, json: String): Boolean
+    }
+}
+
+package "com.watchout.mobile.video" {
+    class VideoConfig <<data>> {
+        + apiKey: String
+        + bucket: String
+        + dbUrl: String
+    }
+    class VideoFirebase <<object>> {
+        + FN_CAR_TOKEN: String
+        + FN_START_LIVE: String
+        + FN_STOP_LIVE: String
+        + DB_REGION: String
+        + dbUrl(configured: String?, projectId: String?): String?
+        + config(): VideoConfig?
+        + database(): FirebaseDatabase?
+        + requestPath(patientUid: String): String
+        + framePath(patientUid: String): String
+    }
+    class CarVideoAuth {
+        - currentUid: () -> String?
+        - fetchToken: suspend (String) -> String?
+        - config: () -> VideoConfig?
+        - log: (String) -> Unit
+        + onFallOutcome(outcome: RobotFallOutcome, fallTs: Long?, publish: (String) -> Boolean): Boolean
+        + {static} alertIdToSend(outcome: RobotFallOutcome): String?
+    }
+    class LiveRequest <<data>> {
+        + until: Long
+        + by: String
+    }
+    class LiveWatch <<object>> {
+        + parse(value: Any?): LiveRequest?
+        + banner(request: LiveRequest?, now: Long): String?
+    }
+    class LiveWatchObserver {
+        - database: () -> FirebaseDatabase?
+        + observe(patientUid: String): Flow<LiveRequest?>
+    }
+    class VideoButtons <<object>> {
+        + LIVE_MAX_AGE_MS: Long
+        + DOWNLOAD_MAX_AGE_MS: Long
+        + visible(alert: EmergencyAlert, now: Long): Shown
+    }
+    class LiveFrame {
+        + jpeg: ByteArray
+        + ts: Long
+        + {static} parse(value: Any?): LiveFrame?
+    }
+    interface LiveViewApi {
+        + start(patientUid: String, alertId: String): Long
+        + stop(patientUid: String): Unit
+        + frames(patientUid: String): Flow<LiveFrame?>
+    }
+    class FirebaseLiveViewApi <<object>>
+    class LiveViewException {
+        + code: String?
+    }
+    class LiveViewRules <<object>> {
+        + FRAME_GAP_MS: Long
+        + FIRST_FRAME_WAIT_MS: Long
+        + remaining(until: Long, now: Long): String
+        + notice(startedAt: Long?, lastFrameAt: Long?, now: Long): String?
+        + errorMessage(code: String?): String
+    }
+    class LiveViewState <<data>> {
+        + until: Long?
+        + frame: LiveFrame?
+        + error: String?
+        + closed: Boolean
+        + notice: String?
+        + remaining: String?
+    }
+    class LiveViewSession {
+        - api: LiveViewApi
+        - requested: Boolean
+        - stopped: Boolean
+        + state: StateFlow<LiveViewState>
+        + start(): Unit
+        + close(): Unit
+        + leave(): Unit
+    }
+    class DispatchVideo <<object>> {
+        + storagePath(patientUid: String, alertId: String): String
+        + fileName(createdAt: Long?, now: Long, zone: ZoneId): String
+    }
+    class DispatchDownload <<object>> {
+        + start(context: Context, patientUid: String, alertId: String, createdAt: Long?): DownloadResult
+    }
+    enum DownloadResult {
+        STARTED
+        NOT_READY
+        DENIED
+        FAILED
+    }
+}
+
+package "com.watchout.mobile (화면)" {
+    class PatientMode <<Composable>>
+    class LiveWatchFrame <<Composable>> {
+        + LiveWatchFrame(patientUid: String, observer: LiveWatchObserver, content: () -> Unit): Unit
+    }
+    class GuardianHomeScreen <<Composable>> {
+        - viewingKey: String?
+        - liveKey: String?
+    }
+    class AlertPhotoScreen <<Composable>> {
+        + AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit, onLiveView: () -> Unit): Unit
+    }
+    class LiveViewScreen <<Composable>> {
+        + LiveViewScreen(item: FamilyAlert, name: String, onClose: () -> Unit, api: LiveViewApi): Unit
+    }
+}
+
+' ── 환자 폰 ──
+CarConnectionService --> RobotFallHandler : 결과 처리
+RobotFallHandler --> Notified : 확정 + 알림 저장
+CarConnectionService --> CarVideoAuth : onFallOutcome (확정 뒤)
+CarVideoAuth --> VideoFirebase : carVideoToken·config
+CarVideoAuth --> CarProtocol : videoAuth JSON
+CarVideoAuth ..> VideoConfig
+PatientMode --> LiveWatchFrame : 화면 전체를 감쌈
+LiveWatchFrame --> LiveWatchObserver : live/{나}/request
+LiveWatchObserver --> LiveWatch
+LiveWatch ..> LiveRequest
+
+' ── 보호자 폰 ──
+GuardianHomeScreen --> AlertPhotoScreen : 사진을 누르면 (#198)
+GuardianHomeScreen --> LiveViewScreen : [📹 실시간 영상 보기]
+AlertPhotoScreen --> VideoButtons : 버튼 보이기 (24시간·7일)
+AlertPhotoScreen --> DispatchDownload : [⬇ 출동 영상 다운로드]
+DispatchDownload --> DispatchVideo
+DispatchDownload ..> DownloadResult
+LiveViewScreen *-- LiveViewSession
+LiveViewSession --> LiveViewApi
+LiveViewSession *-- LiveViewState
+LiveViewState --> LiveViewRules
+LiveViewApi <|.. FirebaseLiveViewApi
+LiveViewApi ..> LiveFrame
+FirebaseLiveViewApi ..> LiveViewException
+FirebaseLiveViewApi --> VideoFirebase
+@enduml

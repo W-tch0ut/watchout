@@ -1,4 +1,7 @@
 {
+  "database": {
+    "rules": "database.rules.json"
+  },
   "firestore": {
     "rules": "firestore.rules"
   },
@@ -8,5 +11,8 @@
       "codebase": "default",
       "ignore": ["node_modules", "*.test.js"]
     }
-  ]
+  ],
+  "storage": {
+    "rules": "storage.rules"
+  }
 }

@@ -105,6 +105,11 @@ def online_topic(car_id: str) -> str:
     return f"watchout/cars/{car_id}/online"
 
 
+def video_auth_topic(car_id: str) -> str:
+    """폰 → 차: 보호자 응급 영상 토큰 (#200, QoS 1, retained 아님). 형식: docs/guardian-video.md."""
+    return f"watchout/cars/{car_id}/video/auth"
+
+
 # ── 명령 (폰 → 차) ────────────────────────────────────
 
 

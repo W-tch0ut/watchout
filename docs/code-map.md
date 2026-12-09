@@ -120,9 +120,10 @@
 | `link/*` · `patient/PatientViewModel.kt` · `family/GuardianHomeViewModel.kt` | 환자 ↔ 보호자 초대 코드·연결(만들기·쓰기는 서버 함수), 본인·보호자 쪽 두뇌 |
 | `chat/*` | 펫 채팅 대화방(`ChatRoom`, 화면은 `ChatHub`로 부름), 서버 함수 호출(`CloudCaller`), 보호자 질문 전달(`GuardianRelay` + 저장소 인터페이스), 기록 저장(`ChatCloudStore`), 🎤 녹음(앱 안 캐시 임시 파일, 끝나면 지움) |
 | `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
+| `video/*` | 보호자 응급 영상(#200): 차에 영상 토큰 넘기기(`CarVideoAuth`), 실시간 영상 세션·버튼 규칙, 출동 영상 다운로드, "보호자가 보고 있어요" ([guardian-video.md](guardian-video.md)) |
 | `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
 
-**화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`AlertPhotoScreen`·`PhotoZoom`(사진 크게 보기 #198)·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
+**화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`AlertPhotoScreen`·`PhotoZoom`(사진 크게 보기 #198)·`LiveViewScreen`(실시간 영상 #200)·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`LiveWatchBanner`(보고 있어요 #200)·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
 
 ## 4. PC 데모·도구·서버
 | 파일 | 하는 일 |
@@ -136,10 +137,13 @@
 | `tools/gesture_gate/train_gate.py` | 제스처 문지기 학습·성적·내보내기 ([gesture-gate.md](gesture-gate.md)) |
 | `tools/tree_export.py` | 학습한 트리 모델 → 워치가 읽는 글자 형식 (두 학습이 같이 씀) |
 | `tools/make_home_marker_sheet.py` | 집 ArUco 마커 A4 PDF 만들기 |
+| `cloud/*` | 차에서 도는 SW 모듈(#200): 영상 토큰으로 로그인, 출동 영상 올리기, 실시간 프레임 보내기 (`VideoService` 하나만 차 노드가 부름) |
 | `firebase/functions/index.js` | 서버 함수 6개 연결, uid별 하루 횟수(`takeQuota`) |
+| `firebase/functions/video.js` | 차 영상 토큰·실시간 영상 시작/끝 검사 (#200) |
 | `firebase/functions/fallPush.js` | 보호자 응급 푸시 |
 | `firebase/functions/petChat.js` · `transcribe.js` | 펫 채팅 AI(앞 대화는 참고 글로만), 녹음 받아쓰기 (키는 Secret Manager) |
 | `firebase/functions/guardianChatWake.js` | 보호자 질문이 오면 환자 폰 깨우기 |
 | `firebase/functions/invite.js` | 초대 코드 만들기·쓰기 검사, 틀린 코드 10분 5번 제한 (#217) |
 | `firebase/functions/usage.js` | 서버 함수 하루 횟수 (petChat 300 · transcribe 100 …, #217) |
 | `firebase/firestore.rules` | 본인과 연결된 보호자만 읽고 쓰게 하는 규칙. 초대·연결 문서는 서버만 만든다 |
+| `firebase/database.rules.json` · `storage.rules` | 실시간 영상 칸·출동 영상 파일: 그 환자 차 토큰만 쓰고 연결된 보호자만 읽기 (#200) |

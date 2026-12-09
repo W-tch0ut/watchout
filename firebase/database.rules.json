@@ -1,0 +1,32 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "live": {
+      "$patient": {
+        "request": {
+          ".read": "auth != null && (auth.uid === $patient || auth.token.car_patient === $patient)"
+        },
+        "viewers": {
+          "$guardian": {
+            ".read": "auth != null && auth.uid === $guardian"
+          }
+        },
+        "frame": {
+          ".read": "auth != null && root.child('live').child($patient).child('viewers').child(auth.uid).isNumber() && root.child('live').child($patient).child('viewers').child(auth.uid).val() > now",
+          ".write": "auth != null && auth.token.car_patient === $patient",
+          ".validate": "newData.hasChildren(['jpg', 'ts'])",
+          "jpg": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 273068"
+          },
+          "ts": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    }
+  }
+}

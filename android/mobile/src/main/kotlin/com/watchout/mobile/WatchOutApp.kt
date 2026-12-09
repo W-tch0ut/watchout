@@ -60,6 +60,10 @@ import com.watchout.mobile.sms.SmsSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.watchout.mobile.video.CarVideoAuth
+import com.watchout.mobile.video.LiveWatchObserver
+import com.watchout.mobile.video.VideoFirebase
+import com.watchout.mobile.video.fetchCarVideoToken
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -167,6 +171,20 @@ class AppContainer(context: Context) {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
         )
     }
+
+    // ── 보호자 응급 영상 (#200) ──
+    // 쓰러짐 확정 뒤 차가 영상을 올릴 수 있게 토큰을 받아 차에 넘긴다
+    val carVideoAuth: CarVideoAuth by lazy {
+        CarVideoAuth(
+            currentUid = { authRepository.currentUser.value?.uid },
+            fetchToken = ::fetchCarVideoToken,
+            config = VideoFirebase::config,
+            log = CarHub::log,
+        )
+    }
+
+    // 환자 폰 "보호자가 보고 있어요"
+    val liveWatch: LiveWatchObserver by lazy { LiveWatchObserver(VideoFirebase::database) }
 }
 
 /** 앱이 켜질 때 가장 먼저 만들어지는 객체. AndroidManifest의 android:name으로 연결한다. */
