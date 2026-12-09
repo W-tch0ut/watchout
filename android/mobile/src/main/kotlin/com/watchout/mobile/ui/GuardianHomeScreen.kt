@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,8 @@ fun GuardianHomeScreen(
     nameOf: @Composable (uid: String, fallback: String) -> String = { _, fallback -> fallback },
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
+    // 사진을 눌러 크게 보는 중인 알림 (#198). 목록이 바뀌어도 같은 알림을 찾아 보여 준다
+    var viewingKey by remember { mutableStateOf<String?>(null) }
     // 받은 알림은 이 화면에 보이면 확인한 것으로 한다 ([확인했어요]를 누르지 않아도, #113)
     LaunchedEffect(s.alerts) {
         s.alerts.filter { !it.alert.isAcknowledged && it.alert.id !in s.acking }.forEach(vm::acknowledge)
@@ -72,6 +75,10 @@ fun GuardianHomeScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+    s.alerts.firstOrNull { it.key == viewingKey }?.let { item ->
+        AlertPhotoScreen(item, name = nameOf(item.alert.patientUid, item.patientName), onClose = { viewingKey = null })
+        return
     }
     Column(
         modifier = Modifier
@@ -108,8 +115,12 @@ fun GuardianHomeScreen(
             if (!s.isLoading && s.alerts.isEmpty()) {
                 item { Text("아직 받은 알림이 없어요. 응급 상황이 확정되면 여기에 사진과 상태가 표시돼요.") }
             }
-            items(s.alerts, key = { "${it.alert.patientUid}/${it.alert.id}" }) { item ->
-                AlertCard(item, name = nameOf(item.alert.patientUid, item.patientName))
+            items(s.alerts, key = { it.key }) { item ->
+                AlertCard(
+                    item,
+                    name = nameOf(item.alert.patientUid, item.patientName),
+                    onPhoto = { viewingKey = item.key },
+                )
             }
         }
     }
@@ -117,7 +128,7 @@ fun GuardianHomeScreen(
 
 /** 알림 한 장: 누가 · 언제 · 움직임 · 사진 · 119 시뮬레이션 · 확인한 사람 */
 @Composable
-private fun AlertCard(item: FamilyAlert, name: String) {
+private fun AlertCard(item: FamilyAlert, name: String, onPhoto: () -> Unit) {
     val a = item.alert
     // 확인 안 한 알림은 눈에 띄게 빨간 계열 바탕
     val colors = if (a.isAcknowledged) {
@@ -129,7 +140,7 @@ private fun AlertCard(item: FamilyAlert, name: String) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(AlertFormat.title(name, a.source), style = MaterialTheme.typography.titleMedium)
             Text(AlertFormat.detail(a))
-            a.photo?.let { AlertPhotoView(it) }
+            a.photo?.let { AlertPhotoView(it, onClick = onPhoto) }
             Text("🚑 119 연락: 시뮬레이션 (실제로 전화하지 않았어요)", style = MaterialTheme.typography.bodySmall)
             if (a.isAcknowledged) {
                 Text("✅ ${a.ackedByName}님이 확인했어요", style = MaterialTheme.typography.bodySmall)
@@ -138,9 +149,9 @@ private fun AlertCard(item: FamilyAlert, name: String) {
     }
 }
 
-/** Firestore에 담긴 JPEG을 그림으로 바꿔 보여준다. 깨진 데이터면 안내 글만 */
+/** Firestore에 담긴 JPEG을 그림으로 바꿔 보여준다. 깨진 데이터면 안내 글만. 누르면 크게 보기 (#198) */
 @Composable
-private fun AlertPhotoView(photo: AlertPhoto) {
+private fun AlertPhotoView(photo: AlertPhoto, onClick: () -> Unit) {
     val bitmap = remember(photo) { BitmapFactory.decodeByteArray(photo.jpeg, 0, photo.jpeg.size)?.asImageBitmap() }
     if (bitmap == null) {
         Text("사진을 열 수 없어요.", style = MaterialTheme.typography.bodySmall)
@@ -151,8 +162,10 @@ private fun AlertPhotoView(photo: AlertPhoto) {
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 240.dp),
+                .heightIn(max = 240.dp)
+                .clickable(onClickLabel = "사진 크게 보기", onClick = onClick),
         )
+        Text("🔍 사진을 누르면 크게 볼 수 있어요", style = MaterialTheme.typography.bodySmall)
     }
 }
 

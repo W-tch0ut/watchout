@@ -36,7 +36,10 @@ import kotlinx.coroutines.launch
 data class FamilyAlert(
     val patientName: String,
     val alert: EmergencyAlert,
-)
+) {
+    /** 화면에서 알림 하나를 가리키는 열쇠 (가족마다 알림 id가 따로라 둘을 합친다) */
+    val key: String get() = "${alert.patientUid}/${alert.id}"
+}
 
 /** 한 환자의 알림 묶음. [readable]이 false면 연결이 끊겨 읽을 수 없는 상태 */
 private data class PatientAlerts(
