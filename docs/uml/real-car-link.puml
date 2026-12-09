@@ -31,9 +31,7 @@ package "car (하드웨어 없이 테스트)" {
         + uses_obstacle_check: bool
         + continuous: bool
     }
-    note right of Motion : continuous=True: 폰 조이스틱 drive (#205).
-0.5초 안에 다음 drive가 오면 renew로 이어 가고,
-안 오면 TIME_UP으로 선다
+    note right of Motion : continuous=True: 폰 조이스틱 drive (#205).\n0.5초 안에 다음 drive가 오면 renew로 이어 가고,\n안 오면 TIME_UP으로 선다
     class "motion" as motion_mod <<module>> {
         + plan_motion(cmd: Command, limits: MotionLimits, skip_obstacle_check: bool): Motion | None
         + unsupported_message(cmd: Command): str
@@ -93,8 +91,7 @@ package "car (하드웨어 없이 테스트)" {
         + should_report(msg: str, now: float): bool
         + reset_reports(): None
     }
-    note bottom of DriveGuard : 멈춤보다 늦게 도착한 옛 drive는 버리고,
-"장애물 때문에 못 가요" 같은 답은 2초에 한 번만
+    note bottom of DriveGuard : 멈춤보다 늦게 도착한 옛 drive는 버리고,\n"장애물 때문에 못 가요" 같은 답은 2초에 한 번만
     interface FallJudge {
         + judge(frame: ndarray | None): bool
     }
@@ -210,8 +207,7 @@ fall_mod --> FallJudge
 fall_mod --> FallCheckSteps
 WatchOutCarNode *-- CarDriver
 WatchOutCarNode *-- StopGate
-WatchOutCarNode *-- DispatchRecorder : 출동 영상 (#199,
-dispatch-recorder.puml)
+WatchOutCarNode *-- DispatchRecorder : 출동 영상 (#199,\ndispatch-recorder.puml)
 WatchOutCarNode *-- DepthObstacleSensor
 WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod
@@ -230,7 +226,9 @@ note bottom of WatchOutCarNode
   online {"online":true}을 retained로 붙이고, 유언(Last Will)은 {"online":false} (#126)
   접속 전 protocol.use_mqtt_login(): WATCHOUT_MQTT_USER·PASS 환경변수가 있으면 아이디·비밀번호로 (#135)
   거절(MQTT 4·5)이면 "MQTT connected"를 찍지 않고 "MQTT refused" 오류만 남긴다
-  UDP 47474로 1초마다 알리기
+  UDP 47474로 1초마다 알리기 (demo/discovery.py에 같은 코드가 있음, 바꿔 쓰기는 #218)
+  메시지 해석(protocol.parse_*)은 이상한 값에도 예외를 내지 않는다 (#214).
+  on_message를 protocol.guard_callback으로 감싸는 것은 #218
   ROS2(ROS_DOMAIN_ID=2): /controller/cmd_vel 0.1초마다 (linear.x·linear.y·angular.z),
   ascamera depth0·rgb0, /odom(물건 앞에 가기 #169) 받기
 end note

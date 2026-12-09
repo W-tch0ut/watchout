@@ -61,7 +61,23 @@ package "PC 학습 (Python, tools/)" {
         + rank(ref, p): ndarray
         + write_model(out, name, n_features, baseline, trees, ref): None
         + sklearn_parts(model): tuple
+        + content_lines(text): Iterator[str]
+        + read_model(lines): Trees
     }
+    class Trees <<dataclass>> {
+        + name: str
+        + n_features: int
+        + baseline: float
+        + trees: list[ndarray]
+        + ref: ndarray
+        + proba(x: ndarray): float
+        + rank(p: float): float
+    }
+    note right of Trees
+      내보낸 글자 파일을 다시 읽어 GradientTrees.kt와 같은 계산 (#214).
+      test_fall_model_file.py가 fall_model_vectors.txt 점수를
+      지금 Python 특징 계산으로 다시 내 본다
+    end note
     class train_gate <<module>> {
         + read_table(path): Table
         + cut_for_keep(pos_ranks, keep): float
@@ -95,6 +111,7 @@ GateDataDump --> MotionSegmenter : 연속 기록 → 평소 움직임
 GateDataDump --> DtwMatcher : 제스처 녹화 → 동작 하나
 train_gate --> tree_export
 train_export --> tree_export
+tree_export --> Trees : read_model
 GateDataDump ..> train_gate : gate_table.csv
 train_gate ..> GestureGate : gesture_gate.txt
 train_export ..> FallModel : fall_model.txt

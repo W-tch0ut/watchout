@@ -119,8 +119,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + WATCH_QUICK: List<CarButton>
         + of(cmd: CarCommand): CarButton
     }
-    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.
-폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
+    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.\n폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
 }
 
 package "com.watchout.mobile (폰)" {

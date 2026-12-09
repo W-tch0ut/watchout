@@ -321,3 +321,68 @@ def test_login_refused_codes():
     assert protocol.login_refused(5) and protocol.login_refused(134)
     assert not protocol.login_refused(0) and not protocol.login_refused(3)
     assert protocol.connect_failed(5) and not protocol.connect_failed(0)
+
+
+# ── 이상한 값에도 예외를 내지 않기 (#214) ──────────────────
+# 해석에서 예외가 나면 paho의 받는 스레드가 죽어 그 뒤 '멈춰'를 못 받는다.
+
+
+@pytest.mark.parametrize("ts", [None, "abc", [], {}, True, float("inf"), "nan", 1e400])
+def test_stop_with_a_broken_ts_is_still_a_stop(ts):
+    payload = json.dumps({"cmd": "stop", "ts": ts}, allow_nan=True)
+    cmd = protocol.parse_command(payload)
+    assert cmd is not None
+    assert cmd.cmd == "stop"
+    assert cmd.ts == 0
+
+
+def test_numeric_text_ts_is_read_as_a_number():
+    assert protocol.parse_command('{"cmd":"move","dist_cm":10,"ts":"1795000000000"}').ts == (
+        1795000000000
+    )
+    assert protocol.parse_command('{"cmd":"move","ts":1795000000000.7}').ts == 1795000000000
+
+
+def test_non_text_gesture_is_dropped():
+    assert protocol.parse_command('{"cmd":"approach","gesture":42}').gesture is None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"ts": None, "impact_g": None},
+        {"ts": "abc", "impact_g": "x"},
+        {"ts": [], "impact_g": {}},
+    ],
+)
+def test_fall_with_broken_numbers_is_still_checked(fields):
+    payload = json.dumps({"event": "fall_suspected", "source": "sensor", **fields})
+    event = protocol.parse_fall(payload)
+    assert event == protocol.FallEvent(ts=0, impact_g=0.0, source="sensor")
+
+
+def test_deeply_nested_json_is_ignored_not_crashing():
+    assert protocol.parse_command("[" * 100_000 + "]" * 100_000) is None
+
+
+def test_command_id_is_kept_in_args_and_readable():
+    cmd = protocol.parse_command('{"cmd":"move","dist_cm":10,"id":"abc"}')
+    assert cmd.cmd_id == "abc"
+    assert cmd.args["id"] == "abc"  # 차 노드가 args에서 읽는다
+    assert protocol.parse_command('{"cmd":"move","id":7}').cmd_id is None
+
+
+def test_guard_callback_keeps_the_thread_alive_and_reports():
+    errors = []
+    calls = []
+
+    def handler(client, userdata, message):
+        calls.append(message)
+        if message == "bad":
+            raise ValueError("boom")
+
+    guarded = protocol.guard_callback(handler, errors.append)
+    guarded(None, None, "bad")  # 예외가 밖으로 나오지 않는다
+    guarded(None, None, "stop")
+    assert calls == ["bad", "stop"]
+    assert [type(e) for e in errors] == [ValueError]

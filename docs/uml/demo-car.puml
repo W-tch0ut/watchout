@@ -1,0 +1,63 @@
+' PC 데모 로봇카와 메시지 규약 (#34, #214)
+' 코드: demo/car.py, demo/protocol.py, demo/discovery.py
+' 실제 차 노드(car/watchout_car_node.py)도 protocol을 쓴다 (real-car-link.puml)
+@startuml demo-car
+title PC 데모 로봇카와 메시지 규약
+
+package "demo" {
+    class protocol <<module>> {
+        + parse_command(payload: bytes | str): Command | None
+        + parse_fall(payload: bytes | str): FallEvent | None
+        + parse_arm_status(payload: bytes | str): ArmStatus | None
+        + status(state: str, msg: str, cmd_id: str | None): str
+        + fall_result(confirmed: bool, msg: str, ...): str
+        + discovery(car_id, name, host, port): str
+        + guard_callback(handler, on_error): Callable
+        - _as_int(value: object, default: int): int
+        - _as_float(value: object, default: float): float
+        - _load(payload: bytes | str): dict | None
+    }
+    class Command <<dataclass>> {
+        + cmd: str
+        + source: str
+        + gesture: str | None
+        + ts: int
+        + args: dict
+        + description: str
+        + cmd_id: str | None
+    }
+    class FallEvent <<dataclass>> {
+        + ts: int
+        + impact_g: float
+        + source: str
+    }
+    class discovery <<module>> {
+        + local_ip(): str
+        + subnet_broadcast(host: str): str
+        + announce_forever(car_id, name, host, port, stop: Event): None
+        + broker_config(port: int): dict
+    }
+    class DemoCar {
+        - client: mqtt.Client
+        + start(): None
+        + stop(): None
+        - _on_message(client, userdata, message): None
+        - _on_callback_error(error: BaseException): None
+        - _handle_command(cmd: Command): None
+        - _handle_fall(event: FallEvent): None
+    }
+}
+
+protocol --> Command
+protocol --> FallEvent
+discovery --> protocol : discovery()
+DemoCar --> protocol
+DemoCar --> discovery
+
+note right of protocol
+  꼬리표(ts·impact_g·gesture) 값이 이상해도 예외를 내지 않고 기본값으로 읽는다.
+  {"cmd":"stop","ts":null}도 멈춤이다 (#214).
+  guard_callback: paho 2.x는 콜백 예외로 받는 스레드를 끝내므로
+  예외를 on_error로 넘기고 계속 받는다
+end note
+@enduml

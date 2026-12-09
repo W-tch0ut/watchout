@@ -54,6 +54,79 @@ jobs:
           fi
           exit "$code"
 
+  # 로봇카 컨테이너(h1-car)는 Python 3.10 + NumPy 1.26이다. 차에서 도는 코드가 거기서도 되는지 본다 (#214)
+  python-car:
+    name: Python 3.10 (car container)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: Python 3.10 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: 의존성 설치 (컨테이너와 같은 NumPy)
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest==9.2.0 paho-mqtt==2.2.0 numpy==1.26.4 sounddevice==0.5.6
+
+      - name: 테스트 (car·demo·voice)
+        run: pytest car demo voice
+
+  # 서버 함수(응급 푸시·펫 채팅·받아쓰기) 테스트 (#214)
+  functions:
+    name: Functions test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firebase/functions
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: Node 22 설치
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: firebase/functions/package-lock.json
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 테스트
+        run: npm test
+
+  # 설계 그림(docs/uml/*.puml) 문법 검사 (#214). 한 줄 note에 줄바꿈이 들어가 그림이 깨진 채 merge된 적이 있다.
+  # VS Code 확장과 같은 PlantUML 판을 쓴다
+  uml:
+    name: UML syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: JDK 21 설치
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: PlantUML 문법 검사
+        run: |
+          curl -sSfL -o plantuml.jar \
+            https://repo1.maven.org/maven2/net/sourceforge/plantuml/plantuml/1.2024.3/plantuml-1.2024.3.jar
+          bad=0
+          for f in docs/uml/*.puml; do
+            if ! java -jar plantuml.jar -checkonly -charset UTF-8 "$f" > /dev/null; then
+              echo "::error file=$f::PlantUML 문법 오류"
+              bad=1
+            fi
+          done
+          exit "$bad"
+
   android:
     name: Android test & lint
     runs-on: ubuntu-latest
