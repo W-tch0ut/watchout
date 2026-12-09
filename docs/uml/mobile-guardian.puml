@@ -212,6 +212,7 @@ package "com.watchout.mobile.family" {
     class FamilyAlert {
         + patientName: String
         + alert: EmergencyAlert
+        + key: String
     }
 }
 
@@ -259,6 +260,20 @@ package "com.watchout.mobile.ui" {
     class GuardianHomeScreen <<Composable>> {
         + GuardianHomeScreen(vm: GuardianHomeViewModel, user: AppUser, ...): Unit
     }
+    class AlertPhotoScreen <<Composable>> {
+        + AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit): Unit
+    }
+    class Zoom <<data>> {
+        + scale: Float
+        + offsetX: Float
+        + offsetY: Float
+    }
+    class PhotoZoom <<object>> {
+        + MAX: Float
+        + DOUBLE_TAP: Float
+        + transform(z: Zoom, zoomChange: Float, panX: Float, panY: Float, width: Float, height: Float): Zoom
+        + toggle(z: Zoom): Zoom
+    }
 }
 
 LinkRepository <|.. FirestoreLinkRepository
@@ -287,6 +302,9 @@ AndroidSmsSender ..> SmsParts : divideMessage 실패 때
 GuardianScreen --> PatientViewModel
 GuardianScreen --> TestPhoto
 GuardianHomeScreen --> GuardianHomeViewModel
+GuardianHomeScreen --> AlertPhotoScreen : 사진을 누르면 (#198)
+AlertPhotoScreen --> PhotoZoom
+PhotoZoom --> Zoom
 
 RobotFallOutcome <|.. Ignored
 RobotFallOutcome <|.. Notified

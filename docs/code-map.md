@@ -122,7 +122,7 @@
 | `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
 | `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
 
-**화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
+**화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`AlertPhotoScreen`·`PhotoZoom`(사진 크게 보기 #198)·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
 
 ## 4. PC 데모·도구·서버
 | 파일 | 하는 일 |
