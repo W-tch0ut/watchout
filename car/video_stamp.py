@@ -20,7 +20,10 @@ STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 _BASE_HEIGHT_PX = 480
 _BASE_FONT_SCALE = 0.7
 _BASE_THICKNESS = 2
-_OUTLINE_EXTRA = 2  # 검은 테두리는 흰 글씨보다 이만큼 굵게
+# 검은 테두리 두께(480줄 화면에서 글씨 둘레 한 칸). 굵기를 키워 만들지 않고 검은 글씨를 둘레로
+# 비켜 여러 번 찍는다: OpenCV 5.1은 이 글씨 크기에서 굵기 2보다 두껍게 그리지 않아, 굵게 쓴
+# 검은 글씨를 흰 글씨가 다 덮어 테두리가 사라졌다(#221). 비켜 찍기는 OpenCV 4·5 모두 같다.
+_BASE_OUTLINE_PX = 1
 _MARGIN_RATIO = 0.03  # 화면 가장자리에서 띄우는 거리 (화면 높이 대비)
 _WHITE = (255, 255, 255)
 _BLACK = (0, 0, 0)
@@ -45,6 +48,14 @@ def stamp_time(frame: np.ndarray, epoch_s: float) -> np.ndarray:
     origin = (margin, height - margin)
     text = format_stamp(epoch_s)
     font = cv2.FONT_HERSHEY_SIMPLEX
-    cv2.putText(frame, text, origin, font, scale, _BLACK, thickness + _OUTLINE_EXTRA, cv2.LINE_AA)
-    cv2.putText(frame, text, origin, font, scale, _WHITE, thickness, cv2.LINE_AA)
+    outline = max(1, round(_BASE_OUTLINE_PX * ratio))
+    x, y = origin
+    aa = cv2.LINE_AA
+    # 검은 글씨를 둘레(위·아래·옆·대각선)로 비켜 찍어 테두리를 만든다
+    for dx in range(-outline, outline + 1):
+        for dy in range(-outline, outline + 1):
+            if dx or dy:
+                cv2.putText(frame, text, (x + dx, y + dy), font, scale, _BLACK, thickness, aa)
+    # 가운데에 흰 글씨
+    cv2.putText(frame, text, origin, font, scale, _WHITE, thickness, aa)
     return frame
