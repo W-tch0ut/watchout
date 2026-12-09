@@ -1,6 +1,7 @@
 ' 실제 로봇카(wo-pi)를 폰 앱에 연결 (#82)
 ' 코드: car/watchout_car_node.py, car/motion.py, car/car_driver.py, car/fall_check.py,
-'       car/arm_handoff.py (#122 팔이 잡는 동안 팔의 이동 부탁 받기)
+'       car/arm_handoff.py (#122 팔이 잡는 동안 팔의 이동 부탁 받기),
+'       car/drive_guard.py (#205 폰 조이스틱 drive)
 ' 장애물 판단 StopPolicy는 #80(car/stop_policy.py), 메시지 형식은 demo/protocol.py
 @startuml real-car-link-classes
 title 실제 로봇카 노드 구조 (#82)
@@ -28,10 +29,15 @@ package "car (하드웨어 없이 테스트)" {
         + obstacle_check: bool
         + angle_rad: float
         + uses_obstacle_check: bool
+        + continuous: bool
     }
+    note right of Motion : continuous=True: 폰 조이스틱 drive (#205).
+0.5초 안에 다음 drive가 오면 renew로 이어 가고,
+안 오면 TIME_UP으로 선다
     class "motion" as motion_mod <<module>> {
         + plan_motion(cmd: Command, limits: MotionLimits, skip_obstacle_check: bool): Motion | None
         + unsupported_message(cmd: Command): str
+        + plan_drive(args: dict): Motion
     }
     interface SpeedGate {
         + decide(reading: ObstacleReading | None, now: float): SpeedDecision
@@ -44,6 +50,7 @@ package "car (하드웨어 없이 테스트)" {
         - _turned: float
         + turned_rad: float
         + start(motion: Motion, now: float): None
+        + renew(motion: Motion, now: float): None
         + stop(): Motion | None
         + tick(reading: ObstacleReading | None, now: float, yaw_rate: float | None): Tick
         - _turn_tick(motion: Motion, now: float, yaw_rate: float | None): Tick
@@ -76,6 +83,17 @@ package "car (하드웨어 없이 테스트)" {
         + decide(cmd: Command): Gate
         + skip_obstacle_check(cmd: Command): bool
     }
+    class DriveGuard {
+        - _report_gap_s: float
+        - _last_stop_ts: int
+        - _last_report: dict
+        + on_stop(cmd: Command): None
+        + is_stale(cmd: Command): bool
+        + should_report(msg: str, now: float): bool
+        + reset_reports(): None
+    }
+    note bottom of DriveGuard : 멈춤보다 늦게 도착한 옛 drive는 버리고,
+"장애물 때문에 못 가요" 같은 답은 2초에 한 번만
     interface FallJudge {
         + judge(frame: ndarray | None): bool
     }
@@ -106,6 +124,18 @@ package "#80 (최소리)" {
         + reset(): None
     }
     class DepthObstacleSensor
+    class StopGate {
+        - _publish: Publish
+        - _lock: Lock
+        - _stops: int
+        + ticket(): int
+        + send(ticket: int, velocity: tuple): bool
+        + stop(repeat: int): None
+    }
+    note bottom of StopGate
+      타이머가 계산한 속도가 멈춤 뒤에
+      나가지 않게 막는다 (#182)
+    end note
 }
 
 package "차에서만 실행 (ROS2·MQTT)" {
@@ -128,9 +158,14 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _odom: OdomPose | None
         - _object: ObjectApproach
         - _object_goal: RememberedObject | None
+        - _gate: StopGate
+        - _recorder: DispatchRecorder | None
         + start_mqtt(): None
         + stop_now(): None
+        - _drive: DriveGuard
         - _handle_command(cmd: Command): None
+        - _handle_drive(cmd: Command): None
+        - _drive_status(state: str, msg: str, cmd_id: str | None): None
         - _start_motion(motion: Motion, cmd: Command | None): None
         - _start_home(cmd: Command | None, auto: bool): None
         - _on_home_stage(stage: HomeState): None
@@ -142,6 +177,10 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _on_imu(msg: Imu): None
         - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
+        - _start_dispatch_video(): None
+        - _on_wrist(msg: CompressedImage): None
+        - _record_loop(): None
+        + close_recorder(): None
         - _on_timer(): None
     }
     class HomeTracker
@@ -151,6 +190,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
     class MarkerDetector
     class ObjectApproach
     class RememberedObject
+    class DispatchRecorder
 }
 
 Motion --> MotionKind
@@ -161,12 +201,16 @@ CarDriver --> Tick
 Tick --> Finish
 ArmHandoff --> Gate
 WatchOutCarNode *-- ArmHandoff
+WatchOutCarNode *-- DriveGuard
 CarDriver o-- SpeedGate
 SpeedGate <|.. StopPolicy
 FallJudge <|.. DemoJudge
 fall_mod --> FallJudge
 fall_mod --> FallCheckSteps
 WatchOutCarNode *-- CarDriver
+WatchOutCarNode *-- StopGate
+WatchOutCarNode *-- DispatchRecorder : 출동 영상 (#199,
+dispatch-recorder.puml)
 WatchOutCarNode *-- DepthObstacleSensor
 WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod

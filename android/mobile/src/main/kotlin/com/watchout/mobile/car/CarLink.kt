@@ -225,12 +225,21 @@ class CarLink(
      * 보내기를 줄 세운다. 지금 연결돼 있지 않으면 **false** (조용히 버리지 않는다, #126).
      * 보내다가 실패하면 [Listener.onSendFailed]로 알린다.
      */
-    fun send(topic: String, json: String): Boolean {
+    fun send(topic: String, json: String): Boolean = publish(topic, json, QOS)
+
+    /**
+     * 조이스틱 조종(drive, #205)처럼 1초에 여러 번 보내는 메시지: QoS 0 (확인 편지와 같다).
+     * 하나가 빠져도 0.15초 뒤 다음 것이 오고, 지난 속도를 늦게라도 다시 보내면 오히려 위험하다.
+     * 손을 뗄 때의 stop은 [send](QoS 1)로 확실히 보낸다.
+     */
+    fun sendFast(topic: String, json: String): Boolean = publish(topic, json, QOS_PING)
+
+    private fun publish(topic: String, json: String, qos: Int): Boolean {
         val c = client
         if (closed || c == null || !c.isConnected) return false
         io.execute {
             try {
-                c.publish(topic, json.toByteArray(Charsets.UTF_8), QOS, false)
+                c.publish(topic, json.toByteArray(Charsets.UTF_8), qos, false)
             } catch (e: Exception) {
                 tell { onSendFailed(e.message ?: e.javaClass.simpleName) }
             }

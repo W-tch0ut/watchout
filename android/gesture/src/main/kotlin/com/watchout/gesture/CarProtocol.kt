@@ -35,6 +35,12 @@ object CarProtocol {
     /** "쿵!" 뒤 로봇카가 보러 오는 낙상 의심([fallSuspected])의 source (#45, [JoltDetector]) */
     const val SOURCE_CHECK = "check"
 
+    /** 조이스틱 조종 명령 이름 (#205, [drive]) */
+    const val DRIVE_CMD = "drive"
+
+    /** 로봇카가 앞이 막혀 섰을 때의 상태 (조종 중에 받으면 "장애물 때문에 못 가요", #205) */
+    const val STATE_STOPPED = "stopped"
+
     /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
     private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")
 
@@ -67,6 +73,15 @@ object CarProtocol {
                 put("ts", ts)
             },
         )
+
+    /**
+     * 조이스틱 조종 (#205): `{"cmd":"drive","vx":0.2,"vy":0.0,"wz":0.0,"source":"button","ts":…}`.
+     * [vx] 앞 + m/s, [vy] 왼쪽 + m/s, [wz] 왼쪽(시계 반대) + rad/s.
+     * 로봇카는 이 속도로 0.5초만 가므로, 폰은 손가락이 닿아 있는 동안 그보다 자주 다시 보내고 손을 떼면 stop을 보낸다.
+     * 속도 상한은 로봇카가 다시 자른다(앞 0.3, 뒤·옆 0.15, 회전 1.0). 파이썬 `demo/protocol.py`의 `drive`와 같은 모양.
+     */
+    fun drive(vx: Double, vy: Double, wz: Double, source: String, ts: Long): String =
+        Json.obj(linkedMapOf("cmd" to DRIVE_CMD, "vx" to vx, "vy" to vy, "wz" to wz, "source" to source, "ts" to ts))
 
     /**
      * 다른 곳(음성 명령 #71 `RobotCommand.toJson()`)에서 만든 명령에 어디서 왔는지와 시각을 덧붙인다.

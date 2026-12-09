@@ -43,18 +43,24 @@ object CarButtons {
     /** 멈춤은 묶음에 넣지 않고 늘 따로, 크게 보인다 (멈춤 명령이 가장 먼저, CLAUDE.md) */
     val STOP = CarButton(CarCommand.STOP, "✋", "멈춰")
 
-    val GROUPS: List<CarButtonGroup> = listOf(
-        CarButtonGroup(
-            "움직이기",
-            listOf(
-                CarButton(CarCommand.FORWARD, "⬆", "앞으로"),
-                CarButton(CarCommand.BACKWARD, "⬇", "뒤로"),
-                CarButton(CarCommand.TURN_LEFT, "↺", "왼쪽 돌기"),
-                CarButton(CarCommand.TURN_RIGHT, "↻", "오른쪽 돌기"),
-                CarButton(CarCommand.STRAFE_LEFT, "⬅", "왼쪽으로"),
-                CarButton(CarCommand.STRAFE_RIGHT, "➡", "오른쪽으로"),
-            ),
+    /**
+     * 움직이기 (앞뒤·돌기·옆걸음). 폰 🚗 로봇카 탭은 이 묶음 대신 조이스틱·회전 버튼으로 그린다 (#205, [PHONE_GROUPS]).
+     * 명령마다 버튼이 있다는 규칙(테스트)과 워치·나중 화면을 위해 목록에는 남겨 둔다.
+     */
+    val MOVE = CarButtonGroup(
+        "움직이기",
+        listOf(
+            CarButton(CarCommand.FORWARD, "⬆", "앞으로"),
+            CarButton(CarCommand.BACKWARD, "⬇", "뒤로"),
+            CarButton(CarCommand.TURN_LEFT, "↺", "왼쪽 돌기"),
+            CarButton(CarCommand.TURN_RIGHT, "↻", "오른쪽 돌기"),
+            CarButton(CarCommand.STRAFE_LEFT, "⬅", "왼쪽으로"),
+            CarButton(CarCommand.STRAFE_RIGHT, "➡", "오른쪽으로"),
         ),
+    )
+
+    val GROUPS: List<CarButtonGroup> = listOf(
+        MOVE,
         CarButtonGroup(
             "함께하기",
             listOf(
@@ -75,6 +81,9 @@ object CarButtons {
     )
 
     // ── 화면별 목록과 찾기 ──
+
+    /** 폰 🚗 로봇카 탭의 "🎮 다른 명령": 움직이기는 조이스틱이 맡아서 뺀다 (#205) */
+    val PHONE_GROUPS: List<CarButtonGroup> = GROUPS - MOVE
 
     /** 모든 버튼 (이리 와·멈춰 포함) */
     val ALL: List<CarButton> = listOf(CALL, STOP) + GROUPS.flatMap { it.buttons }

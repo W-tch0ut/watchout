@@ -18,7 +18,7 @@ interface ArmActions {
     + twist(deg: float): None
     + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
     + release(wait_s: float): bool
-    + stop(): None
+    + stop(): bool | None
     + camera(on: bool): None
 }
 
@@ -27,18 +27,27 @@ class ArmService {
     - _publish: Callable[[dict], None]
     - _heartbeat_s: float
     - _release_wait_s: float
+    - _limits: dict[str, float]
+    - _send_lock: Lock
+    - _timer: Timer | None
+    - _timed_out: bool
     - _busy_id: str | None
     - _busy_cmd: str
     - _worker: Thread | None
     - _quit: Event
+    - _stop_finished: Event
+    - _stop_failed: bool
     + busy: bool
     + should_quit(): bool
     + handle(data: dict): None
     + heartbeat(): None
     + wait_idle(timeout: float | None): bool
+    + time_limit(cmd: str): float
     - _job(cmd: object, data: dict): Callable
     - _run(cmd_id: str | None, job: Callable): None
     - _stop(cmd_id: str | None): None
+    - _on_timeout(worker: Thread): None
+    - _finish_stop(): bool
     - _camera(cmd_id: str | None, on: object): None
 }
 
@@ -62,7 +71,7 @@ package "scripts/30_arm_service.py (차에서만)" {
         + twist(deg: float): None
         + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
         + release(wait_s: float): bool
-        + stop(): None
+        + stop(): bool
         + camera(on: bool): None
         - _is_raised(): bool
         - _move_synced(goals: dict[int, int], label: str, speed: int): None
@@ -102,7 +111,24 @@ note bottom of ArmService
   한 번에 한 동작만 (하는 중 온 명령은 busy로 거절, stop·camera는 예외)
   stop은 기다리지 않고 바로: 쉬는 중이면 bot.stop(), 동작 중이면 should_quit()로 ArmSkills가 멈춤
   heartbeat 2초마다: 동작 중 working, 쉬면 ready
+  동작마다 최대 시간 (pose·look·pan 30초, tilt·twist 20초, grab 90초, release 10+50초):
+  넘으면 별도 스레드에서 stop을 호출하고, 기다리지 않고 done failed(reason timeout)를 보낸다
+  작업이나 정지 호출이 끝나기 전에는 새 동작을 busy로 거절
+  시간 초과 후 정지가 미확인이면 작업 종료 뒤 stop이 성공할 때까지 새 동작을 거절
+  working과 done은 _send_lock으로 한 줄로: done(·stop·timeout) 뒤로 working은 안 간다
 end note
+
+package "arm/sim_arm_actions.py (PC 시험)" {
+    class SimWorld
+    class "sim_arm_actions" as sim_module <<module>> {
+        + make_sim_service(publish: Callable, obj: tuple): tuple[ArmService, SimWorld]
+        + place_car_at_object(world: SimWorld, front_m: float): None
+        + grab_command(world: SimWorld, target: str, cmd_id: str): dict
+    }
+}
+sim_module --> ArmService : 만든다
+sim_module --> RealActions : skills만 가상 팔로 바꿔 끼움
+sim_module --> SimWorld
 @enduml
 
 @startuml arm-service-sequence
@@ -128,6 +154,7 @@ loop 2초마다
     Svc -> Car : working (g1)
 end
 Svc -> Car : done picked (g1)  /  failed (reason, retry)
+note over Svc : 90초 넘으면 비동기로 Arm.stop() 요청, 별도로 done failed (reason timeout, g1) 전송
 
 == 5 건네기 (4 주인 앞에 선 뒤) ==
 Car -> Broker : {"cmd":"release","id":"r1"}

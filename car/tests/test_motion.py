@@ -162,3 +162,66 @@ def test_strafe_capped():
 )
 def test_bad_strafe_gives_no_motion(text):
     assert plan_motion(cmd(text), LIM) is None
+
+
+# ── 조이스틱 조종 (drive, #205) ──
+
+
+def _drive(**values):
+    from demo.protocol import drive
+
+    return plan_motion(parse_command(drive(**{"vx": 0, "vy": 0, "wz": 0, **values})))
+
+
+def test_drive_forward_is_short_and_checks_obstacles():
+    from car.motion import DRIVE_HOLD_S
+
+    m = _drive(vx=0.2)
+    assert m.kind is MotionKind.FORWARD
+    assert m.linear_x == pytest.approx(0.2)
+    assert m.duration_s == pytest.approx(DRIVE_HOLD_S)  # 끊기면 0.5초 안에 선다
+    assert m.continuous
+    assert m.uses_obstacle_check  # 앞으로는 장애물 판단을 거친다
+
+
+def test_drive_speeds_are_clipped():
+    from car.motion import MAX_DRIVE_BACK_MPS, MAX_DRIVE_TURN_RAD_S, MAX_LINEAR_SPEED_MPS
+
+    assert _drive(vx=5).linear_x == pytest.approx(MAX_LINEAR_SPEED_MPS)
+    back = _drive(vx=-5)
+    assert back.kind is MotionKind.BACKWARD
+    assert back.linear_x == pytest.approx(-MAX_DRIVE_BACK_MPS)  # 뒤는 카메라가 없어 느리게
+    side = _drive(vy=-1)
+    assert side.kind is MotionKind.STRAFE
+    assert side.linear_y == pytest.approx(-MAX_DRIVE_BACK_MPS)
+    assert not side.uses_obstacle_check
+    assert _drive(wz=9).angular_z == pytest.approx(MAX_DRIVE_TURN_RAD_S)
+
+
+def test_drive_turn_only_ends_by_time_not_angle():
+    m = _drive(wz=-0.5)
+    assert m.kind is MotionKind.TURN
+    assert m.angle_rad == 0.0  # 각도로 멈추는 회전이 아니다
+
+
+def test_drive_forward_with_side_and_turn_still_checks_obstacles():
+    m = _drive(vx=0.1, vy=0.1, wz=0.3)
+    assert m.kind is MotionKind.FORWARD
+    assert m.linear_y == pytest.approx(0.1)
+    assert m.uses_obstacle_check
+
+
+def test_drive_all_zero_or_tiny_is_stop():
+    assert _drive().kind is MotionKind.STOP
+    assert _drive(vx=0.001, wz=-0.005).kind is MotionKind.STOP
+
+
+def test_drive_bad_values_are_ignored():
+    for bad in ('"fast"', "true", "null"):
+        cmd = parse_command(f'{{"cmd":"drive","vx":{bad},"vy":0,"wz":0}}')
+        if bad == "null":
+            assert plan_motion(cmd).kind is MotionKind.STOP  # 빈 값은 0
+        else:
+            assert plan_motion(cmd) is None
+    # 빠진 축은 0
+    assert plan_motion(parse_command('{"cmd":"drive","vx":0.1}')).kind is MotionKind.FORWARD

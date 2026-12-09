@@ -20,6 +20,9 @@ ROS 노드는 이 값을 그대로 /controller/cmd_vel로 보낸다.
 - 바퀴가 미끄러지거나 멈춰도 끝나게 예상 시간 × TURN_TIME_MARGIN + TURN_TIME_EXTRA_S가 지나면
   TIME_UP으로 끝낸다.
 
+조이스틱 조종(drive, #205)은 0.15초마다 새 움직임이 온다. start()로 받으면 매번 장애물 기억과
+"막혀 서 있던 시간"이 지워져서 막혀도 끝남(BLOCKED)이 안 나온다. 그래서 renew()로 이어 받는다.
+
 장애물 판단은 SpeedGate 자리에 끼운다. 실제 차에서는 car/stop_policy.py의 StopPolicy(최소리, #80),
 테스트에서는 가짜 판단을 끼운다.
 """
@@ -40,11 +43,13 @@ HOLD_S = 1.0
 BLOCKING_REASONS = ("obstacle", "blind_spot")
 # 회전: 목표까지 이만큼 남으면 멈춘다 (멈출 때 조금 더 미끄러진다)
 TURN_TOLERANCE_RAD = math.radians(2.0)
-# 남은 각도가 이보다 작으면 남은 각도에 비례해 줄인다 (rad/s per rad)
-TURN_SLOW_RAD = math.radians(25.0)
+# 남은 각도가 이보다 작으면 남은 각도에 비례해 줄인다 (rad/s per rad).
+# 25°였을 때 끝에서 오래 느리게 돌다 팔 배터리 무게로 바퀴가 덜 돌았다 (2026-12-07).
+# 돌 때 나는 웅 소리는 이 값으로도 그대로다(많이 돌수록 커짐). 소리는 고치지 않기로 함 (2026-12-08).
+TURN_SLOW_RAD = math.radians(15.0)
 TURN_SLOW_GAIN = 2.5
-# 이보다 느리면 바퀴가 거의 안 돈다 (#169 실물, 0.22rad/s)
-TURN_MIN_SPEED_RAD_S = 0.4
+# 이보다 느리면 바퀴가 거의 안 돈다 (#169 실물 0.22rad/s, 팔 배터리를 얹고는 0.4에서 덜 돎)
+TURN_MIN_SPEED_RAD_S = 0.6
 # 미끄러짐·바퀴 멈춤에도 끝나게: 예상 시간의 이만큼 + 여유
 TURN_TIME_MARGIN = 2.0
 TURN_TIME_EXTRA_S = 1.0
@@ -128,6 +133,24 @@ class CarDriver:
         self._last_tick = now
         self._last_wz = 0.0
 
+    def renew(self, motion: Motion, now: float) -> None:
+        """조이스틱 조종(Motion.continuous)을 이어 간다 (#205).
+
+        지금도 조종 중이면 속도와 끝나는 시간만 바꾸고, 장애물 판단 기억(사각지대·깜빡임)과
+        막혀 서 있던 시간은 그대로 둔다. 조종 중이 아니면(처음, 다른 명령 뒤) start()와 같다.
+        """
+        current = self._motion
+        if current is None or not current.continuous or not motion.continuous:
+            self.start(motion, now)
+            return
+        if motion.kind is MotionKind.STOP:
+            self.stop()
+            return
+        self._motion = motion
+        self._started_at = now
+        if not motion.uses_obstacle_check:
+            self._blocked_since = None  # 뒤·옆·회전은 막힘을 세지 않는다
+
     def stop(self) -> Motion | None:
         """멈춤. 진행 중이던 움직임을 돌려준다 (없으면 None)."""
         previous, self._motion = self._motion, None
@@ -162,7 +185,10 @@ class CarDriver:
                 return Tick(0.0, 0.0, reason, Finish.BLOCKED, motion)
         else:
             self._blocked_since = None
-        return Tick(motion.linear_x * ratio, motion.angular_z, reason)
+        # 옆 속도도 같이 줄인다 (조이스틱으로 앞+옆을 같이 줄 때, #205)
+        return Tick(
+            motion.linear_x * ratio, motion.angular_z, reason, linear_y=motion.linear_y * ratio
+        )
 
     def _turn_tick(self, motion: Motion, now: float, yaw_rate: float | None) -> Tick:
         rate = self._last_wz if yaw_rate is None else yaw_rate

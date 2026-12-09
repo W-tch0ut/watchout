@@ -69,7 +69,7 @@ if ! wait_until '[ -n "$(wifi_ip)" ]' "$TRIES"; then
 fi
 HOST=$(wifi_ip)
 
-# 차 노드는 켜질 때 MQTT 브로커에 바로 접속하고, 실패하면 꺼진다.
+# 차 노드는 브로커가 늦게 떠도 다시 접속하지만(#182), 준비 확인을 빨리 하려고 mosquitto를 먼저 기다린다.
 if ! wait_until 'systemctl is-active --quiet mosquitto' "$TRIES"; then
     say "mosquitto not active after $((TRIES * WAIT_S))s"
     exit 1

@@ -10,6 +10,11 @@
     {"cmd": "stop"}  {"cmd": "grab", "target": "phone"}  {"cmd": "turn", "angle_deg": 90}
     {"cmd": "move", "dist_cm": 30}  {"cmd": "follow", "target": "user"}
     {"cmd": "strafe", "dist_cm": 3, "source": "arm", "id": "a1"}  (옆걸음, 왼쪽 +, #122)
+    {"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0, "source": "button", "ts": ...}
+      조이스틱 조종 (#205). vx 앞 + m/s, vy 왼쪽 + m/s, wz 왼쪽 + rad/s.
+      차는 그 속도로 0.5초만 간다.
+      폰은 손가락이 닿아 있는 동안 0.15초마다 다시 보내고(QoS 0), 손을 떼면 stop(QoS 1).
+      앞이 막히면 차는 state "stopped" + DRIVE_BLOCKED_MSG로 답한다.
 - watchout/cars/{id}/status (차 → 폰)
     {"state": "moving", "msg": "사용자에게 가는 중"}
     명령에 id가 있었으면 그 명령의 답에 같은 id를 넣는다 {"state": "idle", "id": "a1", ...}
@@ -125,6 +130,18 @@ def parse_command(payload: bytes | str) -> Command | None:
     )
 
 
+DRIVE_CMD = "drive"
+# 조이스틱으로 앞으로 가다 막혔을 때 차가 보내는 말 (#205).
+# 폰은 state "stopped"를 보고 알림을 띄운다
+DRIVE_BLOCKED_MSG = "🚧 앞에 장애물이 있어 앞으로 못 가요"
+
+
+def drive(vx: float, vy: float, wz: float, source: str = "button", ts: int = 0) -> str:
+    """조이스틱 조종 명령 (#205). 폰 CarProtocol.drive와 같은 모양 (테스트·데모용)."""
+    data = {"cmd": DRIVE_CMD, "vx": vx, "vy": vy, "wz": wz, "source": source, "ts": ts}
+    return json.dumps(data, ensure_ascii=False)
+
+
 def describe(cmd: str, args: dict) -> str:
     """명령 → 데모 로봇카가 화면에 보여줄 설명 (실제 차에서는 HW팀이 주행 코드로 바꾼다)"""
     if cmd == "stop":
@@ -137,6 +154,8 @@ def describe(cmd: str, args: dict) -> str:
         return "사용자를 따라갑니다"
     if cmd == "go_home":
         return "제자리로 돌아갑니다"
+    if cmd == DRIVE_CMD:
+        return "🎮 조종 중"
     if cmd == "grab":
         target = args.get("target")
         name = GRAB_TARGETS.get(str(target), str(target))
@@ -187,6 +206,11 @@ class ArmStatus:
 def arm_stop() -> str:
     """차 → 팔 멈춤 (폰·워치의 stop을 잡는 중인 팔에 넘길 때)."""
     return json.dumps({"cmd": "stop", "source": "car"}, ensure_ascii=False)
+
+
+def arm_camera(on: bool) -> str:
+    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다."""
+    return json.dumps({"cmd": "camera", "on": on, "source": "car"}, ensure_ascii=False)
 
 
 def parse_arm_status(payload: bytes | str) -> ArmStatus | None:

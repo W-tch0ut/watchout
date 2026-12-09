@@ -174,6 +174,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         val status = CarProtocol.parseStatus(json) ?: return
         carState = status.state
         CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
+        CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         sendWaitingCheckIn()
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
@@ -193,11 +194,14 @@ class CarConnectionService : Service(), CarLink.Listener {
                 sendFallResultToWatch(result, CHECK_OK)
                 return@launch
             }
+            if (outcome is RobotFallOutcome.Ignored) {
+                CarHub.log("⚠ ${outcome.reason.message}")
+                return@launch // 가짜·지난 결과는 워치에도 알리지 않는다
+            }
+            // 로봇카가 낙상 의심에 따라 사람에게 가서 확인을 마쳤다 → 이제 조이스틱으로 움직여 살펴볼 수 있다 (#205)
+            CarHub.fallFound.value = System.currentTimeMillis()
             val (title, text) = when (outcome) {
-                is RobotFallOutcome.Ignored -> {
-                    CarHub.log("⚠ ${outcome.reason.message}")
-                    return@launch // 가짜·지난 결과는 워치에도 알리지 않는다
-                }
+                is RobotFallOutcome.Ignored -> return@launch // 위에서 이미 끝났다 (when이 모든 경우를 다루게)
                 RobotFallOutcome.NotConfirmed -> "쓰러진 모습이 보이지 않았어요" to "보호자에게 알리지 않았어요"
                 RobotFallOutcome.NotSignedIn -> "쓰러짐 확인 — 로그인이 필요해요" to
                     "로그인하지 않아 보호자에게 알리지 못했어요. 앱에서 로그인해 주세요"
@@ -355,6 +359,17 @@ class CarConnectionService : Service(), CarLink.Listener {
 
         fun disconnect(context: Context) {
             context.stopService(Intent(context, CarConnectionService::class.java))
+        }
+
+        /**
+         * 조이스틱 조종(drive, #205)을 로봇카로. 1초에 여러 번 보내므로 QoS 0이고, 기록·워치 빛 신호는 건드리지 않는다.
+         * 연결돼 있지 않으면 false.
+         */
+        fun forwardDrive(json: String): Boolean {
+            val service = instance ?: return false
+            val c = service.car ?: return false
+            if (CarHub.link.value.state != LinkState.CONNECTED) return false
+            return service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
         }
 
         /** 워치가 보낸 명령을 로봇카로 */

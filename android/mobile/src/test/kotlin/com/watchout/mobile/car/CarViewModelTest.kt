@@ -6,6 +6,8 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.MainDispatcherExtension
+import com.watchout.gesture.CarStatus
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -47,6 +49,20 @@ private class FakeSession : CarSession {
         commands += cmd
         return sendOk
     }
+
+    /** 조이스틱으로 보낸 속도들과 손을 뗀 멈춤 수 (#205) */
+    val drives = mutableListOf<DriveSpeed>()
+    var driveStops = 0
+    override fun sendDrive(speed: DriveSpeed): Boolean {
+        drives += speed
+        return sendOk
+    }
+    override fun sendDriveStop(): Boolean {
+        driveStops++
+        return true
+    }
+    override val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
+    override val fallFound = MutableStateFlow<Long?>(null)
 
     /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
     val samsungSims = mutableListOf<Boolean>()
@@ -318,5 +334,109 @@ class CarViewModelTest {
         session.link.value = rejected(LoginPrompt.REQUIRED)
 
         assertTrue(vm.state.value.showLogin)
+    }
+
+    // ── 🕹 조이스틱 조종 (#205) ──
+
+    private var now = 10_000_000L
+    private val driveVm by lazy { CarViewModel({ listOf(car) }, session) { now } }
+
+    private fun connect() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+    }
+
+    @Test
+    fun `잠겨 있으면 조이스틱을 밀어도 로봇카에 아무것도 안 보내고 잠겼다고 알려 준다`() {
+        connect()
+        driveVm.setDriveInput(DriveInput(y = 1f))
+
+        assertTrue(session.drives.isEmpty())
+        assertEquals(CarViewModel.LOCKED_HINT, driveVm.state.value.drive.message)
+    }
+
+    @Test
+    fun `연결 전에는 조종 시작이 안 된다`() {
+        driveVm.startDriving()
+
+        assertFalse(driveVm.state.value.drive.unlocked)
+        assertEquals(CarViewModel.NOT_CONNECTED, driveVm.state.value.drive.message)
+    }
+
+    @Test
+    fun `조종 시작 뒤 밀면 drive를 보내고, 손을 떼면 멈춤을 보낸다`() {
+        connect()
+        driveVm.startDriving()
+        assertTrue(driveVm.state.value.drive.unlocked)
+
+        driveVm.setDriveInput(DriveInput(y = 1f))
+        assertEquals(DriveControl.MAX_FORWARD_MPS, session.drives.single().vx, 1e-9)
+
+        driveVm.setDriveInput(DriveInput())
+        assertEquals(1, session.driveStops)
+        assertTrue(session.commands.isEmpty()) // 버튼 명령 길(기록·빛 신호)은 쓰지 않는다
+    }
+
+    @Test
+    fun `한 번도 못 보냈으면 손을 떼도 멈춤을 또 보내지 않는다`() {
+        connect()
+        session.sendOk = false
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(y = 1f))
+        driveVm.setDriveInput(DriveInput())
+        assertEquals(0, session.driveStops)
+    }
+
+    @Test
+    fun `조종 중 연결이 끊기면 멈추고 잠근다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(x = -1f))
+
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+
+        assertEquals(1, session.driveStops)
+        assertFalse(driveVm.state.value.drive.unlocked)
+        assertEquals(CarViewModel.LOCK_DISCONNECTED, driveVm.state.value.drive.message)
+    }
+
+    @Test
+    fun `조종 중 로봇카가 막혀 섰다고 하면 빨간 알림을 띄운다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(y = 1f))
+
+        session.carStatus.tryEmit(CarStatus("stopped", "🚧 앞에 장애물이 있어 앞으로 못 가요"))
+
+        assertTrue(driveVm.state.value.drive.blocked)
+    }
+
+    @Test
+    fun `조종 끝을 누르면 멈추고 잠근다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(rotate = 1))
+        driveVm.endDriving()
+
+        assertEquals(1, session.driveStops)
+        assertFalse(driveVm.state.value.drive.unlocked)
+    }
+
+    @Test
+    fun `낙상 때 로봇카가 사람을 찾아 확인을 마치면 조이스틱이 열린다`() {
+        connect()
+        driveVm.state.value // 화면이 열려 있다
+        session.fallFound.value = now - 1_000
+
+        assertEquals(DriveUnlock.AFTER_FALL, driveVm.state.value.drive.unlock)
+        assertEquals(CarViewModel.FALL_UNLOCKED, driveVm.state.value.drive.message)
+    }
+
+    @Test
+    fun `오래전 낙상으로는 열리지 않는다 (앱을 나중에 열었을 때)`() {
+        connect()
+        session.fallFound.value = now - DriveControl.FALL_IDLE_MS
+        driveVm.state.value
+
+        assertFalse(driveVm.state.value.drive.unlocked)
     }
 }
