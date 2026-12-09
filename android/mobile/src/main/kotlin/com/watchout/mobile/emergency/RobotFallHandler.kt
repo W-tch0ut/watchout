@@ -254,11 +254,8 @@ class RobotFallHandler(
          * 로봇카로 못 보냈을 때 보호자에게 알릴 낙상 의심인가 (#224): 워치 충격 감지(sensor)와 갤럭시 낙상(samsung)만.
          * 보러 오기(check)는 근거가 약해 묻지도 않았으니 알리지 않고, 시험 버튼(test_button·phone_test)은 진짜 문자를 보내지 않는다.
          */
-        /** 우리 워치 충격 감지의 source */
-        const val SOURCE_SENSOR = "sensor"
-
         fun shouldNotifyUnchecked(source: String?): Boolean =
-            source == SOURCE_SENSOR || source == SamsungFallWatcher.SOURCE
+            source == CarProtocol.SOURCE_SENSOR || source == SamsungFallWatcher.SOURCE
 
         /** Base64 사진을 JPEG으로. 깨졌거나 너무 크면 null (사진 없이 알린다) */
         fun decodePhoto(b64: String?): AlertPhoto? {
