@@ -3,11 +3,16 @@
 두 가지를 안내한다.
 1. 명령을 받았을 때의 짧은 대답. 예) {"cmd": "approach"} → "갈게요"
    워치 제스처로 온 명령이든 워치 음성으로 온 명령이든 똑같이 대답한다.
-2. 로봇카 상태가 바뀌었을 때. 예) "grabbing" → "물건 집는 중입니다"
+2. 로봇카 상태가 바뀌었을 때. 예) "moving" → "움직이는 중입니다"
    같은 상태가 계속 들어와도 한 번만 말하고, 너무 자주 말하지 않게 간격을 둔다.
 
 멈춤·응급·도착처럼 중요한 안내(urgent)는 간격과 상관없이 바로 말한다.
-문장마다 짧은 id가 있다. 스피커는 id로 미리 만든 음성 파일(<id>.wav)을 찾아 튼다.
+문장마다 짧은 id가 있다. 스피커는 id로 미리 넣어 둔 펫 소리 파일(<id>.wav)을 찾아 튼다.
+문장은 소리로 말하지 않고 화면·로그와 파일 이름표로만 쓴다(팀 결정, docs/car-voice.md).
+
+목록은 차가 실제로 보내는 것만 둔다(#220). 상태는 차 노드가 보내는 idle·moving·arrived·
+stopped·checking(CLAUDE.md "명령 메시지 형식"), 명령은 #34 명령 목록이다.
+조이스틱 drive는 손을 대고 있는 동안 0.15초마다 와서 일부러 넣지 않는다(넣으면 1초에 7번 울림).
 """
 
 from __future__ import annotations
@@ -20,35 +25,29 @@ from typing import Protocol
 @dataclass(frozen=True)
 class Phrase:
     id: str  # 음성 파일 이름 (<id>.wav)
-    text: str  # 파일이 없을 때 읽어 줄 글자
+    text: str  # 화면·로그에 보이는 문장 (스피커는 이 문장을 말하지 않고 펫 소리를 낸다)
     urgent: bool = False  # True면 간격·중복 검사 없이 바로 말한다 (멈춤·응급·도착 같은 결과)
 
 
-# 로봇카 상태 → 안내 문장. 상태 이름은 #34 상태 메시지와 맞춘다.
+# 로봇카 상태 → 안내 문장. 차 노드가 보내는 상태만 둔다(#220). idle은 소리 없이 기억만 한다.
 STATE_PHRASES: dict[str, Phrase] = {
     "moving": Phrase("state_moving", "움직이는 중입니다"),
-    "approaching": Phrase("state_approaching", "가까이 가는 중입니다"),
-    "searching": Phrase("state_searching", "사람을 찾는 중입니다"),
-    "following": Phrase("state_following", "따라가는 중입니다"),
-    "grabbing": Phrase("state_grabbing", "물건 집는 중입니다"),
-    "delivering": Phrase("state_delivering", "물건을 가져가는 중입니다"),
-    # 도착·못 찾음은 일의 결과라서 출발 소리 바로 뒤(3초 안)에 와도 빠뜨리지 않는다.
+    # 도착·막힘은 일의 결과라서 출발 소리 바로 뒤(3초 안)에 와도 빠뜨리지 않는다.
     "arrived": Phrase("state_arrived", "도착했습니다", urgent=True),
-    "not_found": Phrase("state_not_found", "물건을 찾지 못했습니다", urgent=True),
     "stopped": Phrase("state_stopped", "멈췄습니다", urgent=True),
     "checking": Phrase("state_checking", "괜찮으세요? 상태를 확인하고 있어요", urgent=True),
-    # 119는 실제로 연락하지 않는다. 안내도 가족 알림만 말한다.
-    "alert_sent": Phrase("state_alert_sent", "가족에게 알렸습니다", urgent=True),
 }
 
-# 명령 이름(cmd) → 받았다는 대답. 명령 형식은 #34 기준.
+# 명령 이름(cmd) → 받았다는 대답. 명령 형식은 #34 기준. drive(조이스틱)는 일부러 뺀다(위 설명).
 COMMAND_PHRASES: dict[str, Phrase] = {
     "stop": Phrase("cmd_stop", "멈출게요", urgent=True),
     "approach": Phrase("cmd_approach", "갈게요"),
     "follow": Phrase("cmd_follow", "따라갈게요"),
     "turn": Phrase("cmd_turn", "돌게요"),
     "move": Phrase("cmd_move", "움직일게요"),
+    "strafe": Phrase("cmd_strafe", "비킬게요"),
     "grab": Phrase("cmd_grab", "가져올게요"),
+    "go_home": Phrase("cmd_go_home", "집에 갈게요"),
 }
 
 

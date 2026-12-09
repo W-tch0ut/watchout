@@ -1,6 +1,6 @@
 """announcer 테스트: 명령·상태 → 안내 문장, 반복·간격 규칙."""
 
-from voice.announcer import COMMAND_PHRASES, Announcer, all_phrases
+from voice.announcer import COMMAND_PHRASES, STATE_PHRASES, Announcer, all_phrases
 
 
 class FakeSpeaker:
@@ -30,10 +30,18 @@ def test_state_phrases():
     assert speaker.said == ["움직이는 중입니다"]
 
 
-def test_grabbing_phrase():
+def test_only_states_the_car_sends_are_announced():
+    # 차 노드가 보내는 상태: idle(소리 없음)·moving·arrived·stopped·checking (#220)
+    assert set(STATE_PHRASES) == {"moving", "arrived", "stopped", "checking"}
+
+
+def test_states_the_car_never_sends_are_silent():
+    # 예전에 미리 넣어 둔 이름들. 팔 상태(grabbing 등)는 arm/status 토픽이라 여기로 오지 않는다
     announcer, speaker, _ = make()
-    announcer.on_state("grabbing")
-    assert speaker.said == ["물건 집는 중입니다"]
+    old_names = ("approaching", "searching", "following", "grabbing", "delivering")
+    for state in (*old_names, "not_found", "alert_sent"):
+        assert announcer.on_state(state) is None
+    assert speaker.said == []
 
 
 def test_same_state_is_said_once():
@@ -45,13 +53,16 @@ def test_same_state_is_said_once():
 
 
 def test_too_soon_is_skipped():
+    # moving → idle → moving 이 3초 안이면 두 번째 출발은 건너뛰고, 3초 뒤면 말한다
     announcer, speaker, clock = make()
     announcer.on_state("moving")
     clock.now = 1
-    assert announcer.on_state("searching") is None
+    announcer.on_state("idle")
+    assert announcer.on_state("moving") is None
     clock.now = 4
-    announcer.on_state("searching")
-    assert speaker.said == ["움직이는 중입니다", "사람을 찾는 중입니다"]
+    announcer.on_state("idle")
+    announcer.on_state("moving")
+    assert speaker.said == ["움직이는 중입니다", "움직이는 중입니다"]
 
 
 def test_urgent_state_is_always_said():
@@ -82,6 +93,30 @@ def test_stop_reply_is_urgent():
     assert COMMAND_PHRASES["stop"].urgent
 
 
+def test_strafe_and_go_home_replies():
+    # #122 옆걸음, 집 가기도 받았다고 대답한다 (#220)
+    announcer, speaker, _ = make()
+    announcer.on_command({"cmd": "strafe", "dist_cm": 10})
+    announcer.on_command({"cmd": "go_home"})
+    assert speaker.said == ["비킬게요", "집에 갈게요"]
+
+
+def test_joystick_drive_is_silent():
+    # 조이스틱은 손을 대고 있는 동안 0.15초마다 drive를 보낸다. 매번 울리면 1초에 7번 (#205, #220)
+    announcer, speaker, _ = make()
+    for _ in range(7):
+        assert announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0}) is None
+    assert speaker.said == []
+
+
+def test_joystick_release_stop_still_beeps():
+    # 손을 떼면 stop이 온다. 멈춤 소리는 그대로 낸다 (사용자 결정, 2026-12-09)
+    announcer, speaker, _ = make()
+    announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0})
+    announcer.on_command({"cmd": "stop", "source": "button"})
+    assert speaker.said == ["멈출게요"]
+
+
 def test_unknown_command_is_silent():
     announcer, speaker, _ = make()
     assert announcer.on_command({"cmd": "dance"}) is None
@@ -92,8 +127,8 @@ def test_unknown_command_is_silent():
 def test_state_right_after_command_reply_is_said():
     announcer, speaker, _ = make()
     announcer.on_command({"cmd": "approach", "target": "user"})
-    announcer.on_state("approaching")
-    assert speaker.said == ["갈게요", "가까이 가는 중입니다"]
+    announcer.on_state("moving")
+    assert speaker.said == ["갈게요", "움직이는 중입니다"]
 
 
 def test_unknown_state_is_silent():

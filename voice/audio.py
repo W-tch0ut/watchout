@@ -1,7 +1,7 @@
 """스피커를 직접 다루는 부분 (기기가 있어야 소리가 난다).
 
-ClipSpeaker: 미리 만든 음성 파일(<id>.wav)을 튼다. 파일이 없으면 espeak-ng로 읽고,
-espeak-ng도 없으면 글자로만 보여 준다.
+ClipSpeaker: 미리 넣어 둔 펫 소리 파일(<id>.wav)을 튼다. 파일이 없으면 소리 없이 로그만 남긴다.
+문장을 기계 목소리로 읽지 않는다: 로봇카는 말하지 않고 펫 소리만 낸다(팀 결정, #220).
 
 sounddevice는 소리를 낼 때만 필요하므로 함수 안에서 import 한다. 그래서 스피커가 없어도
 소리 크기 계산 같은 로직 테스트는 돌아간다.
@@ -12,8 +12,6 @@ from __future__ import annotations
 import array
 import io
 import queue
-import shutil
-import subprocess
 import sys
 import threading
 import wave
@@ -27,8 +25,8 @@ from voice.announcer import Phrase
 MAX_VOLUME = 0.8
 _INT16_MIN, _INT16_MAX = -32768, 32767
 
-# MAX98357A(I2S)는 장치를 직접 열면 정해진 형식만 받는다. espeak-ng 음성(22050Hz, 1채널)을
-# 그대로 보내면 "Invalid sample rate"로 거절되므로, speaker-test로 소리가 난 형식에 맞춘다.
+# MAX98357A(I2S)는 장치를 직접 열면 정해진 형식만 받는다. 펫 소리 원본(44100Hz)이나 22050Hz·1채널
+# 소리를 그대로 보내면 "Invalid sample rate"로 거절되므로, speaker-test로 소리가 난 형식에 맞춘다.
 OUTPUT_RATE = 48000
 OUTPUT_CHANNELS = 2
 
@@ -150,22 +148,19 @@ class ClipSpeaker:
                     self._playing.clear()
 
     def _load(self, phrase: Phrase) -> bytes | None:
+        """펫 소리 파일 내용. 없으면 None (문장을 기계 목소리로 대신 읽지 않는다)."""
         clip = self._clips_dir / f"{phrase.id}.wav"
         if clip.exists():
             return clip.read_bytes()
-        if shutil.which("espeak-ng"):
-            return subprocess.run(
-                ["espeak-ng", "-v", "ko", "--stdout", phrase.text],
-                check=True,
-                capture_output=True,
-            ).stdout
         return None
 
     def _play(self, phrase: Phrase) -> None:
-        self._log(f"[안내] {phrase.text}")
         wav = self._load(phrase)
         if wav is None:
-            return  # 음성 파일도 espeak-ng도 없으면 글자로만 보여 준다
+            # 파일 이름을 남겨 두면 차에 어떤 펫 소리 파일이 빠졌는지 바로 안다
+            self._log(f"[안내] {phrase.text} (소리 파일 없음: {phrase.id}.wav)")
+            return
+        self._log(f"[안내] {phrase.text}")
         pcm, rate, channels = read_wav(wav)
         data = convert_pcm16(scale_pcm16(pcm, self._volume), rate, channels)
         import sounddevice as sd
