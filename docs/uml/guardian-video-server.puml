@@ -81,6 +81,7 @@ package "cloud (차에서 도는 SW 모듈)" {
         - _relay: LiveRelay | None
         - _jobs: list[_UploadJob]
         - _frame: object | None
+        - _on_drive: Callable[[str], None] | None
         + on_auth(payload: bytes | str): bool
         + start(): None
         + on_clip_kept(path: Path | None): None
@@ -91,6 +92,25 @@ package "cloud (차에서 도는 SW 모듈)" {
         + close(): None
         + live_step(): None
         + upload_step(): None
+        + drive_step(): str | None
+    }
+
+    class RemoteDrive {
+        - _session: FirebaseSession
+        - _on_drive: Callable[[str], None]
+        - _is_active: Callable[[], bool]
+        - _seq: int | None
+        - _first: bool
+        - _moving: bool
+        + run(): str
+        + handle(event: str, data: str): None
+    }
+    class SseParser {
+        + feed(raw: bytes | str): tuple[str, str] | None
+    }
+    class "remote_drive.py" as RemoteDrivePy <<module>> {
+        + parse_drive(value): tuple[float, float, float, int] | None
+        + urllib_stream(url: str, timeout: float): Iterator[bytes]
     }
 
     class "auth.py" as AuthPy <<module>> {
@@ -113,6 +133,10 @@ package "cloud (차에서 도는 SW 모듈)" {
     VideoService --> AuthPy
     VideoService --> ClipUpload
     VideoService --> LiveRelayPy
+    VideoService ..> RemoteDrive : 보는 동안 연결마다 새로 (#205)
+    RemoteDrive o-- FirebaseSession
+    RemoteDrive *-- SseParser
+    RemoteDrive --> RemoteDrivePy
     AuthPy --> VideoAuth
     ClipUpload --> FirebaseSession
 }
@@ -120,6 +144,7 @@ package "cloud (차에서 도는 SW 모듈)" {
 note bottom of VideoService
   차 노드(#199)는 이것 하나만 쓴다. 공개 메서드는 예외를 내지 않는다.
   스레드: video-live(1초마다 request, 초당 5장) · video-upload(30초 간격 최대 5번)
+  · video-drive(on_drive가 있을 때, 보는 동안 live/{환자}/drive를 SSE로 듣고 drive 명령을 넘김, #205)
 end note
 @enduml
 

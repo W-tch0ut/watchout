@@ -214,8 +214,6 @@ class CarConnectionService : Service(), CarLink.Listener {
             CarHub.log(route.log)
             // 확정 + 알림 저장이면 차가 출동 영상을 올릴 토큰을 넘긴다 (#200). 실패해도 알림 흐름은 그대로
             route.outcome?.let { o -> launch { container.carVideoAuth.onFallOutcome(o, result.ts) { send(CarProtocol::videoAuthTopic, it) } } }
-            // 로봇카가 낙상 의심에 따라 사람에게 가서 확인을 마쳤다 → 이제 조이스틱으로 움직여 살펴볼 수 있다 (#205)
-            if (route.fallFound) CarHub.fallFound.value = System.currentTimeMillis()
             route.alert?.let { FallNotifier.show(this@CarConnectionService, it) }
             // 사진은 워치로 보내지 않는다
             route.watchReply?.let { WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, it) }

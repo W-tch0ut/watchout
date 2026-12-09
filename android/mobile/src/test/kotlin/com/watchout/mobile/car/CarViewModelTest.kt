@@ -62,7 +62,6 @@ private class FakeSession : CarSession {
         return true
     }
     override val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
-    override val fallFound = MutableStateFlow<Long?>(null)
 
     /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
     val samsungSims = mutableListOf<Boolean>()
@@ -418,25 +417,6 @@ class CarViewModelTest {
         driveVm.endDriving()
 
         assertEquals(1, session.driveStops)
-        assertFalse(driveVm.state.value.drive.unlocked)
-    }
-
-    @Test
-    fun `낙상 때 로봇카가 사람을 찾아 확인을 마치면 조이스틱이 열린다`() {
-        connect()
-        driveVm.state.value // 화면이 열려 있다
-        session.fallFound.value = now - 1_000
-
-        assertEquals(DriveUnlock.AFTER_FALL, driveVm.state.value.drive.unlock)
-        assertEquals(CarViewModel.FALL_UNLOCKED, driveVm.state.value.drive.message)
-    }
-
-    @Test
-    fun `오래전 낙상으로는 열리지 않는다 (앱을 나중에 열었을 때)`() {
-        connect()
-        session.fallFound.value = now - DriveControl.FALL_IDLE_MS
-        driveVm.state.value
-
         assertFalse(driveVm.state.value.drive.unlocked)
     }
 }

@@ -7,12 +7,15 @@
     video.on_clip_kept(outcome.path)  # 남긴 영상이 outbox에 들어오면
     if video.wants_camera: ...        # 팔 카메라 켜기
     video.offer_frame(frame)          # BGR ndarray 또는 JPEG bytes (알아서 초당 5장)
+    # 보호자 조이스틱 (#205): on_drive=로 넘기면 보는 동안 drive 명령(JSON 글)을 넘겨 준다
+    #   VideoService(..., on_drive=lambda payload: handle(protocol.parse_command(payload)))
     video.watching                    # "보호자가 보고 있어요" 안내용
     video.close()                     # 끝낼 때
 
 - 모든 공개 메서드는 예외를 밖으로 내지 않는다 (차 노드·MQTT 스레드를 죽이지 않는다).
 - 스레드 두 개: 실시간(1초마다 request 읽기 + 프레임 보내기)과
   올리기(오래 걸려도 실시간을 막지 않게).
+  on_drive가 있으면 보호자 조이스틱 듣기(cloud.remote_drive)가 하나 더.
 - offer_frame은 가장 최근 프레임 하나만 맡아 두고 바로 돌아온다 (줄이기·보내기는 실시간 스레드가).
 - 로그에 토큰·uid를 남기지 않는다 (알림 id 앞 4글자까지만).
 """
@@ -29,6 +32,7 @@ from pathlib import Path
 from cloud.auth import FirebaseSession, Http, parse_video_auth, urllib_http
 from cloud.clip_upload import find_clip, upload_clip
 from cloud.live_relay import MIN_INTERVAL_S, LiveRelay, encode_frame
+from cloud.remote_drive import Opener, RemoteDrive, urllib_stream
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +42,8 @@ CLIP_WAIT_S = (
     6 * 60.0
 )  # 아직 녹화 중이면 outbox에 들어올 때까지 이만큼 기다린다 (녹화 최대 5분 + 여유)
 JOIN_TIMEOUT_S = 5.0
+DRIVE_IDLE_S = 0.5  # 아무도 안 볼 때 조이스틱 듣기를 시작할지 이만큼마다 본다
+DRIVE_RETRY_S = 2.0  # 조이스틱 듣기가 끊기면 이만큼 뒤에 다시 잇는다
 
 
 @dataclass
@@ -56,6 +62,8 @@ class VideoService:
         http: Http | None = None,
         clock: Callable[[], float] = time.time,
         poll_s: float = 1.0,
+        on_drive: Callable[[str], None] | None = None,
+        drive_opener: Opener = urllib_stream,
     ) -> None:
         self._outbox = Path(outbox_dir)
         self._http = http or urllib_http
@@ -73,6 +81,8 @@ class VideoService:
         self._clip_dirs: list[Path] = [self._outbox]
         self._frame: object | None = None
         self._next_poll = 0.0
+        self._on_drive = on_drive
+        self._drive_opener = drive_opener
 
     # ── 차 노드가 부르는 것 ─────────────────────────────
 
@@ -94,6 +104,10 @@ class VideoService:
                     threading.Thread(target=self._live_loop, name="video-live", daemon=True),
                     threading.Thread(target=self._upload_loop, name="video-upload", daemon=True),
                 ]
+                if self._on_drive is not None:
+                    self._threads.append(
+                        threading.Thread(target=self._drive_loop, name="video-drive", daemon=True)
+                    )
                 for thread in self._threads:
                     thread.start()
         except Exception:  # noqa: BLE001
@@ -236,6 +250,20 @@ class VideoService:
             else:
                 job.next_try_at = now + UPLOAD_RETRY_S
 
+    def drive_step(self) -> str | None:
+        """보는 중이면 보호자 조이스틱 칸에 한 번 이어 끊길 때까지 듣는다. 안 들었으면 None."""
+        if self._on_drive is None:
+            return None
+        with self._lock:
+            relay, session = self._relay, self._session
+        if relay is None or session is None or session.expired or not relay.active:
+            return None
+
+        def watching() -> bool:
+            return relay.active and not self._stop.is_set() and self._relay is relay
+
+        return RemoteDrive(session, self._on_drive, watching, self._drive_opener).run()
+
     @property
     def pending_uploads(self) -> int:
         with self._lock:
@@ -290,6 +318,19 @@ class VideoService:
             wait = MIN_INTERVAL_S / 2 if has_frame else self._poll_s
             self._live_wake.wait(wait)
             self._live_wake.clear()
+
+    def _drive_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                reason = self.drive_step()
+            except Exception:  # noqa: BLE001
+                log.warning("video: drive step failed", exc_info=True)
+                reason = "error"
+            if reason is None or reason == "not_watching":
+                self._stop.wait(DRIVE_IDLE_S)
+            else:
+                log.info("video: guardian drive stream ended (%s)", reason)
+                self._stop.wait(DRIVE_RETRY_S)
 
     def _upload_loop(self) -> None:
         while not self._stop.is_set():

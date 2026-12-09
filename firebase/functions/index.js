@@ -424,6 +424,8 @@ exports.stopLiveView = onCall({ region: REGION, timeoutSeconds: 10, maxInstances
     next.by = video.guardianName(other.exists ? other.get("guardianName") : undefined);
   }
   await live.child("request").set(next);
+  // 보는 보호자가 아무도 없으면 조이스틱 칸도 지운다 (#205, 차는 보는 동안만 따르지만 남겨 두지 않는다)
+  if (!nextViewer) await live.child("drive").remove();
   logger.info("live view stop", { others: nextViewer ? 1 : 0 });
   return { until: next.until };
 });

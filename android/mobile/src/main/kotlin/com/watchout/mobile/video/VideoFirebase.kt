@@ -49,4 +49,7 @@ object VideoFirebase {
     // ── Realtime Database 위치 ──
     fun requestPath(patientUid: String) = "live/$patientUid/request"
     fun framePath(patientUid: String) = "live/$patientUid/frame"
+
+    /** 보호자 조이스틱 칸 (#205): 보는 보호자가 쓰고 로봇카가 듣는다 */
+    fun drivePath(patientUid: String) = "live/$patientUid/drive"
 }
