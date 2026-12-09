@@ -139,34 +139,92 @@ package "com.watchout.mobile (폰)" {
         + fallFound: MutableStateFlow<Long?>
     }
     class CarConnectionService {
-        - link: CarLink?
-        - car: CarInfo?
-        - carState: String?
+        - link: CarLink? {@Volatile}
+        - car: CarInfo? {@Volatile}
         - carOnline: Boolean?
-        - fallHandler: RobotFallHandler
-        - checkInQueue: CheckInQueue
+        - router: FallRouter
+        + onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
+        - goForeground(carName: String?): Unit
         - ongoing(carName: String?): Notification
         - send(topicOf: (String) -> String, json: String): Boolean
-        - sendFall(json: String): Boolean
-        - sendFallResultToWatch(result: FallResult, message: String): Unit
-        - holdCheckIn(json: String): Unit
-        - sendWaitingCheckIn(): Unit
-        + notifyFall(title: String, text: String): Unit
+        - expireCheckInLater(): Unit
+        + onStatus(json: String): Unit
+        + onFallResult(json: String): Unit
         + onCarOnline(online: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + onLoginRejected(hadLogin: Boolean): Unit
         - loginStore: CarLoginStore
         + {static} connect(context: Context, car: CarInfo): Unit
+        + {static} resume(context: Context): Boolean
         + {static} disconnect(context: Context): Unit
         + {static} forwardCommand(json: String): ForwardResult
-        + {static} forwardFall(json: String): ForwardResult
+        + {static} forwardFall(context: Context, json: String, fromWatch: Boolean): ForwardResult
     }
     note right of CarConnectionService
     연결 문제 알림은 없다 (#164, 예전 #138 알림 삭제).
-    상시 알림은 포그라운드 서비스라 남기되 글자 고정·조용히
+    상시 알림은 포그라운드 서비스라 남기되 글자 고정·조용히.
+    #216: START_STICKY. 시스템이 죽였다 다시 켜면(intent 없음)
+    LastCarStore의 마지막 차로 다시 붙는다. 끊기(disconnect)만 기억을 지운다.
+    로그아웃해도 끄지 않는다 (폰에 딸린 연결, 워치 낙상은 계속 로봇카로)
     end note
+    interface LastCarStore {
+        + get(): CarInfo?
+        + save(car: CarInfo): Unit
+        + clear(): Unit
+    }
+    class PrefsLastCarStore
+    class CarBootReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+    }
+    note right of CarBootReceiver
+    BOOT_COMPLETED·MY_PACKAGE_REPLACED → resume (#216).
+    두 방송은 Android 12+의 백그라운드 포그라운드 서비스
+    시작 제한 예외. 그래도 막히면 로그만 남기고 낙상은 아래처럼 처리
+    end note
+    class FallRouter {
+        - handler: RobotFallHandler
+        - checkIns: CheckInQueue
+        - carState: String? {@Volatile}
+        + forward(json: String, fromWatch: Boolean, transport: (String) -> Boolean): FallRoute
+        + onCarState(state: String?, transport: (String) -> Boolean): String?
+        + onCarGone(): Unit
+        + expireCheckIn(): String?
+        + checkInWaitMs: Long
+        + onResult(result: FallResult): ResultRoute {suspend}
+        + {static} NOT_DELIVERED: String
+        + {static} notDeliveredForWatch(suspected: FallSuspected?): String
+    }
+    note right of FallRouter
+    낙상 의심을 어디로 보낼지와 폰 알림·워치 답 글자만 정하는 순수 클래스 (#216).
+    보내기 결과에 따라 알림이 달라진다:
+    보냄 → "로봇카가 확인하러 가요" /
+    못 보냄 → "로봇카에 연결되지 않아 확인하러 못 가요"
+    + 워치에서 온 진짜 낙상이면 워치에 fall_result
+    {"confirmed":false,"delivered":false,"msg",ts,impact_g}.
+    보러 오기(check)는 알림 없이 기다리기·로그만
+    end note
+    class PhoneAlert <<data>> {
+        + title: String
+        + text: String
+    }
+    class FallRoute <<data>> {
+        + result: ForwardResult
+        + log: String
+        + alert: PhoneAlert?
+        + watchReply: String?
+    }
+    class ResultRoute <<data>> {
+        + log: String
+        + alert: PhoneAlert?
+        + watchReply: String?
+        + fallFound: Boolean
+    }
+    class FallNotifier <<object>> {
+        + createChannel(context: Context): Unit
+        + show(context: Context, alert: PhoneAlert): Unit
+    }
     class CheckInQueue {
-        - waitMs: Long
+        + waitMs: Long
         + waiting: Boolean
         + hold(checkIn: String, nowMs: Long): Unit
         + onCarState(state: String?, nowMs: Long): String?
@@ -207,8 +265,12 @@ package "com.watchout.mobile (폰)" {
         - clock: () -> Long
         - login: CarLogin?
         - loginRejected: Boolean
+        - waitMs: Long
+        - urgent: ExecutorService
+        - stopGeneration: AtomicLong
         + connect(): Unit
         + send(topic: String, json: String): Boolean
+        - publishUrgent(topic: String, json: String): Boolean
         + sendFast(topic: String, json: String): Boolean
         + close(): Unit
         - tick(): Unit
@@ -449,10 +511,24 @@ note right of LinkWatchdog
 차 유언 online:false → CAR_OFFLINE
 end note
 CarConnectionService --> CarHub
-CarConnectionService *-- CheckInQueue : 바쁠 때 보러 오기 기다림 (#141)
+CarConnectionService --> FallRouter : 낙상 의심·결과 (#216)
+FallRouter *-- CheckInQueue : 바쁠 때 보러 오기 기다림 (#141)
+FallRouter --> FallRoute
+FallRouter --> ResultRoute
+FallRoute --> PhoneAlert
+ResultRoute --> PhoneAlert
+CarConnectionService --> FallNotifier
+CarConnectionService --> LastCarStore : 마지막 차 (#216)
+LastCarStore <|.. PrefsLastCarStore
+CarBootReceiver --> CarConnectionService : resume
+note bottom of CarLink
+#216: stop은 따로 있는 스레드(urgent)로 바로 보낸다.
+앞 명령이 PUBACK을 못 받아 최대 waitMs(10초) 매달려도 기다리지 않고,
+stop 앞에 줄 서 있던 cmd 토픽 명령(go_home 등)은 버린다 (fall 등 다른 토픽은 그대로)
+end note
 CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
 note right of CarConnectionService : 쓰러짐 확정 → RobotFallHandler (#78)\n클래스는 mobile-guardian.puml
-WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로
+WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로\n(서비스가 없으면 forwardFall이 resume하고 못 보냄으로 처리)
 WatchMessageListener --> CarHub
 WatchRepository <|.. DataLayerWatchRepository
 DataLayerWatchRepository --> CarHub
@@ -624,4 +700,31 @@ LINK -> SVC : onCarOnline(false) → "로봇카 프로그램이 꺼져 있어요
 CAR -> B : 다시 켜짐 → online {"online":true}
 B -> LINK
 LINK -> SVC : onCarOnline(true) → "연결됨"
+@enduml
+
+@startuml phone-watch-link-fall-not-delivered
+title 로봇카에 못 보낸 낙상 의심 (#216)
+participant "워치" as W
+participant "WatchMessageListener\n(폰)" as WML
+participant "CarConnectionService\n(companion)" as SVC
+participant "FallRouter" as FR
+participant "RobotFallHandler" as RFH
+participant "CarLink" as CL
+
+W -> WML : /watchout/msg/fall\n{"event":"fall_suspected","ts","impact_g","source":"sensor"}
+WML -> SVC : forwardFall(context, json, fromWatch = true)
+alt 서비스가 없음 (시스템이 죽였거나 아직 안 켜짐)
+    SVC -> SVC : resume(context)\n(LastCarStore의 마지막 차로 다시 켜기, 실패하면 로그만)
+    SVC -> FR : forward(json, true, transport = 못 보냄)
+else 서비스 있음
+    SVC -> FR : forward(json, true, transport)
+    FR -> RFH : onFallForwarded(json)
+    FR -> CL : send(fall 토픽)
+    CL --> FR : false (연결 안 됨)
+end
+FR --> SVC : FallRoute(NOT_CONNECTED,\nalert "로봇카에 연결되지 않아 확인하러 못 가요",\nwatchReply)
+SVC -> SVC : CarHub.log · FallNotifier.show(alert)
+SVC -> W : /watchout/msg/fall_result\n{"confirmed":false,"delivered":false,"msg",ts,impact_g}
+note right of W : 워치는 "확인하러 가는 중"을 닫고\n못 갔다고 보여 준다 (워치 쪽은 #215)
+note over FR : 보러 오기(check)·폰 시험은 워치에 답하지 않는다.\n다시 붙은 뒤 놓친 낙상을 다시 보내지는 않는다
 @enduml

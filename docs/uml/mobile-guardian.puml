@@ -158,6 +158,7 @@ package "com.watchout.mobile.emergency" {
         + onFallForwarded(json: String): Unit
         + pendingSource(ts: Long?): String?
         + onResult(result: FallResult): RobotFallOutcome
+        - loadGuardiansWithRetry(uid: String): List<Guardian>?
         + {static} MAX_WAIT_MILLIS: Long
         + {static} MAX_PENDING: Int
         + {static} decodePhoto(b64: String?): AlertPhoto?
@@ -171,6 +172,7 @@ package "com.watchout.mobile.emergency" {
         + smsSent: Int
         + smsFailed: Int
         + noSmsPermission: Boolean
+        + guardiansLoadFailed: Boolean
     }
     class NotConfirmed <<object>>
     class NotSignedIn <<object>>
@@ -291,7 +293,7 @@ RobotFallHandler --> RobotFallOutcome
 RobotFallHandler o-- AlertRepository
 RobotFallHandler o-- SmsSender
 RobotFallHandler --> AlertPhoto
-note right of RobotFallHandler : CarConnectionService(phone-watch-link.puml)가\n로봇카 결과를 넘겨준다 (#78)
+note right of RobotFallHandler : FallRouter(phone-watch-link.puml)가 로봇카 결과를 넘겨주고\n폰 알림·워치 답 글자를 정한다 (#78, #216).\n보호자 목록 읽기가 실패하면 1초 뒤 한 번 더,\n그래도 실패하면 guardiansLoadFailed (보호자 0명과 구별)
 
 PushTokenRepository <|.. FirestorePushTokenRepository
 PushRegistrar o-- PushTokenRepository
@@ -353,7 +355,7 @@ DB --> G : (다른 보호자 화면에도) "김딸님이 확인했어요"
 title 로봇카 쓰러짐 확정 → 보호자 앱 알림 + 문자 + 119 시뮬레이션 (#78)
 actor 환자
 participant "워치" as W
-participant "환자 폰\nCarConnectionService" as S
+participant "환자 폰\nCarConnectionService·FallRouter" as S
 participant "RobotFallHandler" as H
 participant "로봇카\n(데모 PC)" as CAR
 database "Firestore\nusers/{환자}/alerts" as DB

@@ -1,5 +1,5 @@
 ' 펫 채팅: 자연어로 로봇카에 명령 (#113)
-' 코드: android/command/.../PetChat.kt·RobotCommand.kt, android/mobile/.../chat/*, car/WatchBridge.kt, ui/ChatScreen.kt,
+' 코드: android/command/.../PetChat.kt·RobotCommand.kt, android/mobile/.../chat/*, session/*, car/WatchBridge.kt, ui/ChatScreen.kt,
 '       android/wear/.../ui/ChatScreens.kt, core/PhoneLink.kt, firebase/functions/petChat.js, index.js(petChat)
 @startuml pet-chat
 title 펫 채팅 구조 (#113)
@@ -31,18 +31,56 @@ package "command (순수 Kotlin)" {
 
 package "mobile" {
     class ChatHub <<object>> {
-        - current: Conversation?
+        - room: ChatRoom?
+        + install(chatRoom: ChatRoom): Unit
         + messages: StateFlow<List<ChatMessage>>
         + thinking: StateFlow<Boolean>
         + listening: StateFlow<Boolean>
         + remote: RemoteTarget?
-        + useAccount(context: Context, uid: String?): Unit
-        + say(context: Context, text: String, fromWatch: Boolean): Unit
-        + hear(context: Context, audio: ByteArray, fromWatch: Boolean): Unit
-        + addLog(context: Context, text: String): Unit
-        + clear(context: Context): Unit
+        + useAccount(uid: String?): Unit
+        + say(text: String, fromWatch: Boolean): Unit
+        + hear(audio: ByteArray, fromWatch: Boolean): Unit
+        + transcribeForWatch(audio: ByteArray): Unit
+        + addLog(text: String): Unit
+        + clear(): Unit
         + exportText(petName: String): String
-        + publishToWatch(context: Context): Unit
+        + create(context: Context, cloud: ChatCloudStore, caller: CloudCaller, relay: () -> GuardianRelay): ChatRoom
+    }
+    note right of ChatHub
+    앱 전체 입구 (화면·워치 리스너·푸시).
+    두뇌는 ChatRoom, 안드로이드 부품(파일·워치·폰 명령)을
+    create에서 꽂는다 (#216)
+    end note
+    class ChatRoom {
+        - lock: Mutex
+        - current: Conversation?
+        - cloudClearPending: Set<String>
+        - engine: ChatEngine
+        - scope: CoroutineScope
+        - io: CoroutineDispatcher
+        + messages: StateFlow<List<ChatMessage>>
+        + thinking: StateFlow<Boolean>
+        + listening: StateFlow<Boolean>
+        + remote: RemoteTarget?
+        + useAccount(uid: String?): Job
+        + say(text: String, fromWatch: Boolean): Unit
+        + hear(audio: ByteArray, fromWatch: Boolean): Unit
+        + transcribeForWatch(audio: ByteArray): Unit
+        + addLog(text: String): Unit
+        + clear(): Job
+        + exportText(petName: String): String
+        - append(conv: Conversation?, lines: List<ChatMessage>): Unit
+        - clearCloud(uid: String): Unit
+    }
+    note bottom of ChatRoom
+    잠그는 방법 하나 (#216): 상태는 scope 스레드(메인)에서만 바꾸고
+    밖에서 부른 일은 그 scope로 넘긴다(부른 순서대로). Mutex는 "한 번에 한 말씩"만.
+    파일 읽기·쓰기는 io. 서버에서 못 지운 기록은 기억했다가 다음에 그 계정을 열 때 다시 지운다
+    end note
+    class RemoteTarget <<data>> {
+        + patientUid: String
+        + guardianUid: String
+        + guardianName: String
     }
     class Conversation {
         + uid: String?
@@ -61,41 +99,72 @@ package "mobile" {
         + fromJson(o: JSONObject, fallbackTs: Long): ChatMessage
     }
     note right of ChatCodec : 키(r·t·ts·c·w)는 WatchLink.chatFields·chatMessage 한 곳 (#215).\n워치도 WatchLink.parseChatList로 읽는다
-    class CloudFunctions <<object>> {
-        + REGION: String
+    interface CloudCaller {
         + call(name: String, request: Map<String, Any?>): Map<*, *>?
     }
+    class FirebaseCloudCaller {
+        + {static} REGION: String
+    }
+    interface Transcriber {
+        + transcribe(audio: ByteArray): String?
+    }
     class CloudPetBrain {
+        - caller: CloudCaller
+        - isOnline: () -> Boolean
         + ask(text: String, history: List<ChatMessage>): PetAnswer
     }
     class CloudTranscriber {
+        - caller: CloudCaller
         + transcribe(audio: ByteArray): String?
     }
     class PetProfile <<object>> {
         + name: StateFlow<String>
         + image: StateFlow<ImageBitmap?>
         + useAccount(context: Context, uid: String?): Unit
+        + setName(context: Context, newName: String, uid: String?, repo: ProfileRepository): Unit
+        + setPhoto(context: Context, uri: Uri, uid: String?, repo: ProfileRepository): Boolean
         + syncUp(context: Context, uid: String, repo: ProfileRepository): Unit
         + follow(patientUid: String?, repo: ProfileRepository): Unit
+        + reset(): Unit
     }
+    note bottom of PetProfile
+    사진 읽기·줄이기·쓰기는 메인 밖(setPhoto는 suspend).
+    서버 저장 실패는 로그만, 다음 syncUp이 폰 값을 다시 올린다 (#216)
+    end note
     class "WatchBridge (car)" as WB <<object>> {
         + send(context: Context, path: String, text: String): Boolean
         + putData(context: Context, path: String, fill: DataMap.() -> Unit): Unit
     }
     class "ChatScreen() 💬 탭" as PCS
+    class VoiceRecorder {
+        - file: File?
+        + start(): Boolean
+        + stop(): ByteArray?
+        + stopQuietly(): Unit
+        + {static} deleteLeftovers(context: Context): Unit
+    }
+    note bottom of VoiceRecorder
+    녹음마다 새 임시 파일(cache/voice/), 꺼낸 뒤·실패해도 finally에서 지움,
+    앱 시작·녹음 전에 남은 것도 지움 (#216)
+    end note
     PetBrain <|.. CloudPetBrain
+    Transcriber <|.. CloudTranscriber
+    CloudCaller <|.. FirebaseCloudCaller
     CloudPetBrain --> FW : 서버 명령 다시 검사
-    CloudPetBrain --> CloudFunctions
-    CloudTranscriber --> CloudFunctions
-    ChatHub *-- ChatEngine
-    ChatHub *-- Conversation : 지금 열린 대화 (계정별)
+    CloudPetBrain o-- CloudCaller
+    CloudTranscriber o-- CloudCaller
+    ChatHub o-- ChatRoom : 앱에 하나 (AppContainer가 만듦)
+    ChatRoom *-- ChatEngine
+    ChatRoom *-- Conversation : 지금 열린 대화 (계정별)
+    ChatRoom o-- Transcriber
+    ChatRoom --> RemoteTarget
     Conversation *-- ChatStore
-    ChatHub --> CloudTranscriber
     ChatStore --> ChatCodec
     ChatHub --> WB : 최근 12줄
     PetProfile --> WB : 이름·사진
     PCS --> ChatHub
     PCS --> PetProfile
+    PCS *-- VoiceRecorder
     note bottom of Conversation : 답을 기다리는 동안 계정이 바뀌면 원래 계정에 저장,\n대화를 지우면(cleared) 늦은 답은 버린다
 }
 
@@ -118,26 +187,59 @@ package "firebase functions" {
 CloudPetBrain --> PF : HTTPS (로그인 토큰)
 
 package "계정 저장·보호자 연결 (#113)" {
-    class ChatCloud <<object>> {
-        + append(uid: String, m: ChatMessage): Unit
+    interface ChatCloudStore {
+        + append(uid: String, m: ChatMessage, onFailed: (Exception) -> Unit): Unit
         + loadRecent(uid: String): List<ChatMessage>
         + clear(uid: String): Unit
     }
-    class GuardianRelay <<object>> {
-        + ask(patientUid: String, guardianUid: String, guardianName: String, text: String): String?
-        + startInbox(context, patientUid, patientName, petName): Unit
-        + answerPending(context, patientUid, patientName, petName): Unit
+    class FirestoreChatCloud {
+        + {static} MAX_TEXT: Int
+    }
+    interface GuardianChatRepository {
+        + ask(patientUid: String, guardianUid: String, guardianName: String, text: String, waitMs: Long): String?
+        + listen(patientUid: String, sinceMs: Long, onQuestions: (List<GuardianQuestion>) -> Unit): AutoCloseable
+        + recent(patientUid: String, sinceMs: Long): List<GuardianQuestion>
+        + reply(patientUid: String, questionId: String, reply: String): Unit
+    }
+    class FirestoreGuardianChats
+    class GuardianQuestion <<data>> {
+        + id: String
+        + guardianName: String
+        + answered: Boolean
+    }
+    class GuardianRelay {
+        - repo: GuardianChatRepository
+        - composeReply: (String, String) -> String
+        - addLog: (String) -> Unit
+        - handled: Set<String>
+        + listeningTo: String?
+        + ask(target: RemoteTarget, text: String): String?
+        + startInbox(patientUid: String, patientName: () -> String, petName: () -> String): Unit
+        + answerPending(patientUid: String, patientName: String, petName: String): Unit
+        + stopInbox(): Unit
     }
     class StatusReport <<object>> {
         + compose(patientName, petName, carConnected, carStatus, lastEvent): String
     }
     class "wakePatientForGuardianChat (Firestore 트리거)" as WAKE
 }
-ChatHub --> ChatCloud : users/{uid}/chatMessages (계정별)
-ChatCloud --> ChatCodec
-ChatHub --> GuardianRelay : 보호자 모드면 환자 폰에 묻기
-GuardianRelay --> StatusReport
+ChatCloudStore <|.. FirestoreChatCloud
+GuardianChatRepository <|.. FirestoreGuardianChats
+ChatRoom o-- ChatCloudStore : users/{uid}/chatMessages (계정별)
+FirestoreChatCloud --> ChatCodec
+ChatRoom --> GuardianRelay : 보호자 모드면 환자 폰에 묻기 (askPatient)
+GuardianRelay o-- GuardianChatRepository
+GuardianChatRepository --> GuardianQuestion
+GuardianRelay --> StatusReport : composeReply (AppContainer)
 WAKE --> GuardianRelay : data 푸시 guardian_chat → answerPending (앱이 꺼져 있어도)
+note right of GuardianRelay : 질문마다 한 번만 답하고, 답하지 못하면 handled에서 빼서\n다음 알림·푸시 때 다시 답한다
+
+package "세션 (#216, mobile-app-mode.puml)" {
+    class AccountSession
+}
+AccountSession --> ChatHub : useAccount · remote
+AccountSession --> GuardianRelay : startInbox · stopInbox
+AccountSession --> PetProfile : syncUp · follow · reset
 
 WCS --> ChatHub : /watchout/msg/chat (글자)
 ChatHub --> PL : /watchout/chat (최근 12줄)

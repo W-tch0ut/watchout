@@ -85,15 +85,17 @@
 **앱 틀**
 | 파일 | 하는 일 |
 |---|---|
-| `WatchOutApp.kt` | 앱 시작점, 앱 전체 부품 보관함(AppContainer) |
+| `WatchOutApp.kt` | 앱 시작점, 앱 전체 부품 보관함(AppContainer: 낙상 길잡이·채팅방·보호자 질문·계정 세션도 여기서 만듦) |
 | `MainActivity.kt` · `SignedInApp.kt` | 로그인 여부로 화면 고르기, 로그인 뒤 흐름(이름 → 모드) |
-| `PatientMode.kt` · `GuardianMode.kt` | 본인 모드·보호자 모드 조립 |
+| `PatientMode.kt` · `GuardianMode.kt` | 본인 모드·보호자 모드 조립 (워치 확인은 화면이 보이는 동안만) |
+| `session/AccountSession.kt` · `AppSessionTargets.kt` | 앱 하나의 계정 세션(#216): 로그인·모드에 따라 채팅 계정·보호자 질문 받기·로봇카 이름·사진을 켜고 끔. 로그아웃해도 로봇카 서비스는 그대로 |
 
 **로봇카·워치 연결 (`car/`)**
 | 파일 | 하는 일 |
 |---|---|
-| `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스, 메시지 나눠 주기, 명령·낙상 보내기 |
-| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping), 살아 있는지 판단 |
+| `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스(시스템이 죽이면 마지막 차로 다시 켜짐), 메시지 나눠 주기, 명령·낙상 보내기 |
+| `LastCarStore.kt` · `CarBootReceiver.kt` | 마지막으로 붙은 차 기억(끊기만 지움), 폰을 켜거나 앱을 업데이트하면 서비스 다시 켜기 (#216) |
+| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping, `stop`은 앞 명령을 기다리지 않고 먼저), 살아 있는지 판단 |
 | `CarLogin.kt` · `ui/CarLoginDialog.kt` | 차 MQTT 아이디·비밀번호(차마다 저장, 입력 검사)와 거절됐을 때 뜨는 입력 팝업 (#189) |
 | `CarFinder.kt` · `CarHub.kt` · `CarViewModel.kt` | 로봇카 찾기, 앱 전체 로봇카 상태, 🚗 화면 두뇌 |
 | `CheckInQueue.kt` | 로봇카가 바쁠 때 "보러 오기"를 2분까지 들고 있기 |
@@ -103,7 +105,8 @@
 **응급·알림**
 | 파일 | 하는 일 |
 |---|---|
-| `emergency/RobotFallHandler.kt` | 로봇카 낙상 결과 → 확정이면 보호자 앱 알림·문자 |
+| `emergency/FallRouter.kt` · `FallNotifier.kt` | 낙상 의심을 로봇카로 보낼지·기다릴지, 보낸 결과에 맞는 폰 알림·워치 답 글자 정하기(못 보내면 "확인하러 못 가요"), 폰 알림 띄우기 (#216) |
+| `emergency/RobotFallHandler.kt` | 로봇카 낙상 결과 → 확정이면 보호자 앱 알림·문자 (보호자 목록은 한 번 더 읽어 봄) |
 | `alert/*` | 응급 알림 한 건 모양, Firestore 저장·읽기, 시험 사진 |
 | `sms/*` | 보호자 문자 문구·설정·발송 (폰 유심, 119 금지). 긴 문자는 `SmsParts`가 직접 나누기도 함 (#194) |
 | `push/*` | 보호자 폰 푸시 받기·띄우기, 토큰 등록 |
@@ -115,7 +118,7 @@
 | `profile/*` | 역할·이름·로봇카 정보 저장 |
 | `guardian/*` | 보호자 연락처 저장·검사·화면 두뇌 |
 | `link/*` · `patient/PatientViewModel.kt` · `family/GuardianHomeViewModel.kt` | 환자 ↔ 보호자 초대 코드·연결, 본인·보호자 쪽 두뇌 |
-| `chat/*` | 펫 채팅 대화방, 서버 함수 호출, 보호자 질문 전달, 기록 저장 |
+| `chat/*` | 펫 채팅 대화방(`ChatRoom`, 화면은 `ChatHub`로 부름), 서버 함수 호출(`CloudCaller`), 보호자 질문 전달(`GuardianRelay` + 저장소 인터페이스), 기록 저장(`ChatCloudStore`), 🎤 녹음(앱 안 캐시 임시 파일, 끝나면 지움) |
 | `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
 | `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
 

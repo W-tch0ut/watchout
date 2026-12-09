@@ -13,6 +13,8 @@
          connectedDevice 종류는 위의 CHANGE_WIFI_MULTICAST_STATE 같은 연결 권한이 있어야 시작된다 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- 폰을 다시 켜면 마지막으로 연결한 로봇카에 다시 붙는다 (#216). 연결해 둔 차가 없으면 아무것도 안 한다 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 로봇카 연결 알림, 가족 응급 푸시(#77) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -59,6 +61,16 @@
             android:name=".car.CarConnectionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- 폰이 켜지거나 앱이 업데이트되면 마지막 로봇카 연결을 다시 켠다 (#216) -->
+        <receiver
+            android:name=".car.CarBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 가족 응급 푸시 받기 (#77). 앱이 꺼져 있어도 안드로이드가 깨워서 부른다 -->
         <service

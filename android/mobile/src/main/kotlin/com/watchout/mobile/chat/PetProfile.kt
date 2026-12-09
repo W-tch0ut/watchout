@@ -1,4 +1,5 @@
 // 로봇카 이름·프로필 사진 (#113): 환자 폰이 정하고(폰·서버·워치에 저장), 보호자 폰은 따라 보여준다.
+// 사진 읽기·줄이기·쓰기는 메인 스레드 밖에서 하고, 서버 저장이 실패하면 로그를 남기고 다음 맞추기(syncUp) 때 다시 올린다 (#216).
 
 package com.watchout.mobile.chat
 
@@ -8,12 +9,14 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.car.WatchBridge
 import com.watchout.mobile.profile.ProfileRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -34,6 +38,8 @@ import java.io.File
  * - **보호자 폰**은 연결된 환자의 서버 프로필을 읽어 같은 이름·사진을 보여준다 ([follow]).
  * - 사진은 가운데 정사각형으로 잘라 256px로 줄인다 (서버에는 약 30KB). 워치에는 96px.
  * - 폰 안 저장은 계정(uid)마다 따로다. 다른 계정이 이 폰에 로그인해도 앞 사람의 로봇카가 그 계정 서버로 올라가지 않게.
+ * - 서버 저장([ProfileRepository.setPet])이 실패해도 폰 안 값은 남는다. 다음에 [syncUp](앱 시작·로그인)이 폰 값을 다시 올린다.
+ * - 언제 [syncUp]·[follow]를 부를지는 [com.watchout.mobile.session.AccountSession]이 계정·모드를 보고 정한다 (#216).
  */
 object PetProfile {
     const val DEFAULT_NAME = "멍멍이"
@@ -44,6 +50,7 @@ object PetProfile {
     private const val WATCH_SIZE = 96
     private const val JPEG_QUALITY = 80
     private const val PULL_TIMEOUT_MS = 5_000L
+    private const val TAG = "WatchOutPet"
 
     // ── 상태 ──
 
@@ -74,6 +81,7 @@ object PetProfile {
 
     /**
      * [uid] 계정의 이름·사진을 연다 (앱 시작·로그인). 예전(계정 구분 전) 저장은 처음 연 계정으로 옮긴다.
+     * 이름은 바로, 사진은 메인 스레드 밖에서 읽어 채운다.
      */
     fun useAccount(context: Context, uid: String?) {
         if (uid != null && !hasLocal(context, uid) && hasLocal(context, null)) {
@@ -82,9 +90,12 @@ object PetProfile {
             prefs(context).edit { remove(nameKey(null)) }
         }
         accountUid = uid
-        val f = file(context, uid)
-        _image.value = if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
         _name.value = prefs(context).getString(nameKey(uid), null) ?: DEFAULT_NAME
+        val f = file(context, uid)
+        scope.launch {
+            val img = withContext(Dispatchers.IO) { if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null }
+            if (accountUid == uid) _image.value = img
+        }
     }
 
     // ── 환자 폰: 바꾸기 · 서버와 맞추기 ──
@@ -95,31 +106,43 @@ object PetProfile {
         prefs(context).edit { putString(nameKey(uid), n) }
         _name.value = n
         publishToWatch(context, n, null)
-        uid?.let { scope.launch { runCatching { repo.setPet(it, name = n, photo = null) } } }
+        uid?.let { upload(repo, it, name = n, photo = null) }
     }
 
-    /** 환자 폰: 갤러리에서 고른 사진으로 바꾼다. 실패하면 false */
-    fun setPhoto(context: Context, uri: Uri, uid: String?, repo: ProfileRepository): Boolean = runCatching {
-        val small = Bitmap.createScaledBitmap(centerSquare(decode(context, uri)), SIZE, SIZE, true)
-        val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
-        file(context, uid).writeBytes(jpeg)
+    /** 환자 폰: 갤러리에서 고른 사진으로 바꾼다. 읽기·줄이기·저장은 메인 스레드 밖에서. 실패하면 false */
+    suspend fun setPhoto(context: Context, uri: Uri, uid: String?, repo: ProfileRepository): Boolean {
+        val app = context.applicationContext
+        val made = withContext(Dispatchers.IO) {
+            try {
+                val small = Bitmap.createScaledBitmap(centerSquare(decode(app, uri)), SIZE, SIZE, true)
+                val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
+                file(app, uid).writeBytes(jpeg)
+                small to jpeg
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "사진을 바꾸지 못했어요 (${e.javaClass.simpleName})")
+                null
+            }
+        } ?: return false
+        val (small, jpeg) = made
         _image.value = small.asImageBitmap()
-        publishToWatch(context, _name.value, small)
-        uid?.let { scope.launch { runCatching { repo.setPet(it, name = null, photo = jpeg) } } }
-        true
-    }.getOrDefault(false)
+        publishToWatch(app, _name.value, small)
+        uid?.let { upload(repo, it, name = null, photo = jpeg) }
+        return true
+    }
 
     /** 환자 폰: 기본 그림으로 */
     fun clearPhoto(context: Context, uid: String?, repo: ProfileRepository) {
         file(context, uid).delete()
         _image.value = null
         publishBytes(context, _name.value, ByteArray(0))
-        uid?.let { scope.launch { runCatching { repo.setPet(it, name = null, photo = ByteArray(0)) } } }
+        uid?.let { upload(repo, it, name = null, photo = ByteArray(0)) }
     }
 
     /**
-     * 환자 폰(로그인할 때): 이 계정의 이름·사진을 폰과 서버에 맞춘다.
-     * 폰에 정해 둔 것이 있으면 서버에 올리고(예전에 정한 것도 보호자가 보게),
+     * 환자 폰(앱 시작·로그인): 이 계정의 이름·사진을 폰과 서버에 맞춘다.
+     * 폰에 정해 둔 것이 있으면 서버에 올리고(예전에 정한 것·전에 올리다 실패한 것도 보호자가 보게),
      * 없으면(새 폰) 서버에 있는 것을 받아 온다.
      */
     fun syncUp(context: Context, uid: String, repo: ProfileRepository) {
@@ -127,9 +150,11 @@ object PetProfile {
         val app = context.applicationContext
         useAccount(app, uid)
         if (hasLocal(app, uid)) {
-            val photo = file(app, uid).takeIf { it.exists() }?.readBytes()
             val n = _name.value
-            scope.launch { runCatching { repo.setPet(uid, name = n, photo = photo ?: ByteArray(0)) } }
+            scope.launch {
+                val photo = withContext(Dispatchers.IO) { file(app, uid).takeIf { it.exists() }?.readBytes() }
+                upload(repo, uid, name = n, photo = photo ?: ByteArray(0))
+            }
             return
         }
         scope.launch {
@@ -137,9 +162,22 @@ object PetProfile {
                 ?: return@launch
             if (accountUid != uid) return@launch // 그사이 계정이 바뀌었다
             n?.let { prefs(app).edit { putString(nameKey(uid), it) } }
-            photo?.takeIf { it.isNotEmpty() }?.let { file(app, uid).writeBytes(it) }
+            photo?.takeIf { it.isNotEmpty() }?.let { bytes -> withContext(Dispatchers.IO) { file(app, uid).writeBytes(bytes) } }
             useAccount(app, uid)
             publishToWatch(app, _name.value, null)
+        }
+    }
+
+    /** 서버에 올린다. 실패하면 로그만 (이름·사진 내용은 남기지 않는다). 폰 값은 남아 다음 [syncUp]이 다시 올린다 */
+    private fun upload(repo: ProfileRepository, uid: String, name: String?, photo: ByteArray?) {
+        scope.launch {
+            try {
+                repo.setPet(uid, name = name, photo = photo)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "로봇카 정보를 서버에 올리지 못했어요, 다음에 다시 올려요 (${e.javaClass.simpleName})")
+            }
         }
     }
 
@@ -156,9 +194,20 @@ object PetProfile {
         following = scope.launch {
             repo.observePet(patientUid).collect { (n, photo) ->
                 _name.value = n ?: DEFAULT_NAME
-                _image.value = photo?.takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                _image.value = photo?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                    withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+                }
             }
         }
+    }
+
+    /** 로그아웃: 따라 보기를 멈추고 기본 이름·그림으로 (앞 사람의 로봇카가 보이지 않게) */
+    fun reset() {
+        following?.cancel()
+        following = null
+        accountUid = null
+        _name.value = DEFAULT_NAME
+        _image.value = null
     }
 
     // ── 사진 다루기 · 워치로 보내기 ──
@@ -178,16 +227,22 @@ object PetProfile {
         return Bitmap.createBitmap(b, (b.width - side) / 2, (b.height - side) / 2, side, side)
     }
 
-    /** 워치에 이름·사진을 보낸다. [b]가 null이면 저장된 사진 파일을 쓴다 */
+    /** 워치에 이름·사진을 보낸다. [b]가 null이면 저장된 사진 파일을 쓴다. 사진 다루기는 메인 스레드 밖에서 */
     private fun publishToWatch(context: Context, name: String, b: Bitmap?) {
-        val bytes = if (b == null) {
-            file(context, accountUid).takeIf { it.exists() }?.let { f ->
-                BitmapFactory.decodeFile(f.absolutePath)?.let { toWatchJpeg(it) }
-            } ?: ByteArray(0)
-        } else {
-            toWatchJpeg(b)
+        val app = context.applicationContext
+        val uid = accountUid
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                if (b == null) {
+                    file(app, uid).takeIf { it.exists() }?.let { f ->
+                        BitmapFactory.decodeFile(f.absolutePath)?.let { toWatchJpeg(it) }
+                    } ?: ByteArray(0)
+                } else {
+                    toWatchJpeg(b)
+                }
+            }
+            publishBytes(app, name, bytes)
         }
-        publishBytes(context, name, bytes)
     }
 
     private fun toWatchJpeg(b: Bitmap): ByteArray = ByteArrayOutputStream().also {

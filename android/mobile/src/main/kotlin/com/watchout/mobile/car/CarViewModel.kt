@@ -88,13 +88,12 @@ class ServiceCarSession(context: Context) : CarSession {
     override val events: StateFlow<List<String>> = CarHub.events
     override fun connect(car: CarInfo) = CarConnectionService.connect(app, car)
     override fun disconnect() = CarConnectionService.disconnect(app)
-    override fun testFall(): Boolean {
-        val sent = CarConnectionService.forwardFall(
-            CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
-        ) == ForwardResult.SENT
-        if (sent) CarHub.log("🆘 낙상 테스트(폰) → 로봇카 확인 요청")
-        return sent
-    }
+    // 기록·폰 알림은 forwardFall(FallRouter)이 남긴다. 폰에서 보낸 것이라 워치에는 결과를 돌려주지 않는다 (#216)
+    override fun testFall(): Boolean = CarConnectionService.forwardFall(
+        app,
+        CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
+        fromWatch = false,
+    ) == ForwardResult.SENT
 
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
