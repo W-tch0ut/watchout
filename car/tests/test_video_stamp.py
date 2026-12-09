@@ -38,6 +38,15 @@ def test_stamp_draws_white_text_in_the_bottom_left_only(width, height):
     assert np.any(np.all(frame < 30, axis=2))  # 검은 테두리
 
 
+@pytest.mark.parametrize(("width", "height"), [(640, 480), (320, 240)])
+def test_stamp_outline_keeps_text_readable_on_a_white_floor(width, height):
+    # 흰 글씨만 찍히면 밝은 바닥에서 안 보인다. 검은 테두리가 꼭 남아야 한다 (#221)
+    pytest.importorskip("cv2")
+    frame = np.full((height, width, 3), 255, dtype=np.uint8)
+    stamp_time(frame, EPOCH_S)
+    assert np.count_nonzero(np.all(frame < 30, axis=2)) > 100
+
+
 def test_stamp_rejects_a_gray_image():
     with pytest.raises(ValueError):
         stamp_time(np.zeros((240, 320), dtype=np.uint8), EPOCH_S)
