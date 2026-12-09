@@ -36,6 +36,7 @@
    - 기억한 시각과 다르거나, 요청한 적이 없거나, 5분이 지났으면 **무시한다.** 같은 Wi-Fi의 다른 기기가 가짜 결과를 보내도 문자가 나가지 않는다.
    - 쓰러짐이 아니면 아무에게도 알리지 않는다.
    - 쓰러짐이면 ① `source: "robot"` 알림 저장(사진·움직임) ② 👪 보호자 탭의 번호 전부에 문자(✉️ 문자 탭의 이름·주소로 만든 상세형) ③ 폰 알림 "🚑 119 연락(시뮬레이션)"을 한다.
+   - 로봇카가 꺼져 있거나 연결이 안 돼 낙상 의심(워치 충격 감지·갤럭시 낙상)을 보내지 못하면 ① `source: "unchecked"` 알림(사진 없음, `moving`은 규칙 때문에 false지만 화면·푸시에 쓰지 않음) ② 문자 "[WatchOut] 낙상이 의심됩니다. 로봇카가 확인하지 못했어요."로 알린다 (#224). 보호자 화면·푸시 제목은 "⚠ ○○님 낙상 의심 (로봇카가 확인하지 못함)"
 5. 워치에는 사진을 빼고 결과만 보낸다.
 
 워치 없이 확인: PC에서 설치한(debug) 폰 앱의 🚗 로봇카 탭에서 로봇카에 연결하면 **🆘 낙상 테스트 (개발용)** 버튼이 보인다.
@@ -51,7 +52,7 @@
 | `users/{환자}/links/{보호자 uid}` | `guardianId`, `guardianName`, `inviteCode`, `linkedAt` | "이 보호자는 내 알림을 봐도 돼요" 허락증 |
 | `users/{보호자}/patients/{환자 uid}` | `name`, `linkedAt` | 보호자 화면의 "연결된 가족" 목록 |
 | `users/{uid}/pushTokens/{토큰}` | `token`, `platform`(`android`), `updatedAt` | 이 폰의 푸시 주소 (#77). 본인만 쓰고 지운다 |
-| `users/{환자}/alerts/{자동 ID}` | `kind`(`fall`), `source`(`test`/`robot`), `moving`, `call119`(`simulated`), `photo`(선택, JPEG ≤ 500KB), `createdAt` | 응급 알림 |
+| `users/{환자}/alerts/{자동 ID}` | `kind`(`fall`), `source`(`test`/`robot`/`unchecked`), `moving`, `call119`(`simulated`), `photo`(선택, JPEG ≤ 500KB), `createdAt` | 응급 알림 |
 | | `ackedBy`, `ackedByName`, `ackedAt` | 처음 [확인했어요]를 누른 보호자 |
 
 - 사진: 무료(Spark) 요금제에서는 Cloud Storage를 새로 만들 수 없어서, 작게 줄인 JPEG을 알림 문서 안에 넣는다(문서 하나 1MB 제한 → 500KB까지).

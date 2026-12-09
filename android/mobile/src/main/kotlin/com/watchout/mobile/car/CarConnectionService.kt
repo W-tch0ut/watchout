@@ -378,6 +378,14 @@ class CarConnectionService : Service(), CarLink.Listener {
             CarHub.log(route.log)
             route.alert?.let { FallNotifier.show(app, it) }
             route.watchReply?.let { reply -> replyScope.launch { WatchBridge.send(app, WatchLink.MSG_FALL_RESULT, reply) } }
+            // 로봇카가 확인하러 못 가는 진짜 낙상 의심 → 보호자에게도 알린다 (#224). 끝나면 폰 알림을 결과로 바꾼다
+            route.unchecked?.let { suspected ->
+                replyScope.launch {
+                    val done = containerOf(app).fallRouter.notifyUnchecked(suspected)
+                    CarHub.log(done.log)
+                    done.alert?.let { FallNotifier.show(app, it) }
+                }
+            }
             if (route.result == ForwardResult.BUSY) service?.expireCheckInLater()
             return route.result
         }

@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.mobile.alert.AlertFormat
 import com.watchout.mobile.alert.AlertPhoto
-import com.watchout.mobile.alert.AlertSource
 import com.watchout.mobile.family.FamilyAlert
 import com.watchout.mobile.family.GuardianHomeUiState
 import com.watchout.mobile.family.GuardianHomeViewModel
@@ -128,9 +127,8 @@ private fun AlertCard(item: FamilyAlert, name: String) {
     }
     Card(Modifier.fillMaxWidth(), colors = colors) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val test = if (a.source == AlertSource.TEST) " [테스트]" else ""
-            Text("🚨 ${name}님 쓰러짐 확인$test", style = MaterialTheme.typography.titleMedium)
-            Text("${AlertFormat.time(a.createdAtMillis)} · ${AlertFormat.moving(a.moving)}")
+            Text(AlertFormat.title(name, a.source), style = MaterialTheme.typography.titleMedium)
+            Text(AlertFormat.detail(a))
             a.photo?.let { AlertPhotoView(it) }
             Text("🚑 119 연락: 시뮬레이션 (실제로 전화하지 않았어요)", style = MaterialTheme.typography.bodySmall)
             if (a.isAcknowledged) {

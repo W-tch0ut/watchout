@@ -3,6 +3,7 @@ package com.watchout.mobile.alert
 
 import com.watchout.mobile.auth.AppUser
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
@@ -23,6 +24,18 @@ class EmergencyAlertTest {
         assertEquals(AlertSource.TEST, AlertSource.fromFirestore("test"))
         assertEquals(AlertSource.ROBOT, AlertSource.fromFirestore("robot"))
         assertEquals(AlertSource.ROBOT, AlertSource.fromFirestore(null))
+        assertEquals(AlertSource.UNCHECKED, AlertSource.fromFirestore("unchecked"))
+    }
+
+    @Test
+    fun `로봇카가 확인하지 못한 낙상 의심은 쓰러짐 확인이라고 하지 않고 움직임도 적지 않는다`() {
+        val alert = EmergencyAlert("a", "p", null, moving = false, source = AlertSource.UNCHECKED, photo = null, ackedByName = null)
+
+        assertEquals("⚠ 홍길동님 낙상 의심 (로봇카가 확인하지 못함)", AlertFormat.title("홍길동", AlertSource.UNCHECKED))
+        assertEquals("🚨 홍길동님 쓰러짐 확인", AlertFormat.title("홍길동", AlertSource.ROBOT))
+        assertEquals("🚨 홍길동님 쓰러짐 확인 [테스트]", AlertFormat.title("홍길동", AlertSource.TEST))
+        assertFalse(AlertFormat.detail(alert).contains("움직임"))
+        assertEquals("방금 · 움직임 없음", AlertFormat.detail(alert.copy(source = AlertSource.ROBOT)))
     }
 
     @Test

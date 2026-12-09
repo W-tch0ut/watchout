@@ -191,6 +191,7 @@ package "com.watchout.mobile (폰)" {
         + expireCheckIn(): String?
         + checkInWaitMs: Long
         + onResult(result: FallResult): ResultRoute {suspend}
+        + notifyUnchecked(suspected: FallSuspected): ResultRoute {suspend}
         + {static} NOT_DELIVERED: String
         + {static} notDeliveredForWatch(suspected: FallSuspected?): String
     }
@@ -201,6 +202,8 @@ package "com.watchout.mobile (폰)" {
     못 보냄 → "로봇카에 연결되지 않아 확인하러 못 가요"
     + 워치에서 온 진짜 낙상이면 워치에 fall_result
     {"confirmed":false,"delivered":false,"msg",ts,impact_g}.
+    + sensor·samsung이면 FallRoute.unchecked → notifyUnchecked로
+    보호자에게 "확인 못 한 낙상 의심"(앱 알림 unchecked + 문자) (#224)
     보러 오기(check)는 알림 없이 기다리기·로그만
     end note
     class PhoneAlert <<data>> {
@@ -212,6 +215,7 @@ package "com.watchout.mobile (폰)" {
         + log: String
         + alert: PhoneAlert?
         + watchReply: String?
+        + unchecked: FallSuspected?
     }
     class ResultRoute <<data>> {
         + log: String
@@ -703,7 +707,7 @@ LINK -> SVC : onCarOnline(true) → "연결됨"
 @enduml
 
 @startuml phone-watch-link-fall-not-delivered
-title 로봇카에 못 보낸 낙상 의심 (#216)
+title 로봇카에 못 보낸 낙상 의심 (#216, 보호자 알림 #224)
 participant "워치" as W
 participant "WatchMessageListener\n(폰)" as WML
 participant "CarConnectionService\n(companion)" as SVC

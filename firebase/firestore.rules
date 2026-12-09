@@ -190,7 +190,7 @@ service cloud.firestore {
     function isValidAlert(d) {
       return d.keys().hasOnly(['kind', 'source', 'moving', 'call119', 'photo', 'createdAt'])
         && d.kind == 'fall'
-        && d.source in ['test', 'robot']
+        && d.source in ['test', 'robot', 'unchecked']  // unchecked: 로봇카가 확인하지 못한 낙상 의심 (#224)
         && d.moving is bool
         && d.call119 == 'simulated'
         && (!('photo' in d) || (d.photo is bytes && d.photo.size() <= 512000))
