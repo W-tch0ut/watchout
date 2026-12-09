@@ -10,6 +10,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.watchout.command.RobotCommand
 import com.watchout.command.fromWire
 import com.watchout.gesture.CarCommand
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.chat.ChatHub

@@ -158,7 +158,7 @@ class FallRouter(
 
     companion object {
         /** 폰 시험 버튼으로 보낸 낙상 의심의 source ([com.watchout.mobile.car.ServiceCarSession.testFall]) */
-        const val SOURCE_PHONE_TEST = "phone_test"
+        const val SOURCE_PHONE_TEST = CarProtocol.SOURCE_PHONE_TEST
 
         const val FALL_TITLE = "⚠ 낙상 의심"
         const val NOT_DELIVERED_TITLE = "⚠ 낙상 의심 — 로봇카가 못 가요"
