@@ -1,7 +1,7 @@
 ' 폰 ↔ 워치 ↔ 로봇카 (#42 데모): 폰이 로봇카와 연결하고, 워치는 센서만 맡는다
 ' 코드: android/gesture/.../{WatchLink,CarScanner,CarProtocol,CarButtons}.kt
 '       android/mobile/.../{car,gesture,sms}/*, ui/{CarScreen,DrivePad,GestureScreen,SmsScreen,PatientHome}.kt
-'       android/wear/.../demo/{PhoneLink,RemoteRegistrar,WatchOutService,FallFlow,PhoneCommands}.kt
+'       android/wear/.../core/{PhoneLink,RemoteRegistrar,WatchOutService,FallFlow,PhoneCommands}.kt
 @startuml phone-watch-link-classes
 title 폰 ↔ 워치 ↔ 로봇카 — 클래스 구조
 skinparam classAttributeIconSize 0
@@ -11,7 +11,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + start(nowMs: Long): Unit
         + onCarState(state: String?): Boolean
         + tick(nowMs: Long): Light
-        + {static} NO_TIMEOUT_MS: Long
+        + maxDurationMs: Long? = null
     }
 
     class WatchLink <<object>> {
@@ -95,9 +95,12 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
     enum CarCommand {
         + id: String
         + label: String
+        + robot: RobotCommand
         + wireCmd: String
         + args: Map<String, Any>
+        + {static} of(robot: RobotCommand): CarCommand?
     }
+    note bottom of CarCommand : 제스처·버튼 이름표. 보내는 값은 RobotCommand(:command) 하나 (#215)
     class CarButton <<data>> {
         + command: CarCommand
         + icon: String
@@ -119,8 +122,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + WATCH_QUICK: List<CarButton>
         + of(cmd: CarCommand): CarButton
     }
-    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.
-폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
+    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.\n폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
 }
 
 package "com.watchout.mobile (폰)" {
@@ -402,7 +404,7 @@ package "com.watchout.mobile (폰)" {
     class PatientHome <<Composable>>
 }
 
-package "com.watchout.wear.demo (워치)" {
+package "com.watchout.wear.core (워치)" {
     class PhoneLink <<object>> {
         + sendToPhone(context: Context, path: String, text: String): Unit
         + publishGestures(context: Context): Unit

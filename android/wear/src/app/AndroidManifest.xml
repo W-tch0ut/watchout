@@ -6,7 +6,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 음성 명령(#69): 버튼을 누르는 동안만 마이크를 쓴다. 처음 쓸 때 사용자에게 허용을 묻는다.
-         인식은 기기 안에서만 하고, 녹음은 저장하거나 밖으로 보내지 않는다. -->
+         음성 명령 인식은 기기 안에서만 한다. 펫 채팅 🎤(#113)만 녹음을 폰 → 서버 받아쓰기로 보내고,
+         녹음하는 동안만 앱 전용 캐시에 임시 파일을 두었다가 바로 지운다 (#215, CLAUDE.md "보안·개인정보"). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 마이크가 없는 워치에도 설치는 되게 한다(음성 화면만 못 쓴다) -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -52,7 +53,7 @@
         <!-- 데모: 백그라운드 제스처·낙상 감지 (로봇카 통신은 폰이 한다).
              센서를 계속 읽으므로 health 종류의 포그라운드 서비스다 (BODY_SENSORS 권한 필요) -->
         <service
-            android:name=".demo.WatchOutService"
+            android:name=".core.WatchOutService"
             android:exported="false"
             android:foregroundServiceType="health" />
 
@@ -70,7 +71,7 @@
 
         <!-- 데모: 폰이 보낸 로봇카 연결 상태·낙상 확인 결과·제스처 등록 조작을 받는다 (Wear OS Data Layer) -->
         <service
-            android:name=".demo.PhoneLinkListener"
+            android:name=".core.PhoneLinkListener"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />

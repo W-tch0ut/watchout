@@ -122,7 +122,7 @@ class ServiceCarSession(context: Context) : CarSession {
 
     private companion object {
         const val TEST_IMPACT_G = 3.0f
-        const val TEST_SOURCE = "phone_test"
+        const val TEST_SOURCE = CarProtocol.SOURCE_PHONE_TEST
     }
 }
 

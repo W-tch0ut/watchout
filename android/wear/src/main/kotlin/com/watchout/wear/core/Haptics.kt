@@ -1,6 +1,6 @@
 // 워치 진동 한곳 모음: 패턴 진동(pulse), 한 번 진동(oneShot), 멈춤(stop).
 // 감지 서비스·낙상 묻기·제스처 등록·빛 신호·개발 도구·음성 화면이 함께 쓴다.
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.Context
 import android.os.Build

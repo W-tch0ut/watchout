@@ -3,6 +3,9 @@
 // 로봇카와 말하는 것은 폰뿐이고, 워치는 폰을 거친다. 폰 ↔ 로봇카 규약은 CarProtocol.kt.
 package com.watchout.gesture
 
+import com.watchout.command.ChatMessage
+import com.watchout.command.ChatRole
+
 /**
  * 폰 ↔ 워치 메시지 규약 (Wear OS Data Layer).
  *
@@ -63,7 +66,7 @@ object WatchLink {
 
     // ── 경로: 펫 채팅 (#113) ──
 
-    /** 폰 → 워치: 최근 대화 (DataItem, JSON 배열 [{"r":"u"|"p","t":글,"c":명령,"w":워치에서}]) */
+    /** 폰 → 워치: 최근 대화 (DataItem, [chatList]가 만든 JSON 배열) */
     const val PATH_CHAT = "/watchout/chat"
 
     /** 워치 → 폰: 사용자가 워치로 한 말 (글자) */
@@ -161,6 +164,41 @@ object WatchLink {
             "none" -> false
             else -> null
         }
+
+    // ── 펫 채팅 한 줄 (폰 파일·서버·워치가 같이 쓰는 모양, #113, #215) ──
+
+    /**
+     * 채팅 한 줄의 키 → 값. 폰 파일(`ChatStore`)·서버(Firestore `ChatCloud`, 보안 규칙 `firebase/firestore.rules`)·
+     * 워치([PATH_CHAT])가 모두 이 키를 쓴다. **키를 바꾸면 보안 규칙도 같이 바꾼다.**
+     * 키: r("u" 사용자 / "p" 펫), t(글), ts(보낸 시각 ms), c(로봇카 명령 이름, 없으면 null), w(워치에서 보냄).
+     * @param maxText 글을 이만큼까지만 (서버 저장 한도)
+     */
+    fun chatFields(m: ChatMessage, maxText: Int = Int.MAX_VALUE): Map<String, Any?> = linkedMapOf(
+        "r" to if (m.role == ChatRole.USER) "u" else "p",
+        "t" to m.text.take(maxText),
+        "ts" to m.timeMs,
+        "c" to m.commandLabel,
+        "w" to m.fromWatch,
+    )
+
+    /**
+     * 키로 값을 읽는 함수 → 채팅 한 줄. 없는 값은 기본값으로.
+     * @param fallbackTs 시각이 없거나 0일 때 쓸 값
+     */
+    fun chatMessage(get: (String) -> Any?, fallbackTs: Long = 0L): ChatMessage = ChatMessage(
+        role = if (get("r") == "u") ChatRole.USER else ChatRole.PET,
+        text = get("t") as? String ?: "",
+        timeMs = (get("ts") as? Number)?.toLong()?.takeIf { it > 0 } ?: fallbackTs,
+        commandLabel = get("c") as? String,
+        fromWatch = get("w") as? Boolean ?: false,
+    )
+
+    /** 폰 → 워치: 최근 대화 ([PATH_CHAT]에 넣는 JSON 배열) */
+    fun chatList(messages: List<ChatMessage>): String = Json.arr(messages.map { chatFields(it) })
+
+    /** 워치: [PATH_CHAT] 내용 → 대화. 형식이 틀리면 null (그대로 둔다) */
+    fun parseChatList(text: String): List<ChatMessage>? =
+        runCatching { Json.parseFlatArray(text).map { m -> chatMessage(m::get) } }.getOrNull()
 
     // ── 내 제스처 목록 (워치 → 폰) ──
 

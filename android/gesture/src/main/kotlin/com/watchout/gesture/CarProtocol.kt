@@ -3,6 +3,9 @@
 // Python 짝은 demo/protocol.py. 한쪽을 바꾸면 다른 쪽과 CLAUDE.md "명령 메시지 형식" 표도 같이 바꾼다.
 package com.watchout.gesture
 
+import com.watchout.command.GrabTarget
+import com.watchout.command.RobotCommand
+
 /**
  * 폰 ↔ 로봇카 메시지 규약 (#34, CLAUDE.md "명령 메시지 형식"). Python 쪽은 `demo/protocol.py`. **한쪽을 바꾸면 다른 쪽과 CLAUDE.md 표도 같이 바꾼다.**
  *
@@ -32,8 +35,38 @@ object CarProtocol {
     const val DISCOVERY_PORT = 47474
     const val DISCOVERY_TYPE = "watchout_car"
 
-    /** "쿵!" 뒤 로봇카가 보러 오는 낙상 의심([fallSuspected])의 source (#45, [JoltDetector]) */
+    // ── source: 명령·낙상 의심이 어디서 왔나 (CLAUDE.md "명령 메시지 형식", #215) ──
+    // 로봇카·폰은 이 값으로 기록·문자 문구를 고른다. Kotlin에서는 글자를 직접 쓰지 말고 이 상수를 쓴다.
+
+    /** 명령: 워치 "내 제스처" */
+    const val SOURCE_GESTURE = "gesture"
+
+    /** 명령: 폰·워치 버튼 ([CarButtons]) */
+    const val SOURCE_BUTTON = "button"
+
+    /** 명령: 워치 누른 채 말하기 (#69) */
+    const val SOURCE_VOICE = "voice"
+
+    /** 명령: 펫 채팅 (#113) */
+    const val SOURCE_CHAT = "chat"
+
+    /** 명령: 로봇팔이 부탁한 이동 (#122, 차 쪽에서만 씀) */
+    const val SOURCE_ARM = "arm"
+
+    /** 낙상 의심: 워치 낙상 감지 ([FallDetector]) → "괜찮으세요?" 10초 뒤 */
+    const val SOURCE_SENSOR = "sensor"
+
+    /** 낙상 의심: "쿵!" 뒤 로봇카가 묻지 않고 보러 옴 (#45, [JoltDetector]·학습 모델·손목 돌려 괜찮아요·갤럭시 감지 즉시) */
     const val SOURCE_CHECK = "check"
+
+    /** 낙상 의심: 갤럭시 워치 기본 낙상 감지에 응답 없음 (#45, [SamsungFallWatcher]) */
+    const val SOURCE_SAMSUNG = "samsung"
+
+    /** 낙상 의심: 워치 개발자 모드 "낙상 테스트" 버튼 */
+    const val SOURCE_TEST_BUTTON = "test_button"
+
+    /** 낙상 의심: 폰 개발자 모드 시험 버튼 */
+    const val SOURCE_PHONE_TEST = "phone_test"
 
     /** 조이스틱 조종 명령 이름 (#205, [drive]) */
     const val DRIVE_CMD = "drive"
@@ -60,19 +93,23 @@ object CarProtocol {
     // ── 명령 (폰 → 차) ──
 
     /**
-     * 명령 메시지. 앞부분은 음성 명령(#71 `RobotCommand`, CLAUDE.md 예시)과 같은 형식이다.
+     * 명령 메시지. 앞부분은 [RobotCommand.toJson]과 같은 모양이다 (명령 표현은 그것 하나, #215).
      * 예) `{"cmd":"grab","target":"phone"}`, `{"cmd":"turn","angle_deg":90}`
-     * 뒤에 어디서 왔는지(source: gesture/button/voice/chat)·제스처 이름·시각을 덧붙인다. 로봇카는 모르는 필드는 무시한다.
+     * 뒤에 어디서 왔는지(`source`: [SOURCE_GESTURE]·[SOURCE_BUTTON]·[SOURCE_VOICE]·[SOURCE_CHAT])·제스처 이름·시각을 덧붙인다.
+     * 로봇카는 모르는 필드는 무시한다.
      */
-    fun command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String =
+    fun command(robot: RobotCommand, source: String, gesture: String?, ts: Long): String =
         Json.obj(
-            linkedMapOf<String, Any?>("cmd" to cmd.wireCmd).apply {
-                putAll(cmd.args)
+            linkedMapOf<String, Any?>("cmd" to robot.wireCmd).apply {
+                putAll(robot.args)
                 put("source", source)
                 put("gesture", gesture)
                 put("ts", ts)
             },
         )
+
+    /** 이름표 붙은 명령(제스처·버튼)도 같은 모양으로 보낸다 */
+    fun command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String = command(cmd.robot, source, gesture, ts)
 
     /**
      * 조이스틱 조종 (#205): `{"cmd":"drive","vx":0.2,"vy":0.0,"wz":0.0,"source":"button","ts":…}`.
@@ -84,7 +121,7 @@ object CarProtocol {
         Json.obj(linkedMapOf("cmd" to DRIVE_CMD, "vx" to vx, "vy" to vy, "wz" to wz, "source" to source, "ts" to ts))
 
     /**
-     * 다른 곳(음성 명령 #71 `RobotCommand.toJson()`)에서 만든 명령에 어디서 왔는지와 시각을 덧붙인다.
+     * 이미 JSON으로 만든 명령(`RobotCommand.toJson()`)에 어디서 왔는지와 시각을 덧붙인다.
      * `{"cmd":"stop"}` → `{"cmd":"stop","source":"voice","ts":…}`. 명령 형식이 아니면 그대로 돌려준다.
      */
     fun withSource(json: String, source: String, ts: Long): String {
@@ -194,49 +231,57 @@ data class FallResult(
 
 /**
  * 폰이 로봇카로 보낸 낙상 의심 (시각, 충격 세기).
- * @property source 어디서 감지했나: "sensor"(우리 워치 감지), "check"(쿵! 보러 오기, [CarProtocol.SOURCE_CHECK]),
- *   "samsung"(갤럭시 워치 기본 낙상 감지, #45), "test_button"(워치 시험 버튼), "phone_test"(폰 시험 버튼)
+ * @property source 어디서 감지했나: [CarProtocol.SOURCE_SENSOR](우리 워치 감지), [CarProtocol.SOURCE_CHECK](쿵! 보러 오기),
+ *   [CarProtocol.SOURCE_SAMSUNG](갤럭시 워치 기본 낙상 감지, #45), [CarProtocol.SOURCE_TEST_BUTTON](워치 시험 버튼),
+ *   [CarProtocol.SOURCE_PHONE_TEST](폰 시험 버튼)
  */
 data class FallSuspected(val ts: Long, val impactG: Float, val source: String = "")
 
-// ── 명령 목록 (새 명령은 여기와 CarButtons, demo/protocol.py, CLAUDE.md 표에 같이 더한다) ──
+// ── 명령 목록 (새 명령은 RobotCommand, 여기, CarButtons, demo/protocol.py, CLAUDE.md 표에 같이 더한다) ──
 
 /**
- * 로봇카(와 로봇팔)에 보낼 수 있는 명령. 제스처마다 하나를 연결한다.
+ * 이름표 붙은 로봇카 명령 (제스처·버튼에 하나씩 연결한다). 실제로 보내는 값은 [robot] 하나다 (#215).
+ * 말·채팅은 이름표 없이 [RobotCommand]를 바로 쓴다 (뒤로 180° 돌기처럼 값이 자유롭다).
  *
  * @property id 워치 안에서 쓰는 이름 (내 제스처 저장 파일에 들어간다. 바꾸면 저장된 제스처가 깨진다)
- * @property wireCmd 로봇카로 보내는 `cmd` 값 (음성 명령 #71과 같은 형식)
- * @property args `cmd`와 함께 보내는 값. 회전은 왼쪽 +, 오른쪽 -. 이동은 앞 +, 뒤 -
+ * @property label 화면에 보일 긴 이름
+ * @property robot 로봇카로 보내는 명령 (`cmd`와 값). 회전은 왼쪽 +, 오른쪽 -. 이동은 앞 +, 뒤 -
  */
 enum class CarCommand(
     val id: String,
     val label: String,
-    val wireCmd: String,
-    val args: Map<String, Any> = emptyMap(),
+    val robot: RobotCommand,
 ) {
-    APPROACH("approach", "이리 와 (다가오기)", "approach", mapOf("target" to "user")),
-    STOP("stop", "멈춰", "stop"),
-    FOLLOW("follow", "따라와", "follow", mapOf("target" to "user")),
-    TURN_LEFT("turn_left", "왼쪽으로 돌기", "turn", mapOf("angle_deg" to 90)),
-    TURN_RIGHT("turn_right", "오른쪽으로 돌기", "turn", mapOf("angle_deg" to -90)),
-    FORWARD("forward", "앞으로", "move", mapOf("dist_cm" to 30)),
-    BACKWARD("backward", "뒤로", "move", mapOf("dist_cm" to -30)),
-
-    /** 제스처로만 보낸다 (펫 채팅·음성 명령 [com.watchout.command.RobotCommand]에는 없다) */
-    GO_HOME("go_home", "제자리로", "go_home"),
-    GRAB_PHONE("grab_phone", "로봇팔: 휴대폰 가져오기", "grab", mapOf("target" to "phone")),
+    APPROACH("approach", "이리 와 (다가오기)", RobotCommand.Approach),
+    STOP("stop", "멈춰", RobotCommand.Stop),
+    FOLLOW("follow", "따라와", RobotCommand.Follow),
+    TURN_LEFT("turn_left", "왼쪽으로 돌기", RobotCommand.Turn(90)),
+    TURN_RIGHT("turn_right", "오른쪽으로 돌기", RobotCommand.Turn(-90)),
+    FORWARD("forward", "앞으로", RobotCommand.Move(30)),
+    BACKWARD("backward", "뒤로", RobotCommand.Move(-30)),
+    GO_HOME("go_home", "제자리로", RobotCommand.GoHome),
+    GRAB_PHONE("grab_phone", "로봇팔: 휴대폰 가져오기", RobotCommand.Grab(GrabTarget.PHONE)),
 
     // ↓ 버튼 판([CarButtons])에서 모든 명령을 시킬 수 있게 더한 것 (#137). id는 새 이름이라 저장된 제스처와 겹치지 않는다
     /** 옆걸음은 카메라가 옆을 못 봐서 짧게 (차는 15cm까지만 받는다, CLAUDE.md "움직임 상한") */
-    STRAFE_LEFT("strafe_left", "왼쪽 옆걸음", "strafe", mapOf("dist_cm" to 10)),
-    STRAFE_RIGHT("strafe_right", "오른쪽 옆걸음", "strafe", mapOf("dist_cm" to -10)),
-    GRAB_MEDICINE("grab_medicine", "로봇팔: 약 가져오기", "grab", mapOf("target" to "medicine")),
-    GRAB_REMOTE("grab_remote", "로봇팔: 리모컨 가져오기", "grab", mapOf("target" to "remote")),
-    GRAB_GLASSES("grab_glasses", "로봇팔: 안경 가져오기", "grab", mapOf("target" to "glasses")),
-    GRAB_CUP("grab_cup", "로봇팔: 컵 가져오기", "grab", mapOf("target" to "cup")),
+    STRAFE_LEFT("strafe_left", "왼쪽 옆걸음", RobotCommand.Strafe(10)),
+    STRAFE_RIGHT("strafe_right", "오른쪽 옆걸음", RobotCommand.Strafe(-10)),
+    GRAB_MEDICINE("grab_medicine", "로봇팔: 약 가져오기", RobotCommand.Grab(GrabTarget.MEDICINE)),
+    GRAB_REMOTE("grab_remote", "로봇팔: 리모컨 가져오기", RobotCommand.Grab(GrabTarget.REMOTE)),
+    GRAB_GLASSES("grab_glasses", "로봇팔: 안경 가져오기", RobotCommand.Grab(GrabTarget.GLASSES)),
+    GRAB_CUP("grab_cup", "로봇팔: 컵 가져오기", RobotCommand.Grab(GrabTarget.CUP)),
     ;
+
+    /** 로봇카로 보내는 `cmd` 값 */
+    val wireCmd: String get() = robot.wireCmd
+
+    /** `cmd`와 함께 보내는 값 */
+    val args: Map<String, Any> get() = robot.args
 
     companion object {
         fun fromId(id: String): CarCommand? = entries.firstOrNull { it.id == id }
+
+        /** 이 명령에 붙은 이름표. 이름표가 없는 값(뒤로 180° 등)이면 null */
+        fun of(robot: RobotCommand): CarCommand? = entries.firstOrNull { it.robot == robot }
     }
 }

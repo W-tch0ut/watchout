@@ -6,11 +6,11 @@
      실제 앱은 src/app/AndroidManifest.xml에서 POST_NOTIFICATIONS·USE_FULL_SCREEN_INTENT를 선언한다. -->
 <lint>
     <issue id="MissingPermission">
-        <ignore path="**/demo/PhoneLink.kt" />
-        <ignore path="**/demo/ServiceNotifications.kt" />
+        <ignore path="**/core/PhoneLink.kt" />
+        <ignore path="**/core/ServiceNotifications.kt" />
     </issue>
     <issue id="NotificationPermission">
-        <ignore path="**/demo/PhoneLink.kt" />
-        <ignore path="**/demo/ServiceNotifications.kt" />
+        <ignore path="**/core/PhoneLink.kt" />
+        <ignore path="**/core/ServiceNotifications.kt" />
     </issue>
 </lint>

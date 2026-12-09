@@ -7,6 +7,8 @@ import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import com.watchout.command.RobotCommand
+import com.watchout.command.fromWire
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
@@ -70,12 +72,12 @@ class WatchMessageListener : WearableListenerService() {
     private fun describeCommand(json: String): String {
         val m = runCatching { Json.parseFlat(json) }.getOrNull() ?: return "명령"
         val gesture = m["gesture"] as? String
-        val label = CarCommand.entries.firstOrNull { c ->
-            c.wireCmd == m["cmd"] && c.args.all { (k, v) -> m[k]?.toString() == v.toString() }
-        }?.label ?: (m["cmd"] as? String ?: "?")
+        // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
+        val robot = RobotCommand.fromWire(m)
+        val label = robot?.let { CarCommand.of(it)?.label ?: it.label } ?: (m["cmd"] as? String ?: "?")
         return when {
             gesture != null -> "✋ $gesture → $label"
-            m["source"] == "voice" -> "🎤 $label" // 워치 음성 명령 (#71)
+            m["source"] == CarProtocol.SOURCE_VOICE -> "🎤 $label" // 워치 음성 명령 (#71)
             else -> "▶ $label"
         }
     }

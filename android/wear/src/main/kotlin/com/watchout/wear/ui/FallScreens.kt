@@ -37,18 +37,18 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
+import com.watchout.gesture.FallCoordinator
 import com.watchout.gesture.SamsungFallWatcher
-import com.watchout.wear.demo.DemoState
-import com.watchout.wear.demo.DemoViewModel
-import com.watchout.wear.demo.FallFlow
-import com.watchout.wear.demo.FallUi
+import com.watchout.wear.core.WatchState
+import com.watchout.wear.core.WatchViewModel
+import com.watchout.wear.core.FallFlow
 import com.watchout.wear.demo.SamsungFallListener
 
 // ── 낙상 감지 설정 (개발자 모드) ──
 
 @Composable
-fun FallScreen(vm: DemoViewModel) {
-    val connected = DemoState.connection == DemoState.Connection.CONNECTED
+fun FallScreen(vm: WatchViewModel) {
+    val detecting = WatchState.detecting
     ListScreen {
         item { Text("🆘 낙상 감지", style = MaterialTheme.typography.title3) }
         item {
@@ -135,9 +135,10 @@ fun FallScreen(vm: DemoViewModel) {
             Chip(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("낙상 테스트") },
-                secondaryLabel = { Text(if (connected) "넘어진 것처럼 시작" else "먼저 로봇카에 연결하세요") },
+                // 로봇카가 없어도 폰까지는 간다 (폰이 "로봇카 연결 안 됨"을 알려 준다, #215)
+                secondaryLabel = { Text(if (detecting) "넘어진 것처럼 시작" else "낙상 감지가 꺼져 있어요") },
                 onClick = vm::testFall,
-                enabled = connected,
+                enabled = detecting,
                 colors = ChipDefaults.secondaryChipColors(),
             )
         }
@@ -148,10 +149,10 @@ fun FallScreen(vm: DemoViewModel) {
 
 /** 낙상 의심·결과를 화면 전체로 덮어 보여준다. (앱을 열었을 때) */
 @Composable
-fun FallOverlay(fall: FallUi, onOk: () -> Unit) {
+fun FallOverlay(fall: FallCoordinator.Screen, onOk: () -> Unit) {
     val bg = when (fall.phase) {
-        FallUi.Phase.ASKING -> Color(0xFF8B0000)
-        FallUi.Phase.CONFIRMED -> Color(0xFF5D1F00)
+        FallCoordinator.Phase.ASKING -> Color(0xFF8B0000)
+        FallCoordinator.Phase.CONFIRMED, FallCoordinator.Phase.FAILED -> Color(0xFF5D1F00)
         else -> Color(0xFF102A43)
     }
     Box(
@@ -161,7 +162,7 @@ fun FallOverlay(fall: FallUi, onOk: () -> Unit) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(fall.message, style = MaterialTheme.typography.title2, textAlign = TextAlign.Center, color = Color.White)
             when (fall.phase) {
-                FallUi.Phase.ASKING -> {
+                FallCoordinator.Phase.ASKING -> {
                     Text("${fall.secondsLeft}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Button(
                         onClick = onOk,
@@ -171,12 +172,12 @@ fun FallOverlay(fall: FallUi, onOk: () -> Unit) {
                     // 화면을 누르기 어려울 때 (#141)
                     Text("손목을 빠르게 두 번 돌려도 돼요", color = Color.White, style = MaterialTheme.typography.caption3, textAlign = TextAlign.Center)
                 }
-                FallUi.Phase.SENT -> {
+                FallCoordinator.Phase.SENDING, FallCoordinator.Phase.SENT -> {
                     Text("잠시만 기다려 주세요", color = Color.White, style = MaterialTheme.typography.caption1)
                     // 화면만 닫는다. 로봇카 확인은 계속된다 (#138: 답이 안 오면 화면이 영영 남던 문제)
                     CompactButton(onClick = onOk) { Text("닫기", style = MaterialTheme.typography.caption2) }
                 }
-                FallUi.Phase.CANCELLED -> Unit
+                FallCoordinator.Phase.CANCELLED -> Unit
                 else -> Button(onClick = onOk) { Text("닫기") }
             }
         }

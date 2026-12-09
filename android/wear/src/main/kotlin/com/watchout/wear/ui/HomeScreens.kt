@@ -39,15 +39,15 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegState
 import com.watchout.gesture.WatchLink
-import com.watchout.wear.demo.DemoState
-import com.watchout.wear.demo.DemoViewModel
-import com.watchout.wear.demo.DemoViewModel.RegPhase as LocalRegPhase
-import com.watchout.wear.demo.connectionSummary
+import com.watchout.wear.core.WatchState
+import com.watchout.wear.core.WatchViewModel
+import com.watchout.wear.core.WatchViewModel.RegPhase as LocalRegPhase
+import com.watchout.wear.core.connectionSummary
 
 // ── 로봇카 연결 ──
 
 @Composable
-fun CarScreen(vm: DemoViewModel) {
+fun CarScreen(vm: WatchViewModel) {
     // 처음 들어올 때 한 번 묻는다
     // - 알림: 감지 중 알림·낙상 알림 (안드로이드 13+)
     // - 심박: 제스처 인식에 심박 광센서(PPG)를 쓴다. 거절하면 가속도·자이로만으로 인식한다
@@ -59,7 +59,7 @@ fun CarScreen(vm: DemoViewModel) {
         }
         permissions.launch(asks.toTypedArray())
     }
-    val connected = DemoState.connection != DemoState.Connection.OFF
+    val connected = WatchState.connection != WatchState.Connection.OFF
 
     // 로봇카 찾기·연결은 폰 앱에서 한다. 워치는 상태만 보여준다.
     ListScreen {
@@ -76,15 +76,15 @@ fun CarScreen(vm: DemoViewModel) {
         }
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(DemoState.carName ?: "", fontWeight = FontWeight.Bold)
+                Text(WatchState.carName ?: "", fontWeight = FontWeight.Bold)
                 Text(
-                    DemoState.connectionSummary(),
-                    color = if (DemoState.connection == DemoState.Connection.CONNECTED) Blue else Orange,
+                    WatchState.connectionSummary(),
+                    color = if (WatchState.connection == WatchState.Connection.CONNECTED) Blue else Orange,
                     style = MaterialTheme.typography.caption1,
                     textAlign = TextAlign.Center,
                 )
-                if (DemoState.carStatus.isNotEmpty()) {
-                    Text("차: ${DemoState.carStatus}", style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
+                if (WatchState.carStatus.isNotEmpty()) {
+                    Text("차: ${WatchState.carStatus}", style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
                 }
                 if (vm.fallDetectionOn) {
                     Text(
@@ -104,7 +104,7 @@ fun CarScreen(vm: DemoViewModel) {
                     CompactChip(
                         onClick = { vm.send(b.command) },
                         label = { Text(b.title) },
-                        enabled = DemoState.connection == DemoState.Connection.CONNECTED,
+                        enabled = WatchState.connection == WatchState.Connection.CONNECTED,
                     )
                 }
             }
@@ -116,10 +116,10 @@ fun CarScreen(vm: DemoViewModel) {
 @Composable
 private fun EventLog() {
     Column(modifier = Modifier.padding(top = 4.dp)) {
-        if (DemoState.events.isEmpty()) {
+        if (WatchState.events.isEmpty()) {
             Text("제스처를 하면 여기에 기록돼요", style = MaterialTheme.typography.caption3, color = Color.Gray)
         }
-        DemoState.events.take(5).forEach {
+        WatchState.events.take(5).forEach {
             Text(it, style = MaterialTheme.typography.caption3)
         }
     }
@@ -128,7 +128,7 @@ private fun EventLog() {
 // ── 내 제스처 ──
 
 @Composable
-fun GesturesScreen(vm: DemoViewModel, onNew: () -> Unit) {
+fun GesturesScreen(vm: WatchViewModel, onNew: () -> Unit) {
     ListScreen {
         item { Text("✋ 내 제스처", style = MaterialTheme.typography.title3) }
         item {
@@ -181,7 +181,7 @@ fun GesturesScreen(vm: DemoViewModel, onNew: () -> Unit) {
 fun NewGestureScreen(onPick: (name: String, command: CarCommand) -> Unit) {
     ListScreen {
         item { Text("어떤 제스처인가요?", style = MaterialTheme.typography.caption1) }
-        DemoViewModel.NAME_PRESETS.forEach { (name, cmd) ->
+        WatchViewModel.NAME_PRESETS.forEach { (name, cmd) ->
             item {
                 Chip(
                     modifier = Modifier.fillMaxWidth(),
@@ -195,7 +195,7 @@ fun NewGestureScreen(onPick: (name: String, command: CarCommand) -> Unit) {
 }
 
 @Composable
-fun RegisterGestureScreen(vm: DemoViewModel, name: String, command: CarCommand, onDone: () -> Unit) {
+fun RegisterGestureScreen(vm: WatchViewModel, name: String, command: CarCommand, onDone: () -> Unit) {
     KeepScreenOn()
     DisposableEffect(Unit) {
         vm.beginRegistration()

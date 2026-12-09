@@ -5,8 +5,12 @@ title 워치 음성 명령 — 클래스 구조
 
 package "com.watchout.command (:command, 순수 Kotlin)" {
     interface RobotCommand <<sealed>> {
+        + wireCmd: String
+        + args: Map<String, Any>
+        + label: String
         + toJson(): String
     }
+    note right of RobotCommand : 폰·워치에서 로봇카로 가는 명령은 모두 이 모양 (#215).\n제스처·버튼 이름표 CarCommand(:gesture)가 이 값을 든다
     class Stop <<object>>
     class Approach <<object>>
     class Follow <<object>>
@@ -19,6 +23,10 @@ package "com.watchout.command (:command, 순수 Kotlin)" {
     class Move <<data>> {
         + distCm: Int
     }
+    class Strafe <<data>> {
+        + distCm: Int
+    }
+    class GoHome <<object>>
     enum GrabTarget {
         PHONE
         MEDICINE
@@ -103,6 +111,8 @@ RobotCommand <|.. Follow
 RobotCommand <|.. Grab
 RobotCommand <|.. Turn
 RobotCommand <|.. Move
+RobotCommand <|.. Strafe
+RobotCommand <|.. GoHome
 Grab --> GrabTarget
 VoiceResult <|.. Understood
 VoiceResult <|.. AskTarget
@@ -123,7 +133,7 @@ VoiceViewModel o-- PhoneCommandSender
 VoiceViewModel --> VoiceUiState
 OnDeviceSpeechInput --> Listener
 note bottom of PhoneCommandSender : #42: 명령에 source:"voice"·ts를 붙여\n폰으로 보낸다(Data Layer /watchout/msg/cmd).\n폰이 로봇카(MQTT)에 전달한다. (phone-watch-link.puml)
-note right of PhoneCommandSender : 보내기·화면 기록·빛 신호는\ndemo.PhoneCommands가 제스처 명령과 같은 길로 한다\n(demo-watch-car.puml)
+note right of PhoneCommandSender : 보내기·화면 기록·빛 신호는\ncore.PhoneCommands가 제스처 명령과 같은 길로 한다\n(demo-watch-car.puml)
 @enduml
 
 @startuml

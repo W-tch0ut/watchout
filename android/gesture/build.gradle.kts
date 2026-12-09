@@ -17,6 +17,9 @@ kotlin {
 }
 
 dependencies {
+    // 로봇카 명령 한 가지 모양(RobotCommand·GrabTarget)과 채팅 한 줄(ChatMessage)은 :command에 있다 (#215).
+    // CarCommand(제스처·버튼 이름표)가 RobotCommand를 들고, WatchLink가 채팅 줄을 주고받으므로 api로 같이 넘겨 준다
+    api(project(":command"))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

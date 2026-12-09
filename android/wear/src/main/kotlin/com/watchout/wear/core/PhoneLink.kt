@@ -1,7 +1,8 @@
 // 워치 ↔ 폰 연결 (Wear OS Data Layer, 규약은 WatchLink).
-// PhoneLink: 폰으로 보내기, 폰이 알려 준 상태(로봇카 연결·대화·모드·프로필 사진) 반영, 제스처 목록·백업, 앱 여는 알림.
+// PhoneLink: 폰으로 보내기(낙상은 다시 보내기·실패 알림, #215), 폰이 알려 준 상태(로봇카 연결·대화·모드·프로필 사진) 반영,
+// 제스처 목록·백업, 앱 여는 알림.
 // PhoneLinkListener: 폰이 보낸 데이터·메시지를 받아 알맞은 곳(서비스·빛 신호·등록·채팅)으로 넘긴다 (#42, #110, #113, #125).
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,9 +12,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
+import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -25,13 +29,13 @@ import com.watchout.gesture.GestureSummary
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.WatchLink
 import com.watchout.wear.MainActivity
-import org.json.JSONArray
 
 /**
  * 워치 ↔ 폰 연결 (Wear OS Data Layer). 규약은 [WatchLink].
  *
- * - 폰이 알려준 로봇카 연결 상태를 받아 화면에 보여주고, 연결되면 감지 서비스([WatchOutService])를 켠다.
- * - 알아들은 명령·낙상 의심을 폰에 보낸다([sendToPhone]). 폰이 로봇카에 전달한다.
+ * - 폰이 알려준 로봇카 연결 상태를 받아 화면에 보여준다. 감지 서비스([WatchOutService])는 로봇카 연결과 상관없이
+ *   켜 둔다 (#215, [WatchOutService.sync]). 연결이 끊기면 빛 신호만 끈다.
+ * - 알아들은 명령을 폰에 보낸다([sendToPhone]). 낙상 의심은 닿았는지 확인하고 다시 보낸다([sendReliably]). 폰이 로봇카에 전달한다.
  * - 폰이 시작한 제스처 등록을 [RemoteRegistrar]에 넘기고, 내 제스처 목록을 폰에 올린다.
  * - 폰에서 보낸 "이리 와"·"멈춰"를 듣고 빛 신호를 켜고 끈다 ([WatchLink.MSG_BEACON], #125).
  *
@@ -43,32 +47,63 @@ object PhoneLink {
     private const val KEY_ROLE = "role"
     const val ROLE_GUARDIAN = "guardian"
 
-    /** 감지 서비스를 켜야 하는데 백그라운드라 막혀서 못 켰다 (앱을 열면 켠다) */
-    @Volatile
-    private var startPending = false
-
     // ── 폰으로 보내기 ──
 
     /** 폰(연결된 모든 노드)에 메시지를 보낸다 */
     fun sendToPhone(context: Context, path: String, text: String) = sendBytesToPhone(context, path, text.toByteArray(Charsets.UTF_8))
 
-    /** 폰에 바이트를 보낸다 (녹음 등, #113). 메시지 하나는 100KB까지 */
+    /** 폰에 바이트를 보낸다 (녹음 등, #113). 메시지 하나는 100KB까지. 한 번만 보내고 결과는 보지 않는다 */
     fun sendBytesToPhone(context: Context, path: String, bytes: ByteArray) {
         val app = context.applicationContext
         Wearable.getNodeClient(app).connectedNodes
             .addOnSuccessListener { nodes ->
-                if (nodes.isEmpty()) onMain { DemoState.log("⚠ 폰과 연결 안 됨") }
+                if (nodes.isEmpty()) onMain { WatchState.log("⚠ 폰과 연결 안 됨") }
                 nodes.forEach { Wearable.getMessageClient(app).sendMessage(it.id, path, bytes) }
             }
             .addOnFailureListener { Log.w(TAG, "폰에 보내지 못함: ${it.message}") }
     }
+
+    /**
+     * 꼭 닿아야 하는 메시지(낙상 의심 [WatchLink.MSG_FALL])를 보낸다 (#215). 연결된 폰이 없거나 보내기가 실패하면
+     * [retryDelaysMs]만큼 기다렸다가 다시 보낸다. 폰 하나라도 받으면 `onResult(true)`, 끝내 못 보내면 `onResult(false)`.
+     * [onResult]는 메인 스레드에서 한 번 불린다.
+     *
+     * "받았다"는 폰의 Data Layer가 메시지를 받았다는 뜻이다. 폰이 로봇카에 전달했는지는 폰이 [WatchLink.MSG_FALL_RESULT]로
+     * 따로 알려 준다 (`delivered:false`, FallCoordinator).
+     */
+    fun sendReliably(context: Context, path: String, text: String, onResult: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        fun attempt(n: Int) {
+            fun retry(why: String) {
+                Log.w(TAG, "폰에 못 보냄 ($path, ${n + 1}번째): $why")
+                val delay = retryDelaysMs.getOrNull(n) ?: return onResult(false)
+                mainHandler.postDelayed({ attempt(n + 1) }, delay)
+            }
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    if (nodes.isEmpty()) return@addOnSuccessListener retry("연결된 폰 없음")
+                    val sends = nodes.map { Wearable.getMessageClient(app).sendMessage(it.id, path, bytes) }
+                    Tasks.whenAllComplete(sends).addOnCompleteListener {
+                        if (sends.any { task -> task.isSuccessful }) onResult(true) else retry("보내기 실패")
+                    }
+                }
+                .addOnFailureListener { retry(it.message ?: "노드 목록 실패") }
+        }
+        attempt(0)
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 못 보냈을 때 다시 보내기 전 기다리는 시간 (모두 3번 보낸다) */
+    private val retryDelaysMs = listOf(1_000L, 2_000L)
 
     // ── 앱 화면이 열릴 때 ──
 
     /** 앱 화면이 열릴 때: 폰이 마지막으로 알려준 상태를 읽고, 막혔던 감지 시작을 한다 */
     fun onAppOpened(context: Context) {
         val app = context.applicationContext
-        onMain { DemoState.role = savedRole(app) }
+        onMain { WatchState.role = savedRole(app) }
         // 로봇카 프로필 사진 (#113)
         Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(WatchLink.PATH_PET_AVATAR).build())
             .addOnSuccessListener { items ->
@@ -90,62 +125,44 @@ object PhoneLink {
             items.release()
             text?.let { applyStatus(app, it) }
         }
-        if (startPending) {
-            startPending = false
-            runCatching { WatchOutService.start(app) }
-            cancelNotification(app, Notifications.ID_PENDING)
-        }
+        // 감지 서비스가 꺼져 있으면(백그라운드라 막혔거나 죽었으면) 화면이 열린 지금 켠다 (#215)
+        onMain { WatchOutService.sync(app) }
         publishGestures(app)
     }
 
     // ── 폰이 알려 준 것 반영 (바인더 스레드에서도 불린다) ──
 
-    /** 폰이 알려준 로봇카 상태를 화면에 반영하고, 감지 서비스를 켜거나 끈다 */
+    /** 폰이 알려준 로봇카 상태를 화면에 반영한다. 감지 서비스는 로봇카 연결과 상관없이 켜 둔다 (#215) */
     fun applyStatus(context: Context, json: String) {
         val status = WatchLink.parseStatus(json) ?: return
         onMain {
-            val before = DemoState.connection
-            DemoState.connection = when (status.state) {
-                LinkState.OFF -> DemoState.Connection.OFF
-                LinkState.CONNECTING -> DemoState.Connection.CONNECTING
-                LinkState.CONNECTED -> DemoState.Connection.CONNECTED
-                LinkState.ERROR -> DemoState.Connection.ERROR
+            val before = WatchState.connection
+            WatchState.connection = when (status.state) {
+                LinkState.OFF -> WatchState.Connection.OFF
+                LinkState.CONNECTING -> WatchState.Connection.CONNECTING
+                LinkState.CONNECTED -> WatchState.Connection.CONNECTED
+                LinkState.ERROR -> WatchState.Connection.ERROR
             }
-            DemoState.carName = status.carName
-            DemoState.connectionMessage = status.message
-            DemoState.carStatus = if (status.state == LinkState.CONNECTED) status.message else ""
-            // 로봇카가 "이리 와"로 왔다가 멈추면 워치 빛 신호를 끈다 (#105)
-            Beacon.onCarState(context, status.carState)
-            if (before != DemoState.connection) {
-                DemoState.log(if (status.state == LinkState.OFF) "⏹ 로봇카 연결 끊김" else "🔗 ${status.carName} ${status.state.label}")
+            WatchState.carName = status.carName
+            WatchState.connectionMessage = status.message
+            WatchState.carStatus = if (status.state == LinkState.CONNECTED) status.message else ""
+            // 로봇카가 "이리 와"로 왔다가 멈추면 워치 빛 신호를 끈다 (#105).
+            // 폰이 로봇카 연결을 끊으면 로봇카가 빛을 찾으러 올 수 없으니 끈다 (#215)
+            if (status.state == LinkState.OFF) Beacon.stop(context) else Beacon.onCarState(context, status.carState)
+            if (before != WatchState.connection) {
+                WatchState.log(if (status.state == LinkState.OFF) "⏹ 로봇카 연결 끊김" else "🔗 ${status.carName} ${status.state.label}")
             }
-            when (status.state) {
-                LinkState.OFF -> WatchOutService.stop(context)
-                // 보호자 폰에 찬 워치는 감지를 하지 않는다 (#113)
-                LinkState.CONNECTED -> if (!isGuardian(context)) startService(context)
-                else -> Unit // 연결 중·잠깐 끊김: 켜져 있으면 그대로 둔다
-            }
+            // 로봇카가 끊겨도 낙상 감지는 끄지 않는다 (#215). 보호자 워치·감지 꺼짐 판단은 sync가 한다
+            WatchOutService.sync(context)
         }
     }
 
-    /** 폰이 보낸 최근 대화 (#113) */
+    /** 폰이 보낸 최근 대화 (#113). 모양은 폰과 같이 쓰는 [WatchLink.parseChatList] (#215) */
     fun applyChat(json: String) {
-        val lines = runCatching {
-            val arr = JSONArray(json)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                ChatLine(
-                    user = o.optString("r") == "u",
-                    text = o.optString("t"),
-                    command = if (o.isNull("c")) null else o.optString("c"),
-                    fromWatch = o.optBoolean("w"),
-                    timeMs = o.optLong("ts"),
-                )
-            }
-        }.getOrNull() ?: return
+        val lines = WatchLink.parseChatList(json) ?: return
         onMain {
-            DemoState.chat = lines
-            DemoState.chatPending = null
+            WatchState.chat = lines
+            WatchState.chatPending = null
         }
     }
 
@@ -154,14 +171,16 @@ object PhoneLink {
         val image = bytes?.takeIf { it.isNotEmpty() }?.let {
             BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
         }
-        onMain { DemoState.petAvatar = image }
+        onMain { WatchState.petAvatar = image }
     }
 
     /** 폰 앱 모드 (#113). 보호자 모드면 감지를 끄고 안내만 보여준다 */
     fun applyRole(context: Context, role: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_ROLE, role) }
-        onMain { DemoState.role = role }
-        if (role == ROLE_GUARDIAN) WatchOutService.stop(context)
+        onMain {
+            WatchState.role = role
+            WatchOutService.sync(context) // 보호자 모드면 끄고, 본인 모드로 바뀌면 다시 켠다
+        }
     }
 
     fun savedRole(context: Context): String =
@@ -193,10 +212,10 @@ object PhoneLink {
     fun importGestures(context: Context, json: String) {
         val count = CustomGestureStore(context).importJson(json) ?: return
         publishGestures(context)
-        // 바인더 스레드에서 불린다. DemoState는 메인에서만 바꾼다
+        // 바인더 스레드에서 불린다. WatchState는 메인에서만 바꾼다
         onMain {
-            DemoState.gesturesVersion++
-            DemoState.log(if (count == 0) "🗑 제스처 모두 지움 (폰 초기화)" else "📥 제스처 ${count}개 불러옴 (폰 백업)")
+            WatchState.gesturesVersion++
+            WatchState.log(if (count == 0) "🗑 제스처 모두 지움 (폰 초기화)" else "📥 제스처 ${count}개 불러옴 (폰 백업)")
         }
     }
 
@@ -225,20 +244,6 @@ object PhoneLink {
 
     fun cancelNotification(context: Context, id: Int) =
         context.getSystemService(NotificationManager::class.java).cancel(id)
-
-    // ── 내부 도움 함수 ──
-
-    private fun startService(context: Context) {
-        try {
-            WatchOutService.start(context)
-        } catch (e: IllegalStateException) {
-            // 안드로이드 12+는 앱이 화면에 없을 때 포그라운드 서비스를 못 띄우게 막을 수 있다.
-            // 그러면 "눌러서 시작" 알림을 띄우고, 앱을 열면 시작한다.
-            Log.w(TAG, "백그라운드에서 감지 시작이 막힘: ${e.message}")
-            startPending = true
-            notify(context, Notifications.ID_PENDING, "로봇카 연결됨", "눌러서 제스처·낙상 감지를 켜 주세요")
-        }
-    }
 }
 
 /** 폰이 보낸 것을 받는다. 앱 화면이 닫혀 있어도 시스템(구글 플레이 서비스)이 깨워서 알려준다 */
@@ -267,9 +272,9 @@ class PhoneLinkListener : WearableListenerService() {
             WatchLink.MSG_GESTURES_EXPORT -> PhoneLink.exportGestures(applicationContext)
             WatchLink.MSG_VOICE_TEXT -> onMain {
                 // 받아쓴 글이 오면 확인 단계로 (못 알아들었으면 처음으로)
-                if (DemoState.voicePhase == VoicePhase.TRANSCRIBING) {
-                    DemoState.voiceDraft = text.takeIf { it.isNotBlank() }
-                    DemoState.voicePhase = if (text.isBlank()) VoicePhase.IDLE else VoicePhase.CONFIRM
+                if (WatchState.voicePhase == VoicePhase.TRANSCRIBING) {
+                    WatchState.voiceDraft = text.takeIf { it.isNotBlank() }
+                    WatchState.voicePhase = if (text.isBlank()) VoicePhase.IDLE else VoicePhase.CONFIRM
                 }
             }
             WatchLink.MSG_GESTURES_IMPORT -> PhoneLink.importGestures(applicationContext, text)

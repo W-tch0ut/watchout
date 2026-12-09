@@ -1,6 +1,6 @@
-// 사용자 화면용 ViewModel: 내 제스처 목록·삭제·화면 볼 때만(#141), 개발자 모드(제목 7번 누르기),
-// 낙상 감지 켜기/끄기·테스트, 워치 혼자 제스처 등록(개발자 모드).
-package com.watchout.wear.demo
+// 사용자 화면용 ViewModel (#215 전 이름은 DemoViewModel): 내 제스처 목록·삭제·화면 볼 때만(#141),
+// 개발자 모드(제목 7번 누르기), 낙상 감지 켜기/끄기·테스트, 워치 혼자 제스처 등록(개발자 모드).
+package com.watchout.wear.core
 
 import android.app.Application
 import android.content.Context
@@ -22,12 +22,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 데모 화면용 ViewModel: 내 제스처 목록·삭제, 개발자 모드, 낙상 감지 설정.
+ * 워치 화면용 ViewModel: 내 제스처 목록·삭제, 개발자 모드, 낙상 감지 설정.
  * 로봇카 찾기·연결과 제스처 등록은 폰 앱이 한다 ([PhoneLink], [RemoteRegistrar]).
  * 여기 남은 워치 혼자 하는 제스처 등록은 개발자 모드용이다.
  * 연결된 뒤의 일(센서, 낙상)은 [WatchOutService]가 한다.
  */
-class DemoViewModel(app: Application) : AndroidViewModel(app) {
+class WatchViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = CustomGestureStore(app)
     private val prefs = app.getSharedPreferences(WatchOutService.PREFS, Context.MODE_PRIVATE)
@@ -43,7 +43,9 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFallDetection() {
         fallDetectionOn = !fallDetectionOn
-        prefs.edit { putBoolean(WatchOutService.KEY_FALL_ON, fallDetectionOn) }
+        // 바로 써야 서비스 켜고 끄기(sync)가 새 값을 읽는다
+        prefs.edit(commit = true) { putBoolean(WatchOutService.KEY_FALL_ON, fallDetectionOn) }
+        WatchOutService.sync(getApplication())
     }
 
     /** 학습한 낙상 모델로 보러 오기 (#163) */
@@ -56,7 +58,10 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun testFall() = WatchOutService.testFall(getApplication())
-    fun cancelFall() = WatchOutService.cancelFall(getApplication())
+    /** "괜찮아요"·"닫기". 감지 서비스가 꺼진 뒤 남은 결과 화면은 여기서 바로 닫는다 (서비스에 보낼 곳이 없다) */
+    fun cancelFall() {
+        if (WatchOutService.running) WatchOutService.cancelFall(getApplication()) else WatchState.fall = null
+    }
 
     // ── 개발자 모드 ──
 
@@ -109,7 +114,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     /** 바꾼 뒤: 다시 읽고, 서비스와 다른 화면(다른 ViewModel)에도 바뀌었다고 알린다 */
     private fun reloadGestures() {
         refreshGestures()
-        DemoState.gesturesVersion++
+        WatchState.gesturesVersion++
     }
 
     /**
@@ -140,7 +145,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     private var regJob: Job? = null
 
     fun beginRegistration() {
-        DemoState.setRegistering(this, true)
+        WatchState.setRegistering(this, true)
         regShapes.clear()
         regPhase = RegPhase.Ready
         capture.start()
@@ -149,7 +154,7 @@ class DemoViewModel(app: Application) : AndroidViewModel(app) {
     fun endRegistration() {
         regJob?.cancel()
         capture.stop()
-        DemoState.setRegistering(this, false)
+        WatchState.setRegistering(this, false)
     }
 
     /** 3초 세고 2.5초 녹화한 뒤, 동작 구간을 찾아 모양으로 저장한다 */

@@ -50,11 +50,12 @@ import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
+import com.watchout.command.ChatMessage
+import com.watchout.command.ChatRole
 import com.watchout.gesture.WatchLink
-import com.watchout.wear.demo.ChatLine
-import com.watchout.wear.demo.DemoState
-import com.watchout.wear.demo.PhoneLink
-import com.watchout.wear.demo.VoicePhase
+import com.watchout.wear.core.WatchState
+import com.watchout.wear.core.PhoneLink
+import com.watchout.wear.core.VoicePhase
 import com.watchout.wear.voice.VoiceRecorder
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -87,12 +88,12 @@ private val RecColor = Red
 fun ChatScreen() {
     val context = LocalContext.current
     val recorder = remember { VoiceRecorder(context) }
-    val phase = DemoState.voicePhase
+    val phase = WatchState.voicePhase
 
     fun sendText(text: String) {
-        DemoState.chatPending = text
-        DemoState.voiceDraft = null
-        DemoState.voicePhase = VoicePhase.IDLE
+        WatchState.chatPending = text
+        WatchState.voiceDraft = null
+        WatchState.voicePhase = VoicePhase.IDLE
         PhoneLink.sendToPhone(context, WatchLink.MSG_CHAT, text.take(MAX_CHARS))
     }
 
@@ -116,15 +117,15 @@ fun ChatScreen() {
 
     // 2) 없으면: 앱이 직접 녹음 → 폰이 받아쓰기 → 확인 → 보내기
     fun startRecording() {
-        DemoState.voiceDraft = null
-        DemoState.voicePhase = if (recorder.start()) VoicePhase.RECORDING else VoicePhase.IDLE
+        WatchState.voiceDraft = null
+        WatchState.voicePhase = if (recorder.start()) VoicePhase.RECORDING else VoicePhase.IDLE
     }
     fun stopAndTranscribe() {
         val audio = recorder.stop()
         if (audio == null) {
-            DemoState.voicePhase = VoicePhase.IDLE
+            WatchState.voicePhase = VoicePhase.IDLE
         } else {
-            DemoState.voicePhase = VoicePhase.TRANSCRIBING
+            WatchState.voicePhase = VoicePhase.TRANSCRIBING
             PhoneLink.sendBytesToPhone(context, WatchLink.MSG_VOICE_PREVIEW, audio)
         }
     }
@@ -142,7 +143,7 @@ fun ChatScreen() {
             }
             VoicePhase.RECORDING -> stopAndTranscribe()
             VoicePhase.TRANSCRIBING -> Unit
-            VoicePhase.CONFIRM -> DemoState.voiceDraft?.let(::sendText) ?: Unit
+            VoicePhase.CONFIRM -> WatchState.voiceDraft?.let(::sendText) ?: Unit
         }
     }
 
@@ -150,11 +151,11 @@ fun ChatScreen() {
         when (phase) {
             VoicePhase.RECORDING -> {
                 delay(VoiceRecorder.MAX_MS.toLong())
-                if (DemoState.voicePhase == VoicePhase.RECORDING) stopAndTranscribe()
+                if (WatchState.voicePhase == VoicePhase.RECORDING) stopAndTranscribe()
             }
             VoicePhase.TRANSCRIBING -> {
                 delay(TRANSCRIBE_TIMEOUT_MS)
-                if (DemoState.voicePhase == VoicePhase.TRANSCRIBING) DemoState.voicePhase = VoicePhase.IDLE
+                if (WatchState.voicePhase == VoicePhase.TRANSCRIBING) WatchState.voicePhase = VoicePhase.IDLE
             }
             else -> Unit
         }
@@ -162,17 +163,17 @@ fun ChatScreen() {
     DisposableEffect(Unit) {
         onDispose {
             recorder.stopQuietly()
-            if (DemoState.voicePhase == VoicePhase.RECORDING) DemoState.voicePhase = VoicePhase.IDLE
+            if (WatchState.voicePhase == VoicePhase.RECORDING) WatchState.voicePhase = VoicePhase.IDLE
         }
     }
 
     // 대화: 오래된 것이 위, 최신이 아래. 맨 끝에 종이비행기 버튼 (그 아래로 빈 공간 없이)
-    val lines = DemoState.chat
+    val lines = WatchState.chat
     // 보내는 중인 말의 시각: 다시 그릴 때마다 바뀌지 않게 보낸 말이 바뀔 때만 잰다
-    val pendingAt = remember(DemoState.chatPending) { System.currentTimeMillis() }
+    val pendingAt = remember(WatchState.chatPending) { System.currentTimeMillis() }
     val listState = rememberScalingLazyListState()
-    val extra = (if (DemoState.chatPending != null) 2 else 0) + (if (DemoState.voiceDraft != null) 1 else 0)
-    val lastIndex = (if (lines.isEmpty() && DemoState.chatPending == null) 1 else lines.size) + extra
+    val extra = (if (WatchState.chatPending != null) 2 else 0) + (if (WatchState.voiceDraft != null) 1 else 0)
+    val lastIndex = (if (lines.isEmpty() && WatchState.chatPending == null) 1 else lines.size) + extra
     LaunchedEffect(lastIndex) { listState.scrollToItem(lastIndex) }
 
     ScalingLazyColumn(
@@ -182,7 +183,7 @@ fun ChatScreen() {
         autoCentering = null,
         contentPadding = PaddingValues(top = 28.dp, bottom = 4.dp),
     ) {
-        if (lines.isEmpty() && DemoState.chatPending == null) {
+        if (lines.isEmpty() && WatchState.chatPending == null) {
             item {
                 Text(
                     "종이비행기를 누르고 말해 보세요\n'이리 와', '휴대폰 가져다줘' 🐶",
@@ -193,11 +194,11 @@ fun ChatScreen() {
             }
         }
         items(lines) { ChatBubble(it) }
-        DemoState.chatPending?.let {
-            item { ChatBubble(ChatLine(true, it, null, true, pendingAt)) }
+        WatchState.chatPending?.let {
+            item { ChatBubble(ChatMessage(ChatRole.USER, it, pendingAt, fromWatch = true)) }
             item { ThinkingBubble() } // 폰·서버가 답하는 동안
         }
-        DemoState.voiceDraft?.let { item { ChatBubble(ChatLine(true, it, null, true), note = "종이비행기를 누르면 보내요") } }
+        WatchState.voiceDraft?.let { item { ChatBubble(ChatMessage(ChatRole.USER, it, 0, fromWatch = true), note = "종이비행기를 누르면 보내요") } }
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 when (phase) {
@@ -209,8 +210,8 @@ fun ChatScreen() {
                     if (phase == VoicePhase.CONFIRM) {
                         Button(
                             onClick = {
-                                DemoState.voiceDraft = null
-                                DemoState.voicePhase = VoicePhase.IDLE
+                                WatchState.voiceDraft = null
+                                WatchState.voicePhase = VoicePhase.IDLE
                             },
                             colors = ButtonDefaults.secondaryButtonColors(),
                             modifier = Modifier.size(ButtonDefaults.SmallButtonSize),
@@ -241,9 +242,9 @@ fun ChatScreen() {
 // ── 말풍선 ──
 
 @Composable
-private fun ChatBubble(line: ChatLine, note: String? = null) {
+private fun ChatBubble(line: ChatMessage, note: String? = null) {
     val time = if (line.timeMs > 0) TIME.format(Date(line.timeMs)) else ""
-    if (line.user) {
+    if (line.role == ChatRole.USER) {
         Column(Modifier.fillMaxWidth(0.92f).padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {
             if (line.fromWatch) Text("워치에서 보냄", style = MaterialTheme.typography.caption3, color = Color.Gray)
             Row(verticalAlignment = Alignment.Bottom) {
@@ -254,13 +255,13 @@ private fun ChatBubble(line: ChatLine, note: String? = null) {
         }
     } else {
         Row(Modifier.fillMaxWidth(0.92f).padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
-            PetFace(DemoState.petAvatar)
+            PetFace(WatchState.petAvatar)
             Column(Modifier.padding(start = 4.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(line.text, color = PetColor, style = MaterialTheme.typography.body2)
                     if (time.isNotEmpty()) Text(time, style = MaterialTheme.typography.caption3, color = Color.Gray, modifier = Modifier.padding(start = 3.dp))
                 }
-                line.command?.let { Text("로봇카: $it", style = MaterialTheme.typography.caption3, color = Color.Gray) }
+                line.commandLabel?.let { Text("로봇카: $it", style = MaterialTheme.typography.caption3, color = Color.Gray) }
                 note?.let { Text(it, style = MaterialTheme.typography.caption3, color = Color.Gray) }
             }
         }
@@ -285,5 +286,5 @@ private fun PetFace(image: ImageBitmap?) {
 private fun ThinkingBubble() {
     val t = rememberInfiniteTransition(label = "thinking")
     val phase by t.animateFloat(0f, 3f, infiniteRepeatable(tween(900), RepeatMode.Restart), label = "dots")
-    ChatBubble(ChatLine(false, "생각하는 중" + ".".repeat(phase.toInt() + 1), null, false))
+    ChatBubble(ChatMessage(ChatRole.PET, "생각하는 중" + ".".repeat(phase.toInt() + 1), 0))
 }

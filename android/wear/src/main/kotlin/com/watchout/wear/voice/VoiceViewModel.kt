@@ -12,7 +12,7 @@ import com.watchout.command.CommandSender
 import com.watchout.command.RobotCommand
 import com.watchout.command.VoiceConversation
 import com.watchout.command.VoiceResult
-import com.watchout.wear.demo.Haptics
+import com.watchout.wear.core.Haptics
 
 /** 음성 화면이 그릴 상태 */
 sealed interface VoiceUiState {

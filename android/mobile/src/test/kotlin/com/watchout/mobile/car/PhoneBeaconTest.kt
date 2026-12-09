@@ -99,7 +99,7 @@ class PhoneBeaconTest {
         beacon.startTest()
         assertTrue(beacon.active.value)
         assertTrue(beacon.frame()!!.test)
-        clock += BeaconBlinker.TEST_DURATION_MS * 10
+        clock += 10 * 60_000L // 10분
         assertNotNull(beacon.frame())
         assertTrue(beacon.active.value)
     }

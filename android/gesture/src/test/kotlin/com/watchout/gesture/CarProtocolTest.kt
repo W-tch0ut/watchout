@@ -1,6 +1,8 @@
 // CarProtocol 테스트: 폰 ↔ 로봇카 메시지 만들기·읽기가 CLAUDE.md "명령 메시지 형식"과 글자 그대로 같은지 (#34).
 package com.watchout.gesture
 
+import com.watchout.command.GrabTarget
+import com.watchout.command.RobotCommand
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -30,11 +32,44 @@ class CarProtocolTest {
             CarCommand.TURN_RIGHT to """{"cmd":"turn","angle_deg":-90""",
             CarCommand.FORWARD to """{"cmd":"move","dist_cm":30""",
             CarCommand.BACKWARD to """{"cmd":"move","dist_cm":-30""",
+            CarCommand.GO_HOME to """{"cmd":"go_home"""",
+            CarCommand.STRAFE_LEFT to """{"cmd":"strafe","dist_cm":10""",
+            CarCommand.STRAFE_RIGHT to """{"cmd":"strafe","dist_cm":-10""",
+            CarCommand.GRAB_MEDICINE to """{"cmd":"grab","target":"medicine"""",
+            CarCommand.GRAB_REMOTE to """{"cmd":"grab","target":"remote"""",
+            CarCommand.GRAB_GLASSES to """{"cmd":"grab","target":"glasses"""",
+            CarCommand.GRAB_CUP to """{"cmd":"grab","target":"cup"""",
         )
+        assertEquals(CarCommand.entries.toSet(), expected.keys, "이름표 명령마다 글자 그대로를 적어 둔다")
         for ((cmd, prefix) in expected) {
-            val json = CarProtocol.command(cmd, "gesture", null, 1)
+            val json = CarProtocol.command(cmd, CarProtocol.SOURCE_GESTURE, null, 1)
             assertEquals(true, json.startsWith("$prefix,\"source\""), "$cmd → $json")
+            // 명령 표현은 RobotCommand 하나 (#215): 이름표 명령의 앞부분 = RobotCommand.toJson()
+            assertEquals("$prefix}", cmd.robot.toJson())
         }
+    }
+
+    @Test
+    fun `이름표 없는 말 명령도 같은 길로 보내고, 같은 값이면 이름표를 찾는다 (#215)`() {
+        val json = CarProtocol.command(RobotCommand.Turn(180), CarProtocol.SOURCE_VOICE, null, 5)
+        assertEquals("""{"cmd":"turn","angle_deg":180,"source":"voice","gesture":null,"ts":5}""", json)
+        assertEquals(CarCommand.TURN_LEFT, CarCommand.of(RobotCommand.Turn(90)))
+        assertEquals(CarCommand.GRAB_CUP, CarCommand.of(RobotCommand.Grab(GrabTarget.CUP)))
+        assertNull(CarCommand.of(RobotCommand.Turn(180)))
+    }
+
+    @Test
+    fun `source 글자는 CLAUDE md 표와 같다 (#215)`() {
+        assertEquals(
+            listOf("gesture", "button", "voice", "chat", "arm", "sensor", "check", "samsung", "test_button", "phone_test"),
+            listOf(
+                CarProtocol.SOURCE_GESTURE, CarProtocol.SOURCE_BUTTON, CarProtocol.SOURCE_VOICE, CarProtocol.SOURCE_CHAT,
+                CarProtocol.SOURCE_ARM, CarProtocol.SOURCE_SENSOR, CarProtocol.SOURCE_CHECK, CarProtocol.SOURCE_SAMSUNG,
+                CarProtocol.SOURCE_TEST_BUTTON, CarProtocol.SOURCE_PHONE_TEST,
+            ),
+        )
+        assertEquals(CarProtocol.SOURCE_BUTTON, CarButtons.SOURCE)
+        assertEquals(CarProtocol.SOURCE_SAMSUNG, SamsungFallWatcher.SOURCE)
     }
 
     @Test

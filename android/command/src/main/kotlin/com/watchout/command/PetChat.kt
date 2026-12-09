@@ -93,19 +93,8 @@ class ChatEngine(
         const val OFFLINE = "인터넷 연결을 확인해 주세요. 지금은 '이리 와', '멈춰' 같은 말만 알아들어요"
         const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '휴대폰 가져와'처럼 말해 주세요."
 
-        /** 명령을 화면에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등) */
-        fun label(c: RobotCommand): String = when (c) {
-            RobotCommand.Stop -> "멈춰"
-            RobotCommand.Approach -> "이리 와"
-            RobotCommand.Follow -> "따라와"
-            is RobotCommand.Grab -> "${c.target.label} 가져오기"
-            is RobotCommand.Turn -> when {
-                c.angleDeg >= 180 || c.angleDeg <= -180 -> "뒤로 돌기"
-                c.angleDeg > 0 -> "왼쪽으로 돌기"
-                else -> "오른쪽으로 돌기"
-            }
-            is RobotCommand.Move -> if (c.distCm > 0) "앞으로 ${c.distCm}cm" else "뒤로 ${-c.distCm}cm"
-        }
+        /** 명령을 화면에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등, [RobotCommand.label]) */
+        fun label(c: RobotCommand): String = c.label
 
         /** 낱말 해석기로 알아들었을 때 펫의 답장 */
         fun localReply(c: RobotCommand): String = when (c) {

@@ -19,7 +19,7 @@ import com.watchout.gesture.MotionSegmenter
 import com.watchout.gesture.RuleBasedGestureRecognizer
 import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WearingHand
-import com.watchout.wear.demo.Haptics
+import com.watchout.wear.core.Haptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

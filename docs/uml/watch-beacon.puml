@@ -8,7 +8,7 @@ title 워치 빛 신호 — 클래스 구조
 package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
     class BeaconBlinker {
         + halfPeriodMs: Long = 250
-        + maxDurationMs: Long = 20_000
+        + maxDurationMs: Long? = null
         + active: Boolean
         - startedMs: Long
         - carMoved: Boolean
@@ -16,12 +16,10 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         + stop(): Boolean
         + tick(nowMs: Long): Light
         + msUntilChange(nowMs: Long): Long?
-        + secondsLeft(nowMs: Long): Int
+        + secondsLeft(nowMs: Long): Int?
         + onCarState(state: String?): Boolean
         .. companion ..
         + MAX_FLASHES_PER_SECOND: Int = 3
-        + TEST_DURATION_MS: Long = 60_000
-        + NO_TIMEOUT_MS: Long = Long.MAX_VALUE / 4
         + startsFor(wireCmd: String?): Boolean
         + stopsFor(wireCmd: String?): Boolean
         + wireCmdOf(commandJson: String): String?
@@ -58,7 +56,7 @@ package "com.watchout.wear (:wear)" {
         + bright: Boolean
         + test: Boolean
     }
-    class DemoState <<object>> {
+    class WatchState <<object>> {
         + beacon: BeaconUi?
     }
     class BeaconOverlay <<Composable>> {
@@ -142,14 +140,14 @@ package "com.watchout.mobile (:mobile, 폰)" {
 }
 
 Beacon *-- BeaconBlinker
-Beacon --> DemoState : beacon 값을 바꾼다
+Beacon --> WatchState : beacon 값을 바꾼다
 Beacon --> PhoneLink : 앱 띄우는 알림
-DemoState --> BeaconUi
+WatchState --> BeaconUi
 WatchOutService --> PhoneCommands : 제스처·버튼 명령
 PhoneCommandSender --> PhoneCommands : 음성 명령
 PhoneCommands --> Beacon : onCommandSent(wireCmd)
 Beacon --> Notifications : 알림 id
-MainActivity --> BeaconOverlay : DemoState.beacon이 있으면
+MainActivity --> BeaconOverlay : WatchState.beacon이 있으면
 ToolsActivity --> Beacon : 빛 신호 테스트 (도구 앱, #180) / 눌러서 끄기
 PhoneLink --> Beacon : onCarState (#105)
 PhoneLink --> WatchLink : parseStatus
@@ -189,7 +187,8 @@ end
 note over svc, beacon
   "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
   워치 쪽 받는 곳은 PhoneLink.applyStatus
-  시간으로는 꺼지지 않는다 (#172, NO_TIMEOUT_MS). 앱 띄우는 알림도 빛이 꺼질 때 지운다
+  시간으로는 꺼지지 않는다 (#172, maxDurationMs 기본 null, #215). 폰이 로봇카 연결을 끊어도(off) 끈다.
+  앱 띄우는 알림도 빛이 꺼질 때 지운다
   깜빡이는 동안 밝은 화면 wakelock을 60초씩 이어 쥔다 (손목을 움직여도 안 어두워지게).
   MainActivity는 그동안 화면 켜짐 유지를 지우지 않는다
 end note

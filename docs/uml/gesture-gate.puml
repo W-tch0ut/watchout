@@ -77,7 +77,7 @@ package "PC 학습 (Python, tools/)" {
     }
 }
 
-package "com.watchout.wear.demo (워치 앱)" {
+package "com.watchout.wear.core (워치 앱)" {
     class DetectionPipeline {
         - gate: GestureGate?
         - fallModel: FallModelDetector?

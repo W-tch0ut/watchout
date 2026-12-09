@@ -43,8 +43,8 @@ class BeaconBlinkerTest {
     }
 
     @Test
-    fun `20초가 지나면 저절로 꺼진다`() {
-        val b = BeaconBlinker()
+    fun `시간 끝을 주면 그 시간이 지나 저절로 꺼진다`() {
+        val b = BeaconBlinker(maxDurationMs = 20_000)
         b.start(t0)
         assertEquals(20, b.secondsLeft(t0))
         assertEquals(1, b.secondsLeft(t0 + 19_001))
@@ -74,7 +74,7 @@ class BeaconBlinkerTest {
 
     @Test
     fun `깜빡이는 중에 다시 시작하면 처음부터 다시 센다`() {
-        val b = BeaconBlinker()
+        val b = BeaconBlinker(maxDurationMs = 20_000)
         b.start(t0)
         b.start(t0 + 15_000)
         assertEquals(20, b.secondsLeft(t0 + 15_000))
@@ -194,8 +194,8 @@ class BeaconBlinkerTest {
     // ── 시간으로 꺼지지 않음 (워치 #172, 폰 #157) ──
 
     @Test
-    fun `끝나는 시간 없음이면 하루가 지나도 계속 깜빡인다`() {
-        val b = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+    fun `기본은 끝나는 시간 없음이라 하루가 지나도 계속 깜빡인다 (#215)`() {
+        val b = BeaconBlinker()
         b.start(t0)
         val day = 24 * 60 * 60 * 1000L
 
@@ -204,18 +204,18 @@ class BeaconBlinkerTest {
         assertEquals(BeaconBlinker.Light.DARK, b.tick(t0 + day + 250))
         assertTrue(b.active)
         assertEquals(250L, b.msUntilChange(t0 + day))
-        assertTrue(b.secondsLeft(t0 + day) > 0, "남은 시간 계산이 넘쳐서 음수가 되면 안 된다")
+        assertNull(b.secondsLeft(t0 + day), "끝나는 시간이 없으면 남은 초도 없다")
     }
 
     @Test
     fun `끝나는 시간 없음이어도 로봇카 도착과 멈춤으로는 꺼진다`() {
-        val arrive = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+        val arrive = BeaconBlinker()
         arrive.start(t0)
         arrive.onCarState("moving")
         assertTrue(arrive.onCarState("arrived"))
         assertEquals(BeaconBlinker.Light.OFF, arrive.tick(t0 + 1_000))
 
-        val tap = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+        val tap = BeaconBlinker()
         tap.start(t0)
         assertTrue(tap.stop())
         assertNull(tap.msUntilChange(t0 + 1_000))

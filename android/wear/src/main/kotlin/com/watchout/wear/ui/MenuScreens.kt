@@ -30,9 +30,9 @@ import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import com.watchout.gesture.WearingHand
 import com.watchout.wear.HandPref
-import com.watchout.wear.demo.DemoState
-import com.watchout.wear.demo.PhoneLink
-import com.watchout.wear.demo.connectionSummary
+import com.watchout.wear.core.WatchState
+import com.watchout.wear.core.PhoneLink
+import com.watchout.wear.core.connectionSummary
 
 /** 첫 화면 버튼 높이 (기본 52dp → 3개가 둥근 화면 안에 들어가게 줄임. 46dp는 아래 버튼이 잘렸다) */
 private val HOME_CHIP_HEIGHT = 40.dp
@@ -57,7 +57,7 @@ fun MenuScreen(
 
     // 사용자 화면은 버튼이 세 개뿐이라 스크롤 없이 한 화면에 고정한다
     // 짝인 폰이 보호자 모드면 감지·제스처 없이 안내만 (#113)
-    if (!devMode && DemoState.role == PhoneLink.ROLE_GUARDIAN) {
+    if (!devMode && WatchState.role == PhoneLink.ROLE_GUARDIAN) {
         GuardianWatchScreen(onTitleTap = titleTap)
         return
     }
@@ -106,7 +106,7 @@ private fun HomeScreen(
     onChat: () -> Unit,
     onTitleTap: () -> Unit,
 ) {
-    val connected = DemoState.connection == DemoState.Connection.CONNECTED
+    val connected = WatchState.connection == WatchState.Connection.CONNECTED
     Scaffold {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -192,7 +192,7 @@ private fun DevMenu(
             Chip(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("🚗 로봇카 연결") },
-                secondaryLabel = { Text(DemoState.connectionSummary()) },
+                secondaryLabel = { Text(WatchState.connectionSummary()) },
                 onClick = onCar,
             )
         }

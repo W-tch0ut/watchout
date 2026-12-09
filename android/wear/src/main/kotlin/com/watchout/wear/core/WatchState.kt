@@ -1,7 +1,7 @@
 // 화면과 백그라운드 서비스가 함께 보는 앱 상태 (Compose 상태, 메인 스레드에서만 바꾼다).
-// 로봇카 연결(폰이 알려 줌), 최근 기록, 낙상 화면, 빛 신호(#102), 제스처 등록, 펫 채팅(#113) 상태와
-// 그 상태를 담는 작은 데이터 클래스(FallUi, BeaconUi, ChatLine, VoicePhase)가 있다.
-package com.watchout.wear.demo
+// 로봇카 연결(폰이 알려 줌), 감지 중인지, 최근 기록, 낙상 화면(FallCoordinator.Screen), 빛 신호(#102), 제스처 등록,
+// 펫 채팅(#113) 상태와 그 상태를 담는 작은 데이터 클래스(BeaconUi, VoicePhase)가 있다. (#215 전 이름은 DemoState)
+package com.watchout.wear.core
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -9,19 +9,21 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import com.watchout.command.ChatMessage
+import com.watchout.gesture.FallCoordinator
 import com.watchout.gesture.RegState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 데모 화면과 백그라운드 서비스가 함께 보는 상태.
+ * 워치 화면과 백그라운드 서비스가 함께 보는 상태.
  *
  * 연결 상태는 폰이 알려준다(워치는 로봇카와 직접 연결하지 않는다, [PhoneLink]).
  * 서비스가 값을 바꾸고 화면은 그리기만 한다. Compose 상태라서 값이 바뀌면 화면이 저절로 다시 그려진다.
  * 값은 화면 스레드에서만 바꾼다. (다른 스레드에서는 [onMain]으로 넘겨서 바꾼다)
  */
-object DemoState {
+object WatchState {
     enum class Connection { OFF, CONNECTING, CONNECTED, ERROR }
 
     /** 최근 기록([events])을 몇 줄까지 둘지 */
@@ -40,12 +42,16 @@ object DemoState {
     /** 폰 앱 모드 ("patient" / "guardian" / ""). 보호자면 감지를 끄고 안내만 (#113) */
     var role by mutableStateOf("")
 
+    /** 감지 서비스(낙상·제스처)가 돌고 있나 ([WatchOutService]가 바꾼다). 로봇카 연결과 상관없다 (#215) */
+    var detecting by mutableStateOf(false)
+
     // ── 기록·낙상·빛 신호 ──
 
     /** 최근 일어난 일 (제스처 인식, 명령 전송, 낙상 등). 최신이 앞 */
     val events = mutableStateListOf<String>()
 
-    var fall by mutableStateOf<FallUi?>(null)
+    /** 낙상 화면. null이면 없음. [FallFlow]가 [FallCoordinator]의 화면 상태를 그대로 넣는다 */
+    var fall by mutableStateOf<FallCoordinator.Screen?>(null)
 
     /** 빛 신호(#102) 깜빡임 상태. null이면 꺼짐. [Beacon]이 바꾼다 */
     var beacon by mutableStateOf<BeaconUi?>(null)
@@ -66,7 +72,7 @@ object DemoState {
     // ── 펫 채팅 (#113) ──
 
     /** 펫 채팅 최근 대화 (#113). 폰이 보내 준다. 오래된 것이 앞 */
-    var chat by mutableStateOf<List<ChatLine>>(emptyList())
+    var chat by mutableStateOf<List<ChatMessage>>(emptyList())
 
     /** 채팅 🎤: 받아쓰기 단계 (#113). 메시지 앱처럼 ✈ → 말하기 → ✈ → 글 확인 → ✈ 보내기 */
     var voicePhase by mutableStateOf(VoicePhase.IDLE)
@@ -100,11 +106,11 @@ object DemoState {
 }
 
 /** 메뉴·연결 화면에 보여줄 한 줄 요약 */
-fun DemoState.connectionSummary(): String = when (connection) {
-    DemoState.Connection.OFF -> "연결 안 됨"
-    DemoState.Connection.CONNECTING -> connectionMessage.ifEmpty { "연결 중…" }
-    DemoState.Connection.CONNECTED -> "${carName ?: "로봇카"} 연결됨"
-    DemoState.Connection.ERROR -> "끊김: $connectionMessage"
+fun WatchState.connectionSummary(): String = when (connection) {
+    WatchState.Connection.OFF -> "연결 안 됨"
+    WatchState.Connection.CONNECTING -> connectionMessage.ifEmpty { "연결 중…" }
+    WatchState.Connection.CONNECTED -> "${carName ?: "로봇카"} 연결됨"
+    WatchState.Connection.ERROR -> "끊김: $connectionMessage"
 }
 
 /**
@@ -113,14 +119,6 @@ fun DemoState.connectionSummary(): String = when (connection) {
  * @property test 개발자 모드 "빛 신호 테스트"인가 (로봇카에 명령을 보내지 않는다)
  */
 data class BeaconUi(val bright: Boolean, val test: Boolean)
-
-/** 낙상 알림 화면에 보여줄 상태 */
-data class FallUi(val phase: Phase, val secondsLeft: Int, val message: String) {
-    enum class Phase { ASKING, SENT, CONFIRMED, NOT_CONFIRMED, CANCELLED }
-}
-
-/** 펫 채팅 한 줄 (#113). [user]가 false면 펫(멍멍이)의 답장 */
-data class ChatLine(val user: Boolean, val text: String, val command: String?, val fromWatch: Boolean, val timeMs: Long = 0)
 
 /** 워치 채팅 🎤 받아쓰기 단계 */
 enum class VoicePhase { IDLE, RECORDING, TRANSCRIBING, CONFIRM }

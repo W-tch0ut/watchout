@@ -1,6 +1,6 @@
 // 폰에서 시작한 제스처 등록을 워치에서 진행한다 (폰 버튼 → 워치 카운트다운·녹화 → 모양 저장).
 // 단계가 바뀔 때마다 폰에 알리고(WatchLink.MSG_REG_STATE), 화면은 RemoteRegOverlay가 그린다.
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.Context
 import android.util.Log
@@ -54,8 +54,8 @@ object RemoteRegistrar {
                 RegAction.CANCEL -> finish(app, RegState(RegPhase.CANCELLED, name, shapes.size, message = "취소했어요"))
                 RegAction.DELETE -> {
                     CustomGestureStore(app).delete(req.id ?: return@launch)
-                    DemoState.gesturesVersion++
-                    DemoState.log("🗑 제스처 삭제 (폰)")
+                    WatchState.gesturesVersion++
+                    WatchState.log("🗑 제스처 삭제 (폰)")
                     PhoneLink.publishGestures(app)
                 }
             }
@@ -69,7 +69,7 @@ object RemoteRegistrar {
         this.name = name
         this.command = command
         shapes.clear()
-        DemoState.setRegistering(this, true) // 등록하는 동안 백그라운드 제스처 인식은 쉰다
+        WatchState.setRegistering(this, true) // 등록하는 동안 백그라운드 제스처 인식은 쉰다
         capture = GestureCapture(app).also { it.start() }
         report(app, RegState(RegPhase.READY, name, 0, message = "폰에서 '시연'을 누르세요"))
         Haptics.pulse(app, longArrayOf(0, 120))
@@ -107,8 +107,8 @@ object RemoteRegistrar {
         if (shapes.size < WatchLink.MIN_SAMPLES || job?.isActive == true) return
         val gesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, shapes.toList())
         CustomGestureStore(app).add(gesture)
-        DemoState.gesturesVersion++
-        DemoState.log("✋ '$name' 등록 (폰)")
+        WatchState.gesturesVersion++
+        WatchState.log("✋ '$name' 등록 (폰)")
         PhoneLink.publishGestures(app)
         finish(app, RegState(RegPhase.SAVED, name, shapes.size, message = "등록했어요!"))
     }
@@ -121,7 +121,7 @@ object RemoteRegistrar {
         // 결과를 잠깐 보여주고 화면에서 내린다
         scope.launch {
             delay(RESULT_SHOW_MS)
-            if (DemoState.remoteReg == last) DemoState.remoteReg = null
+            if (WatchState.remoteReg == last) WatchState.remoteReg = null
         }
     }
 
@@ -130,11 +130,11 @@ object RemoteRegistrar {
     private fun stopSensors() {
         capture?.stop()
         capture = null
-        DemoState.setRegistering(this, false)
+        WatchState.setRegistering(this, false)
     }
 
     private fun report(app: Context, state: RegState) {
-        DemoState.remoteReg = state
+        WatchState.remoteReg = state
         PhoneLink.sendToPhone(app, WatchLink.MSG_REG_STATE, WatchLink.regState(state))
     }
 }

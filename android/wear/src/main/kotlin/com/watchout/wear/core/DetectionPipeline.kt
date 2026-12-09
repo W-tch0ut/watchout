@@ -1,18 +1,16 @@
 // 감지 서비스의 센서 쪽 (전용 스레드, #113). 센서 값마다 낙상 의심(FallDetector), 보러 오기(JoltDetector),
 // "괜찮으세요?" 중 손목 두 번 돌리기(WristTwistDetector), 내 제스처 비교(DtwMatcher)를 하고 결과를 메인 스레드로 알린다.
 // 개발자 모드에서는 기준값 맞추기용 요약을 logcat에 남긴다 (원본 값은 남기지 않음, #141).
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
-import androidx.core.content.ContextCompat
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallDetector
@@ -34,7 +32,9 @@ import com.watchout.wear.SensorStreamer
  * 알아낸 일은 [Listener]로 알리고, 그 호출은 늘 메인 스레드에서 한다.
  *
  * - 낙상 의심([FallDetector]) → [Listener.onFallSuspected]
- * - "보러 오기"([JoltDetector]: 충격 뒤 15초 가만히, 또는 기압계로 크게 내려감) → 그때 낙상 처리 중이 아니면 [Listener.onJolt]
+ * - "보러 오기"([JoltDetector]: 충격 뒤 15초 가만히, 또는 기압계로 크게 내려감) → [Listener.onJolt]
+ *   (낙상 화면이 떠 있으면 부를지 말지는 낙상 흐름([FallFlow]·FallCoordinator)이 정한다)
+ * - "괜찮으세요?"를 묻는 중인지·낙상 화면이 떠 있는지는 [fall]로 본다 (메인 전용 화면 상태를 센서 스레드에서 읽지 않는다, #215)
  * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture].
  *   [DetectionSettings.gestureScreenOnly]이면 화면이 켜져 있을 때(손목을 들어 화면을 볼 때)만 비교한다
  *
@@ -43,13 +43,14 @@ import com.watchout.wear.SensorStreamer
 class DetectionPipeline(
     private val context: Context,
     private val settings: DetectionSettings,
+    private val fall: FallGate,
     private val listener: Listener,
 ) {
     interface Listener {
         /** 낙상 의심 (충격 크기 g) */
         fun onFallSuspected(impactG: Float)
 
-        /** 로봇카가 조용히 보러 와야 할 때 (낙상 처리 중이 아닐 때만) */
+        /** 로봇카가 조용히 보러 와야 할 때 */
         fun onJolt(jolt: JoltDetector.Jolt)
 
         /** 내 제스처를 알아들었을 때 */
@@ -132,11 +133,7 @@ class DetectionPipeline(
         val h = Handler(thread.looper)
         sensorHandler = h
         screenOn = power.isInteractive
-        val screenFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-        }
-        ContextCompat.registerReceiver(context, screenReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ScreenEvents.register(context, screenReceiver, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF)
         streamer.start(
             onPressure = { t, hPa ->
                 height.onPressure(t, hPa)
@@ -156,7 +153,7 @@ class DetectionPipeline(
     fun stop() {
         if (running) {
             streamer.stop()
-            runCatching { context.unregisterReceiver(screenReceiver) }
+            ScreenEvents.unregister(context, screenReceiver)
         }
         sensorThread?.quitSafely()
         sensorThread = null
@@ -208,14 +205,14 @@ class DetectionPipeline(
         val r = fallModel?.onSample(s.normalizedFor(hand)) ?: return
         val line = "모델 %.2f (%.1fg)%s".format(r.score.score, r.impactG, if (r.flagged) " 낙상 같음" else "")
         Log.i("WatchOutModel", line)
-        if (settings.devMode) postMain { DemoState.log("· 🧠 $line") }
+        if (settings.devMode) postMain { WatchState.log("· 🧠 $line") }
         if (r.flagged && settings.fallModelOn) joltDetector.fromModel(s.timestampMs, r.impactG)?.let(::lookIn)
     }
 
-    /** "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다. 낙상 처리 중이면 그쪽이 맡는다 */
+    /** "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다. 낙상 처리 중이면 낙상 흐름이 그쪽에 맡긴다 */
     private fun lookIn(jolt: JoltDetector.Jolt) {
         if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 %s %.1fg".format(jolt.reason, jolt.impactG))
-        postMain { if (DemoState.fall == null) listener.onJolt(jolt) }
+        postMain { listener.onJolt(jolt) }
     }
 
     /**
@@ -231,14 +228,14 @@ class DetectionPipeline(
                 val drop = height.lastMs?.let { height.dropSince(at, it) }
                 val line = "$sum 높이↓=" + (drop?.let { "%.2fm".format(it) } ?: "?")
                 Log.i("WatchOutImpact", line)
-                if (settings.devMode) postMain { DemoState.log("· 충격 $line") }
+                if (settings.devMode) postMain { WatchState.log("· 충격 $line") }
             }, PROBE_HEIGHT_DELAY_MS)
         }
     }
 
     /** "괜찮으세요?"를 묻는 동안만 손목 두 번 돌리기를 본다 (#141) */
     private fun checkTwist(s: SensorSample) {
-        if (DemoState.fall?.phase == FallUi.Phase.ASKING) {
+        if (fall.asking) {
             if (twist.onSample(s)) {
                 if (settings.devMode) Log.i("WatchOutTwist", "두 번 돌리기 완료")
                 postMain { listener.onTwistDismiss() }
@@ -250,11 +247,11 @@ class DetectionPipeline(
 
     /** 동작 하나가 끝날 때마다 "내 제스처"와 비교한다. 등록 중·낙상 처리 중에는 쉰다 */
     private fun matchGesture(s: SensorSample) {
-        if (DemoState.registering || DemoState.fall != null) return
+        if (WatchState.registering || fall.busy) return
         val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
-        if (gesturesVersion != DemoState.gesturesVersion) {
+        if (gesturesVersion != WatchState.gesturesVersion) {
             gestures = CustomGestureStore(context).load()
-            gesturesVersion = DemoState.gesturesVersion
+            gesturesVersion = WatchState.gesturesVersion
         }
         if (gestures.isEmpty()) return
         // 손목을 들어 화면을 볼 때만 제스처를 받는다 (삼성 손 제스처처럼). 평소 손짓으로 로봇카를 잘못 부르는 일을 줄인다.
@@ -277,7 +274,7 @@ class DetectionPipeline(
             val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f".format(DtwMatcher.peakPpg(shape))
             DtwMatcher.explain(shape, gestures, slack)?.let {
                 Log.i("WatchOutGesture", "$it $ppg")
-                postMain { DemoState.log("· $it $ppg") }
+                postMain { WatchState.log("· $it $ppg") }
             }
         }
         val hit = DtwMatcher.match(shape, gestures, slack) ?: return
