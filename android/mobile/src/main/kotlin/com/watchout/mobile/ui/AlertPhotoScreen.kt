@@ -35,7 +35,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.watchout.mobile.alert.AlertFormat
-import com.watchout.mobile.alert.AlertSource
 import com.watchout.mobile.family.FamilyAlert
 
 /**
@@ -65,10 +64,10 @@ fun AlertPhotoScreen(item: FamilyAlert, name: String, onClose: () -> Unit) {
             TextButton(onClick = onClose) { Text("← 알림으로", color = Color.White) }
         }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val test = if (a.source == AlertSource.TEST) " [테스트]" else "" // 카드와 같게
-            Text("🚨 ${name}님 쓰러짐 확인$test", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            // 제목·한 줄은 알림 카드와 같은 글 (AlertFormat, [테스트]·확인 못 한 낙상 의심 #224 포함)
+            Text(AlertFormat.title(name, a.source), color = Color.White, style = MaterialTheme.typography.titleMedium)
             Text(
-                "${AlertFormat.time(a.createdAtMillis)} · ${AlertFormat.moving(a.moving)}",
+                AlertFormat.detail(a),
                 color = Color.White.copy(alpha = 0.8f),
                 style = MaterialTheme.typography.bodySmall,
             )
