@@ -1,4 +1,4 @@
-# 폰 앱 보호자 연결·응급 알림·문자·푸시 (#50, #78, #77)
+# 폰 앱 보호자 연결·응급 알림·문자·푸시 (#50, #78, #77, #217)
 
 환자(본인 모드)와 보호자(보호자 모드)를 **초대 코드**로 연결한다. 코드는 환자 폰 화면에만 뜨고, 환자가 보호자에게 직접 알려 준다(문자로 보내지 않는다, #114).
 응급 상황이 확정되면 연결된 보호자 앱에 알림(시각·쓰러짐·움직임·사진)이 뜨고,
@@ -6,6 +6,7 @@
 
 - 코드: `android/mobile` — `link/`(연결), `alert/`(알림), `sms/`(문자), `patient/`(환자 쪽 두뇌), `family/`(보호자 쪽 두뇌)
 - 보안 규칙: `firebase/firestore.rules`
+- 초대 코드 만들기·쓰기: 서버 함수 `createInvite`·`redeemInvite` (`firebase/functions/invite.js`, #217)
 - 설계: `docs/uml/mobile-guardian.puml` (클래스 구조, 연결 흐름, 응급 알림 흐름)
 - 로그인·연락처·모드는 [mobile-login.md](mobile-login.md)
 
@@ -16,6 +17,7 @@
    - 문자는 보내지 않는다. 문자는 응급 알림에만 쓴다 (#114).
 3. **보호자 폰** — 보호자 모드 → **[초대 코드 입력]** → 코드 입력 → "○○님과 연결됐어요".
    - 코드는 **10분** 동안, **한 번만** 쓸 수 있다.
+   - 틀린 코드(없거나 만료)를 **10분에 5번** 넣으면 "틀린 코드를 너무 많이 넣었어요. 10분 뒤에 다시 해 주세요."가 뜨고 그동안은 맞는 코드도 받지 않는다 (#217).
    - 환자 폰 연락처에 "✅ 보호자 앱 연결됨"이 뜬다.
 4. **환자 폰** — **[테스트 응급 알림 보내기]** → 확인 창 → [보내기]
    - 보호자 앱 "받은 알림"에 바로 뜬다: 시각, 쓰러짐 확인, 움직임 있음/없음, 테스트 사진, 119 시뮬레이션 표시
@@ -48,9 +50,11 @@
 
 | 위치 | 필드 | 설명 |
 |---|---|---|
-| `invites/{6자리 코드}` | `patientUid`, `patientName`, `guardianId`, `createdAt` | 초대 코드. 10분 유효, 연결하면 지운다. 새 코드를 만들 때 내 **만료된** 코드도 지운다 (#78) |
-| `users/{환자}/links/{보호자 uid}` | `guardianId`, `guardianName`, `inviteCode`, `linkedAt` | "이 보호자는 내 알림을 봐도 돼요" 허락증 |
+| `invites/{6자리 코드}` | `patientUid`, `patientName`, `guardianId`, `createdAt` | 초대 코드. 서버 함수만 만든다(#217). 10분 유효, 연결하면 지운다. 새 코드를 만들 때 내 **만료된** 코드와 같은 보호자 앞 예전 코드도 지운다 (#78·#138) |
+| `users/{환자}/links/{보호자 uid}` | `guardianId`, `guardianName`, `inviteCode`, `linkedAt` | "이 보호자는 내 알림을 봐도 돼요" 허락증. 서버 함수 `redeemInvite`만 만든다 |
 | `users/{보호자}/patients/{환자 uid}` | `name`, `linkedAt` | 보호자 화면의 "연결된 가족" 목록 |
+| `usage/{uid}` | `day`(한국 날짜), `petChat`, `transcribe`, `createInvite`, `redeemInvite` | 서버 함수 하루 사용 횟수 (#217). 서버만 읽고 쓴다 |
+| `inviteAttempts/{uid}` | `failures`, `windowStartMs` | 틀린 초대 코드 횟수 (#217). 서버만 읽고 쓴다 |
 | `users/{uid}/pushTokens/{토큰}` | `token`, `platform`(`android`), `updatedAt` | 이 폰의 푸시 주소 (#77). 본인만 쓰고 지운다 |
 | `users/{환자}/alerts/{자동 ID}` | `kind`(`fall`), `source`(`test`/`robot`/`unchecked`), `moving`, `call119`(`simulated`), `photo`(선택, JPEG ≤ 500KB), `createdAt` | 응급 알림 |
 | | `ackedBy`, `ackedByName`, `ackedAt` | 처음 [확인했어요]를 누른 보호자 |
@@ -62,17 +66,30 @@
 
 | 누가 | 무엇을 |
 |---|---|
-| 환자 본인 | 초대 코드 만들기(내 연락처 앞으로만), 연결 끊기, 알림 만들기·읽기 |
-| 코드를 아는 사람 | 그 코드 하나만 읽기(목록 조회 금지) → 10분 안에 연결 |
+| 환자 본인 | 내가 만든 초대 코드 읽기·지우기, 연결 끊기, 알림 만들기·읽기 |
+| 서버 함수 (관리자 권한) | 초대 코드 만들기(내 연락처 앞으로만)·쓰기, 연결 문서 만들기, 하루 횟수·틀린 코드 세기 |
+| 코드를 아는 사람 | 서버 함수 `redeemInvite`에 코드를 넣어 연결 (폰이 코드 문서를 직접 읽지 못한다) |
 | 연결된 보호자 | 그 환자의 알림 읽기, [확인했어요] 필드만 한 번 쓰기, 연결 끊기 |
 | 그 밖의 사람 | 아무것도 못 함 |
 
 - 만든 시각은 **서버 시각**으로 검사한다. 폰 시계를 바꿔도 만료를 피할 수 없다.
 - 환자가 연결을 끊거나 연락처를 지우면, 그 보호자는 즉시 알림을 못 읽는다 (보호자 화면에 "가족이 연결을 끊었어요").
-- 코드가 6자리라 이론상 맞혀 볼 수 있다. 10분 제한과 1회 사용으로 위험을 줄였다. 실제 서비스라면 시도 횟수 제한(서버 기능)이 필요하다.
+- 코드가 6자리라 이론상 맞혀 볼 수 있다. 그래서 (#217) 폰은 초대 코드를 읽거나 만들 수 없고(있는지도 알 수 없다), 서버 함수가 사용자마다 틀린 코드를 **10분에 5번**, 넣기를 **하루 30번**까지만 받는다. 10분 제한과 1회 사용도 그대로다.
+- 남은 한계: 계정을 여러 개 만들면 횟수가 늘어난다. **App Check**(진짜 우리 앱에서 온 요청만 받기)를 켜면 더 막을 수 있다. 콘솔에서 Play Integrity 등록이 필요해 아직 켜지 않았다(나중에 할 일).
 
-⚠️ **규칙 파일이 바뀌었다.** Firebase 콘솔 → Firestore → 규칙 탭에 `firebase/firestore.rules` **전체를 다시 붙여넣고 게시**해야 한다.
+⚠️ **규칙 파일이 바뀌었다.** Firebase 콘솔 → Firestore → 규칙 탭에 `firebase/firestore.rules` **전체를 다시 붙여넣고 게시**해야 한다(또는 `firebase deploy --only firestore:rules`).
 안 하면 초대·연결·알림이 "권한 없음"으로 실패한다.
+
+### 초대 코드를 서버로 옮길 때 배포 순서 (#217)
+
+순서를 바꾸면 그동안 초대·연결이 안 된다.
+
+1. **서버 함수 먼저**: `firebase deploy --only functions --project watchout-fa6fa` (`createInvite`·`redeemInvite`가 새로 생기고, `petChat`·`transcribe`에 하루 횟수가 붙는다). 이때 옛 규칙은 그대로라 옛 앱도 계속 된다.
+2. **새 폰 앱**을 환자·보호자 폰 모두에 설치한다 (`android/`에서 `.\gradlew :mobile:installDebug`). 새 앱은 서버 함수로 초대한다.
+3. **규칙 게시**: `firebase deploy --only firestore:rules --project watchout-fa6fa` (또는 콘솔에 붙여넣기).
+   - 이때부터 **옛 앱은 초대 코드 만들기·넣기가 "권한 없음"으로 실패한다**(폰이 직접 읽고 쓰던 길을 닫았기 때문). 이미 연결된 보호자·알림·푸시는 그대로 된다.
+
+하루 횟수: `petChat` 300 · `transcribe` 100 · `createInvite`·`redeemInvite` 각 30 (`firebase/functions/usage.js`). 넘으면 앱에 "오늘은 … 많이 했어요. 내일 다시 …"가 뜬다.
 
 ## 4. 문자 (SEND_SMS)
 
@@ -92,7 +109,7 @@
 |---|---|---|
 | 받는 쪽 (폰 앱) | `android/mobile/.../push/` | ✅ 구현. 로그인하면 토큰 저장, 로그아웃 전에 삭제, 푸시를 받으면 알림창에 표시 |
 | 보안 규칙 | `firebase/firestore.rules` `pushTokens` | ✅ 본인만 쓰기·삭제. **콘솔에 다시 게시해야 한다** |
-| 보내는 쪽 (서버) | `firebase/functions/` (Cloud Function `sendFallPush`) | ⏸ 코드만 있음. **Blaze 요금제에서만 배포 가능**해서 아직 배포하지 않았다 |
+| 보내는 쪽 (서버) | `firebase/functions/` (Cloud Function `sendFallPush`) | ✅ 2026-12-08 배포 (Blaze 요금제) |
 
 - 왜 서버가 보내나: 푸시를 보내려면 관리자 키가 필요하다. 환자 폰 앱에 넣으면 앱을 뜯어서 훔칠 수 있다. Cloud Function은 Firebase 안에서 관리자 권한으로 돌아서 키를 둘 필요가 없다.
 - 푸시에는 이름·움직임 여부만 넣는다. **사진과 진단은 넣지 않는다.** 로그에는 보낸 개수만 남긴다.

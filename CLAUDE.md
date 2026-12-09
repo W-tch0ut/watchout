@@ -187,6 +187,10 @@
   - 녹음 원본은 폰·워치·서버 어디에도 파일로 저장하지 않고, 로그에 남기지 않는다. 서버는 받아쓴 글자만 돌려준다.
   - 좁은 예외 (#215): 폰·워치의 녹음기(`MediaRecorder`)는 압축한 녹음을 파일로만 쓸 수 있어서(워치 → 폰 메시지는 약 100KB까지라 압축이 필요), 녹음하는 동안만 **앱 전용 캐시 폴더 안에 녹음마다 다른 이름의 임시 파일**을 둔다. 읽어서 보낸 바로 뒤나 녹음이 실패·취소됐을 때 지우고, 앱이 녹음 중에 죽어 남은 파일은 다음 녹음 전에 지운다. 이 파일은 어디에도 올리지 않으며, 녹음은 위의 받아쓰기(`transcribe`) 길로만 나간다.
   - 펫 채팅 글은 서버 함수 `petChat`을 거쳐 OpenAI로 간다. OpenAI 키는 Secret Manager `OPENAI_API_KEY`에만 두고 코드·채팅에 적지 않는다.
+  - 앞 대화(`history`)는 앱이 보낸 값이라 믿지 않는다: 줄마다 한 줄로 정리·길이 자르기(펫 줄 120자), AI의 지난 답(assistant)이 아니라 """로 묶은 참고 글 하나로 넣고 그 안의 지시는 따르지 않게 한다 (#217, `petChat.js`)
+- **서버 함수 하루 횟수** (#217, `firebase/functions/usage.js` `DAILY_LIMITS`): 사용자(uid)마다 한국 날짜 하루에 `petChat` **300**번, `transcribe` **100**번, `createInvite`·`redeemInvite` 각 **30**번. 넘으면 `resource-exhausted` + 한국어 안내(앱은 그 말을 그대로 보여 준다). 횟수는 Firestore `usage/{uid}`에 서버만 쓴다(규칙 없음 = 앱은 못 읽고 못 씀). 로그에는 uid를 남기지 않는다
+- **초대 코드는 서버만 만들고 쓴다** (#217, `createInvite`·`redeemInvite`, `firebase/functions/invite.js`): 폰은 `invites`를 만들 수 없고 자기가 만든 코드만 읽고 지운다(남의 코드는 있는지도 알 수 없다). 연결 문서(`links`·`patients`)도 서버만 만든다. 틀린 코드(없음·만료)는 사용자마다 처음 틀린 때부터 **10분**에 **5번**까지(`inviteAttempts/{uid}`, 서버만 씀), 넘으면 맞는 코드도 받지 않는다
+- **나중에 할 일**: App Check(진짜 우리 앱에서 온 요청만 받기)는 콘솔에서 Play Integrity를 등록해야 해서 아직 켜지 않았다. 켜면 `onCall` 옵션에 `enforceAppCheck: true`를 넣는다 (#217). 그 전까지는 로그인 + uid별 횟수로 막는다(계정을 여러 개 만들면 횟수가 늘어나는 한계가 있다)
 - 보호자 연락처는 Firestore `users/{uid}/guardians`에 저장한다. 서버 저장 암호화(Firestore 기본)와 HTTPS 전송을 쓰고, 보안 규칙(`firebase/firestore.rules`)으로 **본인만** 읽고 쓰게 한다.
   - 폰 안의 키(Android Keystore)로 한 번 더 암호화하지 않는다. 그러면 응급 알림을 보내는 서버(#50)가 번호를 읽을 수 없기 때문이다.
   - 연락처를 로그에 출력하지 않는다.

@@ -5,7 +5,12 @@
  * - sendFallPush (#77): 응급 알림 문서가 생기면 연결된 보호자 폰들로 푸시
  * - petChat, transcribe (#113, #118): 펫 채팅 해석·음성 받아쓰기 (OpenAI)
  * - wakePatientForGuardianChat (#113): 보호자 질문이 오면 환자 폰 깨우기
- * Firebase 없이 도는 순수 로직은 각 파일(fallPush.js, petChat.js …)에 두고 테스트한다.
+ * - createInvite, redeemInvite (#217): 초대 코드 만들기·쓰기 (틀린 코드는 사용자마다 10분에 5번까지)
+ * petChat·transcribe·createInvite·redeemInvite는 사용자(uid)마다 하루 횟수를 센다 (usage.js, #217).
+ * Firebase 없이 도는 순수 로직은 각 파일(fallPush.js, petChat.js, invite.js, usage.js …)에 두고 테스트한다.
+ *
+ * 나중에 할 일 (#217): App Check(진짜 우리 앱에서 온 요청만 받기)는 콘솔 설정이 필요해 아직 켜지 않았다.
+ * 켜면 onCall 옵션에 enforceAppCheck: true를 넣는다. 그 전까지는 로그인 + uid별 횟수로 막는다.
  *
  * 왜 서버가 보내나: 푸시를 보내려면 관리자 키가 필요하다. 이 키를 환자 폰 앱에 넣으면 앱을 뜯어서 훔칠 수 있다.
  * Cloud Functions는 Firebase 안에서 관리자 권한으로 돌기 때문에 키를 어디에도 둘 필요가 없다.
@@ -16,12 +21,14 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
-const { getFirestore } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { buildMessages, deadTokens, failureCodes } = require("./fallPush");
 const { cleanRequest, buildInput, parseReply, REPLY_SCHEMA } = require("./petChat");
 const { cleanAudio, cleanText, HINT } = require("./transcribe");
 const { buildWakeMessages } = require("./guardianChatWake");
+const invite = require("./invite");
+const { nextUsage, LIMIT_MESSAGES } = require("./usage");
 
 initializeApp();
 
@@ -54,6 +61,32 @@ async function sendAndPrune(messages, tokenRef, label) {
   const batch = getFirestore().batch();
   dead.forEach((token) => batch.delete(tokenRef(token)));
   await batch.commit();
+}
+
+/** 로그인한 사용자 uid. 로그인하지 않았으면 거절 (onCall이 Firebase 로그인 토큰을 확인한다) */
+function requireUid(request) {
+  if (!request.auth?.uid) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+  return request.auth.uid;
+}
+
+/**
+ * 오늘 [fn]을 한 번 더 써도 되면 1 올리고, 하루 한도를 넘었으면 resource-exhausted (#217).
+ * usage/{uid}는 보안 규칙에 없어서 앱은 읽지도 쓰지도 못한다. 트랜잭션이라 동시에 불러도 정확히 센다.
+ * 로그에는 함수 이름과 한도만 남긴다 (uid는 남기지 않는다).
+ */
+async function takeQuota(uid, fn) {
+  const db = getFirestore();
+  const ref = db.collection("usage").doc(uid);
+  const r = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const next = nextUsage(snap.exists ? snap.data() : undefined, fn, Date.now());
+    if (next.allowed) tx.set(ref, next.data); // 날이 바뀌었으면 지난 날 칸을 지우려고 통째로 쓴다
+    return next;
+  });
+  if (!r.allowed) {
+    logger.warn("daily limit reached", { fn, limit: r.limit });
+    throw new HttpsError("resource-exhausted", LIMIT_MESSAGES[fn], { reason: "daily_limit" });
+  }
 }
 
 /** OpenAI 연결 (키는 Secret Manager에서만 읽는다) */
@@ -122,13 +155,14 @@ exports.sendFallPush = onDocumentCreated(
 exports.petChat = onCall(
   { region: REGION, secrets: [OPENAI_API_KEY], timeoutSeconds: 20, maxInstances: 3 },
   async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+    const uid = requireUid(request);
     let req;
     try {
       req = cleanRequest(request.data);
     } catch (e) {
       throw new HttpsError("invalid-argument", e.message);
     }
+    await takeQuota(uid, "petChat"); // 하루 300번 (#217)
     const { client } = openai();
     try {
       const response = await client.responses.create({
@@ -154,13 +188,14 @@ exports.petChat = onCall(
 exports.transcribe = onCall(
   { region: REGION, secrets: [OPENAI_API_KEY], timeoutSeconds: 30, maxInstances: 3 },
   async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요해요");
+    const uid = requireUid(request);
     let audio;
     try {
       audio = cleanAudio(request.data);
     } catch (e) {
       throw new HttpsError("invalid-argument", e.message);
     }
+    await takeQuota(uid, "transcribe"); // 하루 100번 (#217)
     const { OpenAI, client } = openai();
     try {
       const result = await client.audio.transcriptions.create({
@@ -196,3 +231,113 @@ exports.wakePatientForGuardianChat = onDocumentCreated(
     await sendAndPrune(messages, (token) => tokensCol.doc(token), "guardian chat wake");
   },
 );
+
+// ── 환자 ↔ 보호자 초대 코드 (#50, #138, #217) ─────────────
+// 전에는 폰이 invites/{코드}를 직접 읽고 연결 문서를 썼다. 그러면 로그인한 누구나 코드를 하나씩 맞혀 볼 수 있어서
+// 만들기·쓰기를 모두 서버로 옮기고, 보안 규칙에서 폰의 invites 읽기·만들기와 links·patients 만들기를 닫았다.
+// 문서 위치와 필드는 전과 같다 (보호자 화면·응급 알림 규칙·푸시가 그대로 돈다).
+// 로그에는 코드·이름·uid를 남기지 않는다 (결과 종류만).
+
+/** 서버 시각(Timestamp) → ms. 없으면 undefined (만료로 본다) */
+const toMillis = (ts) => (typeof ts?.toMillis === "function" ? ts.toMillis() : undefined);
+
+// 환자: { guardianId, patientName } → { code }. 내 보호자 연락처 앞으로만 만들 수 있다
+exports.createInvite = onCall({ region: REGION, timeoutSeconds: 20, maxInstances: 3 }, async (request) => {
+  const uid = requireUid(request);
+  let req;
+  try {
+    req = invite.cleanCreateRequest(request.data);
+  } catch (e) {
+    throw new HttpsError("invalid-argument", e.message);
+  }
+  const db = getFirestore();
+  const guardian = await db.collection("users").doc(uid).collection("guardians").doc(req.guardianId).get();
+  if (!guardian.exists) throw new HttpsError("not-found", "보호자 연락처를 찾지 못했어요", { reason: "no_guardian" });
+  await takeQuota(uid, "createInvite");
+
+  // 만료된 코드와 같은 보호자에게 전에 만든 코드는 지운다 (#78, #138)
+  const invites = db.collection("invites");
+  const mine = await invites.where("patientUid", "==", uid).get();
+  const stale = invite.staleInvites(
+    mine.docs.map((d) => ({ code: d.id, guardianId: d.get("guardianId"), createdAtMs: toMillis(d.get("createdAt")) })),
+    req.guardianId,
+    Date.now(),
+  );
+  if (stale.length > 0) {
+    const batch = db.batch();
+    stale.forEach((code) => batch.delete(invites.doc(code)));
+    await batch.commit();
+  }
+
+  // 6자리라 다른 환자의 코드와 겹칠 수 있다 → create()는 이미 있으면 실패하니 새 코드로 다시
+  for (let i = 0; i < invite.CREATE_TRIES; i++) {
+    const code = invite.generateCode();
+    try {
+      await invites.doc(code).create({
+        patientUid: uid,
+        patientName: req.patientName,
+        guardianId: req.guardianId,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      logger.info("invite created", { tries: i + 1, cleaned: stale.length });
+      return { code };
+    } catch (e) {
+      if (e?.code === 6 || e?.code === "already-exists") continue; // gRPC ALREADY_EXISTS
+      logger.error("invite create failed", { code: e?.code });
+      throw new HttpsError("unavailable", "초대 코드를 만들지 못했어요. 다시 시도해 주세요");
+    }
+  }
+  throw new HttpsError("unavailable", "초대 코드를 만들지 못했어요. 다시 시도해 주세요");
+});
+
+// 보호자: { code, guardianName } → { patientUid, patientName }.
+// 한 트랜잭션에서: 막혀 있나 → 코드 검사 → (틀리면 inviteAttempts/{uid}에 세기) / (맞으면 연결 두 문서 쓰고 코드 지우기)
+exports.redeemInvite = onCall({ region: REGION, timeoutSeconds: 20, maxInstances: 3 }, async (request) => {
+  const uid = requireUid(request);
+  let req;
+  try {
+    req = invite.cleanRedeemRequest(request.data);
+  } catch (e) {
+    throw new HttpsError("invalid-argument", e.message);
+  }
+  await takeQuota(uid, "redeemInvite");
+
+  const db = getFirestore();
+  // 틀린 시도 기록: 앱은 못 읽고 못 쓴다 (보안 규칙에 없음)
+  const attemptsRef = db.collection("inviteAttempts").doc(uid);
+  const inviteRef = db.collection("invites").doc(req.code);
+  const result = await db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const [attemptsSnap, inviteSnap] = await Promise.all([tx.get(attemptsRef), tx.get(inviteRef)]);
+    const attempts = attemptsSnap.exists ? attemptsSnap.data() : null;
+    // 막혀 있으면 맞는 코드라도 받지 않는다 (아니면 막힌 동안에도 계속 맞혀 볼 수 있다)
+    if (invite.isLocked(attempts, now)) return { reason: invite.REASON.tooMany };
+
+    const data = inviteSnap.exists ? inviteSnap.data() : null;
+    const inv = data && { ...data, createdAtMs: toMillis(data.createdAt) };
+    const reason = invite.checkInvite(inv, uid, now);
+    if (reason) {
+      if (invite.countsAsFailure(reason)) tx.set(attemptsRef, invite.recordFailure(attempts, now));
+      if (reason === invite.REASON.expired) tx.delete(inviteRef); // 지난 코드는 정리
+      return { reason };
+    }
+    const docs = invite.buildLinkDocs({
+      invite: inv,
+      code: req.code,
+      guardianName: req.guardianName,
+      serverTime: FieldValue.serverTimestamp(),
+    });
+    tx.set(db.collection("users").doc(inv.patientUid).collection("links").doc(uid), docs.link);
+    tx.set(db.collection("users").doc(uid).collection("patients").doc(inv.patientUid), docs.patient);
+    tx.delete(inviteRef); // 한 번 쓴 코드는 바로 지운다 (#138)
+    return { patientUid: inv.patientUid, patientName: docs.patient.name };
+  });
+
+  if (result.reason) {
+    logger.info("invite redeem refused", { reason: result.reason });
+    const err = invite.REDEEM_ERRORS[result.reason];
+    throw new HttpsError(err.code, err.message, { reason: result.reason });
+  }
+  logger.info("invite redeemed");
+  return result;
+});

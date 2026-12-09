@@ -117,7 +117,7 @@
 | `auth/*` | 로그인·가입·재설정 (Firebase Auth, 구글) |
 | `profile/*` | 역할·이름·로봇카 정보 저장 |
 | `guardian/*` | 보호자 연락처 저장·검사·화면 두뇌 |
-| `link/*` · `patient/PatientViewModel.kt` · `family/GuardianHomeViewModel.kt` | 환자 ↔ 보호자 초대 코드·연결, 본인·보호자 쪽 두뇌 |
+| `link/*` · `patient/PatientViewModel.kt` · `family/GuardianHomeViewModel.kt` | 환자 ↔ 보호자 초대 코드·연결(만들기·쓰기는 서버 함수), 본인·보호자 쪽 두뇌 |
 | `chat/*` | 펫 채팅 대화방(`ChatRoom`, 화면은 `ChatHub`로 부름), 서버 함수 호출(`CloudCaller`), 보호자 질문 전달(`GuardianRelay` + 저장소 인터페이스), 기록 저장(`ChatCloudStore`), 🎤 녹음(앱 안 캐시 임시 파일, 끝나면 지움) |
 | `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
 | `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
@@ -136,8 +136,10 @@
 | `tools/gesture_gate/train_gate.py` | 제스처 문지기 학습·성적·내보내기 ([gesture-gate.md](gesture-gate.md)) |
 | `tools/tree_export.py` | 학습한 트리 모델 → 워치가 읽는 글자 형식 (두 학습이 같이 씀) |
 | `tools/make_home_marker_sheet.py` | 집 ArUco 마커 A4 PDF 만들기 |
-| `firebase/functions/index.js` | 서버 함수 4개 연결 |
+| `firebase/functions/index.js` | 서버 함수 6개 연결, uid별 하루 횟수(`takeQuota`) |
 | `firebase/functions/fallPush.js` | 보호자 응급 푸시 |
-| `firebase/functions/petChat.js` · `transcribe.js` | 펫 채팅 AI, 녹음 받아쓰기 (키는 Secret Manager) |
+| `firebase/functions/petChat.js` · `transcribe.js` | 펫 채팅 AI(앞 대화는 참고 글로만), 녹음 받아쓰기 (키는 Secret Manager) |
 | `firebase/functions/guardianChatWake.js` | 보호자 질문이 오면 환자 폰 깨우기 |
-| `firebase/firestore.rules` | 본인과 연결된 보호자만 읽고 쓰게 하는 규칙 |
+| `firebase/functions/invite.js` | 초대 코드 만들기·쓰기 검사, 틀린 코드 10분 5번 제한 (#217) |
+| `firebase/functions/usage.js` | 서버 함수 하루 횟수 (petChat 300 · transcribe 100 …, #217) |
+| `firebase/firestore.rules` | 본인과 연결된 보호자만 읽고 쓰게 하는 규칙. 초대·연결 문서는 서버만 만든다 |
