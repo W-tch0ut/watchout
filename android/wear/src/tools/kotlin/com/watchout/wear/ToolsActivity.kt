@@ -15,8 +15,8 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.watchout.gesture.Gesture
-import com.watchout.wear.demo.Beacon
-import com.watchout.wear.demo.DemoState
+import com.watchout.wear.core.Beacon
+import com.watchout.wear.core.WatchState
 import com.watchout.wear.ui.BeaconOverlay
 import com.watchout.wear.ui.CollectScreen
 import com.watchout.wear.ui.RecognizeScreen
@@ -66,7 +66,7 @@ class ToolsActivity : ComponentActivity() {
                         composable("samsung") { SamsungCollectScreen(tools()) }
                     }
                     // 빛 신호 테스트: 아무 데나 누르면 끈다 (로봇카에 보내는 것은 없다)
-                    DemoState.beacon?.let { beacon -> BeaconOverlay(beacon, onTap = { Beacon.stop(this@ToolsActivity) }) }
+                    WatchState.beacon?.let { beacon -> BeaconOverlay(beacon, onTap = { Beacon.stop(this@ToolsActivity) }) }
                 }
             }
         }

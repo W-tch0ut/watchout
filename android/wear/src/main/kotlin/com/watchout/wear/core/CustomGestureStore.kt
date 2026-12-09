@@ -1,6 +1,6 @@
 // 사용자가 등록한 "내 제스처"를 워치 안 파일(custom_gestures.json)에 저장한다.
 // 읽기·쓰기·추가·삭제, 폰 백업용 내보내기/불러오기(#110). 모양(템플릿)만 저장하고 센서 원본은 저장하지 않는다.
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.Context
 import com.watchout.gesture.CarCommand

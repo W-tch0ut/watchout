@@ -1,6 +1,6 @@
 ' 펫 채팅: 자연어로 로봇카에 명령 (#113)
 ' 코드: android/command/.../PetChat.kt·RobotCommand.kt, android/mobile/.../chat/*, car/WatchBridge.kt, ui/ChatScreen.kt,
-'       android/wear/.../ui/ChatScreens.kt, demo/PhoneLink.kt, firebase/functions/petChat.js, index.js(petChat)
+'       android/wear/.../ui/ChatScreens.kt, core/PhoneLink.kt, firebase/functions/petChat.js, index.js(petChat)
 @startuml pet-chat
 title 펫 채팅 구조 (#113)
 
@@ -60,6 +60,7 @@ package "mobile" {
         + toJson(m: ChatMessage): JSONObject
         + fromJson(o: JSONObject, fallbackTs: Long): ChatMessage
     }
+    note right of ChatCodec : 키(r·t·ts·c·w)는 WatchLink.chatFields·chatMessage 한 곳 (#215).\n워치도 WatchLink.parseChatList로 읽는다
     class CloudFunctions <<object>> {
         + REGION: String
         + call(name: String, request: Map<String, Any?>): Map<*, *>?

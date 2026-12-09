@@ -1,6 +1,6 @@
 // 로봇카 명령을 폰으로 보내는 한 길 (제스처·버튼·음성 공용, #42).
 // 보내기 → 화면 기록 → 빛 신호 켜기/끄기(#102)를 늘 같은 순서로 한다.
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.Context
 import com.watchout.gesture.CarCommand
@@ -30,7 +30,7 @@ object PhoneCommands {
      */
     fun send(context: Context, json: String, wireCmd: String?, logLine: String) {
         PhoneLink.sendToPhone(context, WatchLink.MSG_CMD, json)
-        if (isMainThread()) DemoState.log(logLine) else onMain { DemoState.log(logLine) }
+        if (isMainThread()) WatchState.log(logLine) else onMain { WatchState.log(logLine) }
         // "이리 와"면 화면을 깜빡여 로봇카가 나를 찾게 하고, 다른 명령이면 깜빡임을 끈다 (#102)
         Beacon.onCommandSent(context, wireCmd)
     }

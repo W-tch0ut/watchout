@@ -118,10 +118,10 @@ package "src/main (두 앱 공용, com.watchout.wear)" {
     }
 }
 
-package "com.watchout.wear.demo (src/main 공용. 자세한 구조: demo-watch-car.puml, watch-beacon.puml)" {
+package "com.watchout.wear.core (src/main 공용. 자세한 구조: demo-watch-car.puml, watch-beacon.puml)" {
     class Haptics <<object>>
     class Beacon <<object>>
-    class DemoState <<object>>
+    class WatchState <<object>>
 }
 
 package "com.watchout.wear.ui (src/main 공용)" {
@@ -149,8 +149,8 @@ ToolsActivity --> ToolsMenuScreen
 ToolsActivity --> ToolScreens
 ToolsActivity --> SamsungCollectScreen
 ToolsActivity --> Beacon : 💡 빛 신호 테스트 start(test=true) / 눌러서 stop
-ToolsActivity --> BeaconOverlay : DemoState.beacon 그리기
-Beacon --> DemoState : beacon 상태
+ToolsActivity --> BeaconOverlay : WatchState.beacon 그리기
+Beacon --> WatchState : beacon 상태
 ToolScreens --> GestureToolViewModel
 SamsungCollectScreen --> GestureToolViewModel
 GestureToolViewModel --> HandPref : 찬 손 읽기·저장 (도구 앱 저장소)

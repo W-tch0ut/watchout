@@ -19,12 +19,12 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.watchout.gesture.CarCommand
-import com.watchout.wear.demo.Beacon
-import com.watchout.wear.demo.DemoState
-import com.watchout.wear.demo.DemoViewModel
-import com.watchout.wear.demo.FallUi
-import com.watchout.wear.demo.PhoneLink
-import com.watchout.wear.demo.WatchOutService
+import com.watchout.gesture.FallCoordinator
+import com.watchout.wear.core.Beacon
+import com.watchout.wear.core.WatchState
+import com.watchout.wear.core.WatchViewModel
+import com.watchout.wear.core.PhoneLink
+import com.watchout.wear.core.WatchOutService
 import com.watchout.wear.ui.BeaconOverlay
 import com.watchout.wear.ui.CarScreen
 import com.watchout.wear.ui.ChatScreen
@@ -59,24 +59,24 @@ class MainActivity : ComponentActivity() {
     // Compose의 LaunchedEffect는 화면이 보이기 전에 늦게 돌 수 있어서 여기서 먼저 한다
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        showOverLockScreen(DemoState.fall?.phase == FallUi.Phase.ASKING)
+        showOverLockScreen(WatchState.fall?.phase == FallCoordinator.Phase.ASKING)
     }
 
     override fun onStart() {
         super.onStart()
-        showOverLockScreen(DemoState.fall?.phase == FallUi.Phase.ASKING)
+        showOverLockScreen(WatchState.fall?.phase == FallCoordinator.Phase.ASKING)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 낙상 알림의 전체 화면 팝업으로 열렸을 때, 첫 화면부터 잠금 화면 위에 보이게 (#138)
-        if (DemoState.fall?.phase == FallUi.Phase.ASKING) showOverLockScreen(true)
+        if (WatchState.fall?.phase == FallCoordinator.Phase.ASKING) showOverLockScreen(true)
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                val demo: DemoViewModel = viewModel()
+                val demo: WatchViewModel = viewModel()
                 val sensorsAvailable = remember { SensorStreamer.hasMotionSensors(this@MainActivity) }
                 // 화면이 다시 보일 때, 그리고 어디서든 제스처가 바뀌었을 때 목록을 파일에서 다시 읽는다
-                LifecycleResumeEffect(DemoState.gesturesVersion) {
+                LifecycleResumeEffect(WatchState.gesturesVersion) {
                     demo.refreshGestures()
                     onPauseOrDispose { }
                 }
@@ -106,13 +106,13 @@ class MainActivity : ComponentActivity() {
                         composable("gestures") { GesturesScreen(demo, onNew = { nav.navigate("gesture_new") }) }
                         composable("gesture_new") {
                             NewGestureScreen { name, _ ->
-                                val i = DemoViewModel.NAME_PRESETS.indexOfFirst { it.first == name }
+                                val i = WatchViewModel.NAME_PRESETS.indexOfFirst { it.first == name }
                                 nav.navigate("gesture_register/$i")
                             }
                         }
                         composable("gesture_register/{i}") { entry ->
                             val i = entry.arguments?.getString("i")?.toIntOrNull() ?: 0
-                            val (name, cmd) = DemoViewModel.NAME_PRESETS[i]
+                            val (name, cmd) = WatchViewModel.NAME_PRESETS[i]
                             RegisterGestureScreen(demo, name, cmd, onDone = { nav.popBackStack("gestures", false) })
                         }
                         composable("voice") { VoiceScreen(viewModel<VoiceViewModel>()) }
@@ -120,17 +120,17 @@ class MainActivity : ComponentActivity() {
                         composable("fall") { FallScreen(demo) }
                     }
                     // 폰에서 시작한 제스처 등록 (워치를 보라는 화면)
-                    DemoState.remoteReg?.let { RemoteRegOverlay(it) }
+                    WatchState.remoteReg?.let { RemoteRegOverlay(it) }
                     // 빛 신호: 누르면 끈다. 진짜 "이리 와"였으면 로봇카에도 멈춤을 보낸다 (찾기 그만)
-                    DemoState.beacon?.let { beacon ->
+                    WatchState.beacon?.let { beacon ->
                         BeaconOverlay(beacon, onTap = {
                             Beacon.stop(this@MainActivity)
                             if (!beacon.test) WatchOutService.send(this@MainActivity, CarCommand.STOP)
                         })
                     }
-                    DemoState.fall?.let { FallOverlay(it, onOk = demo::cancelFall) }
+                    WatchState.fall?.let { FallOverlay(it, onOk = demo::cancelFall) }
                     // "괜찮으세요?"를 묻는 동안: 잠금 화면 위에 보이고, 화면을 켜고, 꺼지지 않게 (#138)
-                    val asking = DemoState.fall?.phase == FallUi.Phase.ASKING
+                    val asking = WatchState.fall?.phase == FallCoordinator.Phase.ASKING
                     LaunchedEffect(asking) { showOverLockScreen(asking) }
                 }
             }
@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
     private fun showOverLockScreen(on: Boolean) {
         // 빛 신호가 깜빡이는 동안은 BeaconOverlay가 켠 "화면 켜짐 유지"를 지우지 않는다.
         // 손목을 내렸다 올리면 onStart가 다시 불리는데, 전에는 여기서 그 설정을 지워서 화면이 어두워졌다 (#211)
-        if (!on && DemoState.beacon != null) return
+        if (!on && WatchState.beacon != null) return
         setShowWhenLocked(on)
         setTurnScreenOn(on)
         if (on) {

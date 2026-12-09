@@ -1,11 +1,12 @@
 // 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 폰 버튼으로 삼성 알림과 같은 정보를 넣어
 // 그 뒤 흐름(보러 오기 → 응답 없으면 낙상 의심)을 5초 기다림으로 시험한다. 삼성 SOS는 나가지 않는다.
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.watchout.gesture.SamsungFallWatcher
+import com.watchout.wear.demo.SamsungFallListener
 
 /**
  * 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 폰 🚗 로봇카 탭 버튼이 [com.watchout.gesture.WatchLink.MSG_SAMSUNG_SIM]으로 부른다.
@@ -37,7 +38,7 @@ object SamsungFallSim {
         main.post {
             main.removeCallbacksAndMessages(null)
             val w = SamsungFallWatcher(waitMs = WAIT_MS)
-            DemoState.log("🧪 갤럭시 낙상 알림 흉내 (" + if (answerOk) "괜찮아요)" else "응답 없음 ${WAIT_MS / 1000}초)")
+            WatchState.log("🧪 갤럭시 낙상 알림 흉내 (" + if (answerOk) "괜찮아요)" else "응답 없음 ${WAIT_MS / 1000}초)")
             SamsungFallListener.act(app, w.onPosted(notice, System.currentTimeMillis()))
             if (answerOk) {
                 main.postDelayed({ SamsungFallListener.act(app, w.onRemoved(notice, System.currentTimeMillis(), byClick = false)) }, ANSWER_MS)

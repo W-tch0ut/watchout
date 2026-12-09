@@ -32,8 +32,8 @@ data class CarButtonGroup(val title: String, val buttons: List<CarButton>)
 object CarButtons {
     // ── 상수 ──
 
-    /** 버튼으로 보낸 명령의 `source` 값 (CLAUDE.md "명령 메시지 형식") */
-    const val SOURCE = "button"
+    /** 버튼으로 보낸 명령의 `source` 값 ([CarProtocol.SOURCE_BUTTON]와 같음) */
+    const val SOURCE = CarProtocol.SOURCE_BUTTON
 
     // ── 버튼 판 (새 명령은 여기에 버튼을 더한다) ──
 

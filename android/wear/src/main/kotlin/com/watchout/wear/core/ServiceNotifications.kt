@@ -1,5 +1,5 @@
 // 감지 서비스(WatchOutService)의 알림: 계속 떠 있는 "연결됨" 알림과 낙상 알림("괜찮아요" 버튼·전체 화면 팝업).
-package com.watchout.wear.demo
+package com.watchout.wear.core
 
 import android.app.Notification
 import android.app.NotificationChannel

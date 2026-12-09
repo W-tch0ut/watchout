@@ -1,6 +1,6 @@
 // 여러 워치 화면이 같이 쓰는 조각: 공용 색, 세로 목록 화면(ListScreen), 화면 켜짐 유지(KeepScreenOn),
 // 개발자 모드 제목(DevTitle, 7번 누르기), 심박 센서 권한 이름.
-// 화면별 코드는 MenuScreens·DemoScreens·FallScreens·ChatScreens·VoiceScreen에 있다.
+// 화면별 코드는 MenuScreens·HomeScreens·FallScreens·ChatScreens·VoiceScreen에 있다.
 // 도구 앱(src/tools, #180)의 ToolsMenuScreen·GestureToolScreens·SamsungCollectScreen도 이 조각을 같이 쓴다.
 package com.watchout.wear.ui
 

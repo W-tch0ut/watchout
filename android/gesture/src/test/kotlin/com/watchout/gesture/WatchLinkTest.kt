@@ -1,6 +1,8 @@
-// WatchLink·CarScanner 테스트: 폰 ↔ 워치 메시지 만들기·읽기, 빛 신호 알림(#125), 로봇카 UDP 찾기.
+// WatchLink·CarScanner 테스트: 폰 ↔ 워치 메시지 만들기·읽기, 빛 신호 알림(#125), 펫 채팅 한 줄 모양(#215), 로봇카 UDP 찾기.
 package com.watchout.gesture
 
+import com.watchout.command.ChatMessage
+import com.watchout.command.ChatRole
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -189,5 +191,27 @@ class WatchLinkTest {
         assertEquals(false, WatchLink.parseSamsungSim(WatchLink.samsungSim(answerOk = false)))
         assertNull(WatchLink.parseSamsungSim("""{"answer":"maybe"}"""))
         assertNull(WatchLink.parseSamsungSim("not json"))
+    }
+
+    @Test
+    fun `채팅 한 줄은 한 글자 키로 주고받고 그대로 돌아온다 (#113, #215)`() {
+        val lines = listOf(
+            ChatMessage(ChatRole.USER, "이리 와 \"빨리\"\n줄바꿈", 1_000L, commandLabel = "이리 와", fromWatch = true),
+            ChatMessage(ChatRole.PET, "지금 갈게요.", 2_000L),
+        )
+        val json = WatchLink.chatList(lines)
+        assertTrue(json.startsWith("""[{"r":"u","t":"""), json)
+        assertTrue(json.contains(""""r":"p","t":"지금 갈게요.","ts":2000,"c":null,"w":false"""), json)
+        assertEquals(lines, WatchLink.parseChatList(json))
+        assertEquals(emptyList<ChatMessage>(), WatchLink.parseChatList("[]"))
+        assertNull(WatchLink.parseChatList("not json"))
+    }
+
+    @Test
+    fun `채팅 한 줄의 빠진 값은 기본값, 글은 한도까지 자른다`() {
+        val m = WatchLink.chatMessage({ k -> if (k == "t") "안녕" else null }, fallbackTs = 77L)
+        assertEquals(ChatMessage(ChatRole.PET, "안녕", 77L), m)
+        val fields = WatchLink.chatFields(ChatMessage(ChatRole.USER, "가나다라", 5L), maxText = 2)
+        assertEquals(linkedMapOf<String, Any?>("r" to "u", "t" to "가나", "ts" to 5L, "c" to null, "w" to false), fields)
     }
 }

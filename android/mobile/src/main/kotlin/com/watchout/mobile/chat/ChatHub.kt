@@ -278,7 +278,7 @@ object ChatHub {
 
     /** 폰 채팅(워치에서 한 말 포함)이 알아들은 명령을 로봇카로. 워치 빛 신호도 함께 맞춘다 (#125) */
     private fun sendToCar(context: Context, cmd: RobotCommand): Boolean {
-        val json = CarProtocol.withSource(cmd.toJson(), "chat", System.currentTimeMillis())
+        val json = CarProtocol.withSource(cmd.toJson(), CarProtocol.SOURCE_CHAT, System.currentTimeMillis())
         return PhoneCarCommands.send(context, json) == ForwardResult.SENT
     }
 

@@ -87,8 +87,8 @@ class SamsungFallWatcher(private val waitMs: Long = SAMSUNG_COUNTDOWN_MS) {
         /** 삼성 SOS 카운트다운 (조사값 29.6초) */
         const val SAMSUNG_COUNTDOWN_MS = 30_000L
 
-        /** 낙상 의심 메시지의 source 값 (폰 문자에 "삼성 낙상 감지"로 쓰인다) */
-        const val SOURCE = "samsung"
+        /** 낙상 의심 메시지의 source 값 (폰 문자에 "삼성 낙상 감지"로 쓰인다, [CarProtocol.SOURCE_SAMSUNG]와 같음) */
+        const val SOURCE = CarProtocol.SOURCE_SAMSUNG
 
         /** 삼성 "넘어지셨나요?" 알림인가. 계속 떠 있는(ongoing) "SOS" 알림 등 다른 삼성 알림은 아니다 */
         fun isPrompt(n: Notice): Boolean =

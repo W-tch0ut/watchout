@@ -1,6 +1,6 @@
 // 내 제스처 등록의 시연 녹화 한 번: 센서 켜기 → 2.5초 녹화 → 동작 구간 찾기 → 모양(템플릿) 만들기.
-// 워치 혼자 등록(DemoViewModel)과 폰에서 시작한 등록(RemoteRegistrar)이 함께 쓴다.
-package com.watchout.wear.demo
+// 워치 혼자 등록(WatchViewModel)과 폰에서 시작한 등록(RemoteRegistrar)이 함께 쓴다.
+package com.watchout.wear.core
 
 import android.content.Context
 import com.watchout.gesture.DtwMatcher
@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * 내 제스처 등록의 시연 녹화 (워치 혼자 등록 [DemoViewModel], 폰에서 시작한 등록 [RemoteRegistrar]가 함께 쓴다).
+ * 내 제스처 등록의 시연 녹화 (워치 혼자 등록 [WatchViewModel], 폰에서 시작한 등록 [RemoteRegistrar]가 함께 쓴다).
  * 카운트다운·진동·화면 표시는 부르는 쪽이 하고, 여기서는 센서 켜기와 2.5초 녹화 → 동작 모양 만들기만 한다.
  * 메인 스레드에서 쓴다 (센서 값도 메인으로 받는다).
  */

@@ -1,4 +1,4 @@
-// 아주 작은 JSON 도구: 한 단계짜리 객체 만들기(obj, quote)와 읽기(parseFlat).
+// 아주 작은 JSON 도구: 한 단계짜리 객체 만들기(obj, quote)와 읽기(parseFlat), 그런 객체의 배열(arr, parseFlatArray, #215).
 // 순수 Kotlin 모듈이라 org.json을 못 써서 직접 만들었다. CarProtocol·WatchLink·BeaconBlinker가 쓴다.
 package com.watchout.gesture
 
@@ -16,6 +16,9 @@ object Json {
     fun obj(values: Map<String, Any?>): String = values.entries.joinToString(",", "{", "}") { (k, v) ->
         "${quote(k)}:${value(v)}"
     }
+
+    /** 한 단계짜리 객체들의 배열 (펫 채팅 대화 목록, [WatchLink.chatList]) */
+    fun arr(items: List<Map<String, Any?>>): String = items.joinToString(",", "[", "]") { obj(it) }
 
     private fun value(v: Any?): String = when (v) {
         null -> "null"
@@ -52,6 +55,15 @@ object Json {
         return result
     }
 
+    /** 한 단계짜리 객체들의 배열 `[{...},{...}]`을 읽는다. 형식이 틀리면 예외 */
+    fun parseFlatArray(text: String): List<Map<String, Any?>> {
+        val p = Parser(text.trim())
+        val result = p.array()
+        p.skipWs()
+        require(p.done()) { "JSON 뒤에 남은 글자가 있어요" }
+        return result
+    }
+
     private class Parser(private val s: String) {
         private var i = 0
 
@@ -62,6 +74,22 @@ object Json {
             skipWs()
             require(i < s.length && s[i] == c) { "'$c'가 필요해요 (위치 $i)" }
             i++
+        }
+
+        fun array(): List<Map<String, Any?>> {
+            val out = mutableListOf<Map<String, Any?>>()
+            expect('[')
+            skipWs()
+            if (s.getOrNull(i) == ']') { i++; return out }
+            while (true) {
+                out += obj()
+                skipWs()
+                when (s.getOrNull(i)) {
+                    ',' -> i++
+                    ']' -> { i++; return out }
+                    else -> throw IllegalArgumentException("',' 또는 ']'가 필요해요 (위치 $i)")
+                }
+            }
         }
 
         fun obj(): Map<String, Any?> {

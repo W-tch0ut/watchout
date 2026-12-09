@@ -12,8 +12,8 @@ package com.watchout.gesture
  *
  * 빛 신호 규격 (CLAUDE.md "워치 빛 신호"와 같아야 한다. 팔 카메라가 이 빠르기를 찾는다)
  * - 흰 화면 [HALF_PERIOD_MS] 켜짐 → 검은 화면 [HALF_PERIOD_MS] 꺼짐 → 반복 (1초에 2번)
- * - 워치·폰 앱은 **시간으로 끄지 않는다** ([NO_TIMEOUT_MS], 폰 #157 · 워치 #172). 꺼지는 때는 화면 누름,
- *   로봇카 도착([onCarState]), 다른 명령뿐이다. 기본값 [MAX_DURATION_MS](20초)는 시간 끝을 시험할 때 쓴다.
+ * - **시간으로 끄지 않는 것이 기본**이다 ([maxDurationMs] = null, 폰 #157 · 워치 #172, #215). 꺼지는 때는 화면 누름,
+ *   로봇카 도착([onCarState]), 다른 명령뿐이다. [maxDurationMs]에 값을 주면 그 시간 뒤 저절로 꺼진다 (시험용).
  * - 깜빡임은 **1초에 3번을 넘지 않는다** ([MAX_FLASHES_PER_SECOND]). 빠른 깜빡임은 광과민성 발작을 일으킬 수 있다.
  *   그래서 이보다 빠른 값은 만들 때 막는다.
  *
@@ -22,14 +22,14 @@ package com.watchout.gesture
  */
 class BeaconBlinker(
     val halfPeriodMs: Long = HALF_PERIOD_MS,
-    val maxDurationMs: Long = MAX_DURATION_MS,
+    val maxDurationMs: Long? = null,
 ) {
     init {
         // 켜짐+꺼짐 한 번이 1초에 3번을 넘으면 안 된다 → 한 번(2 × halfPeriod)이 1000/3ms 이상
         require(2 * halfPeriodMs * MAX_FLASHES_PER_SECOND >= 1000) {
             "깜빡임이 너무 빨라요 (1초에 ${MAX_FLASHES_PER_SECOND}번 이하로)"
         }
-        require(maxDurationMs > 0) { "maxDurationMs must be positive" }
+        require(maxDurationMs == null || maxDurationMs > 0) { "maxDurationMs must be positive" }
     }
 
     enum class Light { OFF, BRIGHT, DARK }
@@ -62,7 +62,7 @@ class BeaconBlinker(
      * - "서 있는 상태"는 [CarProtocol.isCarFree]와 같은 목록을 쓴다 (idle·arrived·stopped·not_found 등).
      *   목록을 따로 두면 로봇카에 새 상태가 생길 때 한쪽만 고치게 되기 때문이다.
      * - 시작 직후의 서 있는 상태는 무시한다. "이리 와"가 아직 로봇카에 닿기 전이라 출발 전(또는 지난번 도착) 상태이기 때문이다.
-     * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 시간 끝([maxDurationMs])이나 화면 누름으로만 꺼진다.
+     * - 로봇카 상태를 모르면(null, 옛 폰 앱) 아무것도 하지 않는다 → 화면 누름·다른 명령(시간 끝을 줬으면 그때)으로만 꺼진다.
      */
     fun onCarState(state: String?): Boolean {
         if (!active || state == null) return false
@@ -85,13 +85,13 @@ class BeaconBlinker(
     // ── 화면이 부르는 시간 계산 ──
 
     /**
-     * 지금 화면 밝기. 최대 시간이 지났으면 여기서 멈추고 [Light.OFF]를 준다.
+     * 지금 화면 밝기. 최대 시간([maxDurationMs])을 줬고 지났으면 여기서 멈추고 [Light.OFF]를 준다.
      * 시작 순간은 밝게 시작한다 (0 ~ halfPeriod: 밝음, halfPeriod ~ 2×halfPeriod: 어두움, …).
      */
     fun tick(nowMs: Long): Light {
         if (!active) return Light.OFF
         val elapsed = (nowMs - startedMs).coerceAtLeast(0)
-        if (elapsed >= maxDurationMs) {
+        if (maxDurationMs != null && elapsed >= maxDurationMs) {
             active = false
             return Light.OFF
         }
@@ -102,17 +102,18 @@ class BeaconBlinker(
     fun msUntilChange(nowMs: Long): Long? {
         if (!active) return null
         val elapsed = (nowMs - startedMs).coerceAtLeast(0)
-        if (elapsed >= maxDurationMs) return 0
         val nextFlip = (elapsed / halfPeriodMs + 1) * halfPeriodMs
-        return minOf(nextFlip, maxDurationMs) - elapsed
+        val end = maxDurationMs ?: return nextFlip - elapsed
+        if (elapsed >= end) return 0
+        return minOf(nextFlip, end) - elapsed
     }
 
-    /** 남은 시간(초, 올림). 깜빡이지 않으면 0 */
-    fun secondsLeft(nowMs: Long): Int {
+    /** 남은 시간(초, 올림). 깜빡이지 않으면 0, 끝나는 시간이 없으면(기본) null */
+    fun secondsLeft(nowMs: Long): Int? {
         if (!active) return 0
-        val left = maxDurationMs - (nowMs - startedMs).coerceAtLeast(0)
-        // 끝나는 시간 없음([NO_TIMEOUT_MS])이면 초가 Int보다 커서, Long으로 센 뒤 Int 범위로 자른다 (#172)
-        return ((left + 999) / 1000).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val end = maxDurationMs ?: return null
+        val left = end - (nowMs - startedMs).coerceAtLeast(0)
+        return ((left + 999) / 1000).coerceAtLeast(0L).toInt()
     }
 
     companion object {
@@ -121,20 +122,8 @@ class BeaconBlinker(
         /** 흰 화면·검은 화면 한 번의 길이. 1초에 2번 깜빡인다 */
         const val HALF_PERIOD_MS = 250L
 
-        const val MAX_DURATION_MS = 20_000L
-
-        /**
-         * "끝나는 시간 없음". 워치(#172)·폰(#157) 앱이 [maxDurationMs]로 넘겨서, 로봇카가 빛을 찾는 데 오래 걸려도 계속 깜빡이게 한다.
-         * 이 클래스는 끝나는 시간을 꼭 받으므로 사실상 오지 않는 아주 먼 시간(약 7천만 년)을 준다.
-         * [Long.MAX_VALUE] 그대로 주면 남은 시간 계산(시작 시각 + 이 값)에서 넘칠 수 있어 4로 나눈다.
-         */
-        const val NO_TIMEOUT_MS = Long.MAX_VALUE / 4
-
         /** 광과민성 발작을 막는 상한. 이보다 빠른 깜빡임은 [BeaconBlinker]를 만들 때 막는다 */
         const val MAX_FLASHES_PER_SECOND = 3
-
-        /** 예전 "빛 신호 테스트" 시간(60초). 지금 앱은 [NO_TIMEOUT_MS]를 쓰고, 테스트에서 "아주 오래 지나도"를 셀 때만 쓴다 */
-        const val TEST_DURATION_MS = 60_000L
 
         // ── 어떤 명령이 빛을 켜고 끄나 ──
 
