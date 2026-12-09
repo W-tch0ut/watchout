@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.watchout.mobile.car.CarUiState
 import com.watchout.mobile.car.CarViewModel
@@ -37,6 +36,7 @@ fun CarLoginDialogHost(state: CarUiState, vm: CarViewModel) {
     val carKey = state.link.car?.key
     var user by remember(carKey) { mutableStateOf(vm.savedLoginUser()) }
     var password by remember(carKey) { mutableStateOf("") }
+    var visible by remember(carKey) { mutableStateOf(false) } // 눈 아이콘으로 보기/숨기기 (#191과 같게)
 
     AlertDialog(
         onDismissRequest = vm::dismissLogin,
@@ -62,7 +62,8 @@ fun CarLoginDialogHost(state: CarUiState, vm: CarViewModel) {
                     onValueChange = { password = it },
                     label = { Text("비밀번호") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = PasswordVisibility.transformation(visible),
+                    trailingIcon = { PasswordVisibilityButton(visible) { visible = !visible } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 )
                 state.loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
