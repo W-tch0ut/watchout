@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -18,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from car.dispatch_recorder import FRAME_INTERVAL_S, DispatchRecorder
+from car.dispatch_recorder import FRAME_INTERVAL_S, DispatchRecorder, faststart
 from cloud.video_service import VideoService
 
 FrameSource = Callable[[], "np.ndarray | None"]
@@ -42,6 +44,36 @@ def webcam_source() -> tuple[FrameSource, Callable[[], None]]:
     return read, cap.release
 
 
+def reencode_h264(src: Path, dst: Path) -> bool:
+    """PC용 마무리: H.264로 다시 압축해 outbox에 둔다.
+
+    pip OpenCV(Windows)에는 H.264 인코더(libopenh264)가 없어 다른 코덱으로 크게 저장된다
+    (2026-12-09: 2분에 57MB, 서버 상한 30MB). 차 컨테이너는 H.264로 바로 저장해서 차에는 필요 없다.
+    ffmpeg가 없으면 차와 같은 faststart만 한다.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return faststart(src, dst)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        str(src),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+    ]
+    cmd += ["-crf", "28", "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", str(dst)]
+    try:
+        done = subprocess.run(cmd, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and dst.exists() and dst.stat().st_size > 0
+
+
 class DemoVideo:
     """데모카 한 대의 출동 영상·실시간 영상. MQTT 콜백·낙상 스레드에서 불러도 예외를 내지 않는다."""
 
@@ -52,7 +84,7 @@ class DemoVideo:
         recorder: DispatchRecorder | None = None,
         service: VideoService | None = None,
     ) -> None:
-        self.recorder = recorder or DispatchRecorder(root)
+        self.recorder = recorder or DispatchRecorder(root, finalize=reencode_h264)
         self.service = service or VideoService(outbox_dir=self.recorder.outbox_dir)
         self._open_camera = open_camera
         self._stop = threading.Event()

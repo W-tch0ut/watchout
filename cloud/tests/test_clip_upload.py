@@ -48,8 +48,14 @@ def test_find_clip_edges(tmp_path):
     late = clip_file(tmp_path, NOW_S + 300)
     assert cu.find_clip(tmp_path, FALL_MS) == late
     late.unlink()
-    early = clip_file(tmp_path, NOW_S - 60)
+    early = clip_file(tmp_path, NOW_S - 15)
     assert cu.find_clip(tmp_path, FALL_MS) == early
+
+
+def test_find_clip_skips_previous_fall(tmp_path):
+    # 바로 앞 낙상(54초 앞)의 영상은 이번 것이 아니다. 이번 영상이 아직 녹화 중이면 기다린다
+    clip_file(tmp_path, NOW_S - 54)
+    assert cu.find_clip(tmp_path, FALL_MS) is None
 
 
 def test_find_clip_none(tmp_path):

@@ -146,7 +146,7 @@ Patient -> Car : MQTT video/auth {token, api_key, bucket, db_url, patient, alert
 Car -> Svc : on_auth(payload)
 Svc -> Svc : signInWithCustomToken → ID 토큰 (메모리만)
 Car -> Svc : on_clip_kept(path) (녹화 끝나 outbox에)
-Svc -> Svc : find_clip(ts 앞 60초 ~ 뒤 5분)
+Svc -> Svc : find_clip(ts 앞 15초 ~ 뒤 5분)
 Svc -> Storage : POST dispatch/{환자}/{알림}.mp4 (새로 만들기만)
 Svc -> Svc : 올리면 차에서 지움 (실패면 30초 뒤, 최대 5번)
 

@@ -2,7 +2,7 @@
 
 차 녹화기(car/dispatch_recorder.py, #199)가 확정된 영상을 outbox에 `dispatch_YYYYmmdd-HHMMSS.mp4`
 (한국 시간, 녹화 시작 시각)로 넣는다. 여기서는
-- 그 낙상 의심(ts)과 맞는 영상을 고르고 (녹화 시작이 ts 앞 60초 ~ 뒤 5분 안, 가장 가까운 것)
+- 그 낙상 의심(ts)과 맞는 영상을 고르고 (녹화 시작이 ts 앞 15초 ~ 뒤 5분 안, 가장 가까운 것)
 - Storage `dispatch/{환자}/{알림}.mp4`에 올리고, 올리면 차에서 지운다.
 """
 
@@ -23,7 +23,8 @@ KST = timezone(timedelta(hours=9), "KST")
 CLIP_PATTERN = re.compile(r"^dispatch_(\d{8}-\d{6})\.mp4$")
 CLIP_TIME_FORMAT = "%Y%m%d-%H%M%S"
 
-BEFORE_S = 60.0  # 녹화 시작이 낙상 의심보다 이만큼 앞이어도 그 영상으로 본다
+BEFORE_S = 15.0  # 녹화 시작이 낙상 의심보다 이만큼 앞이어도 그 영상으로 본다 (차·폰 시계 차이)
+# 더 넓으면 바로 앞 낙상의 영상을 이번 것으로 잘못 고른다 (2026-12-09 데모: 54초 앞 영상을 골랐음)
 AFTER_S = 5 * 60.0  # 낙상 의심 뒤 이만큼 안에 시작한 영상까지
 MAX_CLIP_BYTES = 30 * 1024 * 1024  # storage.rules와 같음
 UPLOAD_TIMEOUT_S = 180.0

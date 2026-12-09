@@ -122,3 +122,13 @@ def test_토큰은_영상_모듈에_넘긴다():
     video, rec, svc = make()
     video.on_auth(b'{"token":"x"}')
     assert svc.auth == [b'{"token":"x"}']
+
+
+def test_ffmpeg가_없으면_차와_같은_마무리(monkeypatch, tmp_path):
+    import demo.video_camera as vc
+
+    called = []
+    monkeypatch.setattr(vc.shutil, "which", lambda name: None)
+    monkeypatch.setattr(vc, "faststart", lambda s, d: called.append((s, d)) or True)
+    assert vc.reencode_h264(tmp_path / "a.mp4", tmp_path / "b.mp4")
+    assert called == [(tmp_path / "a.mp4", tmp_path / "b.mp4")]
