@@ -83,7 +83,9 @@ class BackupTest {
 
         val locked = BackupCrypto.encrypt("내용", pw)
         val data = Regex("\"data\":\"([^\"]+)\"").find(locked)!!.groupValues[1]
-        val broken = locked.replace(data, "A" + data.drop(1))
+        // 첫 글자를 다른 글자로 바꾼다 (원래 "A"면 "B"로: 늘 "A"로 바꾸면 64번에 1번 아무것도 안 바뀌어 시험이 실패했다)
+        val first = if (data[0] == 'A') "B" else "A"
+        val broken = locked.replace(data, first + data.drop(1))
         val e = assertThrows(BackupCrypto.BadBackupException::class.java) { BackupCrypto.decrypt(broken, pw) }
         assertEquals(BackupCrypto.Reason.WRONG_PASSWORD, e.reason)
     }
