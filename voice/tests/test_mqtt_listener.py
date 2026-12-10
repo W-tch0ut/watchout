@@ -49,8 +49,27 @@ def test_ignored_messages(topic, payload):
     assert parse_message(topic, payload, CAR) is None
 
 
-def test_subscribes_to_cmd_and_status_only():
-    assert topics(CAR) == [(protocol.cmd_topic(CAR), 1), (protocol.status_topic(CAR), 1)]
+def test_subscribes_to_cmd_status_and_speaker():
+    assert topics(CAR) == [
+        (protocol.cmd_topic(CAR), 1),
+        (protocol.status_topic(CAR), 1),
+        (protocol.speaker_topic(CAR), 1),
+    ]
+
+
+def test_app_speaker_button_mutes_and_unmutes():
+    """앱 🔇 → 소리 없음, 🔊 → 다시 소리. Kotlin CarProtocol.speaker()와 같은 모양."""
+    speaker = FakeSpeaker()
+    announcer = Announcer(speaker, lambda: 0.0)
+    topic = protocol.speaker_topic(CAR)
+    dispatch(announcer, parse_message(topic, b'{"on":false}', CAR))
+    dispatch(announcer, parse_message(protocol.cmd_topic(CAR), b'{"cmd":"approach"}', CAR))
+    assert speaker.said == []
+    dispatch(announcer, parse_message(topic, protocol.speaker(True).encode(), CAR))
+    dispatch(announcer, parse_message(protocol.cmd_topic(CAR), b'{"cmd":"approach"}', CAR))
+    assert [i for i, _ in speaker.said] == ["cmd_approach"]
+    # 깨진 값은 설정을 바꾸지 않는다
+    assert parse_message(topic, b'{"on":"no"}', CAR) is None
 
 
 class FakeSpeaker:

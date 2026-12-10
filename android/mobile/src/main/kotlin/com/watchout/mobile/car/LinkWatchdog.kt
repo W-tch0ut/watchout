@@ -75,10 +75,14 @@ class LinkWatchdog(private val timeoutMs: Long = TIMEOUT_MS) {
     }
 
     companion object {
-        /** 확인 편지를 보내는 간격 */
-        const val PING_EVERY_MS = 5_000L
+        /**
+         * 확인 편지를 보내는 간격. 차 노드도 이 편지를 듣고 3번 연속 안 오면(3초) 하던 동작을 멈춘다
+         * (2026-12-10, `car/link_guard.py`). 편지에 이 간격을 `every_ms`로 적어 보낸다.
+         * 폰 쪽 "응답 없음"은 그대로 [TIMEOUT_MS] (다시 연결을 너무 자주 하지 않게)
+         */
+        const val PING_EVERY_MS = 1_000L
 
-        /** 이만큼 아무것도 못 들으면 응답 없음 (편지 3통이 모두 안 돌아온 것) */
+        /** 이만큼 아무것도 못 들으면 응답 없음 (편지가 15통 넘게 안 돌아온 것) */
         const val TIMEOUT_MS = 15_000L
     }
 }

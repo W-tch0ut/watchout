@@ -36,12 +36,20 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
         return ("command", message)
     if topic == protocol.status_topic(car_id) and isinstance(message.get("state"), str):
         return ("state", message["state"])
+    if topic == protocol.speaker_topic(car_id):
+        on = protocol.parse_speaker(payload)
+        return None if on is None else ("speaker", on)
     return None
 
 
 def topics(car_id: str) -> list[tuple[str, int]]:
-    """구독할 토픽 (qos 1). 낙상 토픽은 듣지 않는다: 차가 확인을 시작하면 상태 checking을 보낸다."""
-    return [(protocol.cmd_topic(car_id), 1), (protocol.status_topic(car_id), 1)]
+    """구독할 토픽 (qos 1). 낙상 토픽은 듣지 않는다: 차가 확인을 시작하면 상태 checking을 보낸다.
+    speaker: 앱 🔊/🔇 (retained라 켜질 때 마지막 설정을 바로 받는다)."""
+    return [
+        (protocol.cmd_topic(car_id), 1),
+        (protocol.status_topic(car_id), 1),
+        (protocol.speaker_topic(car_id), 1),
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

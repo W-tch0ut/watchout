@@ -91,8 +91,30 @@ object CarProtocol {
     /** 폰이 자기한테 보내는 확인 편지 토픽. 폰마다 따로라서 다른 폰의 편지와 섞이지 않는다 (#126) */
     fun pingTopic(carId: String, clientId: String) = "watchout/cars/$carId/ping/$clientId"
 
+    /** 확인 편지: `{"ts":…,"every_ms":1000}`. 차는 every_ms로 몇 초 기다릴지 정한다 (`demo/protocol.py` parse_ping_every_s) */
+    fun ping(ts: Long, everyMs: Long): String = """{"ts":$ts,"every_ms":$everyMs}"""
+
     /** 쓰러짐 확정 뒤 환자 폰이 차에 영상 올리기 토큰을 넘기는 토픽 (#200, docs/guardian-video.md). retained 아님 */
     fun videoAuthTopic(carId: String) = "watchout/cars/$carId/video/auth"
+
+    /** 로봇카 소리 안내 켜기·끄기 (앱 🔊/🔇). 폰이 retained로 붙여 둔다: `{"on":true}` */
+    fun speakerTopic(carId: String) = "watchout/cars/$carId/speaker"
+
+    fun speaker(on: Boolean): String = """{"on":$on}"""
+
+    /** 차 → 팔 명령 토픽. 폰은 🛑 강제 정지 때만 팔에 직접 멈춤을 보낸다 (차 노드가 멈춰 있어도 팔은 서게) */
+    fun armCmdTopic(carId: String) = "watchout/cars/$carId/arm/cmd"
+
+    /** 팔 멈춤 (`arm/arm_service.py`는 stop을 누가 보내도 가장 먼저 받는다) */
+    const val ARM_STOP = """{"cmd":"stop"}"""
+
+    /**
+     * 🛑 강제 정지: `{"cmd":"stop","emergency":true,...}`. 무엇을 하든 멈추고, 팔에도 멈춤을 보내고,
+     * 사람이 새로 시킬 때까지 팔의 이동 부탁·자동 집 복귀를 받지 않는다.
+     * `emergency`를 모르는 차도 그냥 stop으로 멈춘다. 파이썬 `demo/protocol.py`의 `emergency_stop`과 같은 모양.
+     */
+    fun emergencyStop(source: String, ts: Long): String =
+        Json.obj(linkedMapOf("cmd" to "stop", "emergency" to true, "source" to source, "gesture" to null, "ts" to ts))
 
     // ── 명령 (폰 → 차) ──
 

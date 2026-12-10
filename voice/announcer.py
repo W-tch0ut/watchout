@@ -12,7 +12,10 @@
 
 목록은 차가 실제로 보내는 것만 둔다(#220). 상태는 차 노드가 보내는 idle·moving·arrived·
 stopped·checking(CLAUDE.md "명령 메시지 형식"), 명령은 #34 명령 목록이다.
-조이스틱 drive는 손을 대고 있는 동안 0.15초마다 와서 일부러 넣지 않는다(넣으면 1초에 7번 울림).
+조이스틱은 움직일 때도 멈출 때도 소리를 내지 않는다(2026-12-10 사용자 결정): drive는 손을 대고
+있는 동안 0.15초마다 오고(넣으면 1초에 7번 울림), 손을 떼면 stop이 온다. 그래서 마지막 drive 뒤
+JOYSTICK_QUIET_S 동안 온 stop과 상태(움직임·멈춤·막힘)는 조용히 넘긴다. 낙상 확인(checking)은 예외.
+소리를 끄면(mute, 앱 🔇 버튼 #speaker) 아무 소리도 내지 않는다.
 """
 
 from __future__ import annotations
@@ -28,6 +31,12 @@ class Phrase:
     text: str  # 화면·로그에 보이는 문장 (스피커는 이 문장을 말하지 않고 펫 소리를 낸다)
     urgent: bool = False  # True면 간격·중복 검사 없이 바로 말한다 (멈춤·응급·도착 같은 결과)
 
+
+# 마지막 조이스틱 drive 뒤 이 시간 안의 stop·상태는 조이스틱 것으로 보고 소리를 내지 않는다.
+# drive는 0.15초마다 오므로 손을 떼고 상태 답이 올 때까지 넉넉히 잡는다.
+JOYSTICK_QUIET_S = 2.0
+# 조이스틱 중에도 소리를 내는 상태 (안전: 낙상 확인)
+ALWAYS_SAY_STATES = frozenset({"checking"})
 
 # 로봇카 상태 → 안내 문장. 차 노드가 보내는 상태만 둔다(#220). idle은 소리 없이 기억만 한다.
 STATE_PHRASES: dict[str, Phrase] = {
@@ -75,6 +84,13 @@ class Announcer:
         self._min_interval_s = min_interval_s
         self._last_state: str | None = None
         self._last_time: float | None = None
+        self._joystick_at: float | None = None  # 마지막 조이스틱 drive (또는 그 뒤 stop) 시각
+        self.muted = False  # 앱에서 소리 끄기 (#speaker)
+
+    def _joystick_quiet(self) -> bool:
+        if self._joystick_at is None:
+            return False
+        return self._clock() - self._joystick_at <= JOYSTICK_QUIET_S
 
     def on_command(self, command: Mapping[str, object]) -> Phrase | None:
         """명령을 받았다는 대답. 사람이 방금 시킨 일이라 간격 검사 없이 바로 말한다.
@@ -82,9 +98,20 @@ class Announcer:
         대답은 상태 안내의 간격 계산에 넣지 않는다. "갈게요" 바로 뒤에 로봇카가
         "가까이 가는 중입니다"를 알려도 빠뜨리지 않게 하기 위해서다.
         """
-        phrase = COMMAND_PHRASES.get(str(command.get("cmd")))
+        name = str(command.get("cmd"))
+        if name == "drive":
+            self._joystick_at = self._clock()  # 조이스틱: 소리 없이 시각만 적는다
+            return None
+        if name == "stop" and self._joystick_quiet():
+            self._joystick_at = self._clock()  # 손을 뗀 stop. 뒤따르는 상태 답도 조용히
+            return None
+        if name != "stop":
+            self._joystick_at = None  # 다른 명령(이리 와 등)은 조이스틱이 끝난 것
+        phrase = COMMAND_PHRASES.get(name)
         if phrase is None:
             return None  # 모르는 명령은 대답하지 않는다
+        if self.muted:
+            return None
         self._speaker.say(phrase)
         return phrase
 
@@ -97,6 +124,12 @@ class Announcer:
             self._last_state = state
             return None
         now = self._clock()
+        if state not in ALWAYS_SAY_STATES and self._joystick_quiet():
+            self._last_state = state  # 조이스틱으로 움직이고 선 것: 소리 없이 기억만
+            return None
+        if self.muted:
+            self._last_state = state
+            return None
         if not phrase.urgent:
             if state == self._last_state:
                 return None  # 같은 상태를 또 말하지 않는다

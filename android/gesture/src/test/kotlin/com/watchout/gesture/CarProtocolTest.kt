@@ -203,6 +203,29 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `확인 편지에 간격을 적는다 (차가 끊김을 판단)`() {
+        val m = Json.parseFlat(CarProtocol.ping(5L, 1_000L))
+        assertEquals(5L, m["ts"])
+        assertEquals(1_000L, m["every_ms"])
+    }
+
+    @Test
+    fun `강제 정지는 stop에 emergency를 붙인다`() {
+        val m = Json.parseFlat(CarProtocol.emergencyStop("button", 1L))
+        assertEquals("stop", m["cmd"])
+        assertEquals(true, m["emergency"])
+        assertEquals("watchout/cars/wo-pi/arm/cmd", CarProtocol.armCmdTopic("wo-pi"))
+        assertEquals("stop", Json.parseFlat(CarProtocol.ARM_STOP)["cmd"])
+    }
+
+    @Test
+    fun `소리 켜기 끄기 토픽과 메시지 (앱 🔊)`() {
+        assertEquals("watchout/cars/wo-pi/speaker", CarProtocol.speakerTopic("wo-pi"))
+        assertEquals("""{"on":false}""", CarProtocol.speaker(false))
+        assertEquals("""{"on":true}""", CarProtocol.speaker(true))
+    }
+
+    @Test
     fun `차 살아 있음 토픽과 메시지를 읽는다 (#126)`() {
         assertEquals("watchout/cars/wo-pi/online", CarProtocol.onlineTopic("wo-pi"))
         assertEquals("watchout/cars/wo-pi/ping/phone-1", CarProtocol.pingTopic("wo-pi", "phone-1"))

@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,6 +130,12 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                         }
                     }
                     item {
+                        // 🔊/🔇 로봇카 소리 안내 켜기·끄기 (끄면 펫 소리를 전혀 내지 않는다)
+                        OutlinedButton(onClick = vm::toggleSpeaker, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (state.speakerOn) "🔊 로봇카 소리 켜짐 (누르면 끔)" else "🔇 로봇카 소리 꺼짐 (누르면 켬)")
+                        }
+                    }
+                    item {
                         // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작을 누를 때만 화면 위에 조이스틱이 나온다
                         DrivePad(drive = state.drive, connected = state.canCommand, onStart = vm::startDriving)
                     }
@@ -170,12 +177,21 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                 }
             }
             // 목록을 아래로 내려 봤어도 멈춰는 늘 화면에 있다 (멈춤 명령이 가장 먼저, CLAUDE.md)
-            Button(
-                onClick = vm::stopCar,
-                enabled = state.canCommand,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stop.title) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = vm::stopCar,
+                    enabled = state.canCommand,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f),
+                ) { Text(stop.title) }
+                // 🛑 강제 정지: 무엇을 하든(집 가기·가져오기·팔) 멈추고, 사람이 다시 시킬 때까지 스스로 움직이지 않는다.
+                // 연결이 이상해 보여도 눌러 볼 수 있게 늘 켜 둔다
+                Button(
+                    onClick = vm::emergencyStop,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B0000)),
+                    modifier = Modifier.weight(1f),
+                ) { Text("🛑 강제 정지") }
+            }
         } else {
             Text("로봇카를 켜고 찾아서 연결해 주세요.", style = MaterialTheme.typography.bodyMedium)
             CarFinder(state, vm)

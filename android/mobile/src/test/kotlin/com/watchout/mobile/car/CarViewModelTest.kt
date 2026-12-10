@@ -42,6 +42,22 @@ private class FakeSession : CarSession {
         return true
     }
 
+    var emergencyStops = 0
+    override fun emergencyStop(): Boolean {
+        emergencyStops++
+        return sendOk
+    }
+
+    /** 🔊/🔇 설정 (차 id → 켜짐)과 보낸 값들 */
+    val speakers = mutableMapOf<String, Boolean>()
+    val speakerSent = mutableListOf<Boolean>()
+    override fun speakerOn(car: CarInfo): Boolean = speakers[car.id] ?: true
+    override fun setSpeaker(on: Boolean): Boolean {
+        speakerSent += on
+        link.value.car?.let { speakers[it.id] = on }
+        return true
+    }
+
     /** 버튼으로 보낸 명령들. [sendOk]가 false면 로봇카에 못 간 것처럼 한다 */
     val commands = mutableListOf<CarCommand>()
     var sendOk = true
@@ -418,5 +434,47 @@ class CarViewModelTest {
 
         assertEquals(1, session.driveStops)
         assertFalse(driveVm.state.value.drive.unlocked)
+    }
+
+    @Test
+    fun `소리 버튼은 켜짐에서 꺼짐으로 바꾸고 로봇카에 보낸다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        assertTrue(vm.state.value.speakerOn)
+
+        vm.toggleSpeaker()
+        assertFalse(vm.state.value.speakerOn)
+        vm.toggleSpeaker()
+
+        assertTrue(vm.state.value.speakerOn)
+        assertEquals(listOf(false, true), session.speakerSent)
+    }
+
+    @Test
+    fun `연결하면 저장해 둔 소리 설정을 보여 준다`() {
+        session.speakers[car.id] = false
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+
+        assertFalse(vm.state.value.speakerOn)
+    }
+
+    @Test
+    fun `강제 정지는 조종 중에도 조이스틱을 잠그고 보낸다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(rotate = 1))
+
+        driveVm.emergencyStop()
+
+        assertEquals(1, session.emergencyStops)
+        assertFalse(driveVm.state.value.drive.unlocked)
+        assertTrue(driveVm.state.value.commandMessage!!.startsWith("🛑"))
+    }
+
+    @Test
+    fun `강제 정지를 못 보내면 전원 스위치를 알려 준다`() {
+        session.sendOk = false
+        vm.emergencyStop()
+
+        assertEquals(CarViewModel.ESTOP_FAILED, vm.state.value.commandMessage)
     }
 }

@@ -105,6 +105,29 @@ def online_topic(car_id: str) -> str:
     return f"watchout/cars/{car_id}/online"
 
 
+def ping_topic(car_id: str, client_id: str) -> str:
+    """폰 → 폰 확인 편지 (#126, QoS 0). 차 노드도 들어서 폰이 붙어 있는지 본다 ("+"로 모든 폰)."""
+    return f"watchout/cars/{car_id}/ping/{client_id}"
+
+
+def ping_prefix(car_id: str) -> str:
+    return f"watchout/cars/{car_id}/ping/"
+
+
+def parse_ping_every_s(payload: bytes | str) -> float | None:
+    """확인 편지 {"ts":…,"every_ms":1000} → 간격(초). 없거나 이상하면 None (예전 폰 앱)."""
+    data = _load(payload)
+    value = None if data is None else data.get("every_ms")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return value / 1000.0
+
+
+def speaker_topic(car_id: str) -> str:
+    """폰 → 차 소리 안내: 앱 🔊/🔇 버튼 (QoS 1, retained). {"on": true/false}."""
+    return f"watchout/cars/{car_id}/speaker"
+
+
 def video_auth_topic(car_id: str) -> str:
     """폰 → 차: 보호자 응급 영상 토큰 (#200, QoS 1, retained 아님). 형식: docs/guardian-video.md."""
     return f"watchout/cars/{car_id}/video/auth"
@@ -148,6 +171,20 @@ def parse_command(payload: bytes | str) -> Command | None:
         ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
     )
+
+
+# 🛑 강제 정지: 멈춤 명령에 붙이는 꼬리표. 모르는 차도 stop으로 멈춘다 (모르는 필드 무시)
+EMERGENCY_FIELD = "emergency"
+
+
+def emergency_stop(source: str = "button", ts: int = 0) -> str:
+    """강제 정지 명령. 폰 CarProtocol.emergencyStop과 같은 모양."""
+    data = {"cmd": "stop", EMERGENCY_FIELD: True, "source": source, "ts": ts}
+    return json.dumps(data, ensure_ascii=False)
+
+
+def is_emergency_stop(cmd: Command) -> bool:
+    return cmd.cmd == "stop" and cmd.args.get(EMERGENCY_FIELD) is True
 
 
 DRIVE_CMD = "drive"
@@ -313,6 +350,18 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+def speaker(on: bool) -> str:
+    return json.dumps({"on": on})
+
+
+def parse_speaker(payload: bytes | str) -> bool | None:
+    """{"on": true/false} → True/False. 형식이 틀리면 None (그러면 소리 설정을 바꾸지 않는다)."""
+    data = _load(payload)
+    if data is None or not isinstance(data.get("on"), bool):
+        return None
+    return data["on"]
 
 
 # ── 브로커 아이디·비밀번호 (#135) ─────────────────────

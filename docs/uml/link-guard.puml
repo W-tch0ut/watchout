@@ -1,0 +1,35 @@
+@startuml
+' 폰 연결 끊김 감시 + 강제 정지 (2026-12-10, car/link_guard.py, car/watchout_car_node.py)
+class LinkGuard {
+    - _timeout_s: float
+    - _last_alive: float | None
+    - _wifi_up: bool
+    - _lost: bool
+    + lost: bool
+    + on_alive(now: float): None
+    + on_wifi(up: bool | None): None
+    + check(now: float): str | None
+    - _reason(now: float): str | None
+}
+class WatchoutCarNode {
+    - _link: LinkGuard
+    - _estopped: bool
+    - _check_link(): None
+    - _emergency_stop(cmd: Command): None
+    + stop_now(): None
+}
+note right of LinkGuard
+  ping/+ 또는 폰 명령을 한 번이라도 받은 뒤
+  12초 조용하면 "phone", wlan0 down이면 "wifi".
+  끊김이 생긴 순간 한 번, 다시 이어지면 "back"
+end note
+note bottom of WatchoutCarNode
+  _check_link (1초마다): 끊김 + 움직이는 중 + 낙상 확인 아님
+  → stop_now, 자동 집 복귀 막음, 폰에 알림.
+  강제 정지 {"cmd":"stop","emergency":true}:
+  stop_now → 팔 stop → 0 여러 번 → _estopped.
+  _estopped 동안 source arm·guardian 명령은 거절,
+  사람이 새로 시키면 풀림
+end note
+WatchoutCarNode *-- LinkGuard
+@enduml

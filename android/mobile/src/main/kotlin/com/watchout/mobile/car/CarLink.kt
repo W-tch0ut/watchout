@@ -129,7 +129,7 @@ class CarLink(
             }
             LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> {
                 val topic = pingTopic ?: return
-                val ping = "{\"ts\":${System.currentTimeMillis()}}".toByteArray(Charsets.UTF_8)
+                val ping = CarProtocol.ping(System.currentTimeMillis(), LinkWatchdog.PING_EVERY_MS).toByteArray(Charsets.UTF_8)
                 runCatching { c.publish(topic, ping, QOS_PING, false) }
             }
         }
@@ -254,6 +254,20 @@ class CarLink(
      * 손을 뗄 때의 stop은 [send](QoS 1)로 확실히 보낸다.
      */
     fun sendFast(topic: String, json: String): Boolean = publish(topic, json, QOS_PING)
+
+    /** 설정처럼 브로커에 붙여 두는 메시지 (retained, QoS 1). 차가 나중에 켜져도 마지막 값을 받는다 */
+    fun sendRetained(topic: String, json: String): Boolean {
+        val c = client
+        if (closed || c == null || !c.isConnected) return false
+        io.execute {
+            try {
+                c.publish(topic, json.toByteArray(Charsets.UTF_8), QOS, true)
+            } catch (e: Exception) {
+                tell { onSendFailed(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+        return true
+    }
 
     private fun publish(topic: String, json: String, qos: Int): Boolean {
         val c = client
