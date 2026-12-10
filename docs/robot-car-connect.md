@@ -97,6 +97,37 @@ docker exec h1-car tail /tmp/car_node.log                   # ready: …, MQTT c
 - 노드가 중간에 죽으면 다시 켜지지 않는다. 손으로 켜거나 차를 다시 켠다.
 - 자동 실행을 끄려면 `crontab -e`에서 그 줄을 지운다.
 
+## 팔 서비스 자동 실행 (#219)
+
+팔 보드·손목 카메라는 한 프로그램만 열 수 있어서 팔 서비스(`arm/scripts/30_arm_service.py`, #123) 하나가 열어 둔다.
+지킴이 `arm/scripts/arm_keeper.sh`가 차 본체에서 돌며 그 팔 서비스를 **늘 하나만** 켜 둔다.
+
+- 팔 보드가 USB에 보이면 켠다. 켜지면 팔에 힘만 들어가 지금 자세를 붙잡고, 명령(`arm/cmd`)이 올 때만 움직인다.
+- 팔 보드 USB가 빠졌다 다시 붙으면 팔 서비스를 다시 켠다(옛 연결을 붙잡고 "관절 값을 못 읽었어요"만 내기 때문).
+- 두 개가 떠 있으면 모두 끄고 하나만 켠다(같은 MQTT 이름으로 서로 끊음).
+- MQTT 비밀번호는 `~/shared/mqtt.env`를 컨테이너 안에서 읽기만 한다(없으면 비밀번호 없이).
+
+처음 한 번 설치 (차 본체, `sudo` 필요 없음):
+
+```
+(crontab -l 2>/dev/null; echo "@reboot sh /home/wo/shared/watchout/arm/scripts/arm_keeper.sh") | crontab -
+crontab -l
+```
+
+확인:
+
+```
+tail ~/shared/arm_keeper.log                # "start arm service …" → "arm service ready"
+docker exec h1-car tail /tmp/arm_service.log
+```
+
+- **다른 팔 도구(보정·시험 스크립트)를 쓸 때**는 먼저 지킴이를 쉬게 하고 팔 서비스를 끈다:
+  `touch ~/shared/.arm_keeper_off; docker exec h1-car pkill -INT -f 30_arm_service` (다 쓰면 `rm ~/shared/.arm_keeper_off`)
+- 지킴이 자체를 끄려면 `pkill -f arm_keeper.sh`. 자동 실행을 끄려면 `crontab -e`에서 그 줄을 지운다.
+- 팔 코드를 다른 폴더(개인 복사본 등)에서 돌리면 `ARM_DIR=/home/ubuntu/shared/mobile_arm`을 앞에 붙인다.
+  지킴이는 잠금 파일 하나(`/tmp/arm_keeper.lock`)를 같이 써서 둘이 동시에 돌지 않는다.
+- `arm/legacy/`의 옛 프로그램(#92 초안)은 운영에서 쓰지 않는다. `21_grab_service.py --mqtt`는 가상 시험 전용 토픽(`arm_sim/…`)만 쓴다.
+
 ## 폰 앱에 실제 차 연결하기 (#82)
 
 PC 데모 로봇카(`demo/car.py`) 대신 **실제 차가** 폰과 직접 이야기한다. 메시지 형식은 `docs/demo.md`의 MQTT 규약과 같다.

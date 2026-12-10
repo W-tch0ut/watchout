@@ -1,5 +1,5 @@
 // "WatchOut 도구" 앱(src/tools, #180)의 첫 화면: 폰 없이 되는 개발 도구 목록.
-// 빛 신호 테스트·실시간 인식·데이터 모으기·삼성 제스처 수집·찬 손. (예전에는 실제 앱의 개발자 모드 메뉴에 있었다)
+// 빛 신호 테스트·실시간 인식·데이터 모으기(PC 연동 연속 기록, #236)·제스처 녹화·삼성 제스처 수집·찬 손. (예전에는 실제 앱의 개발자 모드 메뉴에 있었다)
 package com.watchout.wear.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +24,7 @@ fun ToolsMenuScreen(
     sensorsAvailable: Boolean,
     onBeaconTest: () -> Unit,
     onRecognize: () -> Unit,
+    onDataCollect: () -> Unit,
     onCollect: () -> Unit,
     onSamsungCollect: () -> Unit,
 ) {
@@ -53,10 +54,21 @@ fun ToolsMenuScreen(
             )
         }
         item {
+            // PC 도구(tools/collect)와 같이 쓰는 연속 기록 (#236). 낙상 시연은 워치에서 바로 시작한다
             Chip(
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("데이터 모으기") },
-                secondaryLabel = { Text("AI 학습용 녹화") },
+                label = { Text("📋 데이터 모으기") },
+                secondaryLabel = { Text("낙상 시연 · PC 연동 연속 기록") },
+                onClick = onDataCollect,
+                enabled = sensorsAvailable,
+            )
+        }
+        item {
+            // 예전 이름 "데이터 모으기". 새 연속 기록(📋)과 헷갈리지 않게 이름만 바꿨다 (#236)
+            Chip(
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("제스처 녹화") },
+                secondaryLabel = { Text("AI 학습용 2.5초 녹화") },
                 onClick = onCollect,
                 enabled = sensorsAvailable,
                 colors = ChipDefaults.secondaryChipColors(),

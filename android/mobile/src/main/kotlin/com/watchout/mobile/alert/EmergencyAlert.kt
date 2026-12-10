@@ -13,6 +13,12 @@ enum class AlertSource(val firestoreValue: String) {
 
     /** 로봇카가 워치 충격 + 카메라 확인으로 쓰러짐을 확정 ([com.watchout.mobile.emergency.RobotFallHandler], #78) */
     ROBOT("robot"),
+
+    /**
+     * 낙상 의심인데 로봇카가 꺼져 있거나 연결이 끊겨 카메라로 확인하지 못했다 (#224).
+     * 쓰러짐 "확인"이 아니라 "의심"으로 보여 주고, 사진·움직임은 없다.
+     */
+    UNCHECKED("unchecked"),
     ;
 
     companion object {
@@ -36,10 +42,11 @@ class AlertPhoto(val jpeg: ByteArray) {
 }
 
 /**
- * 응급 알림 한 건 (#50). 쓰러짐이 **확정**된 경우에만 만든다.
+ * 응급 알림 한 건 (#50). 쓰러짐이 **확정**된 경우에 만든다.
+ * 예외: 로봇카가 확인하러 못 간 낙상 의심([AlertSource.UNCHECKED], #224)
  *
  * Firestore 위치: users/{환자 uid}/alerts/{id}
- * 필드: kind("fall"), source("test"/"robot"), moving, call119("simulated"), photo(선택), createdAt,
+ * 필드: kind("fall"), source("test"/"robot"/"unchecked"), moving, call119("simulated"), photo(선택), createdAt,
  *       ackedBy·ackedByName·ackedAt (보호자가 [확인했어요]를 누르면)
  *
  * 영상·센서 원본은 넣지 않는다. 응급 확정 때 찍은 사진 한 장과 "움직임 있음/없음"만 담는다.
@@ -81,4 +88,19 @@ object AlertFormat {
         millis?.let { TIME.format(Instant.ofEpochMilli(it).atZone(zone)) } ?: "방금"
 
     fun moving(moving: Boolean): String = if (moving) "움직임 있음" else "움직임 없음"
+
+    /** 보호자 화면 알림 제목. 확인 못 한 낙상 의심은 "쓰러짐 확인"이라고 하지 않는다 (#224) */
+    fun title(name: String, source: AlertSource): String = when (source) {
+        AlertSource.TEST -> "🚨 ${name}님 쓰러짐 확인 [테스트]"
+        AlertSource.ROBOT -> "🚨 ${name}님 쓰러짐 확인"
+        AlertSource.UNCHECKED -> "⚠ ${name}님 낙상 의심 (로봇카가 확인하지 못함)"
+    }
+
+    /** 제목 밑 한 줄: 시각 · 움직임. 확인 못 한 낙상 의심은 움직임을 모른다 (#224) */
+    fun detail(alert: EmergencyAlert, zone: ZoneId = ZoneId.systemDefault()): String =
+        time(alert.createdAtMillis, zone) + " · " + if (alert.source == AlertSource.UNCHECKED) {
+            "로봇카가 꺼져 있거나 연결되지 않아 카메라로 보지 못했어요. 전화로 확인해 주세요"
+        } else {
+            moving(alert.moving)
+        }
 }

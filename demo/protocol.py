@@ -43,8 +43,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 # ── 설정 ──────────────────────────────────────────────
@@ -64,7 +65,9 @@ GRAB_TARGETS: dict[str, str] = {
     "cup": "컵",
 }
 
-# 명령의 값이 아닌 꼬리표 필드 (어디서 왔는지, 언제)
+# 명령의 값이 아닌 꼬리표 필드 (어디서 왔는지, 언제).
+# id(#122)는 차 노드가 args에서 읽어 답에 다시 넣으므로 args에 남긴다.
+# 읽을 때는 Command.cmd_id를 쓴다
 _META_FIELDS = {"cmd", "source", "gesture", "ts"}
 
 
@@ -102,6 +105,34 @@ def online_topic(car_id: str) -> str:
     return f"watchout/cars/{car_id}/online"
 
 
+def ping_topic(car_id: str, client_id: str) -> str:
+    """폰 → 폰 확인 편지 (#126, QoS 0). 차 노드도 들어서 폰이 붙어 있는지 본다 ("+"로 모든 폰)."""
+    return f"watchout/cars/{car_id}/ping/{client_id}"
+
+
+def ping_prefix(car_id: str) -> str:
+    return f"watchout/cars/{car_id}/ping/"
+
+
+def parse_ping_every_s(payload: bytes | str) -> float | None:
+    """확인 편지 {"ts":…,"every_ms":1000} → 간격(초). 없거나 이상하면 None (예전 폰 앱)."""
+    data = _load(payload)
+    value = None if data is None else data.get("every_ms")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return value / 1000.0
+
+
+def speaker_topic(car_id: str) -> str:
+    """폰 → 차 소리 안내: 앱 🔊/🔇 버튼 (QoS 1, retained). {"on": true/false}."""
+    return f"watchout/cars/{car_id}/speaker"
+
+
+def video_auth_topic(car_id: str) -> str:
+    """폰 → 차: 보호자 응급 영상 토큰 (#200, QoS 1, retained 아님). 형식: docs/guardian-video.md."""
+    return f"watchout/cars/{car_id}/video/auth"
+
+
 # ── 명령 (폰 → 차) ────────────────────────────────────
 
 
@@ -117,19 +148,43 @@ class Command:
     def description(self) -> str:
         return describe(self.cmd, self.args)
 
+    @property
+    def cmd_id(self) -> str | None:
+        """명령에 붙은 id (#122, 답에 같은 id를 넣는다). 없거나 글자가 아니면 None."""
+        value = self.args.get("id")
+        return value if isinstance(value, str) else None
+
 
 def parse_command(payload: bytes | str) -> Command | None:
-    """명령 메시지를 읽는다. 형식이 틀리면 None (차는 모르는 메시지를 무시한다)"""
+    """명령 메시지를 읽는다. 형식이 틀리면 None (차는 모르는 메시지를 무시한다).
+
+    꼬리표(ts 등) 값이 이상해도 명령은 버리지 않는다: `{"cmd":"stop","ts":null}`도 멈춤이다.
+    여기서 예외가 나면 MQTT 받는 스레드가 죽어 그 뒤 멈춤을 못 받는다 (#214).
+    """
     data = _load(payload)
     if not data or not isinstance(data.get("cmd"), str):
         return None
     return Command(
         cmd=data["cmd"],
         source=str(data.get("source", "")),
-        gesture=data.get("gesture"),
-        ts=int(data.get("ts", 0)),
+        gesture=data["gesture"] if isinstance(data.get("gesture"), str) else None,
+        ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
     )
+
+
+# 🛑 강제 정지: 멈춤 명령에 붙이는 꼬리표. 모르는 차도 stop으로 멈춘다 (모르는 필드 무시)
+EMERGENCY_FIELD = "emergency"
+
+
+def emergency_stop(source: str = "button", ts: int = 0) -> str:
+    """강제 정지 명령. 폰 CarProtocol.emergencyStop과 같은 모양."""
+    data = {"cmd": "stop", EMERGENCY_FIELD: True, "source": source, "ts": ts}
+    return json.dumps(data, ensure_ascii=False)
+
+
+def is_emergency_stop(cmd: Command) -> bool:
+    return cmd.cmd == "stop" and cmd.args.get(EMERGENCY_FIELD) is True
 
 
 DRIVE_CMD = "drive"
@@ -239,13 +294,16 @@ class FallEvent:
 
 
 def parse_fall(payload: bytes | str) -> FallEvent | None:
-    """낙상 의심 메시지를 읽는다. 형식이 틀리면 None."""
+    """낙상 의심 메시지를 읽는다. 형식이 틀리면 None.
+
+    ts·impact_g 값이 이상해도 버리지 않고 0으로 읽는다 (낙상 확인은 해야 하므로, #214).
+    """
     data = _load(payload)
     if not data or data.get("event") != "fall_suspected":
         return None
     return FallEvent(
-        ts=int(data.get("ts", 0)),
-        impact_g=float(data.get("impact_g", 0.0)),
+        ts=_as_int(data.get("ts")),
+        impact_g=_as_float(data.get("impact_g")),
         source=str(data.get("source", "")),
     )
 
@@ -292,6 +350,18 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+def speaker(on: bool) -> str:
+    return json.dumps({"on": on})
+
+
+def parse_speaker(payload: bytes | str) -> bool | None:
+    """{"on": true/false} → True/False. 형식이 틀리면 None (그러면 소리 설정을 바꾸지 않는다)."""
+    data = _load(payload)
+    if data is None or not isinstance(data.get("on"), bool):
+        return None
+    return data["on"]
 
 
 # ── 브로커 아이디·비밀번호 (#135) ─────────────────────
@@ -395,11 +465,54 @@ def default_car_name(host: str) -> str:
 # ── 내부 도우미 ───────────────────────────────────────
 
 
+def guard_callback(
+    handler: Callable[..., None], on_error: Callable[[BaseException], None]
+) -> Callable[..., None]:
+    """MQTT 콜백을 감싸 예외가 밖으로 나가지 않게 한다 (#214).
+
+    paho 2.x는 콜백 예외를 다시 던져 `loop_start` 스레드를 끝낸다. 연결은 살아 있어
+    `on_disconnect`(스스로 멈춤)도 불리지 않고, 그 뒤로 `stop`을 못 받는다.
+    예외는 [on_error]에 넘기고(로그용) 다음 메시지를 계속 받는다.
+    """
+
+    def guarded(*args: object, **kwargs: object) -> None:
+        try:
+            handler(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001 — 어떤 예외든 받는 스레드는 살아야 한다
+            on_error(e)
+
+    return guarded
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    """JSON 값 → 정수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    try:
+        number = float(value)  # type: ignore[arg-type]  # "123", 1.5 등
+    except (TypeError, ValueError):
+        return default
+    return int(number) if math.isfinite(number) else default
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    """JSON 값 → 실수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
 def _load(payload: bytes | str) -> dict | None:
     """JSON 객체로 읽는다. 글자가 깨졌거나 JSON 객체가 아니면 None."""
     try:
         text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
         data = json.loads(text)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     return data if isinstance(data, dict) else None

@@ -1,0 +1,73 @@
+"""link_guard 테스트: 폰 편지·와이파이가 끊기면 한 번 알린다."""
+
+import pytest
+
+from car.link_guard import LinkGuard, lost_message, read_wifi_up
+
+
+def test_never_seen_phone_is_not_judged():
+    guard = LinkGuard(timeout_s=12.0)
+    assert guard.check(100.0) is None  # 시험 도구로 직접 움직일 때 방해하지 않는다
+    assert not guard.lost
+
+
+def test_phone_silence_is_reported_once_then_back():
+    guard = LinkGuard(timeout_s=12.0)
+    guard.on_alive(0.0)
+    assert guard.check(12.0) is None  # 편지 두 번 빠짐까지는 기다린다
+    assert guard.check(12.1) == "phone"
+    assert guard.check(13.0) is None  # 한 번만 알린다
+    assert guard.lost
+    guard.on_alive(20.0)
+    assert guard.check(20.0) == "back"
+    assert not guard.lost
+
+
+def test_one_second_letters_stop_after_three_seconds():
+    """새 폰 앱은 1초마다 every_ms=1000 → 3초 조용하면 끊김."""
+    guard = LinkGuard()
+    guard.on_alive(0.0, every_s=1.0)
+    assert guard.check(3.0) is None
+    assert guard.check(3.1) == "phone"
+
+
+def test_old_phone_without_interval_keeps_twelve_seconds():
+    guard = LinkGuard()
+    guard.on_alive(0.0)  # 예전 앱: every_ms 없음 (5초마다)
+    assert guard.check(11.9) is None
+    assert guard.check(12.1) == "phone"
+
+
+def test_any_phone_still_there_is_enough():
+    """새 폰(1초)이 끊겨도 예전 폰이 아직 붙어 있으면 끊김 아님."""
+    guard = LinkGuard()
+    guard.on_alive(0.0)  # 예전 폰 → 12초까지
+    guard.on_alive(1.0, every_s=1.0)  # 새 폰 → 4초까지
+    assert guard.check(5.0) is None
+    assert guard.wait_for(0.2) == 3.0  # 아주 짧아도 3초는 기다린다
+
+
+def test_wifi_down_is_lost_at_once():
+    guard = LinkGuard()
+    guard.on_wifi(False)
+    assert guard.check(0.0) == "wifi"
+    guard.on_wifi(None)  # 모르면 그대로
+    assert guard.check(1.0) is None
+    guard.on_wifi(True)
+    assert guard.check(2.0) == "back"
+
+
+def test_read_wifi_up(tmp_path):
+    f = tmp_path / "operstate"
+    f.write_text("up\n")
+    assert read_wifi_up(f) is True
+    f.write_text("down\n")
+    assert read_wifi_up(f) is False
+    assert read_wifi_up(tmp_path / "none") is None
+
+
+def test_messages_and_bad_timeout():
+    assert "와이파이" in lost_message("wifi")
+    assert "폰" in lost_message("phone")
+    with pytest.raises(ValueError):
+        LinkGuard(timeout_s=0)

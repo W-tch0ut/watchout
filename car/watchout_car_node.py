@@ -14,7 +14,7 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
   (car/dispatch_recorder.py, #199).
 - 조이스틱 조종 (#205): drive(vx·vy·wz)를 받으면 그 속도로 0.5초만 간다.
   폰이 손가락이 닿아 있는 동안 계속 보내 이어 가고(CarDriver.renew), 손을 떼면 stop.
-  앞이 막히면 서서 "장애물 때문에 못 가요"를 알린다.
+  앞이 막혀 서면 그 순간 "못 가요"를 알린다(CarDriver Tick.blocked, 조종은 끝내지 않음).
   같은 답은 2초에 한 번만, 멈춤보다 늦게 온 drive는 버린다 (car/drive_guard.py).
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import signal
@@ -66,6 +67,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
 
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
 from car.auto_home import DEFAULT_DELAY_S, AutoHome, departure_message
+from car.camera_switch import CameraSwitch
 from car.car_driver import CarDriver, Finish, Tick
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
@@ -111,8 +113,10 @@ from car.home_return import (
     HomeTracker,
     align_detail,
     finish_message,
+    finish_state,
     stage_message,
 )
+from car.link_guard import LinkGuard, lost_message, read_wifi_up
 from car.motion import (
     DEFAULT_APPROACH_S,
     DEFAULT_LINEAR_SPEED_MPS,
@@ -128,6 +132,7 @@ from car.object_approach import ObjectApproach, ObjectApproachConfig, finish_sta
 from car.object_memory import OdomPose, RememberedObject, parse_object_goal, yaw_from_quaternion
 from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
+from cloud.video_service import VideoService
 from demo import protocol
 
 CMD_VEL_TOPIC = "/controller/cmd_vel"
@@ -139,6 +144,9 @@ DEFAULT_CLIP_DIR = "/tmp/watchout_clips"  # 출동 영상 작업·보낼 칸 (#1
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
+LINK_CHECK_PERIOD_S = 1.0  # 폰 연결·와이파이 확인 간격
+# 강제 정지 뒤에는 이 출처의 명령을 사람이 새로 시킬 때까지 받지 않는다 (스스로 움직이는 것들)
+ESTOP_HELD_SOURCES = frozenset({ARM_SOURCE, "guardian"})
 # 브로커 접속을 다시 시도하는 간격 (초)
 MQTT_RETRY_MIN_S = 1
 MQTT_RETRY_MAX_S = 5
@@ -225,6 +233,10 @@ class WatchOutCarNode(Node):
         )
         self._judge = DemoJudge(args.vision)
         self._fall_busy = threading.Lock()
+        # 폰 연결 끊김 감시: 끊기면 하던 동작을 스스로 멈춘다 (2026-12-10)
+        self._link = LinkGuard()
+        # 🛑 강제 정지 뒤: 사람이 새 명령을 줄 때까지 팔의 이동 부탁·보호자 조종을 받지 않는다
+        self._estopped = False
         self._motion_done = threading.Event()
         self._color_msg: Image | None = None
         self._color_at = 0.0
@@ -232,7 +244,12 @@ class WatchOutCarNode(Node):
         self._drive = DriveGuard()  # 조이스틱 조종: 같은 답 줄이기·늦게 온 drive 버리기 (#205)
         self._active_cmd: protocol.Command | None = None  # 지금 움직이는 명령 (끝난 뒤 id 답용)
         # 하우스(집)
-        self._home_cfg = HomeConfig(entry_m=args.home_entry_m, back_m=args.home_back_m)
+        self._home_cfg = HomeConfig(
+            entry_m=args.home_entry_m,
+            back_m=args.home_back_m,
+            side_offset_m=args.home_side_offset_cm / 100,
+            heading_trim_rad=math.radians(args.home_heading_trim_deg),
+        )
         self._gyro = GyroYaw(sign=args.imu_yaw_sign) if args.imu_yaw_sign else None
         # 자이로가 있으면 방향은 자이로만 믿는다 (마커 각도는 ±8°씩 튐)
         self._tracker = HomeTracker(
@@ -273,10 +290,20 @@ class WatchOutCarNode(Node):
         if self._gyro is not None:
             self.create_subscription(Imu, IMU_TOPIC, self._on_imu, qos_profile_sensor_data)
         self.create_timer(CONTROL_PERIOD_S, self._on_timer)
+        self.create_timer(LINK_CHECK_PERIOD_S, self._check_link)
         # 출동 영상 (#199): 낙상 신호부터 팔 손목 카메라를 녹화해, 확정이면 처음 5분을 남긴다
         self._recorder = DispatchRecorder(Path(args.clip_dir)) if args.record_dispatch else None
         self._wrist_lock = threading.Lock()
         self._wrist_jpeg: bytes | None = None
+        # 보호자 응급 영상 (#200): 확정 영상 올리기 · 실시간 영상 · 보호자 조이스틱 (#205)
+        # 손목 카메라는 녹화와 실시간이 같이 쓰니, 둘 다 끝났을 때만 끈다
+        self._camera = CameraSwitch()
+        self._live_watching = False
+        self._video: VideoService | None = None
+        if self._recorder is not None and args.guardian_video:
+            self._video = VideoService(
+                outbox_dir=self._recorder.outbox_dir, on_drive=self._on_guardian_drive
+            )
         if self._recorder is not None:
             self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
@@ -377,6 +404,8 @@ class WatchOutCarNode(Node):
         home_done: str | None = None
         object_done: str | None = None
         object_step: str | None = None
+        drive_blocked = False  # 조이스틱이 앞이 막혀 섰다 (#205)
+        drive_cmd: protocol.Command | None = None
         new_stage: HomeState | None = None
         with self._lock:
             # 계산을 시작할 때의 멈춤 번호. 보내기 전에 멈춤이 끼어들면 이 속도는 버려진다 (#182)
@@ -385,6 +414,8 @@ class WatchOutCarNode(Node):
             if self._home.active:
                 cmd = self._home.update(self._tracker.pose, self._tracker.last_fix_at, reading, now)
                 out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
+                if self._home.take_reanchor():
+                    self._tracker.reanchor_heading()  # 입구에서 벽을 봄 → 방향을 마커로 다시
                 if not self._home.active:
                     home_done = self._home.finish_reason
                     self._home_stage = None
@@ -402,6 +433,10 @@ class WatchOutCarNode(Node):
             else:
                 tick = self._driver.tick(reading, now, yaw_rate=self._yaw_rate)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
+                if tick.blocked and tick.finished is None and not self._fall_busy.locked():
+                    active = self._driver.active
+                    if active is not None and active.continuous:
+                        drive_blocked, drive_cmd = True, self._active_cmd
             arm_lost = self._handoff.check(now)
             if not arm_lost:
                 self._record_sent(out, now)
@@ -430,6 +465,9 @@ class WatchOutCarNode(Node):
             self._on_object_finished(object_done)
         elif tick is not None and tick.finished is not None:
             self._on_motion_finished(tick)
+        elif drive_blocked:
+            # 조이스틱이 앞이 막혀 선 그 순간 알린다 (같은 말은 2초에 한 번, #205)
+            self._drive_status("stopped", protocol.DRIVE_BLOCKED_MSG, _cmd_id(drive_cmd))
         if go_home:
             self._start_home(None, auto=True)
 
@@ -532,6 +570,8 @@ class WatchOutCarNode(Node):
         self.mqtt.reconnect_delay_set(min_delay=MQTT_RETRY_MIN_S, max_delay=MQTT_RETRY_MAX_S)
         self.mqtt.connect_async(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
         self.mqtt.loop_start()
+        if self._video is not None:
+            self._video.start()  # 보호자 영상 요청 확인·올리기 스레드 (#200)
 
     def close_mqtt(self) -> None:
         # 정상 종료(Ctrl+C)에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
@@ -548,8 +588,11 @@ class WatchOutCarNode(Node):
             return
         # 명령 토픽을 먼저 구독한다 (멈춤이 들어오는 길)
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
+        client.subscribe(protocol.ping_topic(self.car_id, "+"), qos=0)  # 폰 확인 편지 (끊김 감시)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
         client.subscribe(protocol.arm_status_topic(self.car_id), qos=1)
+        if self._video is not None:
+            client.subscribe(protocol.video_auth_topic(self.car_id), qos=1)  # #200
         log(self, f"MQTT connected ({reason_code})")
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained, #126)
         self._status("idle", "대기 중")
@@ -560,20 +603,37 @@ class WatchOutCarNode(Node):
         self.get_logger().warn(f"MQTT disconnected ({reason_code}) → stopped")
 
     def _on_mqtt_message(self, client, userdata, message) -> None:
+        if message.topic.startswith(protocol.ping_prefix(self.car_id)):
+            with self._lock:
+                self._link.on_alive(
+                    time.monotonic(), protocol.parse_ping_every_s(message.payload)
+                )  # 폰이 아직 붙어 있다 (편지 간격에 맞춰 기다린다)
+            return
         if message.topic == protocol.cmd_topic(self.car_id):
             cmd = protocol.parse_command(message.payload)
             if cmd is not None:
+                if cmd.source not in ESTOP_HELD_SOURCES:
+                    with self._lock:
+                        self._link.on_alive(time.monotonic(), every_s=1.0)  # 명령: 3초
                 self._handle_command(cmd)
         elif message.topic == protocol.fall_topic(self.car_id):
             event = protocol.parse_fall(message.payload)
             if event is not None:
                 # 낙상 확인은 오래 걸리므로 따로 돌린다 (그동안에도 '멈춰'를 받을 수 있게)
                 threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+        elif self._video is not None and message.topic == protocol.video_auth_topic(self.car_id):
+            self._video.on_auth(message.payload)  # 토큰은 로그에 찍지 않는다 (#200)
         elif message.topic == protocol.arm_status_topic(self.car_id):
             arm = protocol.parse_arm_status(message.payload)
             if arm is not None:
                 with self._lock:
                     self._handoff.on_arm_status(arm, time.monotonic())
+
+    def _on_guardian_drive(self, payload: str) -> None:
+        """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
+        cmd = protocol.parse_command(payload)
+        if cmd is not None:
+            self._handle_command(cmd)
 
     def _status(self, state: str, msg: str, cmd_id: str | None = None) -> None:
         payload = protocol.status(state, msg, cmd_id)
@@ -586,6 +646,9 @@ class WatchOutCarNode(Node):
         if cmd.cmd == "stop":
             # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
             self.stop_now()
+            if protocol.is_emergency_stop(cmd):
+                self._emergency_stop(cmd)
+                return
             with self._lock:
                 self._drive.on_stop(cmd)  # 이보다 먼저 보낸 drive가 늦게 와도 버린다 (#205)
             log(self, f"STOP ({cmd.source or 'app'})")
@@ -595,6 +658,14 @@ class WatchOutCarNode(Node):
                 with self._lock:
                     self._auto_home.hold("stopped")  # "여기 있어": 다음 명령까지 집에 안 간다
             self._status("idle", "멈췄어요", cmd_id)
+            return
+        with self._lock:
+            held = self._estopped and cmd.source in ESTOP_HELD_SOURCES
+            if not held:
+                self._estopped = False  # 사람이 새로 시켰다 → 강제 정지 풀림
+        if held:
+            log(self, f"{cmd.cmd} ({cmd.source}) refused: emergency stop")
+            self._status("idle", "강제 정지 뒤라 받지 않아요 (앱에서 다시 시켜 주세요)", cmd_id)
             return
         if cmd.cmd == protocol.DRIVE_CMD:
             self._handle_drive(cmd)
@@ -735,7 +806,10 @@ class WatchOutCarNode(Node):
             self._status("idle", unsupported_message(GO_HOME), cmd_id)
             return
         with self._lock:
-            already = self._tracker.docked
+            # 앱에서 누르면 집이라고 믿어도 나가서 마커로 확인한다 (켠 뒤 손으로 옮겼을 수 있다).
+            # 자동 복귀만 "이미 집"으로 끝낸다
+            docked = self._tracker.docked
+            already = docked and cmd is None
             if not already:
                 self._driver.stop()
                 self._active_cmd = None
@@ -746,6 +820,7 @@ class WatchOutCarNode(Node):
                     self._tracker.pose_known,
                     self._tracker.last_fix_at,
                     self._tracker.pose,
+                    leave_dock=docked,
                 )
                 if self._home.relocalize:
                     self._tracker.relocalize()  # 기억이 오래됐다 → 둘러보고 마커로 다시 잡는다
@@ -776,6 +851,9 @@ class WatchOutCarNode(Node):
             self._status("moving", msg)
 
     def _on_home_finished(self, reason: str) -> None:
+        # 끝나면 0을 여러 번 바로 보낸다 (타이머도 0.1초마다 0을 보내지만, 마지막 속도를
+        # 붙잡는 바퀴 보드가 하나를 놓쳐도 서게. 2026-12-09 집 도착 뒤 계속 뒤로 감)
+        self._gate.stop(FINAL_STOP_REPEAT)
         with self._lock:
             cmd, self._home_cmd = self._home_cmd, None
             if reason == "docked":
@@ -794,8 +872,50 @@ class WatchOutCarNode(Node):
             log(self, f"go_home finished: {reason} — {why}")
         else:
             log(self, f"go_home finished: {reason}")
-        state = "stopped" if reason == "obstacle" else "idle"
-        self._status(state, msg, _cmd_id(cmd))
+        self._status(finish_state(reason), msg, _cmd_id(cmd))
+
+    def _emergency_stop(self, cmd: protocol.Command) -> None:
+        """🛑 강제 정지: 무엇을 하든 멈춘다 (바퀴는 stop_now가 이미 멈췄다).
+
+        - 팔에도 늘 멈춤을 보낸다 (잡는 중이 아니어도: 팔이 혼자 하는 동작까지)
+        - 바퀴에 0을 한 번 더 여러 번 보낸다
+        - 사람이 새 명령을 줄 때까지 팔의 이동 부탁·보호자 조종·자동 집 복귀를 받지 않는다
+        낙상 확인 중이면 다가가기는 멈추고, 그 자리에서 보기만 한다 (새 낙상 신호는 받는다: 응급).
+        """
+        self._stop_arm()
+        self._gate.stop(FINAL_STOP_REPEAT)
+        with self._lock:
+            self._estopped = True
+            self._drive.on_stop(cmd)
+            self._auto_home.hold("emergency_stop")
+        self.get_logger().warn(f"EMERGENCY STOP ({cmd.source or 'app'}) → wheels and arm stopped")
+        self._status("idle", "🛑 강제 정지했어요", _cmd_id(cmd))
+
+    def _check_link(self) -> None:
+        """1초마다: 폰 연결·와이파이가 끊겼으면 하던 동작을 스스로 멈춘다.
+
+        우체국이 차 안에 있어 폰이 끊겨도 차 노드의 MQTT는 멀쩡하다 → 폰 확인 편지로 본다.
+        낙상 확인 중이면 멈추지 않는다 (응급 확인은 폰이 없어도 끝까지 한다).
+        """
+        wifi = read_wifi_up()
+        now = time.monotonic()
+        with self._lock:
+            self._link.on_wifi(wifi)
+            event = self._link.check(now)
+            busy = self._driver.active is not None or self._home.active or self._object.active
+        if event is None:
+            return
+        if event == "back":
+            log(self, "link back (phone or wifi)")
+            return
+        log(self, f"link lost ({event})")
+        if self._fall_busy.locked() or not busy:
+            return
+        self.stop_now()
+        with self._lock:
+            self._auto_home.hold(f"link_{event}")  # 다시 이어져도 스스로 집에 가지 않는다
+        self.get_logger().warn(f"link lost ({event}) → stopped")
+        self._status("idle", lost_message(event))
 
     def _stop_arm(self) -> None:
         """잡는 중인 팔에도 멈춤을 넘긴다 (팔은 stop을 언제든 가장 먼저 처리한다)."""
@@ -869,16 +989,31 @@ class WatchOutCarNode(Node):
         if self._recorder is None:
             return
         self._report_clip(self._recorder.start(), camera_off=False)
-        self._arm_camera(True)
+        self._camera.set_recording(True)
+        self._arm_camera(True)  # 이미 켜져 있어도 보낸다 (팔 서비스를 다시 켰을 수 있음)
         log(self, "dispatch video started (wrist camera on)")
 
     def _arm_camera(self, on: bool) -> None:
         self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), protocol.arm_camera(on), qos=1)
 
+    def _sync_live_camera(self) -> None:
+        """보호자가 실시간 영상을 켜고 끄는 대로 손목 카메라를 켜고 끈다 (#200)."""
+        if self._video is None:
+            return
+        watching = self._video.wants_camera
+        if watching == self._live_watching:
+            return
+        self._live_watching = watching
+        log(self, "guardian live view " + ("on" if watching else "off"))
+        change = self._camera.set_watching(watching)
+        if change is not None:
+            self._arm_camera(change)
+
     def _on_wrist(self, msg: CompressedImage) -> None:
         # ROS 스레드에서는 받아 두기만 한다.
         # 풀고 쓰는 일은 녹화 스레드가 해서 주행 타이머를 막지 않는다
-        if self._recorder is not None and self._recorder.active:
+        recording = self._recorder is not None and self._recorder.active
+        if recording or self._camera.on:
             with self._wrist_lock:
                 self._wrist_jpeg = bytes(msg.data)
 
@@ -892,7 +1027,10 @@ class WatchOutCarNode(Node):
             with self._wrist_lock:
                 jpeg, self._wrist_jpeg = self._wrist_jpeg, None
             try:
-                if jpeg is not None:
+                self._sync_live_camera()
+                if jpeg is not None and self._video is not None:
+                    self._video.offer_frame(jpeg)  # 보는 중일 때만 맡고, 초당 5장으로 보낸다
+                if jpeg is not None and recorder.active:
                     frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
                     if frame is not None:
                         recorder.add_frame(frame)
@@ -904,8 +1042,10 @@ class WatchOutCarNode(Node):
     def _report_clip(self, outcome: ClipOutcome | None, camera_off: bool = True) -> None:
         if outcome is None:
             return
-        if camera_off:
-            self._arm_camera(False)
+        if camera_off and self._camera.set_recording(False) is False:
+            self._arm_camera(False)  # 보호자가 실시간으로 보는 중이면 끄지 않는다
+        if outcome.kept and outcome.path is not None and self._video is not None:
+            self._video.on_clip_kept(outcome.path)  # 서버로 올리기 (#200)
         if outcome.kept and outcome.path is not None:
             log(self, f"dispatch video kept: {outcome.path.name} ({outcome.frames} frames)")
         else:
@@ -914,6 +1054,10 @@ class WatchOutCarNode(Node):
     def close_recorder(self) -> None:
         if self._recorder is not None:
             self._report_clip(self._recorder.close())
+
+    def close_video(self) -> None:
+        if self._video is not None:
+            self._video.close()  # 남은 실시간 장면을 지우고 토큰을 버린다
 
 
 def _describe_object_step(reason: str, seen, reading) -> str:
@@ -959,6 +1103,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="출동 영상(팔 손목 카메라) 녹화 끄기",
     )
     p.add_argument(
+        "--no-guardian-video",
+        dest="guardian_video",
+        action="store_false",
+        help="보호자 영상 끄기: 확정 영상 올리기·실시간 영상·보호자 조이스틱 (#200·#205)",
+    )
+    p.add_argument(
         "--lens-x-m", type=float, default=DEFAULT_LENS_X_M, help="차 중심 → 컬러 렌즈 앞 거리"
     )
     p.add_argument(
@@ -986,6 +1136,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--home-back-m", type=float, default=DEFAULT_BACK_M, help="180° 돈 뒤 뒤로 갈 거리 (≤0.30)"
     )
     p.add_argument(
+        "--home-side-offset-cm",
+        type=float,
+        default=0.0,
+        help="주차 자리 좌우 보정 cm (벽을 바라볼 때 오른쪽 +). 늘 한쪽으로 치우치면 반대로",
+    )
+    p.add_argument(
+        "--home-heading-trim-deg",
+        type=float,
+        default=0.0,
+        help="주차 뒤 차 앞이 왼쪽으로 기울면 그만큼(도) 오른쪽으로 더 돈다 (오른쪽 +)",
+    )
+    p.add_argument(
         "--home-start",
         choices=("docked", "unknown"),
         default="unknown",
@@ -1005,6 +1167,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    # cloud(보호자 영상·조이스틱) 모듈 기록도 car_node.log에 남긴다 (토큰·영상은 찍지 않음)
+    logging.basicConfig(level=logging.INFO, format="[%(name)s] %(levelname)s %(message)s")
     try:
         protocol.mqtt_login()  # 아이디·비밀번호 설정이 반쪽이면 차를 켜기 전에 바로 알린다 (#135)
     except ValueError as e:
@@ -1035,6 +1199,7 @@ def main() -> None:
         stop.set()
         node.stop_now()
         node.close_recorder()
+        node.close_video()
         node.close_mqtt()
         node.destroy_node()
         rclpy.try_shutdown()

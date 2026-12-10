@@ -13,7 +13,7 @@ package com.watchout.mobile.push
  * - `patientUid`, `alertId`: 어떤 알림인지 (Firestore `users/{patientUid}/alerts/{alertId}`)
  * - `patientName`: 보호자가 연결할 때 저장한 가족 이름
  * - `moving`: "true" / "false"
- * - `source`: "robot"(로봇카 확정) / "test"(환자 모드 테스트 버튼)
+ * - `source`: "robot"(로봇카 확정) / "test"(환자 모드 테스트 버튼) / "unchecked"(로봇카가 확인하지 못한 낙상 의심, #224)
  *
  * 푸시에는 사진과 진단을 넣지 않는다. 사진은 앱(보호자 모드)에서만 본다 (CLAUDE.md 영상 보호).
  */
@@ -23,16 +23,25 @@ data class FallPush(
     val patientName: String,
     val moving: Boolean?,
     val isTest: Boolean,
+    val unchecked: Boolean = false,
 ) {
     /** 알림창 제목. 예) "🚨 김은진님 쓰러짐 확인" */
     val title: String
-        get() = "🚨 ${patientName}님 쓰러짐 확인" + if (isTest) " [테스트]" else ""
+        get() = if (unchecked) {
+            "⚠ ${patientName}님 낙상 의심 (로봇카가 확인하지 못함)"
+        } else {
+            "🚨 ${patientName}님 쓰러짐 확인" + if (isTest) " [테스트]" else ""
+        }
 
     /** 알림창 본문. 움직임 여부만 적고 병명·원인은 적지 않는다 */
     val body: String
-        get() = buildString {
-            moving?.let { append(if (it) "움직임 있음 · " else "움직임 없음 · ") }
-            append("눌러서 사진과 상황을 확인하세요")
+        get() = if (unchecked) {
+            "로봇카에 연결되지 않아 카메라로 보지 못했어요. 전화로 확인해 주세요"
+        } else {
+            buildString {
+                moving?.let { append(if (it) "움직임 있음 · " else "움직임 없음 · ") }
+                append("눌러서 사진과 상황을 확인하세요")
+            }
         }
 
     /** 같은 알림이 두 번 와도 알림창에는 한 줄만 보이게 하는 번호 */
@@ -55,7 +64,7 @@ data class FallPush(
                 "false" -> false
                 else -> null
             }
-            return FallPush(patientUid, alertId, name, moving, isTest = data["source"] == "test")
+            return FallPush(patientUid, alertId, name, moving, isTest = data["source"] == "test", unchecked = data["source"] == "unchecked")
         }
     }
 }

@@ -1,4 +1,4 @@
-// RobotCommand 테스트: 명령 JSON이 CLAUDE.md "명령 메시지 형식"과 글자 하나까지 같은지, 서버 AI 값 검사(fromWire).
+// RobotCommand 테스트: 명령 JSON이 CLAUDE.md "명령 메시지 형식"과 글자 하나까지 같은지, 서버 AI 값 검사(fromWire), 짧은 이름.
 package com.watchout.command
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +15,28 @@ class RobotCommandTest {
         assertEquals("""{"cmd":"grab","target":"remote"}""", RobotCommand.Grab(GrabTarget.REMOTE).toJson())
         assertEquals("""{"cmd":"turn","angle_deg":-90}""", RobotCommand.Turn(-90).toJson())
         assertEquals("""{"cmd":"move","dist_cm":30}""", RobotCommand.Move(30).toJson())
+        assertEquals("""{"cmd":"strafe","dist_cm":-10}""", RobotCommand.Strafe(-10).toJson())
+        assertEquals("""{"cmd":"go_home"}""", RobotCommand.GoHome.toJson())
+    }
+
+    @Test
+    fun `서버 값 검사는 옆걸음·집 가기도 받고 범위를 자른다`() {
+        assertEquals(RobotCommand.Strafe(15), RobotCommand.fromWire(mapOf("cmd" to "strafe", "dist_cm" to 40L)))
+        assertEquals(RobotCommand.Strafe(-15), RobotCommand.fromWire(mapOf("cmd" to "strafe", "dist_cm" to -99.0)))
+        assertEquals(null, RobotCommand.fromWire(mapOf("cmd" to "strafe", "dist_cm" to 0L)))
+        assertEquals(RobotCommand.GoHome, RobotCommand.fromWire(mapOf("cmd" to "go_home")))
+        assertEquals(null, RobotCommand.fromWire(mapOf("cmd" to "fly")))
+    }
+
+    @Test
+    fun `짧은 이름`() {
+        assertEquals("이리 와", RobotCommand.Approach.label)
+        assertEquals("리모컨 가져오기", RobotCommand.Grab(GrabTarget.REMOTE).label)
+        assertEquals("뒤로 돌기", RobotCommand.Turn(180).label)
+        assertEquals("오른쪽으로 돌기", RobotCommand.Turn(-90).label)
+        assertEquals("뒤로 30cm", RobotCommand.Move(-30).label)
+        assertEquals("왼쪽 옆걸음 10cm", RobotCommand.Strafe(10).label)
+        assertEquals("제자리로", RobotCommand.GoHome.label)
     }
 
     @Test

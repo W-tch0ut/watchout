@@ -1,7 +1,7 @@
 # 로봇카 음성 안내 (#68)
 
 로봇카가 명령을 받았을 때와 상태가 바뀌었을 때 스피커로 말해 준다.
-예) 명령 `{"cmd":"grab","target":"phone"}` → "가져올게요", 상태 `grabbing` → "물건 집는 중입니다"
+예) 명령 `{"cmd":"grab","target":"phone"}` → "가져올게요", 상태 `arrived` → "도착했습니다"
 
 **음성 명령(말 알아듣기)은 워치 앱이 한다 (#69).** 마이크가 입 가까이 있어 잘 들리고, 차와 멀어도 되고,
 쓰러졌을 때도 손목에 있기 때문이다. 워치는 알아들은 말을 제스처와 같은 명령 메시지로 바꿔
@@ -12,16 +12,24 @@
 | 받은 것 | 말하는 문장 |
 |---|---|
 | 명령 `stop` | 멈출게요 (급함) |
-| 명령 `approach` / `follow` / `turn` / `move` / `grab` | 갈게요 / 따라갈게요 / 돌게요 / 움직일게요 / 가져올게요 |
-| 상태 `moving` / `approaching` / `searching` / `following` | 움직이는 중입니다 / 가까이 가는 중입니다 / 사람을 찾는 중입니다 / 따라가는 중입니다 |
-| 상태 `grabbing` / `delivering` | 물건 집는 중입니다 / 물건을 가져가는 중입니다 |
-| 상태 `arrived` / `not_found` / `stopped` | 도착했습니다 / 물건을 찾지 못했습니다 / 멈췄습니다 (결과라서 바로) |
-| 상태 `checking` / `alert_sent` | 괜찮으세요? 상태를 확인하고 있어요 / 가족에게 알렸습니다 (급함) |
+| 명령 `approach` / `follow` / `turn` / `move` / `strafe` / `grab` / `go_home` | 갈게요 / 따라갈게요 / 돌게요 / 움직일게요 / 비킬게요 / 가져올게요 / 집에 갈게요 |
+| 상태 `moving` | 움직이는 중입니다 |
+| 상태 `arrived` / `stopped` | 도착했습니다 / 멈췄습니다 (결과라서 바로) |
+| 상태 `checking` | 괜찮으세요? 상태를 확인하고 있어요 (급함) |
 
+- **차가 실제로 보내는 것만** 둔다(#220). 상태는 차 노드가 보내는 `idle`·`moving`·`arrived`·`stopped`·`checking`이고,
+  `idle`은 소리 없이 기억만 한다. 예전에 미리 넣어 둔 `approaching`·`searching`·`following`·`grabbing`·`delivering`·
+  `not_found`·`alert_sent`는 차가 보내지 않아 뺐다(팔 상태는 `arm/status` 토픽이라 소리 안내가 듣지 않는다.
+  문자는 폰이 보내서 차가 `alert_sent`를 알 수 없다). 차가 새 상태를 보내게 되면 그때 다시 넣는다.
+- 조이스틱 `drive`(#205)는 손을 대고 있는 동안 0.15초마다 와서 **일부러 대답하지 않는다**(1초에 7번 울림). 손을 뗀 `stop`과 그 뒤 상태(움직임·멈춤·막힘)도 마지막 `drive` 뒤 **2초** 안이면 소리 없음(2026-12-10 사용자 결정, `JOYSTICK_QUIET_S`). 낙상 확인 `checking`은 예외로 소리를 낸다.
+- 앱 🔊/🔇: 폰이 `watchout/cars/{id}/speaker`에 `{"on":false}`(retained)를 붙이면 아무 소리도 내지 않는다(`Announcer.muted`). 상황판 스피커 버튼(`~/shared/speaker/wanted`)은 프로그램 자체를 끄는 것이고, 이것은 켜 둔 채 소리만 끈다.
+  손을 뗄 때 오는 `stop`에는 그대로 "삣!!"을 낸다(2026-12-09 사용자 결정).
 - 같은 상태는 한 번만 말하고, 상태 안내 사이에는 3초 간격을 둔다. **급한 안내**와 도착·멈춤 같은 **결과 안내**는
   간격과 상관없이 바로, 기다리던 안내를 건너뛰고 말한다(출발 1초 만에 도착해도 도착 소리가 난다).
+- 명령 대답(예: 📣 이리 와 "삐롱!") 뒤 **2초** 안에 온 출발(`moving`)은 소리를 내지 않는다(`REPLY_COVERS_MOVING_S`).
+  대답이 이미 출발을 알렸고, 둘이 붙어 나면 길게 들렸다(2026-12-10 사용자 결정). 도착·막힘·낙상 확인은 그대로 낸다.
 - `idle`처럼 소리 없는 상태도 기억한다. 그래서 `moving → idle → moving`이면 두 번째 출발도 알린다.
-- 119는 실제로 연락하지 않으므로 안내도 "가족에게 알렸습니다"까지만 한다.
+- 119는 실제로 연락하지 않으므로 119 안내는 없다.
 - 상태 이름은 #34 상태 메시지와 맞춘다. 문장은 `voice/announcer.py`가 기준이다.
 
 ## 스피커에서 나는 소리: 펫 소리 (팀 결정, 2026-12-01)
@@ -31,20 +39,35 @@
 
 코드는 `voice/clips/<id>.wav`를 틀 뿐이라, 펫 소리 파일을 같은 이름으로 넣으면 된다.
 원본은 `펫소리_샘플.zip`(12개 소리, 44100Hz)이고, 공유 드라이브에 둔다(Git에 올리지 않음).
+**파일이 없으면 소리를 내지 않고** 로그에 `[안내] 비킬게요 (소리 파일 없음: cmd_strafe.wav)`만 남긴다.
+문장을 기계 목소리(espeak-ng)로 대신 읽지 않는다(#220, 전에는 읽었음).
 
-| 안내 파일 | 펫 소리 |
+| 안내 파일 (12개) | 펫 소리 |
 |---|---|
-| `cmd_stop`, `state_alert_sent` | 10 깜짝 "삣!!" |
-| `cmd_approach`, `cmd_move` | 01 부르면 대답 "삐요!" |
-| `cmd_follow`, `cmd_grab`, `state_following` | 04 신나요 "뾰로로롱!" |
-| `cmd_turn`, `state_moving`, `state_approaching` | 12 기분 좋은 옹알이 "삐뽀뽀삐~" |
-| `state_searching` | 07 어디 갔지? "삐…우?" |
-| `state_grabbing` | 05 찾았다! "삐삣!" |
-| `state_delivering` | 06 가져왔어요 "뽀요요~♪" |
+| `cmd_stop` | 10 깜짝 "삣!!" |
+| `cmd_approach`, `state_moving` | 새 "삐롱!" (0.2초, 2026-12-10 사용자 결정. 아래 "새로 만든 소리") |
+| `cmd_move` | 01 부르면 대답 "삐요!" |
+| `cmd_follow`, `cmd_grab` | 04 신나요 "뾰로로롱!" |
+| `cmd_turn` | 12 기분 좋은 옹알이 "삐뽀뽀삐~" |
+| `cmd_strafe` (새로, #220) | 05 찾았다! "삐삣!" (짧고 빠른 소리라 옆으로 비키기에 맞음) |
+| `cmd_go_home` (새로, #220) | 06 가져왔어요 "뽀요요~♪" (기분 좋게 돌아가기) |
 | `state_arrived` | 02 도착·반가워요 "삐삐뽀요~!" |
-| `state_not_found` | 08 슬퍼요 "삐이우우…" |
 | `state_stopped` | 09 졸려요 "후아암…" |
 | `state_checking` | 03 궁금해요 "삐?" |
+
+**남는 소리** (지금 쓰는 안내가 없음, 새 안내가 생기면 먼저 여기서 고른다)
+
+| 펫 소리 | 예전에 쓰던 곳 |
+|---|---|
+| 07 어디 갔지? "삐…우?" | `state_searching` (사람 찾는 중) |
+| 08 슬퍼요 "삐이우우…" | `state_not_found` (물건을 못 찾음) |
+
+차에 예전 파일(`state_searching.wav` 등)이 남아 있어도 부르지 않으니 그대로 둬도 된다.
+
+**새로 만든 소리** "삐롱!" (2026-12-10): 이리 와 소리가 길다고 해서("삐요!" 뒤 "삐뽀뽀삐~"가 붙어 "삐비비삑!삑")
+코드로 만든 짧은 소리다. 48000Hz·1채널·16비트, "톡"(1600→1700Hz, 0.06초) + 쉼 0.03초 + 올라가는 음
+(1900→2700Hz, 0.11초), 사인파 + 2배음 0.25, 빠르게 켜지고 천천히 줄어듦, 최대 0.7. 공유 드라이브에 `piryong.wav`로 둔다.
+예전 소리는 차 `~/car-backup-1210c/`에 있다.
 
 ## 노트북에서 먼저 해 보기 (부품 없이)
 ```
@@ -52,7 +75,7 @@ pip install -r requirements.txt
 python -m voice.run
 ```
 `{"cmd":"approach","target":"user"}`, `cmd:grab`, `state:moving` 등을 입력하면 안내가 나온다.
-음성 파일이 없고 espeak-ng도 없으면 `[안내] 갈게요`처럼 글자로만 보인다.
+소리 파일이 없으면 `[안내] 갈게요 (소리 파일 없음: cmd_approach.wav)`처럼 글자로만 보인다.
 
 ## 로봇카에 붙이기: MQTT를 따로 듣기 (도커 밖)
 로봇카 주행 노드(`car/watchout_car_node.py`)는 도커 상자 안에서 돌고, MQTT 방송국(mosquitto)은
@@ -70,7 +93,8 @@ python -m voice.run
 - 차 노드가 보내는 상태: `moving`(출발), `arrived`(사용자 앞 도착), `stopped`(장애물에 막혀 멈춤),
   `checking`(낙상 확인), `idle`(대기, 멈춤 명령 뒤 — 멈춤 명령 소리 "삣!!"이 이미 나서 따로 소리 없음).
   폰 앱은 상태 이름이 아니라 `msg`를 보여 주므로 이름을 나눠도 화면은 그대로다.
-- `grabbing`·`delivering` 등은 로봇팔 코드가 그 이름으로 보내면 저절로 소리가 난다(#34 상태 메시지).
+- 팔 상태(`working`·`done` 등)는 `arm/status` 토픽이라 소리 안내가 듣지 않는다. 팔 동작에 소리를 내려면
+  `mqtt_listener.topics()`에 팔 토픽을 더하고 안내를 새로 정한다(남는 소리부터 쓴다).
 
 ### 자동으로 켜기 (차 본체, 처음 한 번)
 차가 켜질 때 `voice/scripts/autostart_voice.sh`가 스피커(앰프)가 보일 때까지 기다렸다가
@@ -153,11 +177,13 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
    ```
    cd ~/shared/watchout && python3 -m venv .venv && .venv/bin/pip install sounddevice==0.5.6 paho-mqtt==2.2.0
    ```
-2. **펫 소리 파일**(위 표, 공유 드라이브의 `펫소리_샘플.zip`을 안내 이름 17개로 맞춘 것)을 넣는다:
+2. **펫 소리 파일**(위 표, 공유 드라이브의 `펫소리_샘플.zip`을 안내 이름 12개로 맞춘 것)을 넣는다:
    ```
    scp -r voice/clips wo@<차 IP>:~/shared/watchout/voice/     # PC에서
-   ls ~/shared/watchout/voice/clips | wc -l                   # 차에서, 17이면 된다
+   python -m voice.make_clips --list                          # 필요한 이름 12개
    ```
+   예전 17개를 넣어 둔 차는 `cmd_strafe.wav`(05 "삐삣!")·`cmd_go_home.wav`(06 "뽀요요~♪") 두 개만 더 넣으면 된다.
+   안 쓰는 예전 파일은 남아 있어도 된다.
    말로 하는 음성 파일이 필요하면(시험용) 둘 중 하나로 만든다.
    - 윈도우 노트북, Heami 목소리: `python -m voice.make_clips --engine windows --out voice/clips` 후 위처럼 복사
    - 차에서 바로 (espeak-ng, 로봇 같은 목소리): `.venv/bin/python -m voice.make_clips --out voice/clips`
@@ -166,13 +192,13 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
    - 소리 파일은 Git에 올리지 않는다. 공유 드라이브에 둔다.
 
 ### 4. 시험 (차 본체, `cd ~/shared/watchout`)
-- 키보드로: `.venv/bin/python -m voice.run --speaker-device MAX98357A` → `cmd:approach` 입력 → "삐요!"
+- 키보드로: `.venv/bin/python -m voice.run --speaker-device MAX98357A` → `cmd:approach` 입력 → "삐롱!"
   (장치 이름이 안 맞으면 `.venv/bin/python -m sounddevice`에서 `MAX98357A` 줄의 맨 앞 번호를 쓴다)
 - MQTT로: `pkill -f voice.mqtt_listener; sh voice/scripts/autostart_voice.sh` 뒤
-  `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'` → "삐요!"
+  `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'` → "삐롱!"
 - 잘 되면 위 "자동으로 켜기"를 등록한다. 소리가 이상하면 `tail -20 voice/scripts/autostart_voice.log`를 본다.
 
-앰프 장치를 직접 열면 정해진 형식만 받아서, espeak-ng 음성(22050Hz, 1채널)을 그대로 보내면
+앰프 장치를 직접 열면 정해진 형식만 받아서, 펫 소리 원본(44100Hz)이나 22050Hz·1채널 소리를 그대로 보내면
 `Invalid sample rate` 오류가 난다. 그래서 `ClipSpeaker`는 소리를 **48000Hz, 2채널**
 (`OUTPUT_RATE`, `OUTPUT_CHANNELS`)로 바꿔서 튼다(`convert_pcm16`). 녹음 파일도 16비트 wav면 형식은 상관없다.
 

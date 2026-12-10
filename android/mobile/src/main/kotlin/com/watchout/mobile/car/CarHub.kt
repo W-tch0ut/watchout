@@ -67,11 +67,6 @@ object CarHub {
      */
     val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
 
-    /**
-     * 낙상 때 로봇카가 사람을 찾아가 확인을 마친 시각 (#205). 이때부터 조이스틱으로 로봇카를 움직여 살펴볼 수 있다.
-     * 아직 없으면 null. "쿵!" 보러 오기에서 괜찮았던 것은 넣지 않는다.
-     */
-    val fallFound = MutableStateFlow<Long?>(null)
 
     // ── 최근 일 기록 ──
 
@@ -80,7 +75,8 @@ object CarHub {
         events.update { (listOf("$time $message") + it).take(MAX_EVENTS) }
     }
 
-    /** 마지막으로 기록에 남긴 로봇카 status 문구 (같은 말이 되풀이되면 한 번만 남긴다) */
+    /** 마지막으로 기록에 남긴 로봇카 status 문구 (같은 말이 되풀이되면 한 번만 남긴다). 통신 스레드·화면이 같이 쓴다 */
+    @Volatile
     private var lastCarStatus: String? = null
 
     /**
@@ -88,6 +84,7 @@ object CarHub {
      * 위쪽 연결 줄은 새 문구로 덮어써서 지나간 단계(예: "집 앞으로 가는 중" → "뒤로 주차하는 중")가 안 보이기 때문.
      * 빈 문구와 바로 전과 같은 문구는 건너뛴다. 남겼으면 true.
      */
+    @Synchronized
     fun logCarStatus(message: String): Boolean {
         val text = message.trim()
         if (text.isEmpty() || text == lastCarStatus) return false
@@ -97,6 +94,7 @@ object CarHub {
     }
 
     /** 연결을 새로 만들 때 부른다: 다음 문구는 같은 말이어도 다시 남긴다 */
+    @Synchronized
     fun resetCarStatus() {
         lastCarStatus = null
     }

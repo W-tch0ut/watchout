@@ -30,10 +30,12 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
 
 안전: 한 번에 한 동작만 한다. 동작 중에 온 명령은 stop · camera 말고 거절한다(busy).
 stop은 동작을 기다리지 않고 바로 ArmActions.stop()을 부르고, 동작 쪽은 should_quit()으로 그만둔다.
+camera 켜기·끄기는 따로 도는 카메라 일꾼이 하므로 MQTT 스레드(그래서 stop)를 막지 않는다.
 """
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -113,7 +115,7 @@ class ArmActions(Protocol):
 
     def place(self, where: str, side: str | None) -> PlaceResult: ...
 
-    # False = 동작 중이라 멈춤을 그 동작(ArmSkills)에 맡겼고, 멈췄는지는 아직 확인 못 함
+    # 팔을 바로 멈춘다. False = 동작 쪽이 정해진 시간 안에 그만두지 않아 멈췄는지 확인 못 함
     def stop(self) -> bool | None: ...
 
     def camera(self, on: bool) -> None: ...
@@ -167,6 +169,11 @@ class ArmService:
         self._stop_finished = threading.Event()
         self._stop_finished.set()
         self._stop_failed = False
+        # 카메라 켜기·끄기 줄 (MQTT 스레드를 막지 않게 따로 돌린다, #219)
+        self._camera_jobs: queue.Queue[tuple[str | None, bool]] = queue.Queue()
+        self._camera_thread: threading.Thread | None = None
+        self._camera_idle = threading.Condition()
+        self._camera_pending = 0
 
     def time_limit(self, cmd: str) -> float:
         """동작 하나의 최대 시간 (초)."""
@@ -433,11 +440,39 @@ class ArmService:
                 )
 
     def _camera(self, cmd_id: str | None, on: object) -> None:
+        """카메라 켜기·끄기는 줄(queue)에 넣고 카메라 일꾼 스레드가 차례로 한다.
+        카메라 열기·ROS 연결은 오래 걸릴 수 있어서, MQTT 스레드에서 하면 그동안 온
+        stop이 기다린다 (#219)."""
         if not isinstance(on, bool):
             self._done(
                 cmd_id, "failed", "camera에는 on: true/false가 있어야 해요", reason="bad_command"
             )
             return
+        with self._camera_idle:
+            self._camera_pending += 1
+            self._camera_jobs.put((cmd_id, on))
+            if self._camera_thread is None:  # 처음 한 번만 일꾼을 만든다 (보낸 순서대로 하나씩)
+                self._camera_thread = threading.Thread(
+                    target=self._camera_loop, name="arm-camera", daemon=True
+                )
+                self._camera_thread.start()
+
+    def wait_camera(self, timeout: float | None = None) -> bool:
+        """줄에 선 카메라 켜기·끄기가 다 끝날 때까지 기다린다 (테스트·끝낼 때). 끝났으면 True."""
+        with self._camera_idle:
+            return self._camera_idle.wait_for(lambda: self._camera_pending == 0, timeout)
+
+    def _camera_loop(self) -> None:
+        while True:
+            cmd_id, on = self._camera_jobs.get()
+            try:
+                self._camera_now(cmd_id, on)
+            finally:
+                with self._camera_idle:
+                    self._camera_pending -= 1
+                    self._camera_idle.notify_all()
+
+    def _camera_now(self, cmd_id: str | None, on: bool) -> None:
         try:
             self._actions.camera(on)
         except Exception as err:  # 카메라가 안 열려도 서비스는 산다

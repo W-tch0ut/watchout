@@ -5,7 +5,7 @@
     python -m voice.run --clips voice/clips
     > {"cmd": "approach", "target": "user"}     ← 워치에서 명령이 온 것처럼 (JSON 그대로)
     > cmd:grab                                   ← 짧게 쓰기
-    > state:grabbing                             ← 로봇카 상태가 바뀐 것처럼
+    > state:arrived                              ← 로봇카 상태가 바뀐 것처럼
 
 #42에서 통신이 정해지면, 명령을 받는 곳에서 Announcer.on_command()를,
 상태가 바뀌는 곳에서 Announcer.on_state()를 부르면 된다.
@@ -49,6 +49,10 @@ def dispatch(announcer: Announcer, event: Event | None) -> None:
     if event is None:
         return
     kind, value = event
+    if kind == "speaker":
+        announcer.muted = not value  # 앱 🔊/🔇
+        print(f"[소리 안내] 앱에서 소리 {'켬' if value else '끔'}")
+        return
     if kind == "state":
         announcer.on_state(str(value))
     else:

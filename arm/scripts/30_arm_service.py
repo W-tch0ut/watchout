@@ -33,7 +33,7 @@ from arm_service import (  # noqa: E402
 from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
 from arm_skills import OPEN as OPEN_PCT  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
-from grab_service import camera_names  # noqa: E402
+from config import camera_names  # noqa: E402  (옛 grab_service.py 에 기대지 않음, #219)
 from mqtt_login import connect_failed, login_refused, mqtt_login, use_mqtt_login  # noqa: E402
 from soarm import Robot, RobotError  # noqa: E402
 from soarm.robot import deg_to_pos  # noqa: E402
@@ -80,8 +80,10 @@ WRIST_UP_SIGN = -1
 JPEG_QUALITY = 70
 # place where=side: 차 옆 바닥에 내려놓는 자리 (m, 팔 받침 기준 앞·왼쪽). 받침을 약 54° 돌림
 # (둘러보기 한계 60° 안, 케이블 여유). 차 중심 기준 앞 약 11cm · 옆 19cm = 차 옆면(폭 17.5cm)에서
-# 약 10cm 밖. 2026-12-09 기구학 계산으로만 정함 → 실물로 바퀴·차체에 닿지 않는지 확인할 것
+# 약 10cm 밖. 2026-12-10 실물: 왼쪽·오른쪽 모두 바퀴·차체에 닿지 않음
 PLACE_SIDE_XY = (0.14, 0.19)
+# stop 뒤 작업 스레드가 그만두기를 기다리는 최대 시간. ArmSkills는 0.05~0.1초마다 멈춤을 확인한다
+STOP_CONFIRM_S = 1.0
 
 
 class WristStream:
@@ -94,6 +96,7 @@ class WristStream:
         self._stop_ros = None
         self._pub = None
         self._running = False
+        self._thread = None
         self._upright = True
 
     def set_upright(self, rotate_image):
@@ -125,7 +128,8 @@ class WristStream:
         self._node, self._stop_ros = ros_node("arm_wrist_cam")
         self._pub = self._node.create_publisher(CompressedImage, WRIST_TOPIC, 1)
         self._running = True
-        threading.Thread(target=self._loop, daemon=True).start()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
         self.log(f"wrist camera → {WRIST_TOPIC}")
 
     def _loop(self):
@@ -147,7 +151,12 @@ class WristStream:
 
     def _stop(self):
         self._running = False
-        time.sleep(0.2)
+        # 보내기 반복이 정말 끝난 뒤에 정리한다. 0.2초만 쉬고 비우면, 반복이 그때 사진을 압축하는
+        # 중이면 None을 만나 오류가 났다 (#219)
+        self._thread.join(timeout=2.0)
+        if self._thread.is_alive():
+            self.log("⚠ wrist camera loop still running (2s) → closing anyway")
+        self._thread = None
         self._cam.stop()
         self._stop_ros()
         self._cam = self._node = self._pub = self._stop_ros = None
@@ -163,18 +172,17 @@ class RealActions:
         self.stream = WristStream(log)
         self.log = log
         self._pick_xyz = None  # 지금 든 물건을 집은 자리 (팔 기준 m). place back 이 다시 놓는 곳
-        self._running = (
-            threading.Event()
-        )  # 동작 중이면 ArmSkills가 직접 멈춘다 (버스를 함께 쓰지 않게)
+        self._idle = threading.Event()  # 동작이 없으면 set (stop이 동작이 그만두기를 기다릴 때 씀)
+        self._idle.set()
 
     def _act(self, fn, *args):
-        self._running.set()
+        self._idle.clear()
         try:
             return fn(*args)
         except SkillStopped as err:
             raise Stopped() from err
         finally:
-            self._running.clear()
+            self._idle.set()
 
     def pose(self, name):
         if name == "fold" and self._is_raised():
@@ -370,8 +378,17 @@ class RealActions:
         return held
 
     def stop(self) -> bool:
-        if self._running.is_set():
-            return False  # 동작 중에는 ArmSkills에 정지를 맡기므로 여기서 확인할 수 없다
+        """팔을 바로 멈춘다 (#219). 전에는 동작 중이면 ArmSkills가 멈춤 확인에 닿을 때까지
+        아무것도 안 해서, 그리퍼 기다리기 등에서 최대 약 4초 늦었다. 보드 선은 driver_sdk의
+        Lock이 한 번에 하나씩만 쓰게 하므로 작업 스레드와 같이 불러도 된다.
+        ArmService가 should_quit을 먼저 켜 두므로 작업 쪽은 다음 확인에서 Stopped로 그만둔다."""
+        self.bot.stop()
+        if self._idle.is_set():
+            return True
+        # 작업 쪽이 그만두기를 잠깐 기다린다. 멈춤 바로 앞에서 새 목표를 보냈을 수 있어서
+        # 그만둔 뒤 한 번 더 멈춘다
+        if not self._idle.wait(STOP_CONFIRM_S):
+            return False  # 그만두지 않음: 팔은 멈췄지만 작업이 어디서 걸렸는지 모름
         self.bot.stop()
         return True
 
@@ -445,6 +462,7 @@ def main():
     finally:
         service.handle({"cmd": "stop"})
         service.wait_idle(5)
+        service.wait_camera(5)  # 줄에 선 카메라 켜기·끄기가 끝난 뒤에 끈다
         actions.camera(False)
         client.loop_stop()
         client.disconnect()

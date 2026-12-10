@@ -11,7 +11,7 @@ import com.watchout.gesture.CarProtocol
  * 기다리는 것은 하나뿐이다. 새로 오면 앞의 것을 바꾼다 (최근 일이 더 중요하다).
  * 시각은 밖에서 넣어 기기 없이 시험한다. 여러 스레드(워치 메시지, 로봇카 메시지)에서 불러도 되게 잠근다.
  */
-class CheckInQueue(private val waitMs: Long = DEFAULT_WAIT_MS) {
+class CheckInQueue(val waitMs: Long = DEFAULT_WAIT_MS) {
     private var json: String? = null
     private var until = 0L
 

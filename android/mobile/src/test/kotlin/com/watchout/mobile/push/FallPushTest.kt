@@ -38,6 +38,15 @@ class FallPushTest {
     }
 
     @Test
+    fun `로봇카가 확인하지 못한 낙상 의심은 쓰러짐 확인이라고 하지 않는다 (#224)`() {
+        val push = FallPush.parse(robot - "moving" + ("source" to "unchecked"))!!
+        assertTrue(push.unchecked)
+        assertFalse(push.isTest)
+        assertEquals("⚠ 김은진님 낙상 의심 (로봇카가 확인하지 못함)", push.title)
+        assertFalse(push.body.contains("사진"))
+    }
+
+    @Test
     fun `움직임 값이 없으면 본문에 넣지 않는다`() {
         val push = FallPush.parse(robot - "moving")!!
         assertNull(push.moving)

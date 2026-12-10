@@ -1,5 +1,5 @@
 // "WatchOut 도구" 앱(com.watchout.mobile.tools, #180)의 유일한 화면(액티비티): 화면 이동(navigation)과 빛 신호 오버레이.
-// 폰·Firebase 없이 워치 혼자 도는 개발 도구만 있다: 실시간 인식·데이터 모으기·삼성 제스처 수집·빛 신호 테스트.
+// 폰·Firebase 없이 워치 혼자 도는 개발 도구만 있다: 실시간 인식·데이터 모으기(#236)·제스처 녹화·삼성 제스처 수집·빛 신호 테스트.
 // 실제 앱(MainActivity)과 같은 워치에 같이 설치된다. 감지 서비스·폰 연결은 이 앱에 없다.
 package com.watchout.wear
 
@@ -15,9 +15,10 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.watchout.gesture.Gesture
-import com.watchout.wear.demo.Beacon
-import com.watchout.wear.demo.DemoState
+import com.watchout.wear.core.Beacon
+import com.watchout.wear.core.WatchState
 import com.watchout.wear.ui.BeaconOverlay
+import com.watchout.wear.ui.CollectDataScreen
 import com.watchout.wear.ui.CollectScreen
 import com.watchout.wear.ui.RecognizeScreen
 import com.watchout.wear.ui.RecordScreen
@@ -29,7 +30,8 @@ import com.watchout.wear.ui.ToolsMenuScreen
  *
  * menu ─┬─ (빛 신호 테스트)     워치 화면 깜빡임만 켜기 (팔 카메라 실험용, #102)
  *       ├─ recognize           실시간 인식 (규칙 기반 인식기 + 센서 값 보기)
- *       ├─ collect ─ record/{id}   라벨 고르기 → 녹화 (CSV)
+ *       ├─ datacollect         📋 데이터 모으기 (#236): 낙상 시연 시작·표시·끝, PC가 시작한 기록 보기
+ *       ├─ collect ─ record/{id}   제스처 녹화: 라벨 고르기 → 녹화 (CSV)
  *       └─ samsung             삼성 유니버설 제스처 수집 (연속 기록)
  *
  * 빛 신호 테스트는 실제 앱과 같은 [Beacon]·[BeaconOverlay]를 쓴다. 로봇카에 명령을 보내지 않고, 누르면 꺼진다
@@ -51,11 +53,13 @@ class ToolsActivity : ComponentActivity() {
                                 sensorsAvailable = sensorsAvailable,
                                 onBeaconTest = { Beacon.start(this@ToolsActivity, test = true) },
                                 onRecognize = { nav.navigate("recognize") },
+                                onDataCollect = { nav.navigate("datacollect") },
                                 onCollect = { nav.navigate("collect") },
                                 onSamsungCollect = { nav.navigate("samsung") },
                             )
                         }
                         composable("recognize") { RecognizeScreen(tools()) }
+                        composable("datacollect") { CollectDataScreen() }
                         composable("collect") {
                             CollectScreen(tools(), onPick = { nav.navigate("record/${it.id}") })
                         }
@@ -66,7 +70,7 @@ class ToolsActivity : ComponentActivity() {
                         composable("samsung") { SamsungCollectScreen(tools()) }
                     }
                     // 빛 신호 테스트: 아무 데나 누르면 끈다 (로봇카에 보내는 것은 없다)
-                    DemoState.beacon?.let { beacon -> BeaconOverlay(beacon, onTap = { Beacon.stop(this@ToolsActivity) }) }
+                    WatchState.beacon?.let { beacon -> BeaconOverlay(beacon, onTap = { Beacon.stop(this@ToolsActivity) }) }
                 }
             }
         }

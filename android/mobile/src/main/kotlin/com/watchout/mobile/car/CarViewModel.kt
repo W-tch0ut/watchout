@@ -71,11 +71,18 @@ interface CarSession {
     /** 조이스틱에서 손을 뗐다: 멈춤 (QoS 1, 기록·빛 신호는 건드리지 않음). 보냈으면 true */
     fun sendDriveStop(): Boolean = false
 
+    /** 🛑 강제 정지 (무엇을 하든 멈춤 + 팔 멈춤). 로봇카로 보냈으면 true */
+    fun emergencyStop(): Boolean = sendCommand(CarCommand.STOP)
+
+    /** 이 로봇카의 소리 안내가 켜져 있나 (앱 🔊/🔇, 저장한 값) */
+    fun speakerOn(car: CarInfo): Boolean = true
+
+    /** 로봇카 소리 안내 켜기·끄기. 로봇카로 보냈으면 true (못 보냈어도 설정은 저장해 다음 연결 때 보낸다) */
+    fun setSpeaker(on: Boolean): Boolean = false
+
     /** 로봇카 status 하나하나 (#205, 같은 값이 다시 와도 흘러온다) */
     val carStatus: Flow<CarStatus> get() = emptyFlow()
 
-    /** 낙상 때 로봇카가 사람을 찾아 확인을 마친 시각 (#205). 없으면 null */
-    val fallFound: Flow<Long?> get() = emptyFlow()
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -88,13 +95,12 @@ class ServiceCarSession(context: Context) : CarSession {
     override val events: StateFlow<List<String>> = CarHub.events
     override fun connect(car: CarInfo) = CarConnectionService.connect(app, car)
     override fun disconnect() = CarConnectionService.disconnect(app)
-    override fun testFall(): Boolean {
-        val sent = CarConnectionService.forwardFall(
-            CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
-        ) == ForwardResult.SENT
-        if (sent) CarHub.log("🆘 낙상 테스트(폰) → 로봇카 확인 요청")
-        return sent
-    }
+    // 기록·폰 알림은 forwardFall(FallRouter)이 남긴다. 폰에서 보낸 것이라 워치에는 결과를 돌려주지 않는다 (#216)
+    override fun testFall(): Boolean = CarConnectionService.forwardFall(
+        app,
+        CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
+        fromWatch = false,
+    ) == ForwardResult.SENT
 
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
@@ -112,7 +118,22 @@ class ServiceCarSession(context: Context) : CarSession {
     ) == ForwardResult.SENT
 
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
-    override val fallFound: Flow<Long?> = CarHub.fallFound
+
+    override fun emergencyStop(): Boolean {
+        val json = CarProtocol.emergencyStop(CarButtons.SOURCE, System.currentTimeMillis())
+        val sent = CarConnectionService.forwardEmergencyStop(json)
+        PhoneCarCommands.stopBeacon(app) // 빛 신호도 끈다 (멈춤과 같게)
+        CarHub.log("🛑 강제 정지" + if (sent) "" else " (로봇카 연결 안 됨)")
+        return sent
+    }
+
+    override fun speakerOn(car: CarInfo): Boolean = SpeakerPrefs.isOn(app, car.id)
+
+    override fun setSpeaker(on: Boolean): Boolean {
+        val sent = CarConnectionService.setSpeaker(app, on)
+        CarHub.log((if (on) "🔊 로봇카 소리 켬" else "🔇 로봇카 소리 끔") + if (sent) "" else " (연결되면 보내요)")
+        return sent
+    }
 
     override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
         val got = WatchBridge.send(app, WatchLink.MSG_SAMSUNG_SIM, WatchLink.samsungSim(answerOk))
@@ -122,7 +143,7 @@ class ServiceCarSession(context: Context) : CarSession {
 
     private companion object {
         const val TEST_IMPACT_G = 3.0f
-        const val TEST_SOURCE = "phone_test"
+        const val TEST_SOURCE = CarProtocol.SOURCE_PHONE_TEST
     }
 }
 
@@ -164,6 +185,8 @@ data class CarUiState(
     val loginDismissed: Boolean = false,
     /** 🕹 조이스틱 조종 (#205) */
     val drive: DriveUiState = DriveUiState(),
+    /** 로봇카 소리 안내가 켜져 있나 (🔊/🔇) */
+    val speakerOn: Boolean = true,
 ) {
     /** 로봇카 비밀번호 팝업을 띄울까 (#189) */
     val showLogin: Boolean get() = link.loginPrompt != null && link.car != null && !loginDismissed
@@ -205,7 +228,8 @@ class CarViewModel(
             _state.update {
                 // 차가 새로 거절했으면(다시 시도 뒤 등) 닫았던 팝업을 다시 띄운다
                 val newPrompt = l.loginPrompt != null && it.link.loginPrompt == null
-                it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt)
+                val speaker = l.car?.let(session::speakerOn) ?: it.speakerOn
+                it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt, speakerOn = speaker)
             }
             if (l.state != LinkState.CONNECTED && drive.unlock != DriveUnlock.LOCKED) {
                 endDriving(LOCK_DISCONNECTED) // 연결이 끊기면 조이스틱도 잠근다 (#205)
@@ -214,14 +238,6 @@ class CarViewModel(
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
         session.carStatus.onEach { s ->
             if (drive.onCarState(s.state, driving)) refreshDrive()
-        }.launchIn(viewModelScope)
-        session.fallFound.onEach { at ->
-            // 막 확인을 마친 낙상만 (앱을 나중에 열었을 때 옛 낙상으로 열리지 않게)
-            if (at != null && clock() - at < DriveControl.FALL_IDLE_MS && _state.value.canCommand) {
-                drive.unlockAfterFall()
-                refreshDrive(FALL_UNLOCKED)
-                watchDrive()
-            }
         }.launchIn(viewModelScope)
     }
 
@@ -327,6 +343,24 @@ class CarViewModel(
             SEND_FAILED
         }
         _state.update { it.copy(commandMessage = message) }
+    }
+
+    /**
+     * 🛑 강제 정지: 무엇을 하든(집 가기·가져오기·팔·조이스틱) 멈춘다. 연결이 안 돼 있어도 일단 보내 본다.
+     * 조이스틱도 잠근다.
+     */
+    fun emergencyStop() {
+        if (drive.unlock != DriveUnlock.LOCKED) endDriving()
+        val sent = session.emergencyStop()
+        val message = if (sent) "🛑 강제 정지했어요 · 다시 움직이려면 버튼으로 시켜 주세요" else ESTOP_FAILED
+        _state.update { it.copy(commandMessage = message) }
+    }
+
+    /** 🔊/🔇 로봇카 소리 안내 켜기·끄기 */
+    fun toggleSpeaker() {
+        val on = !_state.value.speakerOn
+        session.setSpeaker(on)
+        _state.update { it.copy(speakerOn = on) }
     }
 
     /**
@@ -459,7 +493,6 @@ class CarViewModel(
     companion object {
         // 🕹 조이스틱 안내 (#205)
         const val MANUAL_UNLOCKED = "조이스틱으로 움직여요. 1분 동안 안 만지면 다시 잠겨요"
-        const val FALL_UNLOCKED = "🆘 로봇카가 낙상을 확인했어요. 조이스틱으로 움직여 주변을 살펴볼 수 있어요"
         const val LOCKED_HINT = "🔒 잠겨 있어요. 🎮 조종 시작을 누른 뒤 움직여 주세요"
         const val AUTO_LOCKED = "🔒 한동안 안 만져서 조이스틱을 잠갔어요"
         const val LOCK_DISCONNECTED = "🔒 로봇카 연결이 끊겨 조이스틱을 잠갔어요"
@@ -468,6 +501,7 @@ class CarViewModel(
         /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
+        const val ESTOP_FAILED = "🛑 로봇카에 연결되지 않아 못 보냈어요 · 급하면 로봇카 전원 스위치를 꺼 주세요"
 
         fun factory(finder: CarFinder, session: CarSession): ViewModelProvider.Factory =
             viewModelFactory { initializer { CarViewModel(finder, session) } }

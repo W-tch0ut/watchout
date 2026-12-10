@@ -1,0 +1,57 @@
+@startuml
+' 장비 없이 차 노드 MQTT 흐름 시험 (#247, car/scripts/mqtt_flow_check.py)
+' 진짜 WatchOutCarNode 를 쓰고 ROS2 만 가짜로 바꾼다. 브로커는 PC 안(127.0.0.1)에서만 연다.
+
+package "가짜 ROS2 (install_fake_ros)" {
+    class Node {
+        - _timers: list
+        + create_publisher(): _Pub
+        + create_timer(period: float, cb): None
+        + start_timers(): None
+    }
+    class _Pub {
+        + publish(msg: Twist): None
+    }
+    class Twist
+}
+
+class WatchOutCarNode <<car/watchout_car_node.py, 고치지 않음>> {
+    + start_mqtt(): None
+    + stop_now(): None
+    - _handle_command(cmd: Command): None
+    - _on_timer(): None
+    - _check_link(): None
+}
+
+class TestBroker {
+    + port: int
+    + start(): None
+    + stop(): None
+}
+
+class Peer {
+    + name: str
+    + status: list
+    + arm_cmds: list
+    + cmd(cmd: str, qos: int): str
+    + arm_status(state: str): None
+    + ping(): None
+    + start_pinging(): None
+    + wait_reply(cid: str, state: str, timeout: float): dict | None
+}
+
+Node <|-- WatchOutCarNode
+Node --> _Pub
+_Pub --> Twist : WHEELS 에 (시각, vx·vy·wz) 기록
+WatchOutCarNode --> TestBroker : MQTT (차 id wo-test)
+Peer --> TestBroker : 폰·팔 흉내
+note bottom of Peer
+  시험 묶음
+  1 명령 id ↔ 답 id
+  2 팔 working 동안 폰 이동 거절, 팔 부탁만 받음
+  3 stop·강제 정지·최대 시간·팔 working 끊김·
+    폰 ping 끊김·브로커 꺼짐 뒤 바퀴 0 유지
+  판정은 status 답과 WHEELS(바퀴로 나간 속도)로 한다
+end note
+
+@enduml

@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import socket
 import threading
 import time
 from datetime import datetime
@@ -33,6 +32,7 @@ from amqtt.broker import Broker
 
 from demo import protocol
 from demo.alert import Profile, compose_message, is_blocked
+from demo.discovery import announce_forever, broker_config, local_ip
 from demo.outbox import save_to_outbox
 
 # ── 설정 ──────────────────────────────────────────────
@@ -51,34 +51,12 @@ def log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
-def local_ip() -> str:
-    """같은 Wi-Fi에서 보이는 이 PC의 주소. (실제로 패킷을 보내지는 않는다)"""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
-
-
 def load_config() -> dict:
     path = HERE / "config.json"
     if not path.exists():
         path = HERE / "config.example.json"
         log(f"⚠ demo/config.json 이 없어서 예시 설정을 씁니다 ({path.name})")
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def announce_forever(car_id: str, name: str, host: str, port: int, stop: threading.Event) -> None:
-    """폰 앱이 찾을 수 있게 1초마다 방송한다."""
-    packet = protocol.discovery(car_id, name, host, port).encode("utf-8")
-    subnet = ".".join(host.split(".")[:3]) + ".255"  # 집 공유기는 보통 /24
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        while not stop.is_set():
-            for target in ("255.255.255.255", subnet):
-                try:
-                    s.sendto(packet, (target, protocol.DISCOVERY_PORT))
-                except OSError:
-                    pass
-            stop.wait(1.0)
 
 
 # ── 카메라 (사진은 이 PC 안에만) ──────────────────────
@@ -137,10 +115,18 @@ class DemoCar:
         self.car_id = args.id
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{args.id}")
         self.client.on_connect = self._on_connect
-        self.client.on_message = self._on_message
+        # 메시지 하나에서 예외가 나도 받는 스레드가 살아 있게 (그래야 그 뒤 '멈춰'를 받는다, #214)
+        self.client.on_message = protocol.guard_callback(self._on_message, self._on_callback_error)
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
+        # 보호자 응급 영상 (#200): --video면 웹캠으로 출동 영상·실시간 영상을 흉내 낸다
+        self.video = None
+        if getattr(args, "video", False):
+            from demo.video_camera import DemoVideo
+
+            # 보호자가 실시간 영상 화면 조이스틱을 밀면 폰과 같은 drive 명령으로 받는다 (#205)
+            self.video = DemoVideo(OUTBOX / "video", on_drive=self._on_guardian_drive)
 
     # ---------- MQTT ----------
 
@@ -150,16 +136,25 @@ class DemoCar:
         protocol.use_mqtt_login(self.client)  # 환경변수에 아이디·비밀번호가 있으면 (#135)
         self.client.connect("127.0.0.1", self.args.port)
         self.client.loop_start()
+        if self.video is not None:
+            self.video.start()
 
     def stop(self) -> None:
         # 정상 종료에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
         protocol.announce_offline(self.client, self.car_id)
+        if self.video is not None:
+            self.video.close()
         self.client.loop_stop()
         self.client.disconnect()
+
+    def _on_callback_error(self, error: BaseException) -> None:
+        log(f"⚠ 메시지 처리 중 오류 (계속 받습니다): {type(error).__name__}: {error}")
 
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
         client.subscribe(protocol.cmd_topic(self.car_id), qos=1)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
+        if self.video is not None:
+            client.subscribe(protocol.video_auth_topic(self.car_id), qos=1)
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained)
         self._status("idle", "대기 중")
 
@@ -176,6 +171,14 @@ class DemoCar:
             if event is not None:
                 # 낙상 처리는 오래 걸리므로 따로 돌린다 (그동안 '멈춰' 같은 명령도 받을 수 있게)
                 threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+        elif self.video is not None and message.topic == protocol.video_auth_topic(self.car_id):
+            self.video.on_auth(message.payload)  # 토큰은 화면·로그에 찍지 않는다
+
+    def _on_guardian_drive(self, payload: str) -> None:
+        """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
+        cmd = protocol.parse_command(payload)
+        if cmd is not None:
+            self._handle_command(cmd)
 
     # ---------- 명령 ----------
 
@@ -202,15 +205,22 @@ class DemoCar:
         now = time.monotonic()
         vx = cmd.args.get("vx", 0)
         forward = isinstance(vx, int | float) and not isinstance(vx, bool) and vx > 0
+        who = "보호자 조이스틱" if cmd.source == "guardian" else "조이스틱"
+        if all(cmd.args.get(k, 0) == 0 for k in ("vx", "vy", "wz")):
+            # 셋 다 0: 조종만 멈춘다 (보호자가 손을 뗌, #205). 실제 차의 plan_drive STOP과 같다
+            if self._drive_until > now:
+                log(f"🎮 [{who}] 손을 뗐어요 → 멈춤")
+            self._drive_until = 0.0
+            return
         if self.args.blocked_ahead and forward:
             if now - self._blocked_said >= DRIVE_REPORT_GAP_S:
                 self._blocked_said = now
-                log(f"🚧 [조이스틱] 앞으로 → {protocol.DRIVE_BLOCKED_MSG}")
+                log(f"🚧 [{who}] 앞으로 → {protocol.DRIVE_BLOCKED_MSG}")
                 self._status("stopped", protocol.DRIVE_BLOCKED_MSG)
             return
         if now >= self._drive_until:
             log(
-                f"🎮 [조이스틱] 조종 시작 (vx={cmd.args.get('vx')}, vy={cmd.args.get('vy')}, "
+                f"🎮 [{who}] 조종 시작 (vx={cmd.args.get('vx')}, vy={cmd.args.get('vy')}, "
                 f"wz={cmd.args.get('wz')})"
             )
             self._status("moving", cmd.description)
@@ -238,6 +248,8 @@ class DemoCar:
         """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다"""
         try:
             log(f"🆘 낙상 의심 수신 (충격 {event.impact_g:.1f}g, {event.source})")
+            if self.video is not None:
+                self.video.on_fall()  # 출동 영상 녹화 시작 (확정이 아니면 지움)
             self._status("moving", "사용자에게 가는 중")
             log("🚗 사용자를 찾아 다가가는 중… (데모: 3초)")
             time.sleep(3)
@@ -247,12 +259,17 @@ class DemoCar:
             confirmed = self._vision_check()
             if not confirmed:
                 log("👀 쓰러진 모습이 아님 → 알리지 않음 (사진도 보내지 않음)")
+                if self.video is not None:
+                    self.video.on_result(False)
                 self._result(False, "쓰러진 모습이 보이지 않았어요", event)
                 return
             moving = False  # 데모: 움직임 판단은 비전 AI(#46)가 맡는다
             log("✅ 쓰러짐 확인 → 폰에 결과·사진 전달 (보호자 알림·문자는 폰이 보냄)")
             self._simulate_119(event, photo, moving)
             self._result(True, "로봇카 카메라로 쓰러짐 확인", event, moving, small_jpeg(photo))
+            if self.video is not None:
+                self.video.on_result(True)
+                log("📹 출동 영상 녹화 중 (낙상 신호부터 5분) — 폰이 토큰을 주면 서버에 올립니다")
         finally:
             self._status("idle", "대기 중")
 
@@ -303,14 +320,7 @@ class DemoCar:
 
 async def run(args: argparse.Namespace) -> None:
     config = load_config()
-    broker = Broker(
-        {
-            "listeners": {"default": {"type": "tcp", "bind": f"0.0.0.0:{args.port}"}},
-            "plugins": {
-                "amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}
-            },
-        }
-    )
+    broker = Broker(broker_config(args.port))
     await broker.start()
     host = args.host or local_ip()
     # 같은 Wi-Fi에 데모카가 여러 대 켜져 있어도 폰 목록에서 구분되게 주소 끝자리를 붙인다 (#126)
@@ -349,6 +359,11 @@ def main() -> None:
         "--blocked-ahead",
         action="store_true",
         help="조이스틱으로 앞으로 가려 하면 장애물 때문에 못 간다고 답한다 (폰 알림 시험, #205)",
+    )
+    parser.add_argument(
+        "--video",
+        action="store_true",
+        help="보호자 응급 영상(#200) 흉내: 웹캠으로 출동 영상 녹화·실시간 영상 (서버 배포 뒤 동작)",
     )
     args = parser.parse_args()
     try:

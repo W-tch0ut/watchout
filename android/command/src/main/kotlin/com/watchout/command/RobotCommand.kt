@@ -1,56 +1,98 @@
-// 펫 채팅·음성 명령이 쓰는 로봇카 명령 메시지 (#69, #113, CLAUDE.md "명령 메시지 형식").
-// RobotCommand(명령 종류와 JSON), GrabTarget(가져올 물건 5개), CommandSender(보내는 길),
-// fromWire(서버 AI가 준 값을 정해진 명령·범위로 검사). 제스처·버튼 명령은 gesture 모듈의 CarCommand.
+// 로봇카 명령 메시지 하나의 모양 (#69, #113, #215, CLAUDE.md "명령 메시지 형식"). 폰·워치에서 로봇카로 가는 명령은 모두 이것이다.
+// RobotCommand(명령 종류·값과 JSON), GrabTarget(가져올 물건 5개), CommandSender(보내는 길),
+// fromWire(서버 AI가 준 값을 정해진 명령·범위로 검사). 제스처·버튼에 붙이는 이름표 목록은 :gesture의 CarCommand(이 값을 하나씩 든다).
 package com.watchout.command
 
 /**
- * 로봇카 명령 메시지 (펫 채팅·음성 명령이 쓴다. 제스처 명령은 [com.watchout.gesture.CarCommand]).
+ * 로봇카 명령 메시지 하나 (#215: 명령 표현을 이것 하나로 모았다).
  *
- * 제스처로 부르든 말로 부르든 로봇카는 **같은 메시지**를 받는다. 그래서 로봇카는 명령이
- * 어디서 왔는지 신경 쓸 필요가 없다.
+ * 제스처·버튼(:gesture `CarCommand`가 이 값을 든다)으로 부르든, 말·채팅으로 부르든 로봇카는 **같은 메시지**를 받는다.
+ * 그래서 로봇카는 명령이 어디서 왔는지 신경 쓸 필요가 없다. `source`·`ts` 같은 덧붙이는 정보는
+ * `CarProtocol.command`가 붙인다.
  *
- * 형식은 #34(CLAUDE.md "명령 메시지 형식")가 기준이다.
+ * 형식은 #34(CLAUDE.md "명령 메시지 형식")가 기준이다. Python 짝은 `demo/protocol.py`.
  * ```
  * {"cmd":"stop"}
  * {"cmd":"approach","target":"user"}
+ * {"cmd":"follow","target":"user"}
  * {"cmd":"grab","target":"phone"}
  * {"cmd":"turn","angle_deg":90}     왼쪽 +, 오른쪽 -
  * {"cmd":"move","dist_cm":30}       앞 +, 뒤 -
- * {"cmd":"follow","target":"user"}
+ * {"cmd":"strafe","dist_cm":10}     옆걸음, 왼쪽 +
+ * {"cmd":"go_home"}
  * ```
  */
 sealed interface RobotCommand {
-    /** 로봇카로 보낼 JSON 한 줄. 값이 모두 정해진 영문·숫자라 따로 이스케이프할 글자가 없다. */
-    fun toJson(): String
+    /** 로봇카로 보내는 `cmd` 값 */
+    val wireCmd: String
+
+    /** `cmd`와 함께 보내는 값 (넣은 순서대로 JSON에 들어간다). 값은 정해진 영문 글자나 정수뿐이다 */
+    val args: Map<String, Any> get() = emptyMap()
+
+    /** 화면·채팅에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등) */
+    val label: String
+
+    /** 로봇카로 보낼 JSON 한 줄 (`cmd` + [args]). 값이 모두 정해진 영문·정수라 따로 이스케이프할 글자가 없다 */
+    fun toJson(): String = (linkedMapOf<String, Any>("cmd" to wireCmd) + args).entries.joinToString(",", "{", "}") { (k, v) ->
+        "\"$k\":" + if (v is String) "\"$v\"" else v.toString()
+    }
 
     /** 멈춰. 어떤 명령보다 먼저 처리한다. */
     data object Stop : RobotCommand {
-        override fun toJson() = """{"cmd":"stop"}"""
+        override val wireCmd = "stop"
+        override val label = "멈춰"
     }
 
     /** 사용자에게 다가오기 ("이리 와") */
     data object Approach : RobotCommand {
-        override fun toJson() = """{"cmd":"approach","target":"$USER"}"""
-    }
-
-    /** 물건 가져오기 ("휴대폰 가져다줘") */
-    data class Grab(val target: GrabTarget) : RobotCommand {
-        override fun toJson() = """{"cmd":"grab","target":"${target.id}"}"""
-    }
-
-    /** 제자리 회전. [angleDeg]가 양수면 왼쪽(반시계), 음수면 오른쪽(시계). */
-    data class Turn(val angleDeg: Int) : RobotCommand {
-        override fun toJson() = """{"cmd":"turn","angle_deg":$angleDeg}"""
-    }
-
-    /** 앞뒤 이동. [distCm]가 양수면 앞으로, 음수면 뒤로. */
-    data class Move(val distCm: Int) : RobotCommand {
-        override fun toJson() = """{"cmd":"move","dist_cm":$distCm}"""
+        override val wireCmd = "approach"
+        override val args: Map<String, Any> = mapOf("target" to USER)
+        override val label = "이리 와"
     }
 
     /** 사용자 따라오기 */
     data object Follow : RobotCommand {
-        override fun toJson() = """{"cmd":"follow","target":"$USER"}"""
+        override val wireCmd = "follow"
+        override val args: Map<String, Any> = mapOf("target" to USER)
+        override val label = "따라와"
+    }
+
+    /** 물건 가져오기 ("휴대폰 가져다줘") */
+    data class Grab(val target: GrabTarget) : RobotCommand {
+        override val wireCmd = "grab"
+        override val args: Map<String, Any> get() = mapOf("target" to target.id)
+        override val label get() = "${target.label} 가져오기"
+    }
+
+    /** 제자리 회전. [angleDeg]가 양수면 왼쪽(반시계), 음수면 오른쪽(시계). */
+    data class Turn(val angleDeg: Int) : RobotCommand {
+        override val wireCmd = "turn"
+        override val args: Map<String, Any> get() = mapOf("angle_deg" to angleDeg)
+        override val label get() = when {
+            angleDeg >= 180 || angleDeg <= -180 -> "뒤로 돌기"
+            angleDeg > 0 -> "왼쪽으로 돌기"
+            else -> "오른쪽으로 돌기"
+        }
+    }
+
+    /** 앞뒤 이동. [distCm]가 양수면 앞으로, 음수면 뒤로. */
+    data class Move(val distCm: Int) : RobotCommand {
+        override val wireCmd = "move"
+        override val args: Map<String, Any> get() = mapOf("dist_cm" to distCm)
+        override val label get() = if (distCm > 0) "앞으로 ${distCm}cm" else "뒤로 ${-distCm}cm"
+    }
+
+    /** 옆걸음 (#122). [distCm]가 양수면 왼쪽, 음수면 오른쪽. 카메라가 옆을 못 봐서 차는 15cm까지만 받는다 */
+    data class Strafe(val distCm: Int) : RobotCommand {
+        override val wireCmd = "strafe"
+        override val args: Map<String, Any> get() = mapOf("dist_cm" to distCm)
+        override val label get() = if (distCm > 0) "왼쪽 옆걸음 ${distCm}cm" else "오른쪽 옆걸음 ${-distCm}cm"
+    }
+
+    /** 집(충전 자리)으로 돌아가기 */
+    data object GoHome : RobotCommand {
+        override val wireCmd = "go_home"
+        override val label = "제자리로"
     }
 
     companion object {
@@ -94,9 +136,13 @@ fun interface CommandSender {
 private const val MAX_ANGLE = 180
 private const val MAX_DIST_CM = 100
 
+/** 옆걸음 최대 거리 (차가 받는 상한, CLAUDE.md "움직임 상한") */
+private const val MAX_STRAFE_CM = 15
+
 /**
  * 로봇카 메시지 모양의 값({"cmd":"grab","target":"phone"} 등) → [RobotCommand].
  * 서버 AI가 준 값을 그대로 믿지 않으려고 쓴다. 정해진 명령·물건이 아니거나 숫자가 이상하면 null.
+ * 폰이 워치에서 온 명령을 기록에 보일 이름으로 바꿀 때도 쓴다.
  */
 fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
     fun int(key: String): Int? = (values[key] as? Number)?.toDouble()?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
@@ -107,6 +153,8 @@ fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
         "grab" -> GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
         "turn" -> int("angle_deg")?.takeIf { it != 0 }?.let { RobotCommand.Turn(it.coerceIn(-MAX_ANGLE, MAX_ANGLE)) }
         "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }
+        "strafe" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Strafe(it.coerceIn(-MAX_STRAFE_CM, MAX_STRAFE_CM)) }
+        "go_home" -> RobotCommand.GoHome
         else -> null
     }
 }

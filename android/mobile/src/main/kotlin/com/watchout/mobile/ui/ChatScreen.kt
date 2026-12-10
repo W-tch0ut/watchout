@@ -69,7 +69,7 @@ fun ChatScreen() {
 
     fun send(text: String) {
         if (text.isBlank()) return
-        ChatHub.say(context, text)
+        ChatHub.say(text)
         input = ""
     }
 
@@ -82,7 +82,7 @@ fun ChatScreen() {
     fun stopAndSend() {
         recording = false
         val audio = recorder.stop()
-        if (audio == null) micError = "너무 짧았어요. 마이크를 누르고 말한 뒤 정지를 눌러 주세요" else ChatHub.hear(context, audio)
+        if (audio == null) micError = "너무 짧았어요. 마이크를 누르고 말한 뒤 정지를 눌러 주세요" else ChatHub.hear(audio)
     }
     fun startRecording() {
         micError = null

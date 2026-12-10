@@ -42,6 +42,22 @@ private class FakeSession : CarSession {
         return true
     }
 
+    var emergencyStops = 0
+    override fun emergencyStop(): Boolean {
+        emergencyStops++
+        return sendOk
+    }
+
+    /** 🔊/🔇 설정 (차 id → 켜짐)과 보낸 값들 */
+    val speakers = mutableMapOf<String, Boolean>()
+    val speakerSent = mutableListOf<Boolean>()
+    override fun speakerOn(car: CarInfo): Boolean = speakers[car.id] ?: true
+    override fun setSpeaker(on: Boolean): Boolean {
+        speakerSent += on
+        link.value.car?.let { speakers[it.id] = on }
+        return true
+    }
+
     /** 버튼으로 보낸 명령들. [sendOk]가 false면 로봇카에 못 간 것처럼 한다 */
     val commands = mutableListOf<CarCommand>()
     var sendOk = true
@@ -62,7 +78,6 @@ private class FakeSession : CarSession {
         return true
     }
     override val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
-    override val fallFound = MutableStateFlow<Long?>(null)
 
     /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
     val samsungSims = mutableListOf<Boolean>()
@@ -422,21 +437,44 @@ class CarViewModelTest {
     }
 
     @Test
-    fun `낙상 때 로봇카가 사람을 찾아 확인을 마치면 조이스틱이 열린다`() {
-        connect()
-        driveVm.state.value // 화면이 열려 있다
-        session.fallFound.value = now - 1_000
+    fun `소리 버튼은 켜짐에서 꺼짐으로 바꾸고 로봇카에 보낸다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        assertTrue(vm.state.value.speakerOn)
 
-        assertEquals(DriveUnlock.AFTER_FALL, driveVm.state.value.drive.unlock)
-        assertEquals(CarViewModel.FALL_UNLOCKED, driveVm.state.value.drive.message)
+        vm.toggleSpeaker()
+        assertFalse(vm.state.value.speakerOn)
+        vm.toggleSpeaker()
+
+        assertTrue(vm.state.value.speakerOn)
+        assertEquals(listOf(false, true), session.speakerSent)
     }
 
     @Test
-    fun `오래전 낙상으로는 열리지 않는다 (앱을 나중에 열었을 때)`() {
-        connect()
-        session.fallFound.value = now - DriveControl.FALL_IDLE_MS
-        driveVm.state.value
+    fun `연결하면 저장해 둔 소리 설정을 보여 준다`() {
+        session.speakers[car.id] = false
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
 
+        assertFalse(vm.state.value.speakerOn)
+    }
+
+    @Test
+    fun `강제 정지는 조종 중에도 조이스틱을 잠그고 보낸다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.setDriveInput(DriveInput(rotate = 1))
+
+        driveVm.emergencyStop()
+
+        assertEquals(1, session.emergencyStops)
         assertFalse(driveVm.state.value.drive.unlocked)
+        assertTrue(driveVm.state.value.commandMessage!!.startsWith("🛑"))
+    }
+
+    @Test
+    fun `강제 정지를 못 보내면 전원 스위치를 알려 준다`() {
+        session.sendOk = false
+        vm.emergencyStop()
+
+        assertEquals(CarViewModel.ESTOP_FAILED, vm.state.value.commandMessage)
     }
 }

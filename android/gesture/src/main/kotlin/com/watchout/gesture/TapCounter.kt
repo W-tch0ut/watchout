@@ -1,5 +1,5 @@
 // "여러 번 연달아 누르기"를 센다 (개발자 모드 켜기, 안드로이드 '빌드 번호 7번 누르기'와 같은 방식).
-// 폰 DevMode와 워치 DemoViewModel이 같이 쓴다.
+// 폰 DevMode와 워치 WatchViewModel이 같이 쓴다.
 package com.watchout.gesture
 
 /**

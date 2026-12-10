@@ -3,6 +3,9 @@
 package com.watchout.mobile.car
 
 import android.content.Context
+import com.watchout.gesture.CarButtons
+import com.watchout.gesture.CarCommand
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +26,18 @@ import kotlinx.coroutines.launch
 object PhoneCarCommands {
     // 워치에 알리기는 블루투스를 기다리는 일이라 화면·통신 스레드를 막지 않게 따로 돌린다
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 워치·폰 빛 신호만 끈다 (🛑 강제 정지: 명령은 따로 보냈다) */
+    fun stopBeacon(context: Context) {
+        val stop = CarProtocol.command(CarCommand.STOP, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
+        WatchLink.beaconNotice(stop, sentToCar = true)?.let { notice ->
+            val app = context.applicationContext
+            scope.launch {
+                val watchGotIt = WatchBridge.send(app, WatchLink.MSG_BEACON, notice)
+                PhoneBeacon.shared.onCommandSent(WatchLink.parseBeaconNotice(notice), watchGotIt)
+            }
+        }
+    }
 
     /** [json] 명령을 로봇카로 보내고 워치 빛 신호를 맞춘다. 결과는 로봇카로 보냈는지 */
     fun send(context: Context, json: String): ForwardResult {

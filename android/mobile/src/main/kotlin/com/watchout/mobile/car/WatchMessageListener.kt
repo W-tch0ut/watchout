@@ -7,6 +7,8 @@ import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import com.watchout.command.RobotCommand
+import com.watchout.command.fromWire
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
@@ -16,7 +18,8 @@ import com.watchout.mobile.chat.ChatHub
 /**
  * 워치가 보낸 것을 받는다. 앱 화면이 닫혀 있어도 시스템(구글 플레이 서비스)이 깨워서 알려준다.
  *
- * - 명령·낙상 의심 → 로봇카로 전달 ([CarConnectionService])
+ * - 명령·낙상 의심 → 로봇카로 전달 ([CarConnectionService]). 낙상 의심은 서비스가 꺼져 있어도
+ *   "로봇카에 연결되지 않아 확인하러 못 가요"를 폰·워치에 알리고 서비스를 다시 켜 본다 (#216)
  * - 제스처 등록 진행 상황, 내 제스처 목록·백업 → [CarHub] (화면이 본다)
  * - 채팅 글·음성 → [ChatHub] (펫 채팅, #113)
  */
@@ -35,22 +38,13 @@ class WatchMessageListener : WearableListenerService() {
                 }
                 CarHub.log(describeCommand(text) + note)
             }
-            WatchLink.MSG_FALL -> {
-                val result = CarConnectionService.forwardFall(text)
-                val head = if (CarProtocol.isCheckIn(text)) "🐶 무슨 일 있나 보러 가요" else "🆘 낙상 의심"
-                CarHub.log(
-                    head + when (result) {
-                        ForwardResult.SENT -> " → 로봇카 확인 요청"
-                        ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
-                        ForwardResult.BUSY -> " (로봇카가 하던 일을 마치면 갈게요, 2분까지 기다림)"
-                    },
-                )
-            }
+            // 기록·폰 알림·못 보냈을 때 워치에 돌려주기는 forwardFall이 한다. 서비스가 꺼져 있어도 (#216)
+            WatchLink.MSG_FALL -> CarConnectionService.forwardFall(applicationContext, text, fromWatch = true)
             WatchLink.MSG_REG_STATE -> WatchLink.parseRegState(text)?.let { CarHub.reg.value = it }
             WatchLink.MSG_GESTURES_DATA -> CarHub.gestureExport.value = text
-            WatchLink.MSG_CHAT -> ChatHub.say(applicationContext, text, fromWatch = true)
-            WatchLink.MSG_VOICE -> ChatHub.hear(applicationContext, event.data, fromWatch = true)
-            WatchLink.MSG_VOICE_PREVIEW -> ChatHub.transcribeForWatch(applicationContext, event.data)
+            WatchLink.MSG_CHAT -> ChatHub.say(text, fromWatch = true)
+            WatchLink.MSG_VOICE -> ChatHub.hear(event.data, fromWatch = true)
+            WatchLink.MSG_VOICE_PREVIEW -> ChatHub.transcribeForWatch(event.data)
         }
     }
 
@@ -70,12 +64,12 @@ class WatchMessageListener : WearableListenerService() {
     private fun describeCommand(json: String): String {
         val m = runCatching { Json.parseFlat(json) }.getOrNull() ?: return "명령"
         val gesture = m["gesture"] as? String
-        val label = CarCommand.entries.firstOrNull { c ->
-            c.wireCmd == m["cmd"] && c.args.all { (k, v) -> m[k]?.toString() == v.toString() }
-        }?.label ?: (m["cmd"] as? String ?: "?")
+        // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
+        val robot = RobotCommand.fromWire(m)
+        val label = robot?.let { CarCommand.of(it)?.label ?: it.label } ?: (m["cmd"] as? String ?: "?")
         return when {
             gesture != null -> "✋ $gesture → $label"
-            m["source"] == "voice" -> "🎤 $label" // 워치 음성 명령 (#71)
+            m["source"] == CarProtocol.SOURCE_VOICE -> "🎤 $label" // 워치 음성 명령 (#71)
             else -> "▶ $label"
         }
     }

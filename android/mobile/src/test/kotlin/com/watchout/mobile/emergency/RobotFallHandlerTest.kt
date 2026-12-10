@@ -11,6 +11,7 @@ import com.watchout.mobile.guardian.Guardian
 import com.watchout.mobile.sms.SmsSettings
 import com.watchout.mobile.sms.SmsSettingsStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,9 +34,17 @@ class RobotFallHandlerTest {
         override fun save(settings: SmsSettings) = Unit
     }
 
+    /** 보호자 목록 읽기가 앞으로 몇 번 더 실패할지 (#216) */
+    private var guardianFailures = 0
+    private var guardianLoads = 0
+
     private val handler = RobotFallHandler(
         currentUid = { uid },
-        loadGuardians = { guardians },
+        loadGuardians = {
+            guardianLoads++
+            if (guardianFailures-- > 0) error("offline")
+            guardians
+        },
         alertRepo = alerts,
         sms = sms,
         settings = settings,
@@ -58,7 +67,7 @@ class RobotFallHandlerTest {
 
         val outcome = handler.onResult(confirmed())
 
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false, alertId = "a1"), outcome)
         val (savedUid, alert) = alerts.created.single()
         assertEquals("patient", savedUid)
         assertEquals(AlertSource.ROBOT, alert.source)
@@ -232,7 +241,7 @@ class RobotFallHandlerTest {
 
         val outcome = handler.onResult(confirmed())
 
-        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 0, smsFailed = 2, noSmsPermission = true), outcome)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 0, smsFailed = 2, noSmsPermission = true, alertId = "a1"), outcome)
     }
 
     @Test
@@ -245,5 +254,30 @@ class RobotFallHandlerTest {
         forward()
         handler.onResult(confirmed(photo = "!!!"))
         assertNull(alerts.created.single().second.photo)
+    }
+
+    @Test
+    fun `보호자 목록을 한 번 못 읽으면 다시 읽어서 문자를 보낸다 (#216)`() = runTest {
+        guardianFailures = 1
+        forward()
+
+        val outcome = handler.onResult(confirmed())
+
+        assertEquals(2, guardianLoads)
+        assertEquals(RobotFallOutcome.Notified(alertSaved = true, smsSent = 2, smsFailed = 0, noSmsPermission = false, alertId = "a1"), outcome)
+    }
+
+    @Test
+    fun `다시 읽어도 보호자 목록을 못 읽으면 0명으로 감추지 않고 알려준다 (#216)`() = runTest {
+        guardianFailures = 5
+        forward()
+
+        val outcome = handler.onResult(confirmed()) as RobotFallOutcome.Notified
+
+        assertEquals(2, guardianLoads) // 처음 + 한 번 더
+        assertTrue(outcome.guardiansLoadFailed)
+        assertEquals(0, outcome.smsSent)
+        assertTrue(outcome.alertSaved) // 앱 알림은 따로 간다
+        assertTrue(sms.sent.isEmpty())
     }
 }

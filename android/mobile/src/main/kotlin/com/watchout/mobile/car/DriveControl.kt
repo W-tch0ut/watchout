@@ -12,9 +12,6 @@ enum class DriveUnlock {
 
     /** 사용자가 🎮 조종 시작을 눌렀다 */
     MANUAL,
-
-    /** 낙상 때 로봇카가 사람을 찾아가 확인을 마쳤다 (#205) */
-    AFTER_FALL,
 }
 
 /**
@@ -36,8 +33,8 @@ data class DriveSpeed(val vx: Double, val vy: Double, val wz: Double)
  *
  * **언제 움직일 수 있나** — 아무 때나 움직이면 위험해서 평소에는 잠가 둔다.
  * - 🎮 조종 시작([startManual])을 누르면 열린다. [MANUAL_IDLE_MS] 동안 만지지 않으면 저절로 다시 잠긴다.
- * - 낙상 때 로봇카가 사람을 찾아가 확인을 마치면([unlockAfterFall]) 열린다. 사람 상태를 둘러보는 용도라
- *   [FALL_IDLE_MS] 동안 만지지 않으면 잠긴다.
+ * - 낙상 확인 뒤에 저절로 열리지 않는다. 낙상 뒤 살펴보기는 보호자가 실시간 영상 화면의 조이스틱으로 한다
+ *   (2026-12-09 사용자 결정, [com.watchout.mobile.video.GuardianDrive]).
  * - 조종 끝([lock]), 로봇카 연결이 끊기면 잠긴다.
  *
  * **속도** — 위아래는 앞뒤, 좌우는 옆걸음(메카넘 바퀴), 회전 버튼은 제자리 돌기.
@@ -58,11 +55,6 @@ class DriveControl(private val now: () -> Long = System::currentTimeMillis) {
 
     /** 🎮 조종 시작 */
     fun startManual() = open(DriveUnlock.MANUAL)
-
-    /** 낙상 확인을 마친 로봇카를 살펴보러 움직일 수 있게 연다. 사용자가 이미 조종 중이면 그대로 둔다 */
-    fun unlockAfterFall() {
-        if (unlock == DriveUnlock.MANUAL) touched() else open(DriveUnlock.AFTER_FALL)
-    }
 
     /** 조종 끝 (버튼, 연결 끊김) */
     fun lock() {
@@ -86,7 +78,6 @@ class DriveControl(private val now: () -> Long = System::currentTimeMillis) {
         val limit = when (unlock) {
             DriveUnlock.LOCKED -> return false
             DriveUnlock.MANUAL -> MANUAL_IDLE_MS
-            DriveUnlock.AFTER_FALL -> FALL_IDLE_MS
         }
         if (now() - lastTouchAt >= limit) lock()
         return unlock != DriveUnlock.LOCKED
@@ -146,8 +137,6 @@ class DriveControl(private val now: () -> Long = System::currentTimeMillis) {
         /** 🎮 조종 시작 뒤 이만큼 안 만지면 다시 잠근다 */
         const val MANUAL_IDLE_MS = 60_000L
 
-        /** 낙상 확인 뒤 열린 조이스틱은 이만큼 안 만지면 잠근다 */
-        const val FALL_IDLE_MS = 5 * 60_000L
 
         /** 장애물에 막혔다는 말을 받고 이만큼 앞으로 보내지 않는다 */
         const val BLOCK_HOLD_MS = 2_500L

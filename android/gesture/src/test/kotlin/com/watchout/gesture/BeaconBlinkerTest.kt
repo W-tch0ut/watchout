@@ -1,4 +1,5 @@
-// BeaconBlinker 테스트: 250ms 깜빡임, 1초 3번 상한, 로봇카 도착하면 끄기(#105), 시간으로 안 끄기(#157·#172).
+// BeaconBlinker 테스트: 250ms 깜빡임, 1초 3번 상한, 로봇카 도착하면 끄기(#105), 시간으로 안 끄기(#157·#172),
+// 연결 안 됐으면 안 켜기·연결 끊기면 끄기·화면 끄면 끄기(#242).
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -43,8 +44,8 @@ class BeaconBlinkerTest {
     }
 
     @Test
-    fun `20초가 지나면 저절로 꺼진다`() {
-        val b = BeaconBlinker()
+    fun `시간 끝을 주면 그 시간이 지나 저절로 꺼진다`() {
+        val b = BeaconBlinker(maxDurationMs = 20_000)
         b.start(t0)
         assertEquals(20, b.secondsLeft(t0))
         assertEquals(1, b.secondsLeft(t0 + 19_001))
@@ -74,7 +75,7 @@ class BeaconBlinkerTest {
 
     @Test
     fun `깜빡이는 중에 다시 시작하면 처음부터 다시 센다`() {
-        val b = BeaconBlinker()
+        val b = BeaconBlinker(maxDurationMs = 20_000)
         b.start(t0)
         b.start(t0 + 15_000)
         assertEquals(20, b.secondsLeft(t0 + 15_000))
@@ -194,8 +195,8 @@ class BeaconBlinkerTest {
     // ── 시간으로 꺼지지 않음 (워치 #172, 폰 #157) ──
 
     @Test
-    fun `끝나는 시간 없음이면 하루가 지나도 계속 깜빡인다`() {
-        val b = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+    fun `기본은 끝나는 시간 없음이라 하루가 지나도 계속 깜빡인다 (#215)`() {
+        val b = BeaconBlinker()
         b.start(t0)
         val day = 24 * 60 * 60 * 1000L
 
@@ -204,20 +205,94 @@ class BeaconBlinkerTest {
         assertEquals(BeaconBlinker.Light.DARK, b.tick(t0 + day + 250))
         assertTrue(b.active)
         assertEquals(250L, b.msUntilChange(t0 + day))
-        assertTrue(b.secondsLeft(t0 + day) > 0, "남은 시간 계산이 넘쳐서 음수가 되면 안 된다")
+        assertNull(b.secondsLeft(t0 + day), "끝나는 시간이 없으면 남은 초도 없다")
     }
 
     @Test
     fun `끝나는 시간 없음이어도 로봇카 도착과 멈춤으로는 꺼진다`() {
-        val arrive = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+        val arrive = BeaconBlinker()
         arrive.start(t0)
         arrive.onCarState("moving")
         assertTrue(arrive.onCarState("arrived"))
         assertEquals(BeaconBlinker.Light.OFF, arrive.tick(t0 + 1_000))
 
-        val tap = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+        val tap = BeaconBlinker()
         tap.start(t0)
         assertTrue(tap.stop())
         assertNull(tap.msUntilChange(t0 + 1_000))
+    }
+
+    // ── 로봇카 연결·화면 끄기 (#242) ──
+
+    @Test
+    fun `워치가 보낸 이리 와는 로봇카에 연결됐을 때만 켠다`() {
+        assertEquals(BeaconBlinker.WatchSend.START, BeaconBlinker.forWatchCommand("approach", carConnected = true))
+        assertEquals(BeaconBlinker.WatchSend.NOT_CONNECTED, BeaconBlinker.forWatchCommand("approach", carConnected = false))
+    }
+
+    @Test
+    fun `다른 명령은 연결과 상관없이 끄고, 명령이 없으면 아무것도 안 한다`() {
+        assertEquals(BeaconBlinker.WatchSend.STOP, BeaconBlinker.forWatchCommand("stop", carConnected = false))
+        assertEquals(BeaconBlinker.WatchSend.STOP, BeaconBlinker.forWatchCommand("turn", carConnected = true))
+        assertEquals(BeaconBlinker.WatchSend.NONE, BeaconBlinker.forWatchCommand(null, carConnected = true))
+    }
+
+    @Test
+    fun `폰이 로봇카 연결을 끊으면 바로 끈다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertTrue(b.onCarLink(LinkState.OFF, t0 + 100))
+        assertFalse(b.active)
+        assertTrue(b.stoppedByLinkLoss)
+    }
+
+    @Test
+    fun `연결이 끊긴 채 10초가 지나면 끈다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertFalse(b.onCarLink(LinkState.ERROR, t0 + 1_000))
+        assertFalse(b.onCarLink(LinkState.CONNECTING, t0 + 5_000)) // 끊긴 때는 처음 끊긴 때 그대로
+        assertNotEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 1_000 + BeaconBlinker.LINK_LOST_GRACE_MS - 1))
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 1_000 + BeaconBlinker.LINK_LOST_GRACE_MS))
+        assertFalse(b.active)
+        assertTrue(b.stoppedByLinkLoss)
+    }
+
+    @Test
+    fun `잠깐 끊겼다가 다시 붙으면 계속 깜빡인다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        b.onCarLink(LinkState.ERROR, t0 + 1_000)
+        assertFalse(b.onCarLink(LinkState.CONNECTED, t0 + 4_000))
+        assertNotEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 60_000))
+        assertTrue(b.active)
+        assertFalse(b.stoppedByLinkLoss)
+    }
+
+    @Test
+    fun `다시 켜면 끊긴 기록을 지운다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        b.onCarLink(LinkState.ERROR, t0)
+        b.start(t0 + 5_000)
+        assertNotEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 30_000))
+    }
+
+    @Test
+    fun `꺼져 있을 때는 연결 상태를 무시한다`() {
+        val b = BeaconBlinker()
+        assertFalse(b.onCarLink(LinkState.OFF, t0))
+        assertFalse(b.stoppedByLinkLoss)
+    }
+
+    @Test
+    fun `깜빡이는 중에 사용자가 화면을 끄면 끈다`() {
+        val b = BeaconBlinker()
+        b.start(t0)
+        assertTrue(b.onScreenOff())
+        assertFalse(b.active)
+        assertFalse(b.stoppedByLinkLoss)
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 1_000))
+        assertFalse(b.onScreenOff(), "이미 꺼져 있으면 false")
     }
 }

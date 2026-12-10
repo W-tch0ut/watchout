@@ -1,24 +1,32 @@
-' 데모: 워치 (센서: 제스처·낙상) — 로봇카와의 통신은 폰이 한다 (#42)
-' 코드: android/wear/.../demo/*, android/gesture/.../{CarProtocol,FallDetector,CustomGestures,TapCounter}.kt, demo/*.py
+' 워치 (센서: 제스처·낙상) — 로봇카와의 통신은 폰이 한다 (#42). 낙상 판단은 FallCoordinator 한 곳 (#215)
+' 코드: android/wear/.../core/*, demo/SamsungFallListener.kt,
+'       android/gesture/.../{CarProtocol,FallCoordinator,FallDetector,DtwMatcher,CustomGestures,TapCounter}.kt, demo/*.py
 ' 폰 ↔ 워치 ↔ 로봇카 전체 구조는 phone-watch-link.puml
 @startuml demo-watch-classes
-title 워치 데모 구조
+title 워치 감지 구조 (core 패키지, #215 전 이름은 demo)
 skinparam classAttributeIconSize 0
 
-package "com.watchout.wear.demo" {
+package "com.watchout.wear.core" {
     class WatchOutService {
         - notifications: ServiceNotifications
         - settings: DetectionSettings
         - pipeline: DetectionPipeline
         - fallFlow: FallFlow
         - wakeLock: WakeLock?
+        + onCreate(): Unit
         + onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
+        - doWork(intent: Intent): Unit
+        - enterForeground(startId: Int): Boolean
+        - startDetection(): Unit
+        - holdCpu(): Unit
         + onFallSuspected(impactG: Float): Unit
         + onJolt(jolt: JoltDetector.Jolt): Unit
         + onGesture(gesture: CustomGesture): Unit
         + onTwistDismiss(): Unit
         + onDestroy(): Unit
-        + {static} start(context: Context): Unit
+        + {static} running: Boolean
+        + {static} shouldRun(context: Context): Boolean
+        + {static} sync(context: Context): Unit
         + {static} stop(context: Context): Unit
         + {static} send(context: Context, cmd: CarCommand): Unit
         + {static} testFall(context: Context): Unit
@@ -46,22 +54,26 @@ package "com.watchout.wear.demo" {
         - twist: WristTwistDetector
         - gestures: List<CustomGesture>
         - lastHitMs: Long
+        - wasCollectPaused: Boolean
         + running: Boolean
         + start(): Unit
         + stop(): Unit
         - onSample(s: SensorSample): Unit
+        - collectPaused(): Boolean
         - checkFall(s: SensorSample): Unit
         - probeImpact(s: SensorSample): Unit
         - checkTwist(s: SensorSample): Unit
         - matchGesture(s: SensorSample): Unit
     }
+    interface FallGate {
+        + asking: Boolean
+        + busy: Boolean
+    }
     class FallFlow {
-        - checkInAt: Long?
-        - fallTimer: FallAlertTimer
-        - fallImpactG: Float
-        - fallSource: String
+        - coordinator: FallCoordinator
+        + asking: Boolean
+        + busy: Boolean
         + lookIn(jolt: JoltDetector.Jolt): Unit
-        - checkIn(impactG: Float, logLine: String): Unit
         + trigger(impactG: Float, source: String): Unit
         + samsungCheckIn(): Unit
         + sendSamsungFall(): Unit
@@ -69,7 +81,8 @@ package "com.watchout.wear.demo" {
         + dismissByTwist(): Unit
         + showResult(json: String): Unit
         + release(): Unit
-        - closeLater(phase: FallUi.Phase, delayMs: Long): Unit
+        - run(effects: List<Effect>): Unit
+        - apply(e: Effect): Unit
         - wakeScreen(): Unit
         - bringToFront(): Unit
         - watchScreenOn(on: Boolean): Unit
@@ -85,6 +98,9 @@ package "com.watchout.wear.demo" {
         + fallOn: Boolean
         + devMode: Boolean
         + gestureScreenOnly: Boolean
+        + fallModelOn: Boolean
+        - collectPause: CollectPause
+        + collectPaused(nowMs: Long): Boolean
         + register(): Unit
         + unregister(): Unit
     }
@@ -101,6 +117,24 @@ package "com.watchout.wear.demo" {
         + ID_PENDING: Int
         + ID_BEACON: Int
         + ID_REG: Int
+        + CH_COLLECT_PAUSE: String
+        + ID_COLLECT_PAUSE: Int
+    }
+    class CollectPauseReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+    }
+    note bottom of CollectPauseReceiver
+    실제 앱(src/app)에만 등록 (#236)
+    exported, permission=COLLECT_PAUSE (signature)
+    도구 앱이 데이터를 모으는 동안 감지 쉬기·다시 켜기
+    end note
+    class CollectPauseStore <<object>> {
+        + KEY_UNTIL: String
+        + current(context: Context): CollectPause
+        + pause(context: Context, requestedUntilMs: Long): Unit
+        + resume(context: Context): Unit
+        + refresh(context: Context): Unit
+        - showNotification(context: Context, p: CollectPause, now: Long): Unit
     }
     class GestureCapture {
         - streamer: SensorStreamer
@@ -112,11 +146,17 @@ package "com.watchout.wear.demo" {
     class MainThread <<file>> {
         + onMain(block: () -> Unit): Unit
     }
+    class ScreenEvents <<object>> {
+        + register(context: Context, receiver: BroadcastReceiver, actions: String...): Unit
+        + unregister(context: Context, receiver: BroadcastReceiver): Unit
+    }
     class PhoneLink <<object>> {
         + sendToPhone(context: Context, path: String, text: String): Unit
         + sendBytesToPhone(context: Context, path: String, bytes: ByteArray): Unit
+        + sendReliably(context: Context, path: String, text: String, onResult: (Boolean) -> Unit): Unit
         + onAppOpened(context: Context): Unit
         + applyStatus(context: Context, json: String): Unit
+        + loadStatus(context: Context): Unit
         + applyChat(json: String): Unit
         + applyPetAvatar(bytes: ByteArray?): Unit
         + applyRole(context: Context, role: String): Unit
@@ -130,13 +170,6 @@ package "com.watchout.wear.demo" {
     class PhoneLinkListener
     class RemoteRegistrar <<object>> {
         + handle(context: Context, req: RegRequest): Unit
-    }
-    class SamsungFallListener {
-        - watcher: SamsungFallWatcher
-        + onNotificationPosted(sbn: StatusBarNotification): Unit
-        + onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int): Unit
-        + {static} isAllowed(context: Context): Boolean
-        + {static} act(context: Context, d: Decision): Unit
     }
     class SamsungFallSim <<object>> {
         + {static} WAIT_MS: Long
@@ -160,7 +193,10 @@ package "com.watchout.wear.demo" {
         + exportJson(): String
         + importJson(text: String): Int?
     }
-    class DemoViewModel {
+    class WatchViewModel {
+        + fallDetectionOn: Boolean
+        + toggleFallDetection(): Unit
+        + cancelFall(): Unit
         + gestures: List<CustomGesture>
         + regPhase: RegPhase
         + devMode: Boolean
@@ -177,17 +213,30 @@ package "com.watchout.wear.demo" {
         + send(cmd: CarCommand): Unit
         + testFall(): Unit
     }
-    class DemoState <<object>> {
+    class WatchState <<object>> {
         + connection: Connection
+        + detecting: Boolean
+        + collectPausedUntil: Long?
         + carName: String?
         + carStatus: String
         + events: List<String>
-        + fall: FallUi?
+        + fall: FallCoordinator.Screen?
+        + chat: List<ChatMessage>
         + remoteReg: RegState?
         + registering: Boolean
         + gesturesVersion: Int
         + setRegistering(owner: Any, on: Boolean): Unit
         + log(message: String): Unit
+    }
+}
+
+package "com.watchout.wear.demo (옛 이름 그대로: 알림 접근 허용이 이 이름에 붙어 있다)" {
+    class SamsungFallListener {
+        - watcher: SamsungFallWatcher
+        + onNotificationPosted(sbn: StatusBarNotification): Unit
+        + onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int): Unit
+        + {static} isAllowed(context: Context): Boolean
+        + {static} act(context: Context, d: Decision): Unit
     }
 }
 
@@ -199,6 +248,15 @@ package "com.watchout.wear" {
 }
 
 package "com.watchout.gesture (:gesture)" {
+    class ServiceStartPlan <<object>> {
+        + decide(request: Request, shouldRun: Boolean, ready: Boolean): Step
+    }
+    note right of ServiceStartPlan
+      START(startForegroundService)은 켜 둘 때가 아니어도
+      먼저 startForeground → stopSelf(startId) (#242)
+      RESTART: 켜 둘 때만 포그라운드, 아니면 그냥 끔
+      WORK: 준비된 서비스만 처리
+    end note
     class CarProtocol <<object>> {
         + {static} command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String
         + {static} fallSuspected(ts: Long, impactG: Float, source: String): String
@@ -208,9 +266,54 @@ package "com.watchout.gesture (:gesture)" {
     }
     enum CarCommand {
         + id: String
+        + label: String
+        + robot: RobotCommand
         + wireCmd: String
         + args: Map<String, Any>
     }
+    class FallCoordinator {
+        - timer: FallAlertTimer
+        - checkInAt: Long?
+        - checkInTs: Long?
+        - pending: PendingFall?
+        - closeAt: Long?
+        + screen: Screen?
+        + asking: Boolean
+        + busy: Boolean
+        + onFallSuspected(nowMs: Long, impactG: Float, source: String): List<Effect>
+        + onCancel(nowMs: Long): List<Effect>
+        + onTwist(nowMs: Long): List<Effect>
+        + onJolt(nowMs: Long, jolt: JoltDetector.Jolt): List<Effect>
+        + onSamsungCheck(nowMs: Long): List<Effect>
+        + onSamsungFall(nowMs: Long): List<Effect>
+        + onSendResult(nowMs: Long, ts: Long, ok: Boolean): List<Effect>
+        + onResult(nowMs: Long, json: String): List<Effect>
+        + tick(nowMs: Long): List<Effect>
+        + msUntilTick(nowMs: Long): Long?
+        + release(): List<Effect>
+        + {static} parseResult(json: String): Result?
+    }
+    class "FallCoordinator.Screen" as FallScreenState <<data>> {
+        + phase: Phase
+        + secondsLeft: Int
+        + message: String
+    }
+    enum "FallCoordinator.Phase" as FallPhase {
+        ASKING
+        SENDING
+        SENT
+        CONFIRMED
+        NOT_CONFIRMED
+        CANCELLED
+        FAILED
+    }
+    interface "FallCoordinator.Effect" as FallEffect <<sealed>> {
+    }
+    note bottom of FallEffect
+    StartAsking · CountdownBuzz · StopAsking · TwistBuzz
+    Send(ts, impactG, source) · Notify · CancelNotification
+    WakeScreen · FailBuzz · Log
+    end note
     class FallDetector {
         - height: HeightTracker?
         - needDrop: Boolean
@@ -356,6 +459,21 @@ package "com.watchout.gesture (:gesture)" {
         - gapMs: Long
         + onTap(nowMs: Long): Int
     }
+    class "RobotCommand (:command)" as RobotCommand <<sealed>> {
+        + wireCmd: String
+        + args: Map<String, Any>
+        + label: String
+        + toJson(): String
+    }
+    class CollectPause <<data>> {
+        + untilMs: Long
+        + isPaused(nowMs: Long): Boolean
+        + remainingMs(nowMs: Long): Long
+        + pause(nowMs: Long, requestedUntilMs: Long): CollectPause
+        + resume(): CollectPause
+        + {static} MAX_PAUSE_MS: Long
+        + {static} restore(nowMs: Long, savedUntilMs: Long): CollectPause
+    }
     class CustomGesture <<data>> {
         + name: String
         + command: CarCommand
@@ -391,23 +509,39 @@ DetectionPipeline *-- HeightTracker : 기압계 → 손목 높이 (큰 변화만
 JoltDetector --> HeightTracker
 DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
 DetectionPipeline --> CustomGestureStore
-DetectionPipeline --> DemoState
+DetectionPipeline --> FallGate : 묻는 중·화면 떠 있음 (센서 스레드에서 읽기만)
+DetectionPipeline --> ScreenEvents
+DetectionPipeline --> DetectionSettings : 데이터 모으는 중이면 감지기에 안 넣음 (#236)
+DetectionSettings --> CollectPause : 저장값 restore
+CollectPauseReceiver --> CollectPauseStore : 쉬기·다시 켜기
+CollectPauseStore --> CollectPause : 3시간 자르기
+CollectPauseStore --> WatchState : collectPausedUntil·기록
+CollectPauseStore --> Notifications : 데이터 모으는 중 알림
+PhoneLink --> CollectPauseStore : 앱 열 때 refresh
+SamsungFallListener --> CollectPauseStore : 쉬는 중이면 안 보냄
+FallGate <|.. FallFlow
 note right of DetectionPipeline
 개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
 1초마다 MotionProbe 움직임 요약(WatchOutMotion, #141)을 logcat에. 원본 값은 남기지 않음
 end note
 SensorStreamer --> Ppg : 심박 원시 값 풀기
-FallFlow *-- FallAlertTimer
+FallFlow *-- FallCoordinator : 판단 (순수 Kotlin, #215)
+FallCoordinator *-- FallAlertTimer
+FallCoordinator --> FallScreenState
+FallScreenState --> FallPhase
+FallCoordinator --> FallEffect : 할 일
+FallCoordinator --> CarProtocol
 FallFlow --> ServiceNotifications
-FallFlow --> PhoneLink : 낙상 의심을 폰으로
-FallFlow --> CarProtocol
-FallFlow --> DemoState
+FallFlow --> PhoneLink : sendReliably (다시 보내기·실패)
+FallFlow --> ScreenEvents
+FallFlow --> WatchState : fall = coordinator.screen
 FallFlow --> Haptics
 note bottom of FallFlow
 물을 때: 전체 화면 알림 → 앱 앞으로(다른 앱 위에 표시 허용 시) → 1초 뒤 화면 켜기(15초).
 묻는 동안 화면이 켜질 때마다 앱을 다시 앞으로 (손바닥으로 덮으면 시계 화면으로 가서).
 "확인하러 가는 중"은 3분, "낙상 아님"은 30초 뒤 저절로 닫힌다.
-감지가 꺼지면 카운트다운 화면·알림도 정리한다 (#138)
+폰에 못 보냄(3번 시도)·로봇카에 전달 안 됨(delivered:false)은 "실패" 화면 (닫을 때까지, #215).
+시간은 elapsedRealtime, 메시지 ts만 벽시계. 감지가 꺼지면 카운트다운 화면·알림도 정리한다 (#138)
 end note
 ServiceNotifications --> Notifications
 PhoneCommands --> PhoneLink : 명령을 폰으로
@@ -424,21 +558,25 @@ SamsungFallListener *-- SamsungFallWatcher
 SamsungFallSim --> SamsungFallWatcher : 흉내 알림 (waitMs 5초)
 SamsungFallSim --> SamsungFallListener : act() 같은 길
 SamsungFallListener --> WatchOutService : 감지 즉시 samsungCheck()\n30초 무응답이면 samsungFall()
-PhoneLink --> WatchOutService : 폰이 로봇카에 연결되면 시작
-PhoneLink --> DemoState
+PhoneLink --> WatchOutService : sync (로봇카 연결과 상관없이 낙상 감지, #215)
+PhoneLink --> Beacon : onCarLink: 로봇카 연결이 끊기면 빛 끄기 (#242)
+WatchOutService --> ServiceStartPlan : 요청마다 할 일 (포그라운드 먼저, #242)
+WatchOutService --> PhoneLink : loadStatus (감지 시작 때)
+PhoneLink --> WatchState
 RemoteRegistrar *-- GestureCapture
 RemoteRegistrar --> DtwMatcher
 RemoteRegistrar --> CustomGestureStore
 RemoteRegistrar --> PhoneLink
 RemoteRegistrar --> Haptics
 RemoteRegistrar --> Notifications
-DemoViewModel *-- GestureCapture
-DemoViewModel --> CustomGestureStore
-DemoViewModel --> DtwMatcher
-DemoViewModel --> WatchOutService
-DemoViewModel *-- TapCounter
+WatchViewModel *-- GestureCapture
+WatchViewModel --> CustomGestureStore
+WatchViewModel --> DtwMatcher
+WatchViewModel --> WatchOutService
+WatchViewModel *-- TapCounter
 CustomGestureStore --> CustomGesture
 CustomGesture --> CarCommand
+CarCommand --> RobotCommand : 이름표가 든 명령 (#215)
 @enduml
 
 @startuml demo-watch-fall
@@ -459,7 +597,10 @@ alt ① 우리 워치 감지 (빠름, 약 3초)
         SVC -> SVC : 취소, 보호자에게 알리지 않음
         SVC -> PHONE : 그래도 조용히 보러 오기 (source "check")
     else 응답 없음
-        SVC -> PHONE : /watchout/msg/fall (source "sensor")
+        SVC -> PHONE : /watchout/msg/fall (source "sensor")\n못 받으면 1초·2초 뒤 다시 (모두 3번)
+        alt 끝내 못 보냄 (#215)
+            SVC -> 사용자 : "폰에 못 보냈어요" (화면 켜기·강한 진동, 닫을 때까지)
+        end
     end
 else ② 갤럭시 워치 낙상 감지 (느리지만 정확, #45)
     사용자 -> SAM : 넘어지고 약 30초 움직임 없음
@@ -478,6 +619,10 @@ else ③ 🐶 보러 오기 (#45, #141, 묻지 않음)
     PHONE -> PHONE : 로봇카가 하던 일이 있으면 CheckInQueue에 넣고\n2분 안에 한가해지면(state가 idle·arrived 등) 그때 보냄, 2분 지나면 버림
 end
 
+alt 폰이 로봇카에 연결돼 있지 않음 (#215)
+    PHONE -> SVC : /watchout/msg/fall_result {"confirmed":false,"delivered":false,"msg":…,"ts":…}
+    SVC -> 사용자 : "로봇카에 연결되지 않아 확인하러 못 가요" (실패 화면, 보러 오기면 기록만)
+end
 PHONE -> PHONE : RobotFallHandler가 보낸 낙상 의심(ts, source)을 기억
 PHONE -> CAR : MQTT fall {"event":"fall_suspected","source":…}
 CAR -> CAR : 다가가기 → 카메라 사진 → 쓰러짐 확인 (영상은 로봇카 안에서만)

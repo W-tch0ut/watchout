@@ -29,6 +29,7 @@ class ArmSkills {
     - _ease_grip(): None
     - _holding(when: str): tuple[bool, float]
     - _wait_until_safe(label: str): None
+    - _sleep(seconds: float): None
     - _check_quit(): None
 }
 

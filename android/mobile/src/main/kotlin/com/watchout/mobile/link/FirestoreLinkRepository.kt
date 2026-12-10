@@ -1,10 +1,11 @@
-// 환자 ↔ 보호자 연결을 Firestore에 저장하는 실제 구현 (#50·#78·#138).
-// 초대 코드 만들기(트랜잭션)·지난 코드 정리, 코드 받아 연결(batch), 연결 목록 실시간 보기, 연결 끊기.
+// 환자 ↔ 보호자 연결을 Firestore에 저장하는 실제 구현 (#50·#78·#138·#217).
+// 초대 코드 만들기·쓰기는 서버 함수(createInvite·redeemInvite), 연결 목록 실시간 보기·연결 끊기는 Firestore.
 package com.watchout.mobile.link
 
 import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.functions.FirebaseFunctionsException
+import com.watchout.mobile.chat.FirebaseCloudCaller
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -19,14 +20,19 @@ import kotlinx.coroutines.tasks.await
  * - users/{환자}/links/{보호자 uid}   : guardianId, guardianName, inviteCode, linkedAt  ("이 보호자는 내 알림을 봐도 돼요" 허락증)
  * - users/{보호자}/patients/{환자 uid}: name, linkedAt                                   (보호자가 고른 환자 목록)
  *
- * 누가 무엇을 할 수 있는지는 firebase/firestore.rules가 서버에서 검사한다.
- * 특히 links 문서는 "아직 유효한 초대 코드"가 있을 때만 만들 수 있다.
+ * 초대 코드를 만들고 쓰는 일은 서버 함수가 한다 (#217). 전에는 폰이 invites를 직접 읽고 써서
+ * 로그인한 누구나 6자리 코드를 하나씩 맞혀 볼 수 있었다. 이제 폰은 invites와 연결 문서를 만들 수 없고
+ * (firebase/firestore.rules), 서버가 틀린 코드를 사용자마다 10분에 5번까지만 받는다.
+ * 연결 목록 보기와 연결 끊기는 전처럼 Firestore에서 바로 한다.
+ *
+ * @param call 서버 함수 부르기 (테스트에서 바꿔 끼울 수 있게)
  */
-class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepository {
+class FirestoreLinkRepository(
+    private val db: FirebaseFirestore,
+    private val call: suspend (String, Map<String, Any?>) -> Map<*, *>? = FirebaseCloudCaller()::call,
+) : LinkRepository {
 
     // ── 문서 위치 ──
-
-    private fun invite(code: String): DocumentReference = db.collection("invites").document(code)
 
     private fun link(patientUid: String, guardianUid: String): DocumentReference =
         db.collection("users").document(patientUid).collection("links").document(guardianUid)
@@ -34,61 +40,21 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
     private fun patient(guardianUid: String, patientUid: String): DocumentReference =
         db.collection("users").document(guardianUid).collection("patients").document(patientUid)
 
-    /** 트랜잭션 안에서 "이 코드는 이미 누가 쓰고 있다"를 알리는 표시 */
-    private class CodeTaken : Exception()
-
     // ── 환자 쪽 ──
 
-    override suspend fun createInvite(patientUid: String, patientName: String, guardianId: String): String {
-        deleteOldInvites(patientUid, guardianId)
-        val data = mapOf(
-            "patientUid" to patientUid,
-            "patientName" to patientName,
-            "guardianId" to guardianId,
-            "createdAt" to FieldValue.serverTimestamp(),
-        )
-        // 6자리 코드는 100만 가지라 다른 사람 코드와 겹칠 수 있다 → 겹치면 새 코드로 다시 (최대 5번)
-        repeat(MAX_TRIES) {
-            val code = InviteCode.generate()
-            try {
-                // 트랜잭션: "비어 있는지 확인 → 쓰기"를 한 번에 처리해서 동시에 같은 코드를 만들어도 하나만 성공한다
-                db.runTransaction { tx ->
-                    if (tx.get(invite(code)).exists()) throw CodeTaken()
-                    tx.set(invite(code), data)
-                }.await()
-                return code
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                if (!e.isCodeTaken()) throw LinkException(LinkError.INVITE_FAILED, e)
-            }
-        }
-        throw LinkException(LinkError.INVITE_FAILED)
-    }
-
     /**
-     * 내가 만든 초대 코드 중 **만료된 것**(#78)과 **같은 보호자에게 전에 만든 것**(#138)을 지운다.
-     * 새 코드를 만들면 그 보호자의 예전 코드는 더 못 쓴다. 다른 보호자에게 보낸 유효한 코드는 남긴다.
-     * 정리는 덤이라 실패해도 초대는 계속한다.
+     * 서버 함수 createInvite가 코드를 뽑아 invites에 저장하고 돌려준다.
+     * 서버는 내 예전 코드(만료된 것, 같은 보호자 앞으로 만든 것)도 지운다 (#78·#138).
+     * [patientUid]는 서버가 로그인 정보에서 직접 읽으므로 보내지 않는다.
      */
-    private suspend fun deleteOldInvites(patientUid: String, guardianId: String) {
-        try {
-            val now = System.currentTimeMillis()
-            db.collection("invites").whereEqualTo("patientUid", patientUid).get().await().documents
-                .filter {
-                    InviteCode.isReplaced(it.getString("guardianId"), guardianId) ||
-                        InviteCode.isExpired(it.getTimestamp("createdAt")?.toDate()?.time, now)
-                }
-                .forEach { it.reference.delete().await() }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            // 정리 실패는 무시한다 (규칙을 아직 게시하지 않았거나 인터넷이 잠깐 끊긴 경우)
-        }
+    override suspend fun createInvite(patientUid: String, patientName: String, guardianId: String): String {
+        val data = callOrThrow(
+            "createInvite",
+            mapOf("guardianId" to guardianId, "patientName" to patientName),
+            LinkError.INVITE_FAILED,
+        )
+        return codeFrom(data) ?: throw LinkException(LinkError.INVITE_FAILED)
     }
-
-    /** Firestore가 트랜잭션 예외를 한 번 감싸서 던질 수 있어서 원인까지 살펴본다 */
-    private fun Throwable.isCodeTaken(): Boolean = this is CodeTaken || cause?.isCodeTaken() == true
 
     override fun observeLinkedGuardians(patientUid: String): Flow<List<LinkedGuardian>> = callbackFlow {
         val registration = db.collection("users").document(patientUid).collection("links")
@@ -121,50 +87,17 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
 
     // ── 보호자 쪽 ──
 
+    /**
+     * 서버 함수 redeemInvite가 한 트랜잭션에서 코드를 검사하고(없음·만료·본인 코드·너무 많이 틀림),
+     * 맞으면 links·patients 문서를 만들고 코드를 지운다. [guardianUid]는 서버가 로그인 정보에서 읽는다.
+     */
     override suspend fun acceptInvite(code: String, guardianUid: String, guardianName: String): LinkedPatient {
-        val snapshot = try {
-            invite(code).get().await()
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            throw LinkException(LinkError.LINK_FAILED, e)
-        }
-        if (!snapshot.exists()) throw LinkException(LinkError.NOT_FOUND)
-
-        val patientUid = snapshot.getString("patientUid").orEmpty()
-        val createdAt = snapshot.getTimestamp("createdAt")?.toDate()?.time
-        when {
-            patientUid.isEmpty() -> throw LinkException(LinkError.NOT_FOUND)
-            patientUid == guardianUid -> throw LinkException(LinkError.SELF)
-            InviteCode.isExpired(createdAt, System.currentTimeMillis()) -> throw LinkException(LinkError.EXPIRED)
-        }
-        val linked = LinkedPatient(uid = patientUid, name = snapshot.getString("patientName").orEmpty())
-
-        // 세 가지를 한 묶음(batch)으로: 전부 성공하거나 전부 실패한다
-        val batch = db.batch()
-        batch.set(
-            link(patientUid, guardianUid),
-            mapOf(
-                "guardianId" to snapshot.getString("guardianId").orEmpty(),
-                "guardianName" to guardianName,
-                "inviteCode" to code,
-                "linkedAt" to FieldValue.serverTimestamp(),
-            ),
+        val data = callOrThrow(
+            "redeemInvite",
+            mapOf("code" to code, "guardianName" to guardianName),
+            LinkError.LINK_FAILED,
         )
-        batch.set(
-            patient(guardianUid, patientUid),
-            mapOf("name" to linked.name, "linkedAt" to FieldValue.serverTimestamp()),
-        )
-        batch.delete(invite(code)) // 한 번 쓴 코드는 바로 지운다
-        try {
-            batch.commit().await()
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            // 시계 차이 등으로 서버가 만료라고 판단하면 권한 거부가 온다
-            throw LinkException(LinkError.LINK_FAILED, e)
-        }
-        return linked
+        return patientFrom(data) ?: throw LinkException(LinkError.LINK_FAILED)
     }
 
     override fun observePatients(guardianUid: String): Flow<List<LinkedPatient>> = callbackFlow {
@@ -193,7 +126,27 @@ class FirestoreLinkRepository(private val db: FirebaseFirestore) : LinkRepositor
         }
     }
 
-    private companion object {
-        const val MAX_TRIES = 5
+    // ── 내부 ──
+
+    /** 서버 함수를 부르고, 거절되면 서버가 알려 준 까닭(details.reason)에 맞는 [LinkException]을 던진다 */
+    private suspend fun callOrThrow(name: String, request: Map<String, Any?>, fallback: LinkError): Map<*, *>? =
+        try {
+            call(name, request)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val reason = ((e as? FirebaseFunctionsException)?.details as? Map<*, *>)?.get("reason") as? String
+            throw LinkException(LinkError.fromServer(reason, fallback), e)
+        }
+
+    companion object {
+        /** createInvite의 답 { code } → 6자리 코드. 모양이 틀리면 null */
+        fun codeFrom(data: Map<*, *>?): String? = (data?.get("code") as? String)?.let(InviteCode::normalize)
+
+        /** redeemInvite의 답 { patientUid, patientName } → 연결된 환자. uid가 없으면 null */
+        fun patientFrom(data: Map<*, *>?): LinkedPatient? {
+            val uid = (data?.get("patientUid") as? String)?.takeIf { it.isNotEmpty() } ?: return null
+            return LinkedPatient(uid = uid, name = (data["patientName"] as? String).orEmpty())
+        }
     }
 }

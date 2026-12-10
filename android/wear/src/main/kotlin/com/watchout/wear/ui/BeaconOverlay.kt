@@ -18,7 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
-import com.watchout.wear.demo.BeaconUi
+import com.watchout.wear.core.BeaconUi
 
 /**
  * 빛 신호 화면 (#102). 화면 전체를 흰색 ↔ 검은색으로 깜빡여서 로봇카 팔 카메라가 찾게 한다.

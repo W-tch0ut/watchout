@@ -2,7 +2,7 @@
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py310"
 
 [tool.ruff.lint]
 # E/W: 스타일, F: 버그 가능성(안 쓰는 변수·import 등), I: import 정렬,

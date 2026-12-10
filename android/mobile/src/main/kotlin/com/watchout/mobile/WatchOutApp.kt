@@ -5,9 +5,11 @@ package com.watchout.mobile
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
+import com.watchout.gesture.LinkState
 import com.watchout.mobile.alert.AlertRepository
 import com.watchout.mobile.alert.FirestoreAlertRepository
 import com.watchout.mobile.auth.AuthRepository
@@ -16,14 +18,26 @@ import com.watchout.mobile.auth.GoogleSignInHelper
 import com.watchout.mobile.backup.BackupManager
 import com.watchout.mobile.backup.WatchGestureTransfer
 import com.watchout.mobile.car.CarFinder
+import com.watchout.mobile.car.CarHub
 import com.watchout.mobile.car.CarSession
 import com.watchout.mobile.car.DataLayerWatchRepository
+import com.watchout.mobile.car.LastCarStore
+import com.watchout.mobile.car.PrefsLastCarStore
 import com.watchout.mobile.car.ServiceCarSession
 import com.watchout.mobile.car.WatchRepository
 import com.watchout.mobile.car.WifiCarFinder
+import com.watchout.mobile.chat.ChatCloudStore
 import com.watchout.mobile.chat.ChatHub
-import com.watchout.mobile.chat.PetProfile
+import com.watchout.mobile.chat.ChatRoom
+import com.watchout.mobile.chat.CloudCaller
+import com.watchout.mobile.chat.FirebaseCloudCaller
+import com.watchout.mobile.chat.FirestoreChatCloud
+import com.watchout.mobile.chat.FirestoreGuardianChats
+import com.watchout.mobile.chat.GuardianRelay
+import com.watchout.mobile.chat.StatusReport
+import com.watchout.mobile.chat.VoiceRecorder
 import com.watchout.mobile.dev.DevMode
+import com.watchout.mobile.emergency.FallRouter
 import com.watchout.mobile.emergency.RobotFallHandler
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
 import com.watchout.mobile.guardian.GuardianRepository
@@ -37,11 +51,21 @@ import com.watchout.mobile.profile.PrefsNameStore
 import com.watchout.mobile.profile.ProfileRepository
 import com.watchout.mobile.push.FirestorePushTokenRepository
 import com.watchout.mobile.push.PushRegistrar
+import com.watchout.mobile.session.AccountSession
+import com.watchout.mobile.session.AppSessionTargets
 import com.watchout.mobile.sms.AndroidSmsSender
 import com.watchout.mobile.sms.PrefsSmsSettingsStore
 import com.watchout.mobile.sms.SmsSender
 import com.watchout.mobile.sms.SmsSettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import com.watchout.mobile.video.CarVideoAuth
+import com.watchout.mobile.video.LiveWatchObserver
+import com.watchout.mobile.video.VideoFirebase
+import com.watchout.mobile.video.fetchCarVideoToken
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -50,6 +74,8 @@ import kotlinx.coroutines.tasks.await
  * (by lazy: 처음 쓸 때 만든다)
  */
 class AppContainer(context: Context) {
+    private val appContext: Context = context.applicationContext
+
     // ── 계정 · 보호자 · 연결 · 알림 (Firebase) ──
     val authRepository: AuthRepository by lazy { FirebaseAuthRepository(FirebaseAuth.getInstance()) }
     val guardianRepository: GuardianRepository by lazy {
@@ -67,6 +93,9 @@ class AppContainer(context: Context) {
     val carFinder: CarFinder by lazy { WifiCarFinder(context.applicationContext) }
     val watchRepository: WatchRepository by lazy { DataLayerWatchRepository(context.applicationContext) }
     val carSession: CarSession by lazy { ServiceCarSession(context.applicationContext) }
+
+    // 마지막으로 연결한 로봇카: 서비스가 죽었다 살아나거나 폰을 다시 켜면 다시 붙는다 (#216)
+    val lastCarStore: LastCarStore by lazy { PrefsLastCarStore(context.applicationContext) }
 
     // ── 응급 문자 ──
     val smsSender: SmsSender by lazy { AndroidSmsSender(context) }
@@ -103,6 +132,59 @@ class AppContainer(context: Context) {
             settings = smsSettingsStore,
         )
     }
+
+    // 낙상 의심·결과의 길잡이: 보러 오기 기다리기, 폰 알림·워치 결과 문구 (#141·#216). 서비스가 꺼져 있어도 쓴다
+    val fallRouter: FallRouter by lazy { FallRouter(robotFallHandler) }
+
+    // ── 펫 채팅 · 보호자 질문 (#113) ──
+    // 서버 저장·서버 함수·보호자 질문 저장소는 약속(인터페이스)으로 넣는다 (#216, 시험은 가짜)
+    val chatCloud: ChatCloudStore by lazy { FirestoreChatCloud(FirebaseFirestore.getInstance()) }
+    val cloudCaller: CloudCaller by lazy { FirebaseCloudCaller() }
+    val guardianRelay: GuardianRelay by lazy {
+        GuardianRelay(
+            repo = FirestoreGuardianChats(FirebaseFirestore.getInstance()),
+            composeReply = { patientName, petName ->
+                val link = CarHub.link.value
+                StatusReport.compose(
+                    patientName = patientName,
+                    petName = petName,
+                    carConnected = link.state == LinkState.CONNECTED,
+                    carStatus = link.message,
+                    lastEvent = CarHub.events.value.firstOrNull(),
+                )
+            },
+            addLog = ChatHub::addLog,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+            warn = { Log.w("WatchOutChat", it) },
+        )
+    }
+    val chatRoom: ChatRoom by lazy { ChatHub.create(appContext, chatCloud, cloudCaller) { guardianRelay } }
+
+    // ── 계정 · 모드 세션 (#216) ──
+    // 로그인한 계정과 모드를 보고 채팅·보호자 질문 받기·로봇카 정보를 켜고 끈다 (화면이 아니라 앱이 맡는다)
+    val accountSession: AccountSession by lazy {
+        AccountSession(
+            users = authRepository.currentUser.map { it?.uid },
+            roleOf = profileRepository::observeRole,
+            patientOf = { uid -> linkRepository.observePatients(uid).map { it.firstOrNull()?.uid } },
+            targets = AppSessionTargets(appContext, this),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+        )
+    }
+
+    // ── 보호자 응급 영상 (#200) ──
+    // 쓰러짐 확정 뒤 차가 영상을 올릴 수 있게 토큰을 받아 차에 넘긴다
+    val carVideoAuth: CarVideoAuth by lazy {
+        CarVideoAuth(
+            currentUid = { authRepository.currentUser.value?.uid },
+            fetchToken = ::fetchCarVideoToken,
+            config = VideoFirebase::config,
+            log = CarHub::log,
+        )
+    }
+
+    // 환자 폰 "보호자가 보고 있어요"
+    val liveWatch: LiveWatchObserver by lazy { LiveWatchObserver(VideoFirebase::database) }
 }
 
 /** 앱이 켜질 때 가장 먼저 만들어지는 객체. AndroidManifest의 android:name으로 연결한다. */
@@ -111,10 +193,11 @@ class WatchOutApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 로그인해 있던 계정의 펫 채팅 대화와 로봇카 이름·사진을 읽는다 (#113). 앱을 껐다 켜도 남게
-        val uid = container.authRepository.currentUser.value?.uid
-        ChatHub.useAccount(this, uid)
-        PetProfile.useAccount(this, uid)
+        ChatHub.install(container.chatRoom)
+        // 로그인해 있던 계정의 펫 채팅 대화·로봇카 이름과 사진을 열고, 모드에 따라 보호자 질문 받기 등을 켠다 (#113, #216).
+        // 로그인·로그아웃·모드 바꾸기도 이 세션이 계속 따라간다
+        container.accountSession.start()
         DevMode.load(this) // 개발자 모드 켜짐 여부 (#139)
+        VoiceRecorder.deleteLeftovers(this) // 지난번에 지우지 못한 녹음 임시 파일 (#216)
     }
 }

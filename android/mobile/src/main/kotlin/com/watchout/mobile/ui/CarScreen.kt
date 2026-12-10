@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,8 +115,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             // 버튼·🎮 다른 명령·최근 일을 **한 목록**에 넣어 화면 전체가 같이 스크롤된다.
             // (예전처럼 고정 Column 아래에 "최근 일" 목록만 weight(1f)로 두면, 다른 명령을 펼쳤을 때
             //  그 목록이 0 높이로 눌리고 넘친 버튼은 화면 밖으로 잘려 스크롤할 수 없었다)
-            val stop = CarButtons.STOP
-            // 조종 중에는 목록 위에 반투명 조종 층(DriveOverlay)이 겹친다. 큰 ✋ 멈춰는 이 상자 밖이라 늘 누를 수 있다
+            // 조종 중에는 목록 위에 반투명 조종 층(DriveOverlay)이 겹친다. 아래 🛑 강제 정지는 이 상자 밖이라 늘 누를 수 있다
             Box(Modifier.weight(1f)) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
                     item {
@@ -129,7 +129,13 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                         }
                     }
                     item {
-                        // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작·낙상 확인 뒤에만 화면 위에 조이스틱이 나온다
+                        // 🔊/🔇 로봇카 소리 안내 켜기·끄기 (끄면 펫 소리를 전혀 내지 않는다)
+                        OutlinedButton(onClick = vm::toggleSpeaker, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (state.speakerOn) "🔊 로봇카 소리 켜짐 (누르면 끔)" else "🔇 로봇카 소리 꺼짐 (누르면 켬)")
+                        }
+                    }
+                    item {
+                        // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작을 누를 때만 화면 위에 조이스틱이 나온다
                         DrivePad(drive = state.drive, connected = state.canCommand, onStart = vm::startDriving)
                     }
                     item {
@@ -169,13 +175,15 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                     )
                 }
             }
-            // 목록을 아래로 내려 봤어도 멈춰는 늘 화면에 있다 (멈춤 명령이 가장 먼저, CLAUDE.md)
+            // 목록을 아래로 내려 봤어도 🛑 강제 정지는 늘 화면 맨 아래에 있다 (멈춤 명령이 가장 먼저, CLAUDE.md).
+            // 보통 멈춤(✋ 멈춰)은 맨 위 📣 이리 와 옆에 있어서 여기에는 두지 않는다 (2026-12-10 사용자 결정).
+            // 강제 정지: 무엇을 하든(집 가기·가져오기·팔) 멈추고, 사람이 다시 시킬 때까지 스스로 움직이지 않는다.
+            // 연결이 이상해 보여도 눌러 볼 수 있게 늘 켜 둔다
             Button(
-                onClick = vm::stopCar,
-                enabled = state.canCommand,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = vm::emergencyStop,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B0000)),
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text(stop.title) }
+            ) { Text("🛑 강제 정지") }
         } else {
             Text("로봇카를 켜고 찾아서 연결해 주세요.", style = MaterialTheme.typography.bodyMedium)
             CarFinder(state, vm)

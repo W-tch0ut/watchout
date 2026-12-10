@@ -20,6 +20,12 @@ const DEAD_TOKEN_ERRORS = new Set([
 
 // ── 메시지 만들기 ─────────────────────────────────────
 
+/** 알림 문서의 source → 푸시 source. "test"·"unchecked"(로봇카가 확인하지 못한 낙상 의심, #224) 말고는 "robot" */
+function sourceOf(alert) {
+  const s = alert && alert.source;
+  return s === "test" || s === "unchecked" ? s : "robot";
+}
+
 /**
  * 알림 문서 → FCM data (값은 모두 문자열이어야 한다).
  * @param {{patientUid: string, alertId: string, alert: object, patientName?: string}} p
@@ -31,9 +37,10 @@ function buildFallData({ patientUid, alertId, alert, patientName }) {
     patientUid: String(patientUid),
     alertId: String(alertId),
     patientName: name,
-    source: alert && alert.source === "test" ? "test" : "robot",
+    source: sourceOf(alert),
   };
-  if (alert && typeof alert.moving === "boolean") data.moving = String(alert.moving);
+  // 확인 못 한 낙상 의심(#224)은 움직임을 모른다 (문서의 moving은 규칙 때문에 넣은 false)
+  if (alert && typeof alert.moving === "boolean" && data.source !== "unchecked") data.moving = String(alert.moving);
   return data;
 }
 

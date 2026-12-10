@@ -123,7 +123,7 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         /** 앱 전체가 함께 쓰는 하나 ([PhoneCarCommands]가 켜고, [CarConnectionService]가 차 상태를 넘기고, 화면이 그린다) */
         val shared = PhoneBeacon()
 
-        /** "끝나는 시간 없음" (#157). 워치와 같은 값을 쓰도록 공용 [BeaconBlinker.NO_TIMEOUT_MS]로 옮겼다 (#172) */
-        private fun newBlinker() = BeaconBlinker(maxDurationMs = BeaconBlinker.NO_TIMEOUT_MS)
+        /** "끝나는 시간 없음" (#157). [BeaconBlinker]의 기본값이 그것이다 (#172, #215) */
+        private fun newBlinker() = BeaconBlinker()
     }
 }

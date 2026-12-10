@@ -4,18 +4,15 @@
 package com.watchout.mobile
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.watchout.mobile.auth.AppUser
 import com.watchout.mobile.chat.ChatHub
-import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.PetProfile
 import com.watchout.mobile.family.GuardianHomeViewModel
 import com.watchout.mobile.ui.ChatScreen
@@ -41,8 +38,6 @@ fun GuardianMode(
     onChangeMode: () -> Unit,
     onSignOut: () -> Unit,
 ) {
-    val context = LocalContext.current
-
     // ── ViewModel · 돌보는 가족 ──
     val myName by rememberUpdatedState(user.shownName)
     val homeVm: GuardianHomeViewModel = viewModel(
@@ -56,11 +51,8 @@ fun GuardianMode(
     )
     val homeState by homeVm.state.collectAsStateWithLifecycle()
     val patientUid = homeState.patients.firstOrNull()?.uid
-    LaunchedEffect(patientUid, user.shownName) {
-        ChatHub.remote = patientUid?.let { ChatHub.RemoteTarget(it, user.uid, user.shownName) }
-        GuardianRelay.stopInbox() // 보호자 폰은 질문에 답하지 않는다 (환자 모드에서 바꿔 왔을 때)
-        PetProfile.follow(patientUid, container.profileRepository)
-    }
+    // 채팅을 이 가족 폰에 묻기, 로봇카 이름·사진 따라 보기, 질문에 답하지 않기는 앱 수준 세션(AccountSession, #216)이
+    // 같은 연결 목록을 보고 맡는다
     val petName by PetProfile.name.collectAsStateWithLifecycle()
     val petImage by PetProfile.image.collectAsStateWithLifecycle()
 
@@ -93,7 +85,7 @@ fun GuardianMode(
                 onReset = {
                     // 보호자 계정 초기화: 가족 연결 끊기 + 채팅 기록 지우기 + 처음 안내부터
                     homeState.patients.forEach(homeVm::leave)
-                    ChatHub.clear(context)
+                    ChatHub.clear()
                     setOnboarded(false)
                 },
                 family = family,

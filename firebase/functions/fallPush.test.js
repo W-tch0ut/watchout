@@ -35,6 +35,16 @@ test("이름이 없으면 '가족', 너무 길면 20자로 자른다", () => {
   assert.equal(buildFallData({ patientUid: "p", alertId: "a", alert: {}, patientName: long }).patientName.length, 20);
 });
 
+test("로봇카가 확인하지 못한 낙상 의심은 source unchecked, 움직임은 안 넣음 (#224)", () => {
+  const data = buildFallData({ patientUid: "p", alertId: "a", alert: { source: "unchecked", moving: false } });
+  assert.equal(data.source, "unchecked");
+  assert.equal(data.moving, undefined);
+});
+
+test("모르는 source는 robot", () => {
+  assert.equal(buildFallData({ patientUid: "p", alertId: "a", alert: { source: "x" } }).source, "robot");
+});
+
 test("테스트 알림은 source test", () => {
   assert.equal(buildFallData({ patientUid: "p", alertId: "a", alert: { source: "test" } }).source, "test");
 });

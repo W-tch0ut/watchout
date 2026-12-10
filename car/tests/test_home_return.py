@@ -20,6 +20,7 @@ from car.home_return import (
     HomeTracker,
     align_detail,
     finish_message,
+    finish_state,
     stage_message,
     wrap_angle,
 )
@@ -224,10 +225,10 @@ def test_close_obstacle_on_the_way_blocks():
 
 
 def test_wall_beyond_entry_point_is_ignored():
-    # 입구 지점까지 10cm 남았고 35cm 앞은 벽이다 → 도착해도 25cm 남으니 계속 간다
+    # 입구 지점까지 20cm 남았고 38cm 앞은 벽이다 → 도착해도 18cm 남으니 계속 간다
     home = HomeReturn()
     home.start(0.0, pose_known=True, last_fix_at=0.0)
-    cmd = home.update(Pose(0.6, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.35), 0.0)
+    cmd = home.update(Pose(0.7, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.38), 0.0)
     assert cmd.linear_mps > 0
 
 
@@ -260,25 +261,113 @@ def test_no_marker_at_entry_starts_search():
     assert home.state is HomeState.SEARCH
 
 
-def test_misaligned_after_settle_goes_back_to_entry():
+def _settled(home: HomeReturn, cfg: HomeConfig, pose: Pose) -> float:
+    """입구에서 벽을 보고 선 뒤 pose로 다시 잰다. 잰 시각을 돌려준다."""
+    home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
+    assert home.state is HomeState.SETTLE
+    fix = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(pose, fix, clear(fix), fix)
+    return fix
+
+
+def test_misaligned_near_entry_sidesteps_instead_of_turning():
+    """2026-12-09 실물: 입구에서 몇 cm 벗어나면 "돌기 → 가기 → 벽 보기"를 3번 하며
+    좌우로 돌기만 했다. 이제 입구 근처면 벽을 본 채 옆걸음으로 맞춘다."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    fix = _settled(home, cfg, Pose(cfg.entry_m, 0.08, FACING_WALL))
+    assert home.state is HomeState.APPROACH
+    cmd = home.update(Pose(cfg.entry_m, 0.08, FACING_WALL), fix, None, fix + 0.1)
+    # 좌우가 맞기 전에는 앞으로 가지 않고, 돌지 않고 옆걸음만
+    assert cmd.linear_mps == pytest.approx(0) and cmd.reason == "align"
+    assert cmd.side_mps > 0 and abs(cmd.angular_radps) < cfg.min_turn_radps
+    # 맞으면 앞으로
+    cmd = home.update(Pose(cfg.entry_m, 0.01, FACING_WALL), fix + 0.2, None, fix + 0.2)
+    assert cmd.linear_mps > 0 and cmd.reason == "approach"
+
+
+def test_small_side_error_still_moves_the_wheels():
+    """옆걸음이 너무 느리면 바퀴가 안 돈다 → 남은 좌우가 있으면 min_side_mps로는 간다."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    fix = _settled(home, cfg, Pose(cfg.entry_m, 0.05, FACING_WALL))
+    cmd = home.update(Pose(cfg.entry_m, 0.025, FACING_WALL), fix, None, fix + 0.1)
+    assert abs(cmd.side_mps) == pytest.approx(cfg.min_side_mps)
+
+
+def test_far_from_entry_goes_back_then_never_gives_up():
+    cfg = HomeConfig(max_align_rounds=2)
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    off = Pose(cfg.entry_m + 0.3, 0.2, FACING_WALL)
+    _settled(home, cfg, off)
+    assert home.state is HomeState.TO_ENTRY  # 입구에서 많이 벗어났다 → 다시 간다
+    # 다시 서서 재도 또 벗어나 있다 → 그래도 멈추지 않고 맞추며 다가간다
+    _settled(home, cfg, off)
+    assert home.state is HomeState.APPROACH and home.active
+
+
+def test_align_error_kept_for_phone():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    _settled(home, cfg, Pose(cfg.entry_m, 0.12, FACING_WALL - 0.05))
+    lateral, heading = home.align_error
+    assert lateral == pytest.approx(0.12) and heading == pytest.approx(0.05)
+    assert align_detail(home.align_error) == "마커 앞에서 오른쪽으로 12cm 벗어남, 각도 3°"
+
+
+def test_side_offset_moves_the_parking_line():
+    """늘 한쪽으로 치우쳐 서면 side_offset_m만큼 옮겨 맞춘다."""
+    cfg = HomeConfig(side_offset_m=0.05)
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    fix = _settled(home, cfg, Pose(cfg.entry_m, 0.05, FACING_WALL))
+    cmd = home.update(Pose(cfg.entry_m, 0.05, FACING_WALL), fix, None, fix + 0.1)
+    assert cmd.reason == "approach" and cmd.side_mps == pytest.approx(0)  # 5cm 옆이 이제 가운데
+
+
+def test_face_wall_turns_fast_enough_and_stops_when_passing():
+    """제자리 회전은 바퀴가 도는 속도(min_turn_radps) 이상. 지나치면 되돌아 돌지 않는다."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    cmd = home.update(Pose(cfg.entry_m, 0.0, FACING_WALL - math.radians(6)), NEVER, clear(0), 0)
+    assert home.state is HomeState.FACE_WALL
+    assert cmd.angular_radps == pytest.approx(cfg.min_turn_radps)
+    # 반대쪽으로 5° 지나쳤다 (4° 밖) → 그 자리에서 멈춘다
+    home.update(Pose(cfg.entry_m, 0.0, FACING_WALL + math.radians(5)), NEVER, clear(0.1), 0.1)
+    assert home.state is HomeState.SETTLE
+
+
+def test_reanchor_heading_once_when_facing_wall_at_entry():
     cfg = HomeConfig()
     home = HomeReturn(cfg)
     home.start(0.0, pose_known=True, last_fix_at=0.0)
     home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + cfg.measure_s + 0.05
-    # 마커로 다시 재 보니 옆으로 8cm 벗어나 있다 → 입구에 다시 간다
-    home.update(Pose(cfg.entry_m, 0.08, FACING_WALL), fix, clear(fix), fix)
-    assert home.state is HomeState.TO_ENTRY
+    assert home.state is HomeState.SETTLE
+    assert home.take_reanchor() is True
+    assert home.take_reanchor() is False
+    assert HomeReturn(HomeConfig(reanchor_at_entry=False)).take_reanchor() is False
 
 
-def test_gives_up_when_it_cannot_align():
-    cfg = HomeConfig(max_align_rounds=1)
-    home = HomeReturn(cfg)
-    home.start(0.0, pose_known=True, last_fix_at=0.0)
-    home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + cfg.measure_s + 0.05
-    home.update(Pose(cfg.entry_m, 0.2, FACING_WALL), fix, clear(fix), fix)
-    assert home.state is HomeState.LOST and home.finish_reason == "cannot_align"
+def test_tracker_reanchor_fixes_a_bent_heading():
+    """방향이 6° 틀린 채 입구에 섰다 → 마커로는 7cm 옆이라고 본다. 방향을 다시 잡으면 가운데."""
+    tracker = HomeTracker(start_docked=True)
+    marker = tracker.dock_marker
+    true = Pose(0.5, 0.0, FACING_WALL)
+    tracker._pose = Pose(0.5, 0.0, FACING_WALL + math.radians(6))
+    for i in range(10):
+        tracker.observe(sighting_from_pose(true, marker, float(i) / 10))
+    assert abs(tracker.pose.y) > 0.05  # 틀린 방향으로 계산한 좌우
+    tracker.reanchor_heading()
+    for i in range(12):
+        tracker.observe(sighting_from_pose(true, marker, 2 + float(i) / 10))
+    assert abs(tracker.pose.y) < 0.01
+    assert abs(wrap_angle(tracker.pose.theta - FACING_WALL)) < math.radians(0.5)
+    assert tracker.heading_anchored
 
 
 def _home_in(state: HomeState, cfg: HomeConfig) -> HomeReturn:
@@ -490,20 +579,6 @@ def test_settle_measures_before_deciding():
     t = cfg.settle_s + cfg.measure_s + 0.05
     home.update(at_entry, t, clear(t), t)
     assert home.state is HomeState.APPROACH
-
-
-def test_cannot_align_keeps_numbers_for_phone():
-    cfg = HomeConfig(max_align_rounds=1)
-    home = HomeReturn(cfg)
-    home.start(0.0, pose_known=True, last_fix_at=0.0)
-    home.update(Pose(cfg.entry_m, 0.0, FACING_WALL), NEVER, clear(0.0), 0.0)
-    fix = cfg.settle_s + cfg.measure_s + 0.05
-    home.update(Pose(cfg.entry_m, 0.12, FACING_WALL - 0.05), fix, clear(fix), fix)
-    assert home.finish_reason == "cannot_align"
-    lateral, heading = home.align_error
-    assert lateral == pytest.approx(0.12) and heading == pytest.approx(0.05)
-    assert align_detail(home.align_error) == "마커 앞에서 오른쪽으로 12cm 벗어남, 각도 3°"
-    assert align_detail(None) == ""
 
 
 def test_backs_in_with_reversed_gyro_and_noisy_marker():
@@ -837,3 +912,90 @@ def test_finds_home_from_far_side_of_room_without_memory(start):
     )
     assert home.state is HomeState.DOCKED, home.finish_reason
     assert abs(true.x) <= 0.05 and abs(true.y) <= 0.03
+
+
+def test_heading_trim_turns_a_little_further_right():
+    """주차 뒤 차 앞이 왼쪽으로 기울면 heading_trim만큼 오른쪽(시계 방향)으로 더 돌아 선다."""
+    cfg = HomeConfig(heading_trim_rad=math.radians(5))
+    home = _home_in(HomeState.TURN, cfg)
+    # 벽(π)에서 왼쪽으로 돌아 -π → … → -15° 쪽에서 다가온다. -10°는 아직 5° 덜 돌았다
+    home.update(Pose(cfg.back_m, 0.0, math.radians(-10)), NEVER, None, 10.1)
+    assert home.state is HomeState.TURN
+    home.update(Pose(cfg.back_m, 0.0, math.radians(-5)), NEVER, None, 10.2)
+    assert home.state is HomeState.BACK
+    cmd = home.update(Pose(0.2, 0.0, math.radians(-5)), NEVER, None, 10.3)
+    assert cmd.angular_radps == pytest.approx(0)  # 뒤로 가며 -5°를 지킨다
+
+
+def test_leave_dock_drives_out_first_without_spinning():
+    """집이라고 믿는데 앱에서 집 가기 → 돌지 않고 앞으로 입구까지 나온 뒤 마커로 다시 잡는다."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, pose=Pose(), leave_dock=True)
+    assert home.relocalize  # 기억은 믿지 않는다
+    cmd = home.update(Pose(), NEVER, clear(0.1), 0.1)
+    assert home.state is HomeState.TO_ENTRY
+    assert cmd.linear_mps > 0 and cmd.angular_radps == 0  # 방 쪽으로 곧장
+
+
+def test_moved_by_hand_after_power_on_still_parks():
+    """주차 자리에서 켰다고 믿는데 실제로는 손으로 옮겨 방 가운데에 있다 → 나가 보고 찾아서 주차."""
+    home, true = _simulate_leave_dock(Pose(1.3, -0.4, 0.6))
+    assert home.state is HomeState.DOCKED, home.finish_reason
+    assert abs(true.x) <= 0.05 and abs(true.y) <= 0.03
+
+
+def _simulate_leave_dock(start: Pose):
+    tracker = HomeTracker(start_docked=True)
+    marker = tracker.dock_marker
+    home = HomeReturn()
+    now = 100.0
+    home.start(now, tracker.pose_known, tracker.last_fix_at, tracker.pose, leave_dock=True)
+    if home.relocalize:
+        tracker.relocalize()
+    true = start
+    for _ in range(3000):
+        x, y = true.to_car(marker.x, marker.y)
+        if home.needs_marker and 0.15 <= x <= 2.5 and abs(math.atan2(y, x)) <= math.radians(35):
+            tracker.observe(sighting_from_pose(true, marker, now))
+        cmd = home.update(tracker.pose, tracker.last_fix_at, clear(now), now)
+        if not home.active:
+            break
+        tracker.advance(cmd.linear_mps, cmd.side_mps, cmd.angular_radps, DT)
+        mid = true.theta + cmd.angular_radps * DT / 2
+        c, s = math.cos(mid), math.sin(mid)
+        true = Pose(
+            true.x + (cmd.linear_mps * c - cmd.side_mps * s) * DT,
+            true.y + (cmd.linear_mps * s + cmd.side_mps * c) * DT,
+            wrap_angle(true.theta + cmd.angular_radps * DT),
+        )
+        now += DT
+    return home, true
+
+
+def test_house_frame_close_ahead_does_not_block_leaving():
+    """주차 자리에서 나올 때 앞 20cm의 하우스 바닥 틀은 무시하고 천천히 나온다."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, pose=Pose(), leave_dock=True)
+    cmd = home.update(Pose(), NEVER, clear(0.1, center=0.21), 0.1)
+    assert home.state is HomeState.TO_ENTRY
+    assert cmd.linear_mps == pytest.approx(cfg.approach_mps)
+    # 하우스 안이어도 30cm보다 먼 장애물은 그대로 막는다
+    home.update(Pose(0.1, 0.0, 0.0), NEVER, clear(0.2, center=0.35), 0.2)
+    assert home.state is HomeState.BLOCKED
+
+
+def test_close_obstacle_outside_house_still_blocks():
+    home = HomeReturn()
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.21), 0.0)
+    assert home.state is HomeState.BLOCKED
+
+
+def test_finish_state_docked_is_arrived_for_the_sound():
+    """집에 들어가면 arrived → 소리 안내가 "도착" 소리를 낸다 (idle은 소리 없음)."""
+    assert finish_state("docked") == "arrived"
+    assert finish_state("obstacle") == "stopped"
+    assert finish_state("not_found") == "idle"
+    assert finish_state("stopped") == "idle"
