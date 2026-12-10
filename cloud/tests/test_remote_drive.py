@@ -140,7 +140,18 @@ def test_network_error_is_reported_not_raised():
         raise OSError("down")
 
     session = FirebaseSession(make_auth(), http=FakeHttp(), clock=FakeClock())
-    assert rd.RemoteDrive(session, print, lambda: True, broken).run() == "disconnected"
+    assert rd.RemoteDrive(session, print, lambda: True, broken).run() == "disconnected (OSError)"
+
+
+def test_http_error_reports_status_without_url():
+    import urllib.error
+
+    def denied(url, timeout):
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+
+    session = FirebaseSession(make_auth(), http=FakeHttp(), clock=FakeClock())
+    reason = rd.RemoteDrive(session, print, lambda: True, denied).run()
+    assert reason == "http_401"  # 주소(토큰 포함)는 까닭에 넣지 않는다
 
 
 def test_no_token_does_not_connect():

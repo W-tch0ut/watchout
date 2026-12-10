@@ -85,6 +85,8 @@ Realtime Database 한 칸에 JPEG을 덮어쓴다(지나간 장면을 남기지 
 
 ## 차 노드가 할 일 (#199, 최소리)
 
+> 2026-12-10 `car/watchout_car_node.py`에 붙였다(끄기 `--no-guardian-video`). 손목 카메라는 녹화와 실시간이 같이 쓰므로 `car/camera_switch.py` `CameraSwitch`가 둘 다 끝났을 때만 끈다. 녹화 스레드가 0.05초마다 보호자가 보는지 보고(`_sync_live_camera`), 받은 JPEG를 그대로 `offer_frame`에 넘긴다. 실제 차는 `--vision deny`로 켜져 있어 쓰러짐이 확정되지 않으므로, 시험할 때는 `--vision auto`로 켠다.
+
 `cloud.video_service.VideoService` 하나만 만들어 쓴다. 모든 메서드는 예외를 밖으로 내지 않는다.
 
 ```python
