@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 import config
-from arm_ik import check_reach, plan_reach
+from arm_ik import arm_tip, check_reach, current_urdf_deg, plan_reach
 from soarm import RobotError
 
 OPEN, CLOSE = 70, 0  # 그리퍼 % (0 = 닫힘). CLOSE 는 '끝까지 닫으려 함' → 물체에 막혀 멈춤
@@ -37,6 +37,16 @@ ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉�
 ALIGN_SETTLE = 0.3  # 움직인 뒤 이 초 기다렸다 보기 (흔들린 사진은 위치가 틀림)
 PULL_LOAD = 120  # 건네기: 부하가 기준보다 이만큼 바뀌면 '사람이 당긴다' (실물로 조정!)
 PULL_HOLD = 0.3  # 그 상태가 이 초 동안 이어져야 인정 (흔들림에 속지 않게)
+# 내려놓기: 손끝이 목표 높이보다 이만큼(m) 넘게 위에서 멈췄으면 = 바닥 말고 다른 것(손·발 등)에 막힘
+# → 놓지 않는다. 잡을 때와 같은 높이로 내리니 물건 바닥은 목표 높이에서 바닥에 닿는다 (계산 오차 1cm 안)
+PLACE_BLOCKED = 0.025
+# 내려놓기 속도 (2026-12-10 실물: 예전 19.8초 → 이 값으로 14.4~16.0초 7번, 놓기까지 약 9초)
+PLACE_TRANSIT = 450  # 놓을 자리 위로 가는 공중 이동
+PLACE_OPEN_ADD = 30  # 놓을 때 지금보다 이만큼(%p)만 벌림 (끝까지 70% 는 기다림이 김)
+PLACE_OPEN_SPEED = 450  # 그때 집게 속도
+PLACE_OPEN_MIN = 20  # 이만큼(%p)도 안 벌어지면 물건이 끼어 있을 수 있음 → 손 빼지 않고 멈춤
+PLACE_LIFT_SLOW = 0.03  # 손 빼기 처음 3cm 는 SLOW
+PLACE_LIFT_SPEED = 250  # 나머지 손 빼기
 FIXED_POSES = ["carry", "look", "handover"]  # drive_fold(접기)는 가르치지 않아도 됨: 잰 범위로 계산
 
 
@@ -318,6 +328,48 @@ class ArmSkills:
         if not self.holding:
             self.grip(OPEN)
         return self.holding
+
+    def place_at(self, xyz):
+        """들고 있는 물건을 바닥 xyz(m, 팔 받침 기준, 잡을 때와 같은 높이)에 내려놓는다.
+        반환: "" = 놓고 손을 뺌 / "out_of_reach" / "blocked" = 내려가다 무언가에 막힘
+        (물건은 쥔 채 그 자리에 멈춤 — 손·발 위에서 놓거나 다시 들어 올리지 않는다)
+        / "release_stuck" = 놓으려 했는데 집게가 안 벌어짐 (그 자리에 멈춤).
+        stop 이 오면 Stopped: 놓지 않고 그 자리에 멈춘다 (떨어뜨리지 않게)."""
+        x, y, z = xyz
+        self.fail_reason = ""
+        ok, why = check_reach((x, y, z + ABOVE))
+        if not ok or not check_reach(xyz)[0]:
+            self.fail_reason = f"닿지 않음: {why}"
+            self.log(f"  ✗ 내려놓기 불가: {why}")
+            return "out_of_reach"
+        t0 = time.monotonic()
+        # ① 놓을 자리 위로: 공중 이동이라 빠르게 (FAST 200 은 약 10초 걸림, 2026-12-10 실측)
+        self.reach((x, y, z + ABOVE), PLACE_TRANSIT, "놓을 자리 위")
+        # ② 천천히 내리기: 손·발에 닿을 수 있어 느리게
+        self.reach((x, y, z), SLOW, "천천히 내리기")
+        gap = float(arm_tip(current_urdf_deg(self.bot))[2]) - z
+        self.log(f"  내린 높이: 목표보다 {gap * 100:+.1f}cm")
+        if gap > PLACE_BLOCKED:
+            self.bot.stop()  # 막힌 자리에서 더 누르지 않게 목표 = 지금 위치
+            self.fail_reason = f"바닥보다 {gap * 100:.1f}cm 위에서 막힘"
+            self.log(f"  ✗ {self.fail_reason} → 놓지 않고 멈춤")
+            return "blocked"
+        # ③ 놓기: 끝까지 벌리지 않고 지금 + PLACE_OPEN_ADD %p 만 (기다림이 짧다). grip 이 먼저 stop 확인
+        before = self.bot.gripper_percent()
+        before = 0.0 if before is None else before
+        self.grip(min(OPEN, before + PLACE_OPEN_ADD), speed=PLACE_OPEN_SPEED)
+        now = self.bot.gripper_percent()
+        if not self.sim and (now is None or now - before < PLACE_OPEN_MIN):
+            # 집게가 안 벌어짐 = 물건이 아직 끼어 있을 수 있음 → 손을 빼지 않고 그 자리에 멈춤
+            self.fail_reason = f"집게가 안 벌어짐 ({before:.0f}% → {now}%)"
+            self.log(f"  ✗ {self.fail_reason} → 그 자리에 멈춤")
+            return "release_stuck"
+        self.holding = False
+        self.log(f"  ✓ 내려놓음 ({time.monotonic() - t0:.1f}s)")
+        # ④ 손 빼기: 처음 3cm 는 천천히 (손가락이 물건을 건드리지 않게), 나머지는 조금 빠르게
+        self.reach((x, y, z + PLACE_LIFT_SLOW), SLOW, "손 빼기 1")
+        self.reach((x, y, z + ABOVE), PLACE_LIFT_SPEED, "손 빼기 2")
+        return ""
 
     def carry(self):
         """물건을 든 채 몸 쪽으로 붙인 자세 (차가 움직여도 되는 자세)"""

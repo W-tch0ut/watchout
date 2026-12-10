@@ -83,3 +83,121 @@ def test_stop_during_sim_grab_wins(instant_servos):
     assert service.wait_idle(WAIT)
 
     assert [m["result"] for m in sent if m["id"] == "g1" and m["state"] == "done"] == ["stopped"]
+
+
+def test_place_back_puts_object_where_it_was_picked(instant_servos):
+    """낙상 신호(잡기 단계): 집은 자리에 다시 내려놓고 접은 뒤 placed"""
+    from sim_arm_actions import grab_command, make_sim_service, place_car_at_object
+
+    sent = []
+    service, world = make_sim_service(sent.append, log=lambda *_a: None)
+    place_car_at_object(world)
+    _run(service, grab_command(world, "cup", "g1"))
+    actions = service._actions
+    picked_at = actions._pick_xyz
+
+    _run(service, {"cmd": "place", "where": "back", "id": "pl1"})
+
+    answer = [m for m in sent if m["id"] == "pl1" and m["state"] == "done"][0]
+    assert answer["result"] == "placed" and answer["held"] is True
+    assert picked_at is not None and actions._pick_xyz is None
+    assert not actions.skills.holding
+    assert actions.skills.is_folded()
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_place_side_reaches_floor_beside_car(instant_servos, side):
+    """주인한테 가는 단계: 차 옆 바닥 자리가 팔에 닿고 놓은 뒤 접는다"""
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    service._actions.skills.holding = True  # 물건을 든 채 주인한테 가는 중
+
+    _run(service, {"cmd": "place", "where": "side", "dir": side, "id": "pl2"})
+
+    answer = [m for m in sent if m["id"] == "pl2" and m["state"] == "done"][0]
+    assert answer["result"] == "placed" and answer["held"] is True
+
+
+def test_place_back_without_pick_is_no_spot(instant_servos):
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    service._actions.skills.holding = True  # 들고는 있는데 집은 자리 기록이 없음 (서비스 다시 켬)
+
+    _run(service, {"cmd": "place", "where": "back", "id": "pl3"})
+
+    answer = [m for m in sent if m["id"] == "pl3" and m["state"] == "done"][0]
+    assert answer["result"] == "failed" and answer["reason"] == "no_spot"
+
+
+def test_place_when_empty_does_not_move(instant_servos):
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    bot = service._actions.bot
+    bot.gripper(70)  # 빈손 팔은 건네기·집기 실패 뒤 그리퍼가 벌어져 있다
+    bot.wait_until_settled(timeout=2)
+    before = bot.positions()
+
+    _run(service, {"cmd": "place", "where": "side", "dir": "left", "id": "pl4"})
+
+    answer = [m for m in sent if m["id"] == "pl4" and m["state"] == "done"][0]
+    assert answer["result"] == "placed" and answer["held"] is False
+    assert bot.positions() == before
+
+
+def test_place_blocked_above_floor_keeps_holding(instant_servos, monkeypatch):
+    """내려가다 바닥보다 위에서 막히면(손·발일 수 있음) 놓지 않고 그 자리에서 멈춘다"""
+    import arm_skills
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    skills = service._actions.skills
+    skills.holding = True
+    real_tip = arm_skills.arm_tip
+    monkeypatch.setattr(arm_skills, "arm_tip", lambda q: real_tip(q) + [0, 0, 0.05])  # 5cm 위
+    opened = []
+    monkeypatch.setattr(skills, "grip", lambda pct, speed=300: opened.append(pct))
+
+    _run(service, {"cmd": "place", "where": "side", "dir": "left", "id": "pl5"})
+
+    answer = [m for m in sent if m["id"] == "pl5" and m["state"] == "done"][0]
+    assert answer["result"] == "failed" and answer["reason"] == "blocked"
+    assert opened == [] and skills.holding
+
+
+def test_place_release_stuck_keeps_holding(instant_servos, monkeypatch):
+    """놓으려고 벌렸는데 집게가 안 벌어지면(물건이 끼어 있음) 손을 빼지 않고 멈춘다"""
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    skills = service._actions.skills
+    skills.holding = True
+    monkeypatch.setattr(skills, "sim", None)  # 실제 팔처럼 벌어졌는지 확인하게
+    monkeypatch.setattr(skills, "grip", lambda pct, speed=300: None)  # 집게가 안 움직임
+
+    _run(service, {"cmd": "place", "where": "side", "dir": "left", "id": "pl6"})
+
+    answer = [m for m in sent if m["id"] == "pl6" and m["state"] == "done"][0]
+    assert answer["result"] == "failed" and answer["reason"] == "release_stuck"
+    assert skills.holding
+
+
+def test_place_side_answers_folded(instant_servos):
+    """놓고 접기까지 끝나면 folded true"""
+    from sim_arm_actions import make_sim_service
+
+    sent = []
+    service, _ = make_sim_service(sent.append, log=lambda *_a: None)
+    service._actions.skills.holding = True
+
+    _run(service, {"cmd": "place", "where": "side", "dir": "right", "id": "pl7"})
+
+    answer = [m for m in sent if m["id"] == "pl7" and m["state"] == "done"][0]
+    assert answer["result"] == "placed" and answer["folded"] is True
