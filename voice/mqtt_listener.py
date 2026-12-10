@@ -23,6 +23,10 @@ from demo import protocol
 from voice.announcer import Announcer
 from voice.run import Event, dispatch, parse_device
 
+# 차 노드가 조이스틱으로 움직이기 시작할 때 보내는 status msg (car/motion.py DRIVE_LABEL과 같아야
+# 함. 소리 안내는 도커 밖에서 돌아 car 모듈을 읽지 않는다. 테스트가 같은지 확인한다)
+JOYSTICK_STATUS_MSG = "🎮 조종 중"
+
 
 def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
     """MQTT 메시지 하나 → 사건. 다른 차의 메시지, 깨진 JSON, 모르는 토픽은 None."""
@@ -35,6 +39,11 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
     if topic == protocol.cmd_topic(car_id) and "cmd" in message:
         return ("command", message)
     if topic == protocol.status_topic(car_id) and isinstance(message.get("state"), str):
+        if message.get("msg") == JOYSTICK_STATUS_MSG:
+            # 보호자 조이스틱은 Firebase로 와서 cmd 토픽에 drive가 안 보인다. 차가 "조종 중"이라고
+            # 알리면 조이스틱 drive를 받은 것으로 본다 (조이스틱은 소리 없음, 2026-12-10).
+            # 글자로 쓴다: 차 본체의 옛 demo/protocol.py에는 DRIVE_CMD가 없다
+            return ("command", {"cmd": "drive"})
         return ("state", message["state"])
     if topic == protocol.speaker_topic(car_id):
         on = protocol.parse_speaker(payload)

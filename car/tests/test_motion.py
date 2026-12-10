@@ -184,6 +184,17 @@ def test_drive_forward_is_short_and_checks_obstacles():
     assert m.uses_obstacle_check  # 앞으로는 장애물 판단을 거친다
 
 
+def test_guardian_drive_holds_longer_but_still_checks_obstacles():
+    # 보호자 조이스틱은 인터넷을 거쳐 값 사이가 벌어진다: 1초 유지 (그래도 끊기면 1초 안에 선다)
+    from car.motion import DRIVE_HOLD_S, GUARDIAN_DRIVE_HOLD_S
+
+    m = _drive(vx=0.2, source="guardian")
+    assert GUARDIAN_DRIVE_HOLD_S == pytest.approx(1.0)
+    assert m.duration_s == pytest.approx(GUARDIAN_DRIVE_HOLD_S)
+    assert m.uses_obstacle_check
+    assert _drive(vx=0.2, source="button").duration_s == pytest.approx(DRIVE_HOLD_S)
+
+
 def test_drive_speeds_are_clipped():
     from car.motion import MAX_DRIVE_BACK_MPS, MAX_DRIVE_TURN_RAD_S, MAX_LINEAR_SPEED_MPS
 
