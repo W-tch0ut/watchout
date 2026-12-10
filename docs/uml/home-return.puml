@@ -94,18 +94,26 @@ class HomeTracker {
     + position_from_marker(sighting: MarkerSighting, theta: float): Pose
     + set_docked(): None
     + relocalize(): None
+    + reanchor_heading(): None
 }
 
 class HomeConfig <<data>> {
     + entry_m: float
     + back_m: float
+    + house_half_width_m: float
+    + house_ignore_m: float
     + drive_mps: float
     + approach_mps: float
     + back_mps: float
     + side_mps: float
+    + min_side_mps: float
+    + min_turn_radps: float
+    + entry_reach_m: float
     + lateral_tolerance_m: float
     + max_align_rounds: int
-    + max_dock_lateral_m: float
+    + side_offset_m: float
+    + heading_trim_rad: float
+    + reanchor_at_entry: bool
     + turn_done_rad: float
     + settle_s: float
     + measure_s: float
@@ -156,12 +164,16 @@ class HomeReturn {
     - _explore_heading: float
     - _explore_from: tuple[float, float]
     - _explore_dist: float
+    - _reanchor: bool
+    - _turn_sign: float
     + active: bool
     + needs_marker: bool
     + finish_reason: str
     + align_error: tuple[float, float] | None
     + relocalize: bool
-    + start(now: float, pose_known: bool, last_fix_at: float, pose: Pose | None): None
+    + take_reanchor(): bool
+    + start(now: float, pose_known: bool, last_fix_at: float, pose: Pose | None, leave_dock: bool): None
+    - _in_house(pose: Pose): bool
     + stop(): None
     + update(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
     - _search(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
@@ -169,6 +181,11 @@ class HomeReturn {
     - _try_explore(pose: Pose, now: float): HomeCommand
     - _explore(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
     - _explore_moved(pose: Pose): float
+    - _approach(pose: Pose, last_fix_at: float, now: float): HomeCommand
+    - _spin(angle_rad: float): float
+    - _turn_reached(error: float, tolerance: float): bool
+    - _toward_line(pose: Pose, forward_world: float, lateral: float): tuple[float, float]
+    - _park_heading(): float
 }
 
 class "home_return" as return_mod <<module>> {
@@ -230,11 +247,15 @@ note bottom of HomeReturn
   찾기는 30° 돌고 0.8초 서서 보기를 한 바퀴 + 한 칸 (도는 동안 사진은 흐림)
   서서 볼 때 앞이 얼마나 비었는지 적어 두고, 못 찾고 기억도 없으면
   가장 넓게 빈 쪽으로 최대 1m 가서(EXPLORE) 다시 둘러보기 (최대 2번)
+  입구 15cm 안이면 더 돌아다니지 않고 벽을 본 채 옆걸음으로 좌우를 맞춘 뒤에만 앞으로 (12-09)
+  못 맞춰도 멈추지 않는다. 제자리 회전은 0.6rad/s 이상, 지나치면 그 자리에서 멈춤
 end note
 note right of HomeTracker
   방향을 아직 모르면(아무 데서나 켬) 마커 각도를 평균 내고,
   서서 10장 평균 내면 heading_anchored → 그 뒤로는 자이로만.
-  주차 자리에서 켰거나 주차를 마치면 처음부터 앎
+  주차 자리에서 켰거나 주차를 마치면 처음부터 앎.
+  입구에서 벽을 보고 서면 reanchor_heading()으로 방향을 다시 평균 냄
+  (멀리서 잡은 방향이 몇 도 틀리면 좌우가 cm 단위로 틀림)
 end note
 note bottom of GyroYaw
   멈춰 있을 때 치우침(bias)을 배우고 0을 돌려준다.
@@ -258,9 +279,14 @@ elseif (일이 끝나고 20초 조용 & 잠금 없음?) then (예)
 else (아니오)
   stop
 endif
-if (이미 주차 자리?) then (예)
-  :"이미 집에 있어요";
-  stop
+if (이미 주차 자리라고 믿음?) then (예)
+  if (자동 복귀?) then (예)
+    :"이미 집에 있어요";
+    stop
+  endif
+  :앱에서 누름 → 손으로 옮겼을 수 있다
+기억을 믿지 않고(relocalize) 앞으로 입구 지점까지 나와서 벽 보고 마커로 다시 잡기
+(집 안에서 제자리로 돌면 벽에 닿음);
 endif
 if (3초 안에 마커를 봤나?) then (아니오)
   :기억을 믿지 않고(relocalize) 먼저 둘러보기
@@ -290,7 +316,7 @@ if (위치를 아나?) then (예)
       :"앞이 막혀 집에 못 갔어요";
       stop
     endif
-    :벽 쪽 보기 → 0.5초 서서 흔들림 멎기 → 1초 동안 마커 값 평균 내 재기;
+    :벽 쪽 보기(0.6rad/s, 지나치면 멈춤) → 0.5초 서서 흔들림 멎기\n→ 1초 동안 마커 값·각도 평균 내 위치·방향 다시 재기;
     if (마커 안 보임?) then (예)
       :제자리에서 둘러보기 (30° 돌고 서서 보기, 한 바퀴 + 한 칸);
       if (못 찾음?) then (예)
@@ -298,11 +324,11 @@ if (위치를 아나?) then (예)
         stop
       endif
     endif
-  repeat while (좌우 4cm·각도 4° 밖? (최대 3번, 그 뒤엔 10cm까지 허용)) is (예)
+  repeat while (입구에서 15cm 넘게 벗어남? (최대 2번 더, 그 뒤엔 그대로 맞추며 감)) is (예)
 else (아니오)
   :제자리에서 돌며 마커 찾기;
 endif
-:마커 보며 0.06m/s로 돌기 지점(벽 앞 0.50m)까지\n(옆걸음·회전으로 줄 맞추기);
+:좌우 4cm 안이 될 때까지 벽을 본 채 옆걸음(0.03~0.05m/s)\n맞으면 마커 보며 0.06m/s로 돌기 지점(벽 앞 0.50m)까지\n(못 맞춰도 멈추지 않음, 좌우 보정 side_offset);
 :자이로로 잰 각도로 제자리 180° 돌기\n(카메라가 방을 봄, 2° 안까지);
 :기억으로 뒤로 0.05m/s, 0.30m 들어가기\n(뒤 카메라가 없어 장애물 판단 안 함);
 :위치를 원점으로 (쌓인 오차 지움);
