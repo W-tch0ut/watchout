@@ -109,12 +109,48 @@ def test_joystick_drive_is_silent():
     assert speaker.said == []
 
 
-def test_joystick_release_stop_still_beeps():
-    # 손을 떼면 stop이 온다. 멈춤 소리는 그대로 낸다 (사용자 결정, 2026-12-09)
-    announcer, speaker, _ = make()
+def test_joystick_is_silent_moving_and_stopping():
+    # 조이스틱은 움직일 때도 멈출 때도 소리 없음 (사용자 결정, 2026-12-10)
+    announcer, speaker, clock = make()
     announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0})
-    announcer.on_command({"cmd": "stop", "source": "button"})
-    assert speaker.said == ["멈출게요"]
+    announcer.on_state("moving")  # 차: "조종 중"
+    clock.now = 0.5
+    announcer.on_state("stopped")  # 앞이 막혀 섬
+    clock.now = 1.0
+    announcer.on_command({"cmd": "stop", "source": "button"})  # 손을 뗌
+    clock.now = 1.1
+    announcer.on_state("idle")
+    assert speaker.said == []
+
+
+def test_after_joystick_other_commands_beep_again():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0})
+    clock.now = 0.5
+    announcer.on_command({"cmd": "approach", "target": "user"})  # 📣 이리 와
+    announcer.on_state("moving")
+    assert speaker.said == ["갈게요", "움직이는 중입니다"]
+    clock.now = 10.0
+    announcer.on_command({"cmd": "stop", "source": "button"})  # 조이스틱과 상관없는 ✋ 멈춰
+    assert speaker.said[-1] == "멈출게요"
+
+
+def test_fall_check_beeps_even_right_after_joystick():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0})
+    clock.now = 0.3
+    announcer.on_state("checking")
+    assert speaker.said == ["괜찮으세요? 상태를 확인하고 있어요"]
+
+
+def test_muted_says_nothing():
+    announcer, speaker, _ = make()
+    announcer.muted = True
+    assert announcer.on_command({"cmd": "approach", "target": "user"}) is None
+    assert announcer.on_state("arrived") is None
+    announcer.muted = False
+    announcer.on_state("moving")
+    assert speaker.said == ["움직이는 중입니다"]
 
 
 def test_unknown_command_is_silent():

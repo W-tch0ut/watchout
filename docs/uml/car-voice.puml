@@ -28,6 +28,9 @@ package "로직 (기기 없이 pytest)" {
         - _min_interval_s: float
         - _last_state: str | None
         - _last_time: float | None
+        - _joystick_at: float | None
+        + muted: bool
+        - _joystick_quiet(): bool
         + on_command(command: Mapping[str, object]): Phrase | None
         + on_state(state: str): Phrase | None
     }

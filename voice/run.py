@@ -49,6 +49,10 @@ def dispatch(announcer: Announcer, event: Event | None) -> None:
     if event is None:
         return
     kind, value = event
+    if kind == "speaker":
+        announcer.muted = not value  # 앱 🔊/🔇
+        print(f"[소리 안내] 앱에서 소리 {'켬' if value else '끔'}")
+        return
     if kind == "state":
         announcer.on_state(str(value))
     else:
