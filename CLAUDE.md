@@ -94,6 +94,7 @@
 | Node.js (푸시 함수) | 22 | `firebase/functions/package.json` |
 | TensorFlow Lite / MediaPipe | 아직 안 씀 (#44, #46에서 정해 기록). 워치 낙상 모델(#163)은 라이브러리 없이 Kotlin으로 트리를 직접 계산 | |
 | scikit-learn (모델 학습, PC만) | 1.9.1 | `tools/requirements-ml.txt`. 낙상 모델(`tools/fall_model`)·제스처 문지기(`tools/gesture_gate`) 학습에만 쓰고 앱·로봇카·CI에는 안 들어감 |
+| amqtt (차 노드 MQTT 흐름 시험, PC만) | 0.12.2 | `car/scripts/requirements-mqtt-flow-check.txt`. PC 안(127.0.0.1)에서만 여는 시험용 브로커. 차·CI에는 안 들어감 (#247) |
 
 - Python 버전은 `.python-version` 파일이 기준이다 (CI도 이 파일을 읽는다).
 - Python 의존성은 `requirements.txt`(실행용)와 `requirements-dev.txt`(lint·테스트 도구)에 **버전을 고정**해서 관리한다. 패키지를 추가하면 해당 파일도 함께 수정한다. 모델 학습 PC용은 `tools/requirements-ml.txt`.
@@ -270,6 +271,7 @@ PR을 올리거나 `main`/`dev`에 push하면 GitHub Actions(`.github/workflows/
 - 처음 한 번 도구 설치: `pip install -r requirements-dev.txt`
 - **PR을 올리기 전에** 위 세 명령을 로컬에서 실행해 통과시킨다.
 - 로봇카 컨테이너는 Python **3.10**이라 ruff도 `target-version = "py310"`으로 두고(3.11 이상 문법으로 고치지 않게), CI가 `car`·`demo`·`voice` 테스트를 3.10 + NumPy 1.26으로도 돌린다(`Python 3.10 (car container)`, #214). 로컬: `uv run --no-project --python 3.10 --with pytest==9.2.0 --with paho-mqtt==2.2.0 --with numpy==1.26.4 --with sounddevice==0.5.6 -- python -m pytest car demo voice`
+- **장비 없이 차 노드 MQTT 흐름 시험** (#247, `car/scripts/mqtt_flow_check.py`): 진짜 차 노드에 ROS2만 가짜로 끼우고 PC 안 시험 브로커에 가짜 폰·팔을 붙여, 명령 `id` ↔ 답 `id`, 팔 `working` 동안 이동 거절, 멈춤·강제 정지·최대 시간·팔 응답 끊김·폰 `ping` 끊김·브로커 꺼짐 뒤 바퀴 0 유지를 본다(42개, 약 1분). `pip install -r car/scripts/requirements-mqtt-flow-check.txt` 뒤 `python car/scripts/mqtt_flow_check.py`. 장애물 판단은 범위 밖(앞이 늘 빔). CI는 amqtt가 없어 건너뛰니 차 노드의 MQTT 처리를 바꾸면 PR 전에 로컬에서 돌린다
 
 ### 서버 함수·설계 그림 (#214)
 - `firebase/functions` 테스트(`npm ci && npm test`, Node 22)를 CI가 돌린다(`Functions test`).
