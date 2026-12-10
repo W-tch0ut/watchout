@@ -37,6 +37,43 @@ class SessionCsvTest {
         assertEquals("# watchout session v1,hand=LEFT,ppg=HR Raw  v1", line)
     }
 
+    // ── 표시 줄 (#236) ──
+
+    @Test
+    fun `표시 줄은 실제 시각, mark, 글 순서이고 한글과 띄어쓰기는 그대로다`() {
+        assertEquals("1796000000000,mark,fall_demo", SessionCsv.markLine(1_796_000_000_000, "fall_demo"))
+        assertEquals("5,mark,소파에 앉음 시작", SessionCsv.markLine(5, "소파에 앉음 시작"))
+    }
+
+    @Test
+    fun `표시 글의 쉼표와 줄바꿈은 띄어쓰기로 바꾸고 앞뒤 공백을 지운다`() {
+        val line = SessionCsv.markLine(7, "  a,b\r\nc\n ")
+
+        assertEquals("7,mark,a b  c", line)
+        assertEquals(3, line.split(',').size) // CSV 칸이 늘지 않는다
+    }
+
+    @Test
+    fun `표시 글은 200자까지만 남긴다`() {
+        val text = SessionCsv.cleanMark("가".repeat(250))
+
+        assertEquals(SessionCsv.MARK_MAX_CHARS, text.length)
+    }
+
+    @Test
+    fun `200자에서 잘릴 때 두 칸짜리 글자 반쪽은 버린다`() {
+        // 199자 + 이모지(두 칸) → 200번째 칸이 이모지 앞 반쪽
+        val text = SessionCsv.cleanMark("a".repeat(199) + "😀")
+
+        assertEquals("a".repeat(199), text)
+    }
+
+    @Test
+    fun `글이 비면 빈 표시 줄이다`() {
+        assertEquals("", SessionCsv.cleanMark(" , \n"))
+        assertEquals("1,mark,", SessionCsv.markLine(1, ""))
+    }
+
     @Test
     fun `센서 시각을 시작 순간의 두 시계 차이로 실제 시각으로 바꾼다`() {
         // 시작: 실제 시각 1_000_000ms, 부팅 후 5초(5e9 ns)
