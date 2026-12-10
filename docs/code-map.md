@@ -35,7 +35,8 @@
 | `MotionSegmenter.kt` | 연속 센서 값에서 동작 하나 구간 자르기 |
 | `GestureRecognizer.kt` · `Gesture.kt` | 규칙 기반 제스처 인식기 (녹화 도구용) |
 | `GestureRecording.kt` | 학습용 녹화 CSV 쓰기·읽기 |
-| `SessionCsv.kt` · `Ppg.kt` | 연속 기록 CSV 형식, 삼성 심박 광센서 값 풀기 |
+| `SessionCsv.kt` · `Ppg.kt` | 연속 기록 CSV 형식(이름표 `mark` 줄 포함), 삼성 심박 광센서 값 풀기 |
+| `CollectProtocol.kt` · `CollectPause.kt` | 데이터 모으기(#236) adb 방송 명령·답 모양, 모으는 동안 실제 앱 감지 쉬기(최대 3시간) |
 | `SensorSample.kt` · `RecentSamples.kt` · `SampleRateLimiter.kt` | 센서 값 한 개(g·자이로 크기, 착용 손 보정), 최근 값 버퍼, 솎아내기 |
 
 **로봇카·폰·워치 메시지**
@@ -58,7 +59,8 @@
 | `MainActivity.kt` | 화면 이동, 위에 덮는 오버레이(빛·낙상·폰 등록), 잠금 화면 위 띄우기 |
 | `SensorStreamer.kt` | 가속도·자이로 50Hz, 기압·착용·심박 센서 읽기 |
 | `core/WatchOutService.kt` | 백그라운드 감지 서비스 (켜 둘지 판단 `sync`: 로봇카 연결과 상관없이 낙상 감지, 다시 켜짐, wakelock, 요청 처리 순서 `ServiceStartPlan`) |
-| `core/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 |
+| `core/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 (데이터 모으는 중이면 모두 건너뜀) |
+| `core/CollectPauseStore.kt` · `CollectPauseReceiver.kt` | 도구 앱이 데이터 모으는 동안 감지 쉬기 저장·받기 (서명 권한 `COLLECT_PAUSE`, #236) |
 | `core/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만) |
 | `core/FallFlow.kt` | FallCoordinator가 정한 일 실행: 진동, 낙상 알림, 화면 켜기, 폰에 보내기(다시 보내기) |
 | `demo/SamsungFallListener.kt` · `core/SamsungFallSim.kt` | 삼성 낙상 알림 엿보기(알림 접근 허용이 이름에 붙어 옛 패키지 그대로), 개발자 모드 흉내(5초) |
@@ -81,6 +83,7 @@
 | `ToolsActivity.kt` · `ui/ToolsMenuScreen.kt` | 도구 앱 화면 이동·메뉴, 빛 신호 테스트 |
 | `GestureToolViewModel.kt` · `ContinuousRecorder.kt` · `RecordingStore.kt` | 실시간 인식·녹화 두뇌, 200Hz 연속 기록, 녹화 저장 |
 | `ui/GestureToolScreens.kt` · `ui/SamsungCollectScreen.kt` | 실시간 인식·녹화, 삼성 제스처 수집 |
+| `collect/*` · `ui/CollectDataScreen.kt` | 데이터 모으기(#236): PC가 adb 방송으로 기록 시작·이름표·끝(`CollectReceiver`), 기록 서비스, 실제 앱 감지 쉬기, 워치에서 시작하는 낙상 시연 화면 ([data-collect.md](data-collect.md)) |
 
 ## 3. 폰 앱 (`android/mobile`)
 **앱 틀**
@@ -134,6 +137,7 @@
 | `demo/discovery.py` | 차 찾기 방송·주소·내장 브로커 설정 (데모카가 쓰고, 차 노드도 바꿔 쓸 것 #218) |
 | `demo/alert.py` · `demo/outbox.py` | 119 시뮬레이션 문자 본문, 결과를 파일로 남기기 |
 | `tools/samsung_gesture_labeler.py` · `collect_samsung_gestures.ps1` | 삼성 제스처 순간의 센서 구간 자르기·요약 |
+| `tools/collect/*` | 데이터 모으기 PC 화면(`python -m tools.collect`, 127.0.0.1:8765): 워치 기록 켜고 끄기·이름표, 파일 꺼내기, 이름표마다 실제 동작 시각 찾기(`align.py`), `data/collect/`에 저장 ([data-collect.md](data-collect.md)) |
 | `tools/fall_model/train_export.py` | 낙상 모델 학습·내보내기 (sklearn, `tools/requirements-ml.txt`) |
 | `tools/gesture_gate/train_gate.py` | 제스처 문지기 학습·성적·내보내기 ([gesture-gate.md](gesture-gate.md)) |
 | `tools/tree_export.py` | 학습한 트리 모델 → 워치가 읽는 글자 형식 (두 학습이 같이 씀) |

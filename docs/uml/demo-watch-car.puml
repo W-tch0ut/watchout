@@ -54,10 +54,12 @@ package "com.watchout.wear.core" {
         - twist: WristTwistDetector
         - gestures: List<CustomGesture>
         - lastHitMs: Long
+        - wasCollectPaused: Boolean
         + running: Boolean
         + start(): Unit
         + stop(): Unit
         - onSample(s: SensorSample): Unit
+        - collectPaused(): Boolean
         - checkFall(s: SensorSample): Unit
         - probeImpact(s: SensorSample): Unit
         - checkTwist(s: SensorSample): Unit
@@ -96,6 +98,9 @@ package "com.watchout.wear.core" {
         + fallOn: Boolean
         + devMode: Boolean
         + gestureScreenOnly: Boolean
+        + fallModelOn: Boolean
+        - collectPause: CollectPause
+        + collectPaused(nowMs: Long): Boolean
         + register(): Unit
         + unregister(): Unit
     }
@@ -112,6 +117,24 @@ package "com.watchout.wear.core" {
         + ID_PENDING: Int
         + ID_BEACON: Int
         + ID_REG: Int
+        + CH_COLLECT_PAUSE: String
+        + ID_COLLECT_PAUSE: Int
+    }
+    class CollectPauseReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+    }
+    note bottom of CollectPauseReceiver
+    실제 앱(src/app)에만 등록 (#236)
+    exported, permission=COLLECT_PAUSE (signature)
+    도구 앱이 데이터를 모으는 동안 감지 쉬기·다시 켜기
+    end note
+    class CollectPauseStore <<object>> {
+        + KEY_UNTIL: String
+        + current(context: Context): CollectPause
+        + pause(context: Context, requestedUntilMs: Long): Unit
+        + resume(context: Context): Unit
+        + refresh(context: Context): Unit
+        - showNotification(context: Context, p: CollectPause, now: Long): Unit
     }
     class GestureCapture {
         - streamer: SensorStreamer
@@ -193,6 +216,7 @@ package "com.watchout.wear.core" {
     class WatchState <<object>> {
         + connection: Connection
         + detecting: Boolean
+        + collectPausedUntil: Long?
         + carName: String?
         + carStatus: String
         + events: List<String>
@@ -441,6 +465,15 @@ package "com.watchout.gesture (:gesture)" {
         + label: String
         + toJson(): String
     }
+    class CollectPause <<data>> {
+        + untilMs: Long
+        + isPaused(nowMs: Long): Boolean
+        + remainingMs(nowMs: Long): Long
+        + pause(nowMs: Long, requestedUntilMs: Long): CollectPause
+        + resume(): CollectPause
+        + {static} MAX_PAUSE_MS: Long
+        + {static} restore(nowMs: Long, savedUntilMs: Long): CollectPause
+    }
     class CustomGesture <<data>> {
         + name: String
         + command: CarCommand
@@ -478,6 +511,14 @@ DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
 DetectionPipeline --> CustomGestureStore
 DetectionPipeline --> FallGate : 묻는 중·화면 떠 있음 (센서 스레드에서 읽기만)
 DetectionPipeline --> ScreenEvents
+DetectionPipeline --> DetectionSettings : 데이터 모으는 중이면 감지기에 안 넣음 (#236)
+DetectionSettings --> CollectPause : 저장값 restore
+CollectPauseReceiver --> CollectPauseStore : 쉬기·다시 켜기
+CollectPauseStore --> CollectPause : 3시간 자르기
+CollectPauseStore --> WatchState : collectPausedUntil·기록
+CollectPauseStore --> Notifications : 데이터 모으는 중 알림
+PhoneLink --> CollectPauseStore : 앱 열 때 refresh
+SamsungFallListener --> CollectPauseStore : 쉬는 중이면 안 보냄
 FallGate <|.. FallFlow
 note right of DetectionPipeline
 개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
