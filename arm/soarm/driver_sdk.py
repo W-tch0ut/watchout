@@ -541,8 +541,8 @@ class STS3215Driver:
     def position_to_degrees(pos: int | None) -> float | None:
         if pos is None:
             return None
-        return round(((pos - POS_CENTER) / 4095.0) * 360.0, 2)
+        return round(((pos - POS_CENTER) / POS_RANGE) * 360.0, 2)
 
     @staticmethod
     def degrees_to_position(deg: float) -> int:
-        return int(POS_CENTER + (deg / 360.0) * 4095)
+        return int(POS_CENTER + (deg / 360.0) * POS_RANGE)

@@ -31,6 +31,7 @@ DOWN_WEIGHT = 0.05  # '집게 아래로' 를 얼마나 중요하게 볼지
 #   "center": 서보 2048 = 설계도 0° (PPT 방식). 모터 EEPROM 에 가운데 기준(homing offset)이
 #             저장된 '정식 보정된 팔' 에 맞다. 이 팔은 6개 모두 저장돼 있음 (2026-11-30 확인)
 #   "window": 잰 범위 양끝을 설계도 범위 양끝에 늘려 맞춤 (예전 팀 코드 방식, 몇 도씩 어긋날 수 있음)
+# 서보 한 바퀴 = 4096 칸 (0~4095). 4095 로 나누면 각도가 조금씩 어긋난다 (#219)
 TICKS_PER_DEG = 4096 / 360
 
 
@@ -58,7 +59,7 @@ def urdf_deg_to_raw(sid, deg):
     if "rad_min" in lim and "rad_max" in lim:
         t = (rad - lim["rad_min"]) / (lim["rad_max"] - lim["rad_min"])
         return position_from_fraction(t, lim)
-    return int(round(POS_CENTER + rad / (2 * math.pi) * 4095))
+    return int(round(POS_CENTER + math.degrees(rad) * TICKS_PER_DEG))
 
 
 def current_urdf_deg(bot):

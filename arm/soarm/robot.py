@@ -209,7 +209,7 @@ class Robot:
             elif t is not None and "rad_min" in lim and "rad_max" in lim:
                 rad = lim["rad_min"] + t * (lim["rad_max"] - lim["rad_min"])
             else:
-                rad = (pos - POS_CENTER) / 4095 * 2 * 3.141592653589793
+                rad = (pos - POS_CENTER) / POS_RANGE * 2 * 3.141592653589793
             out[sid] = -rad if (rad is not None and lim.get("invert")) else rad
         return out
 
@@ -312,7 +312,7 @@ class Robot:
         (컨트롤러 앱 soarm.py 는 '두 번 읽은 값이 비슷하면 도착' 이라, 출발 직후 가속 중이거나
         느린 속도에서는 움직이는 중에 True 가 나왔다 — 실물에서 5° 명령이 0.7° 만 가고 끝남)
         """
-        tol = tolerance_deg / 360.0 * 4095
+        tol = tolerance_deg / 360.0 * POS_RANGE
         deadline = time.time() + timeout
         still_since, prev = None, None
         while time.time() < deadline:
