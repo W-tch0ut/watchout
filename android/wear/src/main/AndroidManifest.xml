@@ -18,6 +18,16 @@
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
     <!-- 가속도·자이로는 200Hz까지만 읽는다. 200Hz까지는 HIGH_SAMPLING_RATE_SENSORS 권한이 필요 없다 -->
 
+    <!-- 데이터 모으기(#236): 도구 앱이 실제 앱에 "기록하는 동안 제스처·낙상 감지 쉬기"를 보내는 권한.
+         signature라서 같은 키로 서명한 앱(우리 두 워치 앱)만 가진다. 두 앱이 모두 선언해야(이 공용 매니페스트)
+         어느 앱을 먼저 설치해도 도구 앱이 이 권한을 받는다 (선언한 앱이 없을 때 설치하면 권한을 못 받음).
+         실제 앱의 받는 곳은 src/app 매니페스트의 CollectPauseReceiver, 보내는 쪽은 도구 앱 CollectSession -->
+    <permission
+        android:name="com.watchout.mobile.permission.COLLECT_PAUSE"
+        android:description="@string/permission_collect_pause_desc"
+        android:label="@string/permission_collect_pause"
+        android:protectionLevel="signature" />
+
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"

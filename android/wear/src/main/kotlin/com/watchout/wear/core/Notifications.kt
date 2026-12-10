@@ -17,6 +17,12 @@ object Notifications {
     /** 폰에서 온 일로 앱을 여는 알림 ([PhoneLink.notify]) */
     const val CH_PHONE = "phone"
 
+    /** 도구 앱 데이터 모으기 기록 중 알림 (#236, 도구 앱의 CollectService) */
+    const val CH_COLLECT = "collect"
+
+    /** 실제 앱: 도구 앱이 데이터를 모으는 동안 감지 멈춤 알림 (#236, [CollectPauseStore]) */
+    const val CH_COLLECT_PAUSE = "collect_pause"
+
     // ---------- 알림 id ----------
 
     const val ID_ONGOING = 1
@@ -30,4 +36,10 @@ object Notifications {
 
     /** 폰에서 시작한 제스처 등록 ([RemoteRegistrar]). 전에는 빛 신호와 같은 4라서 서로 덮었다 */
     const val ID_REG = 5
+
+    /** 도구 앱 데이터 모으기 기록 중 (#236, 도구 앱의 CollectService) */
+    const val ID_COLLECT = 6
+
+    /** 실제 앱: 데이터 모으는 중이라 제스처·낙상 감지 멈춤 (#236, [CollectPauseStore]) */
+    const val ID_COLLECT_PAUSE = 7
 }

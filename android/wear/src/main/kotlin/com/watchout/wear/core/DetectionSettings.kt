@@ -4,6 +4,7 @@ package com.watchout.wear.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.watchout.gesture.CollectPause
 
 /**
  * 감지 서비스가 센서 값마다 보는 설정 (낙상 감지 켜짐, 개발자 모드, 화면 켜졌을 때만 제스처).
@@ -32,6 +33,13 @@ class DetectionSettings(context: Context) {
     var fallModelOn: Boolean = true
         private set
 
+    /** 도구 앱이 데이터를 모으는 동안 감지 쉬기 (#236, [CollectPauseStore]가 저장) */
+    @Volatile
+    private var collectPause: CollectPause = CollectPause.NONE
+
+    /** 지금 데이터 모으기 때문에 제스처·낙상 감지를 쉬는 중인가. 끝 시각이 지나면 저절로 false */
+    fun collectPaused(nowMs: Long = System.currentTimeMillis()): Boolean = collectPause.isPaused(nowMs)
+
     // SharedPreferences는 리스너를 약하게 붙잡으므로 필드로 들고 있어야 한다
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
 
@@ -48,5 +56,6 @@ class DetectionSettings(context: Context) {
         devMode = prefs.getBoolean(WatchOutService.KEY_DEV_MODE, false)
         gestureScreenOnly = prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true)
         fallModelOn = prefs.getBoolean(WatchOutService.KEY_FALL_MODEL_ON, true)
+        collectPause = CollectPause.restore(System.currentTimeMillis(), prefs.getLong(CollectPauseStore.KEY_UNTIL, 0L))
     }
 }

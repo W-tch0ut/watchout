@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WatchOut 제스처</string>
+    <!-- 데이터 모으기(#236) 감지 쉬기 권한 (설정 → 앱 권한에 보이는 이름) -->
+    <string name="permission_collect_pause">WatchOut 감지 쉬기</string>
+    <string name="permission_collect_pause_desc">WatchOut 도구 앱이 데이터를 모으는 동안 실제 앱의 제스처·낙상 감지를 쉬게 해요</string>
 </resources>

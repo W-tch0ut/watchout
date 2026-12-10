@@ -103,7 +103,10 @@ object PhoneLink {
     /** 앱 화면이 열릴 때: 폰이 마지막으로 알려준 상태를 읽고, 막혔던 감지 시작을 한다 */
     fun onAppOpened(context: Context) {
         val app = context.applicationContext
-        onMain { WatchState.role = savedRole(app) }
+        onMain {
+            WatchState.role = savedRole(app)
+            CollectPauseStore.refresh(app) // 도구 앱이 데이터를 모으는 중인지 화면·알림에 맞춘다 (#236)
+        }
         // 로봇카 프로필 사진 (#113)
         Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(WatchLink.PATH_PET_AVATAR).build())
             .addOnSuccessListener { items ->

@@ -69,6 +69,18 @@
             </intent-filter>
         </service>
 
+        <!-- 데이터 모으기(#236): 도구 앱이 기록하는 동안 제스처·낙상 감지를 쉬고, 끝나면 다시 켠다.
+             COLLECT_PAUSE 권한(signature)을 가진 앱(같은 키로 서명한 도구 앱)만 보낼 수 있다 -->
+        <receiver
+            android:name=".core.CollectPauseReceiver"
+            android:exported="true"
+            android:permission="com.watchout.mobile.permission.COLLECT_PAUSE">
+            <intent-filter>
+                <action android:name="com.watchout.collect.PAUSE_DETECTION" />
+                <action android:name="com.watchout.collect.RESUME_DETECTION" />
+            </intent-filter>
+        </receiver>
+
         <!-- 데모: 폰이 보낸 로봇카 연결 상태·낙상 확인 결과·제스처 등록 조작을 받는다 (Wear OS Data Layer) -->
         <service
             android:name=".core.PhoneLinkListener"
