@@ -45,7 +45,8 @@
 | `CarButtons.kt` | 폰·워치가 같이 쓰는 로봇카 버튼 판 |
 | `CarScanner.kt` | UDP 방송(47474)으로 로봇카 찾기 |
 | `WatchLink.kt` | 폰 ↔ 워치 Data Layer 경로와 메시지, 펫 채팅 한 줄 모양(키 r·t·ts·c·w, 폰·워치 공용) |
-| `BeaconBlinker.kt` | "이리 와" 빛 신호 깜빡임 시간 (250ms, 1초 3번 상한, 기본은 시간으로 안 꺼짐) |
+| `BeaconBlinker.kt` | "이리 와" 빛 신호 깜빡임 시간 (250ms, 1초 3번 상한, 기본은 시간으로 안 꺼짐), 워치 명령은 로봇카 연결됐을 때만 켜기·연결 끊김·화면 끄기로 끄기 (#242) |
+| `ServiceStartPlan.kt` | 워치 감지 서비스가 요청을 받았을 때 할 일 (포그라운드 시작 요청은 먼저 `startForeground`, #242) |
 | `Json.kt` · `TapCounter.kt` | 작은 JSON 도우미(한 단계 객체와 그 배열), 7번 누르기(개발자 모드) |
 | `command/PetChat.kt` | 펫 채팅 엔진 (낱말 해석 먼저, 못 알아들으면 서버 AI) |
 | `command/RobotCommand.kt` | 로봇카 명령 한 개의 모양(모든 명령이 이것, #215), 가져올 물건, AI 값 검사 |
@@ -56,13 +57,13 @@
 |---|---|
 | `MainActivity.kt` | 화면 이동, 위에 덮는 오버레이(빛·낙상·폰 등록), 잠금 화면 위 띄우기 |
 | `SensorStreamer.kt` | 가속도·자이로 50Hz, 기압·착용·심박 센서 읽기 |
-| `core/WatchOutService.kt` | 백그라운드 감지 서비스 (켜 둘지 판단 `sync`: 로봇카 연결과 상관없이 낙상 감지, 다시 켜짐, wakelock) |
+| `core/WatchOutService.kt` | 백그라운드 감지 서비스 (켜 둘지 판단 `sync`: 로봇카 연결과 상관없이 낙상 감지, 다시 켜짐, wakelock, 요청 처리 순서 `ServiceStartPlan`) |
 | `core/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 |
 | `core/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만) |
 | `core/FallFlow.kt` | FallCoordinator가 정한 일 실행: 진동, 낙상 알림, 화면 켜기, 폰에 보내기(다시 보내기) |
 | `demo/SamsungFallListener.kt` · `core/SamsungFallSim.kt` | 삼성 낙상 알림 엿보기(알림 접근 허용이 이름에 붙어 옛 패키지 그대로), 개발자 모드 흉내(5초) |
 | `core/PhoneLink.kt` | 워치 ↔ 폰 주고받기(낙상은 다시 보내기), 폰 상태 반영, 제스처 목록·백업 |
-| `core/PhoneCommands.kt` · `Beacon.kt` | 명령 보내기 한 길, 빛 신호 켜고 끄기 |
+| `core/PhoneCommands.kt` · `Beacon.kt` | 명령 보내기 한 길, 빛 신호 켜고 끄기 (연결 안 됐으면 안 켬, 화면 끄면 끔, #242) |
 | `core/WatchState.kt` · `WatchViewModel.kt` | 화면·서비스가 같이 보는 상태, 내 제스처·설정 화면 두뇌 |
 | `core/GestureCapture.kt` · `RemoteRegistrar.kt` · `CustomGestureStore.kt` | 제스처 녹화·폰에서 시작한 등록·저장 |
 | `core/ServiceNotifications.kt` · `Notifications.kt` · `Haptics.kt` · `MainThread.kt` · `ScreenEvents.kt` | 알림, 진동, 메인 스레드 도우미, 화면 켜짐 방송 받기 |

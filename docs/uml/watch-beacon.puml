@@ -1,5 +1,6 @@
 ' 워치 빛 신호 (#102) — "이리 와"를 보내면 워치 화면을 깜빡여 로봇카(팔 카메라)가 사용자를 찾게 한다
 ' 폰(채팅·버튼)에서 보낸 "이리 와"도 워치가 깜빡인다 (#124·#125)
+' 로봇카에 연결 안 됐으면 워치에서 불러도 안 켜고, 연결이 끊기거나 사용자가 화면을 끄면 끈다 (#242)
 ' 1) 클래스 구조  2) 흐름 (워치에서 부르기)  3) 흐름 (폰에서 부르기)
 @startuml
 skinparam classAttributeIconSize 0
@@ -12,15 +13,21 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         + active: Boolean
         - startedMs: Long
         - carMoved: Boolean
+        - linkLostAtMs: Long?
+        + stoppedByLinkLoss: Boolean
         + start(nowMs: Long)
         + stop(): Boolean
+        + onCarLink(state: LinkState, nowMs: Long): Boolean
+        + onScreenOff(): Boolean
         + tick(nowMs: Long): Light
         + msUntilChange(nowMs: Long): Long?
         + secondsLeft(nowMs: Long): Int?
         + onCarState(state: String?): Boolean
         .. companion ..
         + MAX_FLASHES_PER_SECOND: Int = 3
+        + LINK_LOST_GRACE_MS: Long = 10_000
         + startsFor(wireCmd: String?): Boolean
+        + forWatchCommand(wireCmd: String?, carConnected: Boolean): WatchSend
         + stopsFor(wireCmd: String?): Boolean
         + wireCmdOf(commandJson: String): String?
     }
@@ -30,6 +37,20 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         DARK
     }
     BeaconBlinker +-- Light
+    enum WatchSend {
+        START
+        STOP
+        NOT_CONNECTED
+        NONE
+    }
+    BeaconBlinker +-- WatchSend
+    enum LinkState {
+        OFF
+        CONNECTING
+        CONNECTED
+        ERROR
+    }
+    BeaconBlinker --> LinkState : 연결 끊기면 끄기 (#242)
     class CarProtocol <<object>> {
         + isCarFree(state: String?): Boolean
     }
@@ -40,17 +61,24 @@ package "com.watchout.wear (:wear)" {
     class Beacon <<object>> {
         - blinker: BeaconBlinker
         - test: Boolean
-        + onCommandSent(context: Context, wireCmd: String?)
+        + onWatchCommand(context: Context, wireCmd: String?)
+        + onPhoneCommand(context: Context, wireCmd: String?)
         + start(context: Context, test: Boolean)
         + stop(context: Context)
-        + onCarState(context: Context, carState: String?)
+        + onCarLink(context: Context, link: LinkState, carState: String?)
         - tick: Runnable
         - finish(message: String)
         - newBlinker(): BeaconBlinker
+        - holdLock: PowerManager.WakeLock?
         - wakeLock: PowerManager.WakeLock?
         - holdScreen(context: Context, nowMs: Long)
+        - wakeScreen(context: Context)
         - releaseScreen()
+        - screenOffReceiver: BroadcastReceiver
+        - listenScreenOff(context: Context)
+        - stopListeningScreenOff()
         - WAKE_HOLD_MS: Long = 60_000
+        - WAKE_UP_MS: Long = 3_000
     }
     class BeaconUi <<data>> {
         + bright: Boolean
@@ -58,6 +86,11 @@ package "com.watchout.wear (:wear)" {
     }
     class WatchState <<object>> {
         + beacon: BeaconUi?
+        + connection: Connection
+    }
+    class ScreenEvents <<object>> {
+        + register(context: Context, receiver: BroadcastReceiver, actions: String)
+        + unregister(context: Context, receiver: BroadcastReceiver)
     }
     class BeaconOverlay <<Composable>> {
         + BeaconOverlay(beacon: BeaconUi, onTap: () -> Unit)
@@ -81,6 +114,7 @@ package "com.watchout.wear (:wear)" {
         + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean)
         + cancelNotification(context: Context, id: Int)
         + applyStatus(context: Context, json: String)
+        + loadStatus(context: Context)
     }
     class PhoneLinkListener {
         + onMessageReceived(event: MessageEvent): Unit
@@ -145,13 +179,15 @@ Beacon --> PhoneLink : 앱 띄우는 알림
 WatchState --> BeaconUi
 WatchOutService --> PhoneCommands : 제스처·버튼 명령
 PhoneCommandSender --> PhoneCommands : 음성 명령
-PhoneCommands --> Beacon : onCommandSent(wireCmd)
+PhoneCommands --> Beacon : onWatchCommand(wireCmd)\n연결됨일 때만 켬 (#242)
+Beacon --> WatchState : connection 읽기
+Beacon --> ScreenEvents : 화면 꺼짐 받기 (#242)
 Beacon --> Notifications : 알림 id
 MainActivity --> BeaconOverlay : WatchState.beacon이 있으면
 ToolsActivity --> Beacon : 빛 신호 테스트 (도구 앱, #180) / 눌러서 끄기
-PhoneLink --> Beacon : onCarState (#105)
+PhoneLink --> Beacon : onCarLink(연결, car_state) (#105·#242)
 PhoneLink --> WatchLink : parseStatus
-PhoneLinkListener --> Beacon : MSG_BEACON → onCommandSent (#125)
+PhoneLinkListener --> Beacon : MSG_BEACON → onPhoneCommand (#125)
 PhoneLinkListener --> WatchLink : parseBeaconNotice
 @enduml
 
@@ -167,29 +203,40 @@ participant "로봇카\n(팔 카메라)" as car
 사용자 -> svc : 부르기 제스처 (또는 음성 "이리 와")
 svc -> phone : {"cmd":"approach",...}
 phone -> car : watchout/cars/{id}/cmd
-svc -> beacon : PhoneCommands → onCommandSent("approach")
-beacon -> ui : 흰 화면 250ms ↔ 검은 화면 250ms\n(화면 켜짐 유지, 최대 밝기)
+svc -> beacon : PhoneCommands → onWatchCommand("approach")
+alt 폰이 알려 준 로봇카 연결이 "연결됨"이 아님 (모름 포함, #242)
+    beacon -> svc : 켜지 않음 (긴 진동 한 번 +\n"로봇카에 연결되어 있지 않아 빛 신호를 켜지 않았어요")
+else 연결됨
+    beacon -> ui : 흰 화면 250ms ↔ 검은 화면 250ms\n(켤 때만 화면을 깨움, 그 뒤엔 켜 두기만)
+end
 car -> car : 조금 돌고 1초 멈춤 반복,\n팔 카메라로 1초에 2번 깜빡이는 빛 찾기\n(로봇팔·로봇카 담당, 다음 이슈)
 car -> phone : status {"state":"moving"}
 phone -> svc : 연결 상태 {..., "car_state":"moving"}
-svc -> beacon : onCarState("moving") → 움직였다고 기억
+svc -> beacon : onCarLink(connected, "moving") → 움직였다고 기억
 alt 로봇카 도착 (#105)
     car -> phone : status {"state":"arrived","msg":"사용자 앞에 왔어요"}\n(장애물이면 "stopped", 시간 끝이면 "idle")
     phone -> svc : 연결 상태 {..., "car_state":"arrived"}
-    svc -> beacon : onCarState("arrived") → 움직였다가 섬 = 도착
+    svc -> beacon : onCarLink(connected, "arrived") → 움직였다가 섬 = 도착
     beacon -> ui : 끔 (짧은 진동)
 else 사용자가 화면을 누름
     ui -> beacon : stop()
     ui -> svc : send(STOP) → 폰 → 로봇카 멈춤
 else 다른 명령(멈춰, 돌기 등)을 보냄
-    svc -> beacon : onCommandSent("stop") → 끔
+    svc -> beacon : onWatchCommand("stop") → 끔
+else 사용자가 옆 버튼 등으로 화면을 끔 (#242)
+    ui -> beacon : ACTION_SCREEN_OFF → onScreenOff() → 끔\n(로봇카에 stop은 안 보냄)
+else 폰 ↔ 로봇카 연결이 끊김 (#215·#242)
+    phone -> svc : 연결 상태 off / error / connecting
+    svc -> beacon : onCarLink → off면 바로, 끊긴 채 10초면 끔
 end
 note over svc, beacon
   "이리 와" 직후의 서 있는 상태(idle·arrived 등, 출발 전·지난번 도착)는 무시한다.
   워치 쪽 받는 곳은 PhoneLink.applyStatus
-  시간으로는 꺼지지 않는다 (#172, maxDurationMs 기본 null, #215). 폰이 로봇카 연결을 끊어도(off) 끈다.
+  시간으로는 꺼지지 않는다 (#172, maxDurationMs 기본 null, #215).
+  폰이 로봇카 연결을 끊으면(off) 바로, 끊긴 채(error·connecting) 10초가 지나면 끈다 (#242).
   앱 띄우는 알림도 빛이 꺼질 때 지운다
   깜빡이는 동안 밝은 화면 wakelock을 60초씩 이어 쥔다 (손목을 움직여도 안 어두워지게).
+  이어 쥘 때는 화면을 깨우지 않는다. 깨우는 것은 켤 때 한 번뿐 (#242: 끈 화면이 30초마다 다시 켜졌음)
   MainActivity는 그동안 화면 켜짐 유지를 지우지 않는다
 end note
 @enduml
@@ -208,17 +255,17 @@ ui -> pcc : send({"cmd":"approach","target":"user","source":"button"|"chat",...}
 pcc -> car : forwardCommand → watchout/cars/{id}/cmd\n(명령 형식 #34 그대로)
 alt 로봇카로 보냄
     pcc -> watch : /watchout/msg/beacon {"cmd":"approach"}\n(beaconNotice, 워치 연결 안 됐으면 사라짐)
-    watch -> beacon : onCommandSent("approach") → 깜빡임 시작
+    watch -> beacon : onPhoneCommand("approach") → 깜빡임 시작\n(폰이 실제로 보낸 뒤라 워치 연결 상태는 안 봄)
 else 로봇카 연결 안 됨
     pcc -> pcc : beaconNotice = null → 워치에 안 알림
 end
 car -> ui : status moving → arrived (폰이 car_state를 워치에 넘김)
-watch -> beacon : onCarState("moving") → onCarState("arrived") → 끔 (#105 그대로)\n== 멈춰 ==
+watch -> beacon : onCarLink("moving") → onCarLink("arrived") → 끔 (#105 그대로)\n== 멈춰 ==
 사용자 -> ui : ✋ 멈춰 (또는 채팅 "멈춰")
 ui -> pcc : send({"cmd":"stop","source":...})
 pcc -> car : forwardCommand (멈춤은 가장 먼저)
 pcc -> watch : /watchout/msg/beacon {"cmd":"stop"}\n(로봇카에 못 갔어도 보냄)
-watch -> beacon : onCommandSent("stop") → stopsFor → 끔
+watch -> beacon : onPhoneCommand("stop") → stopsFor → 끔
 note over pcc, watch
   워치 제스처로 온 명령(WatchMessageListener)은 이 길을 쓰지 않는다.
   워치가 이미 켠 빛을 다시 시작해 "움직였다가 멈추면 끄기"가 꼬이지 않게.

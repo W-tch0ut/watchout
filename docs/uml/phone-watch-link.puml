@@ -582,7 +582,7 @@ PhoneLinkListener --> PhoneLink
 PhoneLinkListener --> RemoteRegistrar
 PhoneLinkListener --> WatchOutService
 note right of PhoneLinkListener
-MSG_BEACON → Beacon.onCommandSent (#125)
+MSG_BEACON → Beacon.onPhoneCommand (#125)
 클래스는 watch-beacon.puml
 end note
 PhoneLink --> WatchOutService : 연결되면 시작·끊기면 멈춤
