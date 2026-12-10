@@ -226,6 +226,7 @@ def test_camera_on_off_works_even_while_busy():
 
     service.handle({"cmd": "camera", "on": True, "id": "c1"})
     service.handle({"cmd": "camera", "on": False, "id": "c2"})
+    assert service.wait_camera(WAIT)
 
     assert ("camera", True) in actions.calls and ("camera", False) in actions.calls
     assert done(sent, "c1")[0]["result"] == "camera_on"
@@ -239,9 +240,69 @@ def test_camera_needs_bool_and_reports_errors():
 
     service.handle({"cmd": "camera", "on": "yes", "id": "c1"})
     service.handle({"cmd": "camera", "on": True, "id": "c2"})
+    assert service.wait_camera(WAIT)
 
     assert done(sent, "c1")[0]["reason"] == "bad_command"
     assert done(sent, "c2")[0]["result"] == "camera_on"
+
+
+class SlowCamera(FakeActions):
+    """카메라 열기가 오래 걸리는 가짜 팔 (release 신호가 올 때까지 camera가 안 끝남)"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.release_camera = threading.Event()
+        self.camera_started = threading.Event()
+
+    def camera(self, on):
+        self.camera_started.set()
+        self.release_camera.wait(WAIT)
+        self.calls.append(("camera", on))
+
+
+def test_slow_camera_does_not_hold_up_stop():
+    # 카메라를 켜는 동안에도 MQTT 스레드는 바로 돌아와 stop을 처리해야 한다 (#219)
+    actions = SlowCamera(hold=True)
+    service, _, sent = make(actions)
+    service.handle({"cmd": "pose", "name": "look", "id": "p1"})
+    assert actions.started.wait(WAIT)
+
+    service.handle({"cmd": "camera", "on": True, "id": "c1"})  # 기다리지 않고 바로 돌아옴
+    assert actions.camera_started.wait(WAIT)
+    service.handle({"cmd": "stop", "id": "s1"})
+
+    assert done(sent, "s1")[0]["result"] == "stopped"  # 카메라가 아직 안 끝났는데도 멈춤
+    assert done(sent, "c1") == []
+    actions.release_camera.set()
+    assert service.wait_camera(WAIT)
+    assert done(sent, "c1")[0]["result"] == "camera_on"
+    assert service.wait_idle(WAIT)
+
+
+def test_camera_jobs_keep_their_order_and_report_errors():
+    actions = SlowCamera()
+    actions.release_camera.set()
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "camera", "on": True, "id": "c1"})
+    service.handle({"cmd": "camera", "on": False, "id": "c2"})
+    service.handle({"cmd": "camera", "on": True, "id": "c3"})
+    assert service.wait_camera(WAIT)
+
+    assert actions.calls == [("camera", True), ("camera", False), ("camera", True)]
+    assert [m["id"] for m in sent if m["state"] == "done"] == ["c1", "c2", "c3"]
+
+
+def test_camera_error_is_reported_from_the_camera_worker():
+    class Broken(FakeActions):
+        def camera(self, on):
+            raise RuntimeError("no camera")
+
+    service, _, sent = make(Broken())
+    service.handle({"cmd": "camera", "on": True, "id": "c1"})
+    assert service.wait_camera(WAIT)
+
+    assert done(sent, "c1")[0]["reason"] == "camera_error"
 
 
 def test_heartbeat_says_ready_when_idle_and_working_while_busy():

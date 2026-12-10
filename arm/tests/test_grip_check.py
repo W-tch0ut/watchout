@@ -27,6 +27,7 @@ class FakeBot:
 def skills(bot):
     s = ArmSkills.__new__(ArmSkills)  # 진짜 팔 연결(__init__) 없이 판단 함수만 쓰기
     s.bot, s.log = bot, lambda *_: None  # 기록은 버림
+    s.should_quit = lambda: False  # 기다리는 동안 멈춤 확인을 하므로 (#219)
     return s
 
 

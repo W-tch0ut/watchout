@@ -42,6 +42,7 @@ class ArmService {
     + handle(data: dict): None
     + heartbeat(): None
     + wait_idle(timeout: float | None): bool
+    + wait_camera(timeout: float | None): bool
     + time_limit(cmd: str): float
     - _job(cmd: object, data: dict): Callable
     - _run(cmd_id: str | None, job: Callable): None
@@ -49,6 +50,8 @@ class ArmService {
     - _on_timeout(worker: Thread): None
     - _finish_stop(): bool
     - _camera(cmd_id: str | None, on: object): None
+    - _camera_loop(): None
+    - _camera_now(cmd_id: str | None, on: bool): None
 }
 
 class Stopped <<exception>>
@@ -64,6 +67,7 @@ package "scripts/30_arm_service.py (차에서만)" {
         - bot: Robot
         - skills: ArmSkills
         - stream: WristStream
+        - _idle: Event
         + pose(name: str): None
         + look(pan_deg: float): None
         + pan(pan_deg: float): None
@@ -79,6 +83,7 @@ package "scripts/30_arm_service.py (차에서만)" {
     class WristStream {
         - _cam: Camera
         - _pub: Publisher
+        - _thread: Thread
         + set(on: bool): None
     }
 }
@@ -109,7 +114,9 @@ ArmSkills --> Robot
 WristStream *-- Camera
 note bottom of ArmService
   한 번에 한 동작만 (하는 중 온 명령은 busy로 거절, stop·camera는 예외)
-  stop은 기다리지 않고 바로: 쉬는 중이면 bot.stop(), 동작 중이면 should_quit()로 ArmSkills가 멈춤
+  stop은 기다리지 않고 바로 bot.stop() (#219). 동작 중이면 should_quit()로 ArmSkills가 그만두기를
+  최대 1초 기다렸다 한 번 더 bot.stop(), 안 그만두면 stop()이 False (확인 못 함)
+  camera 켜기·끄기는 카메라 일꾼 스레드가 순서대로 한다 (MQTT 스레드·stop을 막지 않게, #219)
   heartbeat 2초마다: 동작 중 working, 쉬면 ready
   동작마다 최대 시간 (pose·look·pan 30초, tilt·twist 20초, grab 90초, release 10+50초):
   넘으면 별도 스레드에서 stop을 호출하고, 기다리지 않고 done failed(reason timeout)를 보낸다
