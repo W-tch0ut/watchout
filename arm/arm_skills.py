@@ -146,6 +146,7 @@ class ArmSkills:
         """서보 목표 {id: 값} 로 이동. 도중에 위험하면 멈췄다가 안전해지면 다시 출발"""
 
         def send():
+            self._check_quit()  # 멈춤 뒤에 새 목표를 보내지 않게 (보내기 전에 먼저 확인, #219)
             self.bot._move_positions(dict(goals), speed)
 
         if timeout is None:  # 움직일 양 ÷ 속도 + 여유 (먼 길도 끝까지 기다림)
@@ -217,8 +218,12 @@ class ArmSkills:
         self._check_quit()
         self._wait_until_safe("그리퍼")
         self.bot.gripper(percent, speed=speed)
+        # 최대 4초 기다린다. 그 사이 stop이 오면 bot.stop()이 목표를 비워서 기다리기가 바로 끝나고
+        # (팔 서비스는 stop을 받자마자 bot.stop()을 부른다, #219), 아래 확인에서 그만둔다.
+        # 0.2초씩 나눠 기다리면 '막혀서 0.5초 안 움직임 = 도착'을 못 봐서 늘 4초를 다 쓴다
         self.bot.wait_until_settled(timeout=4)
-        time.sleep(0.2)
+        self._check_quit()
+        self._sleep(0.2)
 
     def _ease_grip(self):
         """단단한 물체에 막혀 멈췄으면 목표를 '멈춘 자리 - SQUEEZE %' 로 바꿔 적당한 힘으로 쥔다.
@@ -229,8 +234,9 @@ class ArmSkills:
         pct = self.bot.gripper_percent()
         if pct is None or pct <= GRASP_MIN:  # 끝까지 닫힘 = 빈손이거나 말랑한 물체 → 그대로
             return
+        self._check_quit()
         self.bot.gripper(max(pct - SQUEEZE, 0.0), speed=300)
-        time.sleep(0.4)  # 힘이 줄어들 시간
+        self._sleep(0.4)  # 힘이 줄어들 시간
         self.log(
             f"  그리퍼 {pct:.0f}% 에서 막힘 → 목표 {max(pct - SQUEEZE, 0):.0f}% 로 (힘 {self.bot.gripper_load()})"
         )
@@ -253,7 +259,7 @@ class ArmSkills:
         반환: 고친 (x, y) / None = 손목 카메라에 물체가 안 보임 (위치가 크게 틀림 → 집지 않음)"""
         x0, y0 = x, y
         for i in range(1, ALIGN_TRIES + 1):
-            time.sleep(ALIGN_SETTLE)  # 팔 흔들림이 멎은 뒤의 새 사진으로
+            self._sleep(ALIGN_SETTLE)  # 팔 흔들림이 멎은 뒤의 새 사진으로
             move = self.aligner.step(names, math.atan2(y, x))
             if move is None:
                 self.log("  ✗ 손목 카메라에 물체가 안 보임")
@@ -353,7 +359,7 @@ class ArmSkills:
         """사람에게 건네기: 천천히 뻗고 → 사람이 당기면(부하 변화) 놓기 → 몸 쪽으로.
         반환: True = 건넴, False = 시간 안에 안 가져감 (물건은 계속 들고 있음)"""
         self.pose("handover", SLOW)  # 사람 쪽으로 천천히
-        time.sleep(0.5)  # 흔들림이 멎을 때까지
+        self._sleep(0.5)  # 흔들림이 멎을 때까지
         base = {sid: self._load(sid) for sid in (4, 6)}  # 기준 부하 (손목 · 그리퍼)
         self.log("  🤝 받아 주세요 (물건을 살짝 당기면 놓습니다)")
         t0, pulled_since = time.time(), None
@@ -368,7 +374,7 @@ class ArmSkills:
                 pulled_since = pulled_since or time.time()
                 if time.time() - pulled_since >= PULL_HOLD:
                     self.bot.gripper(OPEN, speed=300)  # 놓기 (팔은 움직이지 않음)
-                    time.sleep(0.8)
+                    self._sleep(0.8)
                     self.holding = False
                     self.log("  ✓ 건넸습니다")
                     self.pose("carry", SLOW)  # 사람 손에서 천천히 물러남
@@ -397,6 +403,16 @@ class ArmSkills:
             self._check_quit()
             time.sleep(0.1)
         self.log("  ▶ 다시 출발")
+
+    def _sleep(self, seconds):
+        """멈춤을 0.05초마다 확인하며 쉰다 (그냥 sleep 하면 그동안 stop이 늦게 먹힘, #219)"""
+        end = time.time() + seconds
+        while True:
+            self._check_quit()
+            left = end - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(0.05, left))
 
     def _check_quit(self):
         if self.should_quit():
