@@ -1,7 +1,7 @@
 """차 연결 점검 (자동차 Pi 도커 h1-car 안에서, ROS_DOMAIN_ID=2)
 
-    python scripts/17_car_check.py --watch            읽기만: odom · IMU 값과 '멈췄나' 를 1초마다 (차 안 움직임)
-    python scripts/17_car_check.py --nudge 0.10       앞으로 10cm 살짝 (뒤로는 -0.10). 확인 후에만 움직임
+    python legacy/17_car_check.py --watch            읽기만: odom · IMU 값과 '멈췄나' 를 1초마다 (차 안 움직임)
+    python legacy/17_car_check.py --nudge 0.10       앞으로 10cm 살짝 (뒤로는 -0.10). 확인 후에만 움직임
 
 --watch 로 하는 일: 차를 가만히 둔 채 → 손으로 살짝 밀어 보며 '최대 회전 · 흔들림' 숫자를 보고
                      config.py 의 IMU_QUIET_GYRO · IMU_QUIET_ACC_STD 를 정한다 (가만히 있을 때보다 조금 크게)

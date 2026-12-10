@@ -156,6 +156,10 @@ CAR_MQTT_PORT = 1883
 # ── 팔 명령 토픽 (차 노드가 넘겨 줌). 형식은 #92 에서 시작해 #123 팔 서비스(arm_service.py)로 확정 — CLAUDE.md 표
 ARM_CMD_TOPIC = f"watchout/cars/{CAR_ID}/arm/cmd"  # #82 → 팔: {"cmd":"grab","target":"cup","id":...} · {"cmd":"stop"}
 ARM_STATUS_TOPIC = f"watchout/cars/{CAR_ID}/arm/status"  # 팔 → 차: working(진행) · done(picked/failed/released/stopped …, arm_service.py)
+# 옛 가상 시험(21_grab_service.py --mqtt) 전용 토픽 (#219). 진짜 arm/cmd·arm/status 를 쓰면 팔 서비스(30)와
+# 같이 켰을 때 명령 하나에 답이 둘 → 차 노드가 엉뚱하게 잠기거나 풀림. 차 노드는 이 토픽을 듣지 않는다
+ARM_SIM_CMD_TOPIC = f"watchout/cars/{CAR_ID}/arm_sim/cmd"
+ARM_SIM_STATUS_TOPIC = f"watchout/cars/{CAR_ID}/arm_sim/status"
 GRAB_TIMEOUT_S = 180  # grab 하나에 최대 몇 초 (넘으면 실패로 끝내고 알림). 가상 세계만 약 73초 걸림
 # (팔이 안전하게 천천히 움직임) → 실제 차 이동 · 인식까지 더해 넉넉히. 실물에서 재고 조정
 # 팀 target 이름(#34) → 카메라가 아는 이름. 빈 목록 = 기본 모델이 모름 (학습 필요: 13_train.py)
@@ -167,6 +171,17 @@ GRAB_TARGETS = {
     "medicine": [],
     "glasses": [],
 }
+
+
+def camera_names(target):
+    """팀 target 이름 → 카메라가 아는 이름 목록. 모르면 빈 목록.
+    (팔 서비스 30 이 옛 grab_service.py 에 기대지 않게 여기로 옮김, #219)"""
+    names = list(GRAB_TARGETS.get(target, []))
+    if target in TARGET_CLASSES and target not in names:  # 내 모델에 같은 이름으로 학습했으면
+        names.append(target)
+    return names
+
+
 CAR_ODOM_TOPIC = "/odom"  # nav_msgs/Odometry 약 90Hz (보낸 명령으로 계산한 값 → 참고만)
 CAR_IMU_TOPIC = "/imu"  # sensor_msgs/Imu: 실제로 멈췄는지는 이것으로 확인
 CAR_MIN_V = 0.03  # 이보다 느리면 바퀴가 안 돎 (m/s) → 거리는 그대로, 속도만 올리고 시간을 줄임
