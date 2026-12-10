@@ -15,6 +15,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.watchout.gesture.SamsungFallWatcher
 import com.watchout.gesture.SamsungFallWatcher.Decision
+import com.watchout.wear.core.CollectPauseStore
 import com.watchout.wear.core.PhoneLink
 import com.watchout.wear.core.WatchOutService
 import com.watchout.wear.core.WatchState
@@ -74,6 +75,12 @@ class SamsungFallListener : NotificationListenerService() {
         /** [SamsungFallWatcher]의 결정대로 한다. 진짜 알림([SamsungFallListener])과 흉내([SamsungFallSim])가 같이 쓴다 */
         fun act(context: Context, d: Decision) {
             if (PhoneLink.isGuardian(context)) return // 보호자 워치는 낙상 흐름을 시작하지 않는다 (#113)
+            // 도구 앱이 데이터를 모으는 중이면(낙상 시연 등) 로봇카·보호자에게 알리지 않는다 (#236)
+            if ((d == Decision.SEND || d == Decision.CHECK) && CollectPauseStore.current(context).isPaused(System.currentTimeMillis())) {
+                Log.i(TAG, "삼성 낙상 감지($d): 데이터 모으는 중이라 보내지 않음")
+                onMain { WatchState.log("📋 삼성 낙상 감지: 데이터 모으는 중이라 안 보냄") }
+                return
+            }
             when (d) {
                 Decision.SEND -> {
                     Log.i(TAG, "삼성 낙상 감지: 응답 없음 → 로봇카 확인 요청")

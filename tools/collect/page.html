@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WatchOut 데이터 모으기</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#d9dde3; --ink:#1d2330; --mute:#6b7280;
+          --blue:#2563eb; --red:#dc2626; --green:#15803d; --amber:#b45309; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Malgun Gothic", system-ui, sans-serif; background:var(--bg);
+         color:var(--ink); font-size:16px; }
+  header { padding:12px 20px; background:#1d2330; color:#fff; display:flex; gap:16px;
+           align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  main { padding:16px 20px; display:grid; gap:16px; max-width:1200px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  h2 { font-size:17px; margin:0 0 10px; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px;
+           padding:8px 12px; cursor:pointer; }
+  button:hover { background:#eef2ff; }
+  button:disabled { opacity:.45; cursor:default; }
+  .big { font-size:22px; padding:16px 22px; min-width:150px; font-weight:bold; }
+  .kind.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+  .stop { background:var(--red); color:#fff; border-color:var(--red); }
+  .stop:hover { background:#b91c1c; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  #status { font-size:18px; }
+  #status .rec { color:var(--red); font-weight:bold; }
+  #err { display:none; background:#fee2e2; color:#7f1d1d; border:1px solid #fca5a5;
+         border-radius:8px; padding:10px 14px; white-space:pre-wrap; }
+  #ok { display:none; background:#dcfce7; color:#14532d; border:1px solid #86efac;
+        border-radius:8px; padding:10px 14px; }
+  #label { font-size:22px; padding:10px; width:min(520px, 100%); border:2px solid var(--blue);
+           border-radius:8px; }
+  .quick button { font-size:17px; padding:10px 14px; }
+  #sent { margin:10px 0 0; padding-left:20px; max-height:180px; overflow:auto; color:var(--mute); }
+  table { border-collapse:collapse; width:100%; }
+  th, td { border-bottom:1px solid var(--line); padding:6px; text-align:left; vertical-align:top; }
+  th { font-size:14px; color:var(--mute); }
+  td select { max-width:420px; font-size:13px; }
+  td input[type=text] { font-size:15px; width:150px; }
+  .reason { font-size:13px; color:var(--mute); max-width:420px; }
+  .note { color:var(--amber); font-size:13px; }
+  svg { background:#fafbfc; border:1px solid var(--line); border-radius:4px; }
+  .muted { color:var(--mute); font-size:14px; }
+  select#dev { font-size:15px; padding:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⌚ WatchOut 데이터 모으기</h1>
+  <label>워치 <select id="dev"></select></label>
+  <button id="refresh">기기 다시 찾기</button>
+  <span id="adbinfo" class="muted"></span>
+</header>
+<main>
+  <div id="err"></div>
+  <div id="fixbox" style="display:none" class="row">
+    <button id="fixbtn">🔋 워치 배터리 최적화 예외 켜기 (adb shell dumpsys deviceidle whitelist +com.watchout.mobile.tools)</button>
+    <span class="muted">워치 설정을 바꾸는 명령이라 누를 때만 보냅니다</span>
+  </div>
+  <div id="ok"></div>
+
+  <section>
+    <h2>기록</h2>
+    <div id="status">워치를 고르면 상태가 보여요</div>
+    <div class="row" style="margin-top:12px">
+      <button class="big kind" data-kind="daily">🏠 일상</button>
+      <button class="big kind" data-kind="gesture">✋ 제스처</button>
+      <button class="big kind" data-kind="fall">🆘 낙상</button>
+      <button class="big stop" id="stop">■ 끝</button>
+    </div>
+    <p class="muted">낙상은 매트리스·소파 위에서만 해요. 하는 사람이 원하면 언제든 멈춥니다.
+      워치 화면에서 시작한 낙상 시연도 여기에 보여요.</p>
+  </section>
+
+  <section>
+    <h2>이름표 <span class="muted">(동작을 한 <b>뒤에</b> 바로 보내요. Enter = 보내기)</span></h2>
+    <div class="row">
+      <input id="label" maxlength="200" placeholder="예: 앞으로 넘어짐" autocomplete="off">
+      <button id="send" class="big" style="min-width:auto">보내기</button>
+    </div>
+    <div class="row quick" id="quick" style="margin-top:10px"></div>
+    <ol id="sent"></ol>
+  </section>
+
+  <section>
+    <h2>맞춰 보기 <span class="muted" id="revinfo"></span></h2>
+    <div class="row">
+      <button id="review">워치의 마지막 기록 꺼내서 맞추기</button>
+      <button id="save" disabled>💾 저장</button>
+      <span class="muted">그림: 파랑 |가속도|(g), 주황 |자이로|(rad/s), 회색 점선 = 표시, 빨강 = 고른 때</span>
+    </div>
+    <table style="margin-top:10px">
+      <thead><tr><th>표시 시각</th><th>이름표</th><th>고른 때 (후보)</th><th>그림</th><th>받음</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let presets = {};
+let curKind = "fall";
+let watch = null;      // 마지막 STATUS
+let review = null;     // 마지막 맞추기 결과
+let polling = false;
+
+function showErr(msg, fix) {
+  const e = $("err"); e.textContent = msg || ""; e.style.display = msg ? "block" : "none";
+  $("fixbox").style.display = fix === "whitelist" ? "flex" : "none";
+}
+function showOk(msg) { const e = $("ok"); e.textContent = msg || ""; e.style.display = msg ? "block" : "none";
+  if (msg) setTimeout(() => { if (e.textContent === msg) showOk(""); }, 6000); }
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(body) };
+  let r;
+  try { r = await fetch(path, opt); } catch (e) { throw new Error("도구 서버에 연결하지 못했어요 (python -m tools.collect 가 켜져 있나요?)"); }
+  const j = await r.json().catch(() => ({ ok: false, error: "답을 읽지 못했어요" }));
+  if (!j.ok) { const err = new Error(j.error || "오류"); err.fix = j.fix; throw err; }
+  return j;
+}
+
+function clock(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${Math.floor(d.getMilliseconds() / 100)}`;
+}
+
+// ── 기기 ──
+async function loadDevices() {
+  try {
+    const j = await api("/api/devices");
+    $("adbinfo").textContent = j.adb ? "" : "adb 없음";
+    if (j.error) showErr(j.error);
+    const sel = $("dev");
+    sel.textContent = "";
+    const none = document.createElement("option");
+    none.value = ""; none.textContent = j.devices.length ? "(고르기)" : "(연결된 기기 없음)";
+    sel.appendChild(none);
+    for (const d of j.devices) {
+      const o = document.createElement("option");
+      o.value = d.serial;
+      o.textContent = `${d.is_watch ? "⌚" : "📱"} ${d.model || "?"} ${d.serial}${d.state !== "device" ? " [" + d.state + "]" : ""}`;
+      sel.appendChild(o);
+    }
+    sel.value = j.selected || "";
+    if (!j.selected && j.adb) showErr(j.devices.length ? "워치를 골라 주세요" : "워치를 찾지 못했어요. adb로 연결해 주세요 (adb connect <워치 IP>:<포트>)");
+    else if (j.selected) { showErr(""); pollStatus(); }
+  } catch (e) { showErr(e.message, e.fix); }
+}
+
+$("dev").addEventListener("change", async (ev) => {
+  if (!ev.target.value) return;
+  try { await api("/api/select", { serial: ev.target.value }); showErr(""); pollStatus(); }
+  catch (e) { showErr(e.message, e.fix); }
+});
+$("refresh").addEventListener("click", loadDevices);
+
+// ── 상태 ──
+function drawStatus() {
+  const s = $("status");
+  if (!watch) { s.textContent = "워치 상태를 모름"; return; }
+  s.textContent = "";
+  if (watch.recording) {
+    const sec = watch.started_ms ? Math.max(0, Math.round((Date.now() - watch.started_ms) / 1000)) : 0;
+    const b = document.createElement("span"); b.className = "rec"; b.textContent = "● 기록 중 ";
+    s.appendChild(b);
+    s.appendChild(document.createTextNode(
+      `${kindName(watch.kind)} · ${Math.floor(sec / 60)}분 ${sec % 60}초 · 이름표 ${watch.marks ?? 0}개 · ${watch.file || ""}`));
+  } else {
+    s.textContent = "기록하지 않는 중" + (watch.last_file ? ` · 마지막 기록 ${watch.last_file}` : "");
+  }
+  document.querySelectorAll(".kind").forEach((b) => {
+    b.classList.toggle("on", !!watch.recording && b.dataset.kind === watch.kind);
+    b.disabled = !!watch.recording;
+  });
+  $("stop").disabled = !watch.recording;
+  if (watch.recording && watch.kind && watch.kind !== curKind) { curKind = watch.kind; drawQuick(); }
+}
+
+function kindName(k) { return { daily: "🏠 일상", gesture: "✋ 제스처", fall: "🆘 낙상" }[k] || k || ""; }
+
+async function pollStatus() {
+  if (polling) return;
+  polling = true;
+  try {
+    const j = await api("/api/status");
+    watch = j.watch; drawSent(j.sent); drawStatus();
+  } catch (e) { $("status").textContent = "상태를 못 읽음: " + e.message; }
+  finally { polling = false; }
+}
+setInterval(() => { if ($("dev").value) pollStatus(); }, 2000);
+setInterval(() => { if (watch && watch.recording) drawStatus(); }, 1000);
+
+// ── 시작·끝 ──
+document.querySelectorAll(".kind").forEach((b) => b.addEventListener("click", async () => {
+  try {
+    const j = await api("/api/start", { kind: b.dataset.kind });
+    curKind = b.dataset.kind; drawQuick();
+    watch = j.watch; drawSent(j.sent); drawStatus(); showErr(""); showOk(kindName(curKind) + " 기록을 시작했어요");
+    $("label").focus();
+  } catch (e) { showErr(e.message, e.fix); }
+}));
+
+$("stop").addEventListener("click", async () => {
+  $("stop").disabled = true;
+  try {
+    const j = await api("/api/stop", {});
+    watch = j.watch; drawStatus();
+    if (j.review) { drawReview(j.review); showErr(""); showOk("기록을 끝내고 꺼냈어요. 아래에서 확인하고 저장하세요"); }
+    else showErr("기록은 끝났지만 꺼내지 못했어요: " + (j.review_error || "") + "\n[워치의 마지막 기록 꺼내서 맞추기]를 눌러 보세요");
+  } catch (e) { showErr(e.message, e.fix); }
+  pollStatus();
+});
+
+// ── 이름표 ──
+async function sendMark(text) {
+  text = (text || "").trim();
+  if (!text) return;
+  try {
+    const j = await api("/api/mark", { text });
+    drawSent(j.sent); showErr("");
+    $("label").value = "";
+  } catch (e) { showErr(e.message, e.fix); }
+}
+$("label").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendMark($("label").value); } });
+$("send").addEventListener("click", () => sendMark($("label").value));
+
+function drawQuick() {
+  const q = $("quick"); q.textContent = "";
+  for (const t of presets[curKind] || []) {
+    const b = document.createElement("button"); b.textContent = t;
+    b.addEventListener("click", () => sendMark(t));
+    q.appendChild(b);
+  }
+}
+
+function drawSent(list) {
+  const ol = $("sent"); ol.textContent = "";
+  for (const m of (list || []).slice().reverse()) {
+    const li = document.createElement("li"); li.textContent = `${clock(m.t_ms)}  ${m.text}`;
+    ol.appendChild(li);
+  }
+}
+
+// ── 맞춰 보기 ──
+$("review").addEventListener("click", async () => {
+  try { const j = await api("/api/review", {}); drawReview(j); showErr(""); }
+  catch (e) { showErr(e.message, e.fix); }
+});
+
+function drawReview(r) {
+  review = r;
+  $("revinfo").textContent = `${r.file} · ${kindName(r.kind)} · ${r.seconds}초 · 손 ${r.hand || "?"} · 이름표 ${r.marks.length}개`;
+  const tb = $("rows"); tb.textContent = "";
+  r.marks.forEach((m, i) => {
+    const tr = document.createElement("tr");
+    const td = () => { const c = document.createElement("td"); tr.appendChild(c); return c; };
+    td().textContent = m.mark_str;
+    const lab = document.createElement("input"); lab.type = "text"; lab.value = m.label; lab.id = "lab" + i;
+    td().appendChild(lab);
+    const c3 = td();
+    const sel = document.createElement("select"); sel.id = "cand" + i;
+    m.candidates.forEach((c, k) => {
+      const o = document.createElement("option"); o.value = k;
+      o.textContent = `${c.time_str}  (${Math.round(c.confidence * 100)}%) ${c.reason}`;
+      sel.appendChild(o);
+    });
+    const no = document.createElement("option"); no.value = ""; no.textContent = "(없음)"; sel.appendChild(no);
+    sel.value = m.chosen === null ? "" : String(m.chosen);
+    const why = document.createElement("div"); why.className = "reason";
+    const note = document.createElement("div"); note.className = "note"; note.textContent = m.note || "";
+    c3.append(sel, why, note);
+    const c4 = td();
+    const c5 = td();
+    const acc = document.createElement("input"); acc.type = "checkbox"; acc.id = "acc" + i;
+    acc.checked = m.chosen !== null; c5.appendChild(acc);
+    const redraw = () => {
+      const c = sel.value === "" ? null : m.candidates[Number(sel.value)];
+      why.textContent = c ? c.reason : "";
+      c4.textContent = ""; c4.appendChild(plot(m, c));
+      if (!c) acc.checked = false;
+    };
+    sel.addEventListener("change", () => { redraw(); if (sel.value !== "") acc.checked = true; });
+    redraw();
+    tb.appendChild(tr);
+  });
+  $("save").disabled = false;
+}
+
+function plot(m, c) {
+  const NS = "http://www.w3.org/2000/svg", W = 360, H = 80;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const p = m.plot, n = p.g.length;
+  if (!n) return svg;
+  const t1 = p.t0 + p.dt * (n - 1);
+  const x = (t) => ((t - p.t0) / Math.max(t1 - p.t0, 1)) * (W - 4) + 2;
+  const gmax = Math.max(4, ...p.g), wmax = Math.max(8, ...p.w);
+  const line = (vals, max, color) => {
+    const e = document.createElementNS(NS, "polyline");
+    e.setAttribute("points", vals.map((v, i) => `${x(p.t0 + i * p.dt).toFixed(1)},${(H - 2 - (v / max) * (H - 6)).toFixed(1)}`).join(" "));
+    e.setAttribute("fill", "none"); e.setAttribute("stroke", color); e.setAttribute("stroke-width", "1");
+    svg.appendChild(e);
+  };
+  const vline = (t, color, dash) => {
+    if (t < p.t0 || t > t1) return;
+    const e = document.createElementNS(NS, "line");
+    e.setAttribute("x1", x(t)); e.setAttribute("x2", x(t)); e.setAttribute("y1", 0); e.setAttribute("y2", H);
+    e.setAttribute("stroke", color); e.setAttribute("stroke-width", "1.5");
+    if (dash) e.setAttribute("stroke-dasharray", "4 3");
+    svg.appendChild(e);
+  };
+  if (c && c.end_ms > c.start_ms) {
+    const r = document.createElementNS(NS, "rect");
+    r.setAttribute("x", x(c.start_ms)); r.setAttribute("width", Math.max(1, x(c.end_ms) - x(c.start_ms)));
+    r.setAttribute("y", 0); r.setAttribute("height", H); r.setAttribute("fill", "rgba(220,38,38,.12)");
+    svg.appendChild(r);
+  }
+  line(p.w, wmax, "#f59e0b");
+  line(p.g, gmax, "#2563eb");
+  vline(m.mark_ms, "#6b7280", true);
+  if (m.anchor_ms !== m.mark_ms) vline(m.anchor_ms, "#6b7280", true);
+  if (c) vline(c.event_ms, "#dc2626", false);
+  return svg;
+}
+
+$("save").addEventListener("click", async () => {
+  if (!review) return;
+  const items = review.marks.map((m, i) => {
+    const k = $("cand" + i).value;
+    const c = k === "" ? null : m.candidates[Number(k)];
+    return {
+      mark_text: m.label, mark_ms: m.mark_ms, label: $("lab" + i).value.trim() || m.label, kind: m.kind,
+      event_ms: c ? c.event_ms : null, start_ms: c ? c.start_ms : null, end_ms: c ? c.end_ms : null,
+      peak_ms: c ? c.peak_ms : null, accepted: !!c && $("acc" + i).checked,
+    };
+  });
+  try {
+    const j = await api("/api/save", { file: review.file, items });
+    showErr(""); showOk(`저장했어요: ${j.folder} (받음 ${j.accepted}/${j.total})`);
+  } catch (e) { showErr(e.message, e.fix); }
+});
+
+$("fixbtn").addEventListener("click", async () => {
+  try {
+    const j = await api("/api/whitelist", {});
+    showErr(""); showOk("배터리 최적화 예외를 켰어요" + (j.output ? ": " + j.output : "") + ". 다시 시작해 보세요");
+  } catch (e) { showErr(e.message, e.fix); }
+});
+
+(async function init() {
+  try { presets = (await api("/api/presets")).labels; } catch (e) { showErr(e.message, e.fix); }
+  drawQuick();
+  loadDevices();
+})();
+</script>
+</body>
+</html>

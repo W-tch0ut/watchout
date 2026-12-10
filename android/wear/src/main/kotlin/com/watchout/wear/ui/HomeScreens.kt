@@ -43,6 +43,9 @@ import com.watchout.wear.core.WatchState
 import com.watchout.wear.core.WatchViewModel
 import com.watchout.wear.core.WatchViewModel.RegPhase as LocalRegPhase
 import com.watchout.wear.core.connectionSummary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 // ── 로봇카 연결 ──
 
@@ -64,6 +67,17 @@ fun CarScreen(vm: WatchViewModel) {
     // 로봇카 찾기·연결은 폰 앱에서 한다. 워치는 상태만 보여준다.
     ListScreen {
         item { Text("🚗 로봇카", style = MaterialTheme.typography.title3) }
+        // 도구 앱이 데이터를 모으는 동안은 제스처·낙상 감지를 쉰다 (#236, CollectPauseStore)
+        WatchState.collectPausedUntil?.let { until ->
+            item {
+                Text(
+                    "📋 데이터 모으는 중\n제스처·낙상 감지 멈춤 (${SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(until))}까지)",
+                    style = MaterialTheme.typography.caption2,
+                    color = Orange,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         if (!connected) {
             item {
                 Text(
@@ -86,7 +100,7 @@ fun CarScreen(vm: WatchViewModel) {
                 if (WatchState.carStatus.isNotEmpty()) {
                     Text("차: ${WatchState.carStatus}", style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
                 }
-                if (vm.fallDetectionOn) {
+                if (vm.fallDetectionOn && WatchState.collectPausedUntil == null) {
                     Text(
                         "🛡 낙상 감지 중 · 넘어지면 바로 물어볼게요",
                         style = MaterialTheme.typography.caption3,

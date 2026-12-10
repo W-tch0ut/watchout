@@ -37,6 +37,9 @@ import com.watchout.wear.SensorStreamer
  * - "괜찮으세요?"를 묻는 중인지·낙상 화면이 떠 있는지는 [fall]로 본다 (메인 전용 화면 상태를 센서 스레드에서 읽지 않는다, #215)
  * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture].
  *   [DetectionSettings.gestureScreenOnly]이면 화면이 켜져 있을 때(손목을 들어 화면을 볼 때)만 비교한다
+ * - 도구 앱이 데이터를 모으는 동안([DetectionSettings.collectPaused], #236)은 낙상·보러 오기·낙상 모델·내 제스처를
+ *   모두 쉰다(센서는 그대로 받고 감지기에 넣지 않음). 일상 손짓이 "이리 와"로, 낙상 시연이 진짜 응급 흐름으로 가지 않게.
+ *   다시 켜질 때 감지기를 처음부터 시작한다(쉬는 동안의 충격이 켜진 뒤에 불리지 않게)
  *
  * [stop] 뒤에는 이미 메인에 넘긴 일도 실행하지 않는다 ([running]으로 막는다).
  */
@@ -116,6 +119,7 @@ class DetectionPipeline(
     private var gesturesVersion = -1
     private var hand = WearingHand.LEFT
     private var lastHitMs = Long.MIN_VALUE / 2
+    private var wasCollectPaused = false
 
     // ── 시작·멈춤 (메인 스레드) ──
 
@@ -175,9 +179,10 @@ class DetectionPipeline(
 
     // ── 센서 값마다 (센서 스레드) ──
 
-    /** 순서: 낙상·보러 오기 → 충격 요약 → 움직임 요약 → 손목 두 번 돌리기 → 내 제스처 */
+    /** 순서: (데이터 모으는 중이면 여기서 끝) → 낙상·보러 오기 → 충격 요약 → 움직임 요약 → 손목 두 번 돌리기 → 내 제스처 */
     private fun onSample(s: SensorSample) {
         if (wantPpg() != streamer.ppgOn) streamer.setPpg(wantPpg())
+        if (collectPaused()) return
         if (settings.fallOn) checkFall(s)
         probeImpact(s)
         // 개발자 모드: 1초마다 움직임 요약을 logcat에 남긴다 ("가만히"·"큰 움직임" 기준 재기, #141). 원본 값은 남기지 않음
@@ -185,6 +190,27 @@ class DetectionPipeline(
         if (settings.devMode) motionProbe.onSample(s)?.let { Log.i("WatchOutMotion", it.toString()) } else motionProbe.reset()
         checkTwist(s)
         matchGesture(s)
+    }
+
+    /**
+     * 도구 앱이 데이터를 모으는 중인가 (#236). 쉬는 동안은 감지기에 샘플을 넣지 않는다.
+     * 쉬기가 끝나면(다시 켜기를 받았거나 끝 시각이 지남) 감지기를 처음부터 다시 시작한다:
+     * 쉬기 직전의 충격·동작 반쪽이 켜진 뒤에 낙상·제스처로 잡히지 않게.
+     */
+    private fun collectPaused(): Boolean {
+        val paused = settings.collectPaused()
+        if (paused == wasCollectPaused) return paused
+        wasCollectPaused = paused
+        if (settings.devMode) Log.i("WatchOutCollect", if (paused) "데이터 모으는 중: 감지 쉼" else "데이터 모으기 끝: 감지 다시 켬")
+        if (!paused) {
+            fallDetector.reset()
+            joltDetector.reset()
+            fallModel?.reset()
+            segmenter.reset()
+            twist.reset()
+            motionProbe.reset()
+        }
+        return paused
     }
 
     /** 낙상 의심과 "보러 오기" */

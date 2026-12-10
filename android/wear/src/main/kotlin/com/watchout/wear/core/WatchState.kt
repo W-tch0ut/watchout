@@ -45,6 +45,9 @@ object WatchState {
     /** 감지 서비스(낙상·제스처)가 돌고 있나 ([WatchOutService]가 바꾼다). 로봇카 연결과 상관없다 (#215) */
     var detecting by mutableStateOf(false)
 
+    /** 도구 앱이 데이터를 모으는 동안 감지를 쉬는 끝 시각 (epoch ms). null이면 쉬지 않음 ([CollectPauseStore], #236) */
+    var collectPausedUntil by mutableStateOf<Long?>(null)
+
     // ── 기록·낙상·빛 신호 ──
 
     /** 최근 일어난 일 (제스처 인식, 명령 전송, 낙상 등). 최신이 앞 */

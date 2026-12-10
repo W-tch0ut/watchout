@@ -1,0 +1,240 @@
+' 워치 도구 앱의 데이터 모으기 (#236) — 클래스 구조와 PC adb 방송 → 파일 흐름
+' 코드: android/wear/src/tools/kotlin/com/watchout/wear/collect/, ui/CollectDataScreen.kt, ContinuousRecorder.kt
+'       android/gesture/src/main/kotlin/com/watchout/gesture/CollectProtocol.kt, SessionCsv.kt
+' PC 쪽은 tools/collect/ (이 그림에는 adb 명령만 그린다)
+' 기록하는 동안 실제 앱(com.watchout.mobile)의 제스처·낙상 감지를 쉰다: RealAppPause → 실제 앱 CollectPauseReceiver
+'       (실제 앱 쪽 클래스는 demo-watch-car.puml)
+@startuml
+skinparam classAttributeIconSize 0
+
+package "src/tools → 도구 앱 (com.watchout.mobile.tools)" {
+    class CollectReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+        - handle(context: Context, intent: Intent): Pair<Int, String>
+        - start(context: Context, intent: Intent): Pair<Int, String>
+    }
+    note right of CollectReceiver
+        exported, permission=DUMP
+        (adb shell·시스템만 보낼 수 있음)
+    end note
+
+    class CollectSession <<object>> {
+        + active: Active?
+        + lastFile: String?
+        - recorder: ContinuousRecorder?
+        + directory(context: Context): File
+        + status(): CollectStatus
+        + start(context: Context, kind: CollectKind, hand: WearingHand): String?
+        + mark(text: String, epochMs: Long): Boolean
+        + stop(context: Context): Unit
+    }
+
+    class "CollectSession.Active" as Active <<data>> {
+        + kind: CollectKind
+        + hand: WearingHand
+        + fileName: String
+        + startedMs: Long
+        + marks: Int
+    }
+
+    class CollectService {
+        - wakeLock: WakeLock?
+        + onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
+        + onDestroy(): Unit
+        - holdCpu(): Unit
+        - notification(a: Active?): Notification
+        + {static} start(context: Context): String?
+        + {static} stop(context: Context): Unit
+    }
+    note right of CollectService
+        포그라운드 서비스 (health 종류)
+        기록 중 알림 + CPU 깨워 두기
+    end note
+
+    class ContinuousRecorder {
+        + directory: File
+        + start(hand: WearingHand, withPpg: Boolean, kind: CollectKind?): File?
+        + mark(epochMs: Long, text: String): Boolean
+        + stop(): Unit
+        + onSensorChanged(event: SensorEvent): Unit
+    }
+
+    class RealAppPause <<object>> {
+        + pause(context: Context, nowMs: Long): Unit
+        + resume(context: Context): Unit
+        - send(context: Context, action: String, extras: Intent.() -> Unit): Unit
+    }
+    note right of RealAppPause
+        실제 앱에 명시적 방송
+        uses-permission COLLECT_PAUSE (signature)
+        until = 지금 + 3시간
+    end note
+
+    class CollectDataScreen <<Composable>>
+    class ToolsMenuScreen <<Composable>>
+    class ToolsActivity
+}
+
+package "src/app → 실제 앱 (com.watchout.mobile)" {
+    class CollectPauseReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+    }
+    class CollectPauseStore <<object>> {
+        + pause(context: Context, requestedUntilMs: Long): Unit
+        + resume(context: Context): Unit
+        + refresh(context: Context): Unit
+    }
+    class DetectionPipeline
+    note bottom of CollectPauseReceiver
+        클래스는 src/main(core)에 있고
+        등록은 src/app 매니페스트에만
+    end note
+}
+
+package "src/main (두 앱 공용)" {
+    class HandPref <<object>> {
+        + get(context: Context): WearingHand
+    }
+    class Haptics <<object>>
+    class Notifications <<object>> {
+        + CH_COLLECT: String
+        + ID_COLLECT: Int
+    }
+}
+
+package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
+    class CollectProtocol <<object>> {
+        + ACTION_START: String
+        + ACTION_MARK: String
+        + ACTION_STOP: String
+        + ACTION_STATUS: String
+        + RESULT_OK: Int
+        + RESULT_ERROR: Int
+        + MARK_FALL_DEMO: String
+        + ACTION_PAUSE_DETECTION: String
+        + ACTION_RESUME_DETECTION: String
+        + EXTRA_UNTIL_MS: String
+        + PERMISSION_COLLECT_PAUSE: String
+        + PAUSE_PACKAGE: String
+        + PAUSE_RECEIVER: String
+        + fileName(kind: CollectKind, stamp: String): String
+        + parseHand(value: String): WearingHand?
+        + statusJson(s: CollectStatus): String
+        + errorJson(message: String): String
+    }
+    enum CollectKind {
+        DAILY
+        GESTURE
+        FALL
+        + id: String
+        + label: String
+        + {static} fromId(id: String?): CollectKind?
+    }
+    class CollectStatus <<data>> {
+        + recording: Boolean
+        + kind: CollectKind?
+        + file: String?
+        + startedMs: Long?
+        + marks: Int
+        + lastFile: String?
+    }
+    class SessionCsv <<object>> {
+        + MARK: String
+        + infoLine(info: Map<String, String>): String
+        + appendLine(sb: StringBuilder, epochMs: Long, sensor: String, values: FloatArray): StringBuilder
+        + markLine(epochMs: Long, text: String): String
+        + cleanMark(text: String): String
+    }
+    class Json <<object>>
+    class CollectPause <<data>> {
+        + untilMs: Long
+        + isPaused(nowMs: Long): Boolean
+        + pause(nowMs: Long, requestedUntilMs: Long): CollectPause
+        + resume(): CollectPause
+        + {static} MAX_PAUSE_MS: Long
+        + {static} restore(nowMs: Long, savedUntilMs: Long): CollectPause
+    }
+}
+
+CollectReceiver --> CollectSession : 시작·표시·끝·상태
+CollectReceiver --> CollectProtocol : 명령 이름·답 JSON
+CollectReceiver --> HandPref : hand가 없으면 저장된 찬 손
+CollectSession *-- ContinuousRecorder
+CollectSession --> Active
+CollectSession --> CollectService : start / stop
+CollectSession --> CollectStatus
+CollectService --> CollectSession : 시스템이 끝내면 stop
+CollectService --> Notifications
+ToolsActivity --> ToolsMenuScreen
+ToolsActivity --> CollectDataScreen : datacollect
+CollectDataScreen --> CollectSession : 낙상 시연 시작·fall_demo·끝
+CollectDataScreen --> Haptics : 표시하면 짧은 진동
+ContinuousRecorder --> SessionCsv : 센서 줄·표시 줄
+ContinuousRecorder --> CollectProtocol : 파일 이름
+CollectProtocol --> CollectKind
+CollectProtocol --> CollectStatus
+CollectProtocol --> Json
+CollectSession --> RealAppPause : 시작하면 pause, 끝나면 resume
+RealAppPause --> CollectProtocol : 방송 이름·받는 곳
+RealAppPause ..> CollectPauseReceiver : 명시적 방송 (signature 권한)
+CollectPauseReceiver --> CollectPauseStore
+CollectPauseStore --> CollectPause : 지난 값 무시·3시간 자르기
+DetectionPipeline ..> CollectPauseStore : 같은 저장값(DetectionSettings)\n쉬는 동안 감지기에 안 넣음
+@enduml
+
+@startuml
+title 데이터 모으기: PC adb 방송 → 워치 파일 (#236)
+actor "PC (tools/collect)" as PC
+participant "adb shell am broadcast" as AM
+participant CollectReceiver as R
+participant CollectSession as S
+participant ContinuousRecorder as Rec
+participant CollectService as Svc
+participant RealAppPause as RP
+participant "실제 앱\nCollectPauseReceiver" as CPR
+database "sessions/collect__<kind>__<시각>.csv" as F
+
+PC -> AM : -n com.watchout.mobile.tools/com.watchout.wear.collect.CollectReceiver\n-a com.watchout.collect.START --es kind daily
+AM -> R : onReceive (순서 방송, 보내는 쪽 DUMP 권한 확인)
+R -> S : start(kind, hand)
+S -> Rec : start(hand, withPpg=false, kind)
+Rec -> F : # watchout session v1,hand=...,imu_period_us=5000,kind=daily\nepoch_ms,sensor,values...
+S -> Svc : startForegroundService
+alt 백그라운드 시작이 막힘
+    S -> Rec : stop() + 파일 지움
+    R --> AM : result=1, {"error":"..."}
+else 잘 됨
+    Svc -> Svc : startForeground(health) + 알림 + CPU 깨워 두기
+    S -> RP : pause()
+    RP -> CPR : PAUSE_DETECTION (until_ms = 지금 + 3시간)
+    CPR -> CPR : 저장(최대 3시간으로 자름) + "📋 데이터 모으는 중" 알림\n제스처·낙상·보러 오기·낙상 모델·삼성 낙상 쉼
+    R --> AM : result=0, {"recording":true,"kind":"daily","file":...,"started_ms":...,"marks":0}
+end
+AM --> PC : Broadcast completed: result=0, data="{...}"
+
+loop 200Hz 요청 (기록 스레드)
+    Rec -> F : epoch_ms,acc,... / epoch_ms,gyr,...
+end
+
+PC -> AM : -a com.watchout.collect.MARK --es text "소파에 앉음"
+AM -> R : onReceive
+R -> S : mark(text, 받은 시각)
+S -> Rec : mark(epochMs, text)
+Rec -> F : epoch_ms,mark,소파에 앉음 (기록 스레드에서 쓰고 바로 flush)
+R --> AM : result=0, {"recording":true,...,"marks":1}
+
+PC -> AM : -a com.watchout.collect.STOP
+AM -> R : onReceive
+R -> S : stop()
+S -> Rec : stop() (남은 줄 쓰고 닫기)
+S -> Svc : stopService
+S -> RP : resume()
+RP -> CPR : RESUME_DETECTION
+CPR -> CPR : 저장값 지움 + 알림 내림 → 감지 다시 켬\n(감지기는 처음부터)
+note over CPR
+도구 앱이 죽어 RESUME를 못 보내도
+3시간 뒤 저절로 다시 감지
+end note
+R --> AM : result=0, {"recording":false,"last_file":"collect__daily__...csv"}
+PC -> PC : adb pull /sdcard/Android/data/com.watchout.mobile.tools/files/sessions/
+@enduml

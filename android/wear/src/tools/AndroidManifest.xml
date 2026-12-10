@@ -1,8 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 개발 도구 워치 앱 "WatchOut 도구"(com.watchout.mobile.tools)에만 들어가는 매니페스트 (#180).
-     첫 화면(ToolsActivity)만 둔다. 폰·Firebase가 필요 없어서 감지 서비스·알림 엿보기·Data Layer 받기와
-     그 권한(포그라운드 서비스·알림·마이크 등)은 넣지 않는다. 공용 부분은 src/main/AndroidManifest.xml. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     첫 화면(ToolsActivity)과 데이터 모으기(#236)의 방송 받기·기록 서비스만 둔다. 폰·Firebase가 필요 없어서
+     감지 서비스·알림 엿보기·Data Layer 받기와 그 권한(마이크 등)은 넣지 않는다. 공용 부분은 src/main/AndroidManifest.xml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 데이터 모으기(#236): 화면이 꺼져도·앱을 닫아도 센서 기록을 이어 가는 포그라운드 서비스.
+         센서를 계속 읽으므로 실제 앱의 감지 서비스와 같은 health 종류다 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+    <!-- 화면이 꺼져도 센서 값이 계속 오게 CPU를 깨워 둔다 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- "기록 중" 알림. 허용하지 않아도 기록은 되고 알림만 안 보인다 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- health 종류 포그라운드 서비스는 BODY_SENSORS 또는 이 권한이 있어야 시작된다 (실제 앱과 같음).
+         설치할 때 자동으로 받아져서 신체 센서 권한을 묻지 않아도 서비스가 뜬다. 기록은 200Hz 요청 그대로다 -->
+    <uses-permission
+        android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS"
+        tools:ignore="HighSamplingRate" />
+    <!-- 데이터 모으기(#236): 기록하는 동안 실제 앱(com.watchout.mobile)의 제스처·낙상 감지를 쉬게 하는 방송을 보낸다.
+         권한 선언은 공용 매니페스트(src/main)에 있다 (signature, 같은 키로 서명한 앱만) -->
+    <uses-permission android:name="com.watchout.mobile.permission.COLLECT_PAUSE" />
+    <!-- 안드로이드 11+: 다른 앱에 방송을 보내려면 그 앱이 보여야 한다 -->
+    <queries>
+        <package android:name="com.watchout.mobile" />
+    </queries>
 
     <application>
         <activity
@@ -14,5 +36,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 데이터 모으기(#236): PC가 adb로 보내는 시작·표시·끝·상태 방송을 받는다.
+             DUMP 권한은 adb shell(과 시스템)만 가지고 있어서 다른 앱은 이 방송을 보낼 수 없다.
+             보내기: adb shell am broadcast -n com.watchout.mobile.tools/com.watchout.wear.collect.CollectReceiver -a com.watchout.collect.STATUS -->
+        <receiver
+            android:name=".collect.CollectReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.watchout.collect.START" />
+                <action android:name="com.watchout.collect.MARK" />
+                <action android:name="com.watchout.collect.STOP" />
+                <action android:name="com.watchout.collect.STATUS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 데이터 모으기 기록을 붙잡아 두는 서비스 (CollectSession이 켜고 끈다) -->
+        <service
+            android:name=".collect.CollectService"
+            android:exported="false"
+            android:foregroundServiceType="health" />
     </application>
 </manifest>
