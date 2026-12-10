@@ -26,6 +26,8 @@
   손을 뗄 때 오는 `stop`에는 그대로 "삣!!"을 낸다(2026-12-09 사용자 결정).
 - 같은 상태는 한 번만 말하고, 상태 안내 사이에는 3초 간격을 둔다. **급한 안내**와 도착·멈춤 같은 **결과 안내**는
   간격과 상관없이 바로, 기다리던 안내를 건너뛰고 말한다(출발 1초 만에 도착해도 도착 소리가 난다).
+- 명령 대답(예: 📣 이리 와 "삐롱!") 뒤 **2초** 안에 온 출발(`moving`)은 소리를 내지 않는다(`REPLY_COVERS_MOVING_S`).
+  대답이 이미 출발을 알렸고, 둘이 붙어 나면 길게 들렸다(2026-12-10 사용자 결정). 도착·막힘·낙상 확인은 그대로 낸다.
 - `idle`처럼 소리 없는 상태도 기억한다. 그래서 `moving → idle → moving`이면 두 번째 출발도 알린다.
 - 119는 실제로 연락하지 않으므로 119 안내는 없다.
 - 상태 이름은 #34 상태 메시지와 맞춘다. 문장은 `voice/announcer.py`가 기준이다.
@@ -43,9 +45,10 @@
 | 안내 파일 (12개) | 펫 소리 |
 |---|---|
 | `cmd_stop` | 10 깜짝 "삣!!" |
-| `cmd_approach`, `cmd_move` | 01 부르면 대답 "삐요!" |
+| `cmd_approach`, `state_moving` | 새 "삐롱!" (0.2초, 2026-12-10 사용자 결정. 아래 "새로 만든 소리") |
+| `cmd_move` | 01 부르면 대답 "삐요!" |
 | `cmd_follow`, `cmd_grab` | 04 신나요 "뾰로로롱!" |
-| `cmd_turn`, `state_moving` | 12 기분 좋은 옹알이 "삐뽀뽀삐~" |
+| `cmd_turn` | 12 기분 좋은 옹알이 "삐뽀뽀삐~" |
 | `cmd_strafe` (새로, #220) | 05 찾았다! "삐삣!" (짧고 빠른 소리라 옆으로 비키기에 맞음) |
 | `cmd_go_home` (새로, #220) | 06 가져왔어요 "뽀요요~♪" (기분 좋게 돌아가기) |
 | `state_arrived` | 02 도착·반가워요 "삐삐뽀요~!" |
@@ -60,6 +63,11 @@
 | 08 슬퍼요 "삐이우우…" | `state_not_found` (물건을 못 찾음) |
 
 차에 예전 파일(`state_searching.wav` 등)이 남아 있어도 부르지 않으니 그대로 둬도 된다.
+
+**새로 만든 소리** "삐롱!" (2026-12-10): 이리 와 소리가 길다고 해서("삐요!" 뒤 "삐뽀뽀삐~"가 붙어 "삐비비삑!삑")
+코드로 만든 짧은 소리다. 48000Hz·1채널·16비트, "톡"(1600→1700Hz, 0.06초) + 쉼 0.03초 + 올라가는 음
+(1900→2700Hz, 0.11초), 사인파 + 2배음 0.25, 빠르게 켜지고 천천히 줄어듦, 최대 0.7. 공유 드라이브에 `piryong.wav`로 둔다.
+예전 소리는 차 `~/car-backup-1210c/`에 있다.
 
 ## 노트북에서 먼저 해 보기 (부품 없이)
 ```
@@ -184,10 +192,10 @@ GAIN을 Vin에 연결하고(최대 약 0.7W), 프로그램이 소리 크기를 0
    - 소리 파일은 Git에 올리지 않는다. 공유 드라이브에 둔다.
 
 ### 4. 시험 (차 본체, `cd ~/shared/watchout`)
-- 키보드로: `.venv/bin/python -m voice.run --speaker-device MAX98357A` → `cmd:approach` 입력 → "삐요!"
+- 키보드로: `.venv/bin/python -m voice.run --speaker-device MAX98357A` → `cmd:approach` 입력 → "삐롱!"
   (장치 이름이 안 맞으면 `.venv/bin/python -m sounddevice`에서 `MAX98357A` 줄의 맨 앞 번호를 쓴다)
 - MQTT로: `pkill -f voice.mqtt_listener; sh voice/scripts/autostart_voice.sh` 뒤
-  `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'` → "삐요!"
+  `mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"approach"}'` → "삐롱!"
 - 잘 되면 위 "자동으로 켜기"를 등록한다. 소리가 이상하면 `tail -20 voice/scripts/autostart_voice.log`를 본다.
 
 앰프 장치를 직접 열면 정해진 형식만 받아서, 펫 소리 원본(44100Hz)이나 22050Hz·1채널 소리를 그대로 보내면
