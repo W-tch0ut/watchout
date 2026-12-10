@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 
@@ -130,8 +131,11 @@ class RemoteDrive:
                     self.handle(event, data)
                 if not self._is_active():
                     return "not_watching"
-        except OSError:
-            return "disconnected"
+        except urllib.error.HTTPError as e:
+            # 401 = 규칙·토큰 문제, 404 = 주소 문제. 주소(토큰이 들어 있음)는 찍지 않는다
+            return f"http_{e.code}"
+        except OSError as e:
+            return f"disconnected ({type(e).__name__})"
         except Exception:  # noqa: BLE001 — 어떤 값이 와도 차 노드를 죽이지 않는다
             log.warning("guardian drive: stream failed", exc_info=True)
             return "error"

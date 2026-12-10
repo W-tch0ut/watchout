@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import signal
@@ -66,6 +67,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
 
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
 from car.auto_home import DEFAULT_DELAY_S, AutoHome, departure_message
+from car.camera_switch import CameraSwitch
 from car.car_driver import CarDriver, Finish, Tick
 from car.depth_obstacle import (
     DEFAULT_CAMERA_HEIGHT_M,
@@ -130,6 +132,7 @@ from car.object_approach import ObjectApproach, ObjectApproachConfig, finish_sta
 from car.object_memory import OdomPose, RememberedObject, parse_object_goal, yaw_from_quaternion
 from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
+from cloud.video_service import VideoService
 from demo import protocol
 
 CMD_VEL_TOPIC = "/controller/cmd_vel"
@@ -292,6 +295,15 @@ class WatchOutCarNode(Node):
         self._recorder = DispatchRecorder(Path(args.clip_dir)) if args.record_dispatch else None
         self._wrist_lock = threading.Lock()
         self._wrist_jpeg: bytes | None = None
+        # 보호자 응급 영상 (#200): 확정 영상 올리기 · 실시간 영상 · 보호자 조이스틱 (#205)
+        # 손목 카메라는 녹화와 실시간이 같이 쓰니, 둘 다 끝났을 때만 끈다
+        self._camera = CameraSwitch()
+        self._live_watching = False
+        self._video: VideoService | None = None
+        if self._recorder is not None and args.guardian_video:
+            self._video = VideoService(
+                outbox_dir=self._recorder.outbox_dir, on_drive=self._on_guardian_drive
+            )
         if self._recorder is not None:
             self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
@@ -558,6 +570,8 @@ class WatchOutCarNode(Node):
         self.mqtt.reconnect_delay_set(min_delay=MQTT_RETRY_MIN_S, max_delay=MQTT_RETRY_MAX_S)
         self.mqtt.connect_async(self.args.mqtt_host, self.args.mqtt_port, keepalive=15)
         self.mqtt.loop_start()
+        if self._video is not None:
+            self._video.start()  # 보호자 영상 요청 확인·올리기 스레드 (#200)
 
     def close_mqtt(self) -> None:
         # 정상 종료(Ctrl+C)에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
@@ -577,6 +591,8 @@ class WatchOutCarNode(Node):
         client.subscribe(protocol.ping_topic(self.car_id, "+"), qos=0)  # 폰 확인 편지 (끊김 감시)
         client.subscribe(protocol.fall_topic(self.car_id), qos=1)
         client.subscribe(protocol.arm_status_topic(self.car_id), qos=1)
+        if self._video is not None:
+            client.subscribe(protocol.video_auth_topic(self.car_id), qos=1)  # #200
         log(self, f"MQTT connected ({reason_code})")
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained, #126)
         self._status("idle", "대기 중")
@@ -605,11 +621,19 @@ class WatchOutCarNode(Node):
             if event is not None:
                 # 낙상 확인은 오래 걸리므로 따로 돌린다 (그동안에도 '멈춰'를 받을 수 있게)
                 threading.Thread(target=self._handle_fall, args=(event,), daemon=True).start()
+        elif self._video is not None and message.topic == protocol.video_auth_topic(self.car_id):
+            self._video.on_auth(message.payload)  # 토큰은 로그에 찍지 않는다 (#200)
         elif message.topic == protocol.arm_status_topic(self.car_id):
             arm = protocol.parse_arm_status(message.payload)
             if arm is not None:
                 with self._lock:
                     self._handoff.on_arm_status(arm, time.monotonic())
+
+    def _on_guardian_drive(self, payload: str) -> None:
+        """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
+        cmd = protocol.parse_command(payload)
+        if cmd is not None:
+            self._handle_command(cmd)
 
     def _status(self, state: str, msg: str, cmd_id: str | None = None) -> None:
         payload = protocol.status(state, msg, cmd_id)
@@ -965,16 +989,31 @@ class WatchOutCarNode(Node):
         if self._recorder is None:
             return
         self._report_clip(self._recorder.start(), camera_off=False)
-        self._arm_camera(True)
+        self._camera.set_recording(True)
+        self._arm_camera(True)  # 이미 켜져 있어도 보낸다 (팔 서비스를 다시 켰을 수 있음)
         log(self, "dispatch video started (wrist camera on)")
 
     def _arm_camera(self, on: bool) -> None:
         self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), protocol.arm_camera(on), qos=1)
 
+    def _sync_live_camera(self) -> None:
+        """보호자가 실시간 영상을 켜고 끄는 대로 손목 카메라를 켜고 끈다 (#200)."""
+        if self._video is None:
+            return
+        watching = self._video.wants_camera
+        if watching == self._live_watching:
+            return
+        self._live_watching = watching
+        log(self, "guardian live view " + ("on" if watching else "off"))
+        change = self._camera.set_watching(watching)
+        if change is not None:
+            self._arm_camera(change)
+
     def _on_wrist(self, msg: CompressedImage) -> None:
         # ROS 스레드에서는 받아 두기만 한다.
         # 풀고 쓰는 일은 녹화 스레드가 해서 주행 타이머를 막지 않는다
-        if self._recorder is not None and self._recorder.active:
+        recording = self._recorder is not None and self._recorder.active
+        if recording or self._camera.on:
             with self._wrist_lock:
                 self._wrist_jpeg = bytes(msg.data)
 
@@ -988,7 +1027,10 @@ class WatchOutCarNode(Node):
             with self._wrist_lock:
                 jpeg, self._wrist_jpeg = self._wrist_jpeg, None
             try:
-                if jpeg is not None:
+                self._sync_live_camera()
+                if jpeg is not None and self._video is not None:
+                    self._video.offer_frame(jpeg)  # 보는 중일 때만 맡고, 초당 5장으로 보낸다
+                if jpeg is not None and recorder.active:
                     frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
                     if frame is not None:
                         recorder.add_frame(frame)
@@ -1000,8 +1042,10 @@ class WatchOutCarNode(Node):
     def _report_clip(self, outcome: ClipOutcome | None, camera_off: bool = True) -> None:
         if outcome is None:
             return
-        if camera_off:
-            self._arm_camera(False)
+        if camera_off and self._camera.set_recording(False) is False:
+            self._arm_camera(False)  # 보호자가 실시간으로 보는 중이면 끄지 않는다
+        if outcome.kept and outcome.path is not None and self._video is not None:
+            self._video.on_clip_kept(outcome.path)  # 서버로 올리기 (#200)
         if outcome.kept and outcome.path is not None:
             log(self, f"dispatch video kept: {outcome.path.name} ({outcome.frames} frames)")
         else:
@@ -1010,6 +1054,10 @@ class WatchOutCarNode(Node):
     def close_recorder(self) -> None:
         if self._recorder is not None:
             self._report_clip(self._recorder.close())
+
+    def close_video(self) -> None:
+        if self._video is not None:
+            self._video.close()  # 남은 실시간 장면을 지우고 토큰을 버린다
 
 
 def _describe_object_step(reason: str, seen, reading) -> str:
@@ -1053,6 +1101,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="record_dispatch",
         action="store_false",
         help="출동 영상(팔 손목 카메라) 녹화 끄기",
+    )
+    p.add_argument(
+        "--no-guardian-video",
+        dest="guardian_video",
+        action="store_false",
+        help="보호자 영상 끄기: 확정 영상 올리기·실시간 영상·보호자 조이스틱 (#200·#205)",
     )
     p.add_argument(
         "--lens-x-m", type=float, default=DEFAULT_LENS_X_M, help="차 중심 → 컬러 렌즈 앞 거리"
@@ -1113,6 +1167,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    # cloud(보호자 영상·조이스틱) 모듈 기록도 car_node.log에 남긴다 (토큰·영상은 찍지 않음)
+    logging.basicConfig(level=logging.INFO, format="[%(name)s] %(levelname)s %(message)s")
     try:
         protocol.mqtt_login()  # 아이디·비밀번호 설정이 반쪽이면 차를 켜기 전에 바로 알린다 (#135)
     except ValueError as e:
@@ -1143,6 +1199,7 @@ def main() -> None:
         stop.set()
         node.stop_now()
         node.close_recorder()
+        node.close_video()
         node.close_mqtt()
         node.destroy_node()
         rclpy.try_shutdown()

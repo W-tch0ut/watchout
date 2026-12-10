@@ -119,3 +119,23 @@ def test_car_node_arrival_and_block_make_sounds():
     payload = protocol.status("stopped", "앞에 장애물이 있어 멈췄어요").encode("utf-8")
     dispatch(announcer, parse_message(protocol.status_topic(CAR), payload, CAR))
     assert [pid for pid, _ in speaker.said] == ["state_moving", "state_arrived", "state_stopped"]
+
+
+def test_guardian_joystick_status_is_silent():
+    # 보호자 조이스틱: cmd 토픽 없이 차 상태만 온다 → "조종 중"·막힘·멈춤 모두 소리 없음
+    from car.motion import DRIVE_LABEL
+    from voice.mqtt_listener import JOYSTICK_STATUS_MSG
+
+    assert JOYSTICK_STATUS_MSG == DRIVE_LABEL
+    speaker = FakeSpeaker()
+    now = [0.0]
+    announcer = Announcer(speaker, lambda: now[0])
+    for state, text in [
+        ("moving", DRIVE_LABEL),
+        ("stopped", "🚧 앞에 장애물이 있어 앞으로 못 가요"),
+        ("idle", "대기 중"),
+    ]:
+        now[0] += 0.5
+        body = msg({"state": state, "msg": text})
+        dispatch(announcer, parse_message(protocol.status_topic(CAR), body, CAR))
+    assert speaker.said == []

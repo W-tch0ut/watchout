@@ -35,6 +35,9 @@ class Phrase:
 # 마지막 조이스틱 drive 뒤 이 시간 안의 stop·상태는 조이스틱 것으로 보고 소리를 내지 않는다.
 # drive는 0.15초마다 오므로 손을 떼고 상태 답이 올 때까지 넉넉히 잡는다.
 JOYSTICK_QUIET_S = 2.0
+# 명령 대답("갈게요") 뒤 이 시간 안에 온 출발(moving)은 소리 없이 넘긴다. 대답이 이미 출발을
+# 알렸고, 둘이 붙어 나면 길게 "삐비비삑!삑"처럼 들렸다(2026-12-10 사용자 결정, 이리 와는 짧게).
+REPLY_COVERS_MOVING_S = 2.0
 # 조이스틱 중에도 소리를 내는 상태 (안전: 낙상 확인)
 ALWAYS_SAY_STATES = frozenset({"checking"})
 
@@ -85,6 +88,7 @@ class Announcer:
         self._last_state: str | None = None
         self._last_time: float | None = None
         self._joystick_at: float | None = None  # 마지막 조이스틱 drive (또는 그 뒤 stop) 시각
+        self._reply_at: float | None = None  # 마지막 명령 대답 소리 시각 (stop 제외)
         self.muted = False  # 앱에서 소리 끄기 (#speaker)
 
     def _joystick_quiet(self) -> bool:
@@ -95,8 +99,8 @@ class Announcer:
     def on_command(self, command: Mapping[str, object]) -> Phrase | None:
         """명령을 받았다는 대답. 사람이 방금 시킨 일이라 간격 검사 없이 바로 말한다.
 
-        대답은 상태 안내의 간격 계산에 넣지 않는다. "갈게요" 바로 뒤에 로봇카가
-        "가까이 가는 중입니다"를 알려도 빠뜨리지 않게 하기 위해서다.
+        대답은 상태 안내의 간격 계산에 넣지 않는다. 다만 대답 바로 뒤(REPLY_COVERS_MOVING_S)의
+        출발(moving)은 대답이 대신하므로 소리 없이 넘긴다. 도착·막힘·낙상 확인은 그대로 낸다.
         """
         name = str(command.get("cmd"))
         if name == "drive":
@@ -112,8 +116,15 @@ class Announcer:
             return None  # 모르는 명령은 대답하지 않는다
         if self.muted:
             return None
+        self._reply_at = None if name == "stop" else self._clock()
         self._speaker.say(phrase)
         return phrase
+
+    def _reply_covers(self, state: str) -> bool:
+        """방금 낸 명령 대답이 이 출발 소리를 대신하는가."""
+        if state != "moving" or self._reply_at is None:
+            return False
+        return self._clock() - self._reply_at <= REPLY_COVERS_MOVING_S
 
     def on_state(self, state: str) -> Phrase | None:
         """로봇카 상태를 받는다. 말한 문장을, 말하지 않았으면 None을 돌려준다."""
@@ -129,6 +140,11 @@ class Announcer:
             return None
         if self.muted:
             self._last_state = state
+            return None
+        if self._reply_covers(state):
+            self._reply_at = None  # 한 번만 대신한다
+            self._last_state = state
+            self._last_time = now  # 대답 바로 뒤 다른 상태 안내도 3초 간격을 지킨다
             return None
         if not phrase.urgent:
             if state == self._last_state:

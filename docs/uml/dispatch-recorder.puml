@@ -47,6 +47,20 @@ class DispatchRecorder {
     + prune_outbox(): list[Path]
 }
 
+class CameraSwitch {
+    - _recording: bool
+    - _watching: bool
+    + on: bool
+    + set_recording(wanted: bool): bool | None
+    + set_watching(wanted: bool): bool | None
+}
+
+note right of CameraSwitch
+  손목 카메라를 녹화(#199)와 보호자 실시간 영상(#200)이 같이 쓴다.
+  켜짐이 바뀔 때만 True/False를 돌려줘 팔에 camera on/off를 보낸다.
+  한쪽이 끝나도 다른 쪽이 쓰면 끄지 않는다.
+end note
+
 ClipWriter <|.. OpenCvClipWriter
 DispatchRecorder *-- ClipPlan
 DispatchRecorder o-- ClipWriter
@@ -74,19 +88,25 @@ participant "WatchOutCarNode\n(낙상 스레드)" as Fall
 participant "DispatchRecorder" as Rec
 participant "녹화 스레드" as Loop
 participant "팔 서비스" as Arm
+participant "VideoService\n(cloud)" as Video
 
 Phone -> Fall : fall (MQTT)
 Fall -> Rec : start()
 Fall -> Arm : arm/cmd {"cmd":"camera","on":true}
 Arm --> Loop : /arm/wrist_cam/image/compressed (JPEG, 10장/초)
 loop 0.05초마다
-    Loop -> Rec : add_frame(화면) — 날짜·시간 찍기
+    Loop -> Loop : _sync_live_camera() — 보호자가 보면 CameraSwitch로 카메라 켜기·끄기
+    Loop -> Video : offer_frame(JPEG) — 보는 중일 때만 초당 5장
+    Loop -> Rec : add_frame(화면) — 녹화 중일 때만, 날짜·시간 찍기
     Loop -> Rec : tick()
 end
 Fall -> Fall : 다가가기 → 사진 → 판단
 Fall -> Phone : fall/result
 Fall -> Rec : on_result(confirmed)
+Phone -> Video : video/auth (확정 뒤, 그 알림 칸 토큰)
 ... 확정: 시작부터 5분까지 / 아님: 바로 ...
 Rec --> Loop : ClipOutcome (남김 / 지움)
-Loop -> Arm : {"cmd":"camera","on":false}
+Loop -> Video : on_clip_kept(path) — 남겼으면 서버로 올리기
+Loop -> Arm : {"cmd":"camera","on":false} — 보호자가 보는 중이면 보내지 않음
+Video -> Loop : 보호자 조이스틱 drive → _handle_command (#205)
 @enduml

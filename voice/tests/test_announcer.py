@@ -128,8 +128,8 @@ def test_after_joystick_other_commands_beep_again():
     announcer.on_command({"cmd": "drive", "vx": 0.2, "vy": 0, "wz": 0})
     clock.now = 0.5
     announcer.on_command({"cmd": "approach", "target": "user"})  # 📣 이리 와
-    announcer.on_state("moving")
-    assert speaker.said == ["갈게요", "움직이는 중입니다"]
+    announcer.on_state("moving")  # "갈게요"가 대신함
+    assert speaker.said == ["갈게요"]
     clock.now = 10.0
     announcer.on_command({"cmd": "stop", "source": "button"})  # 조이스틱과 상관없는 ✋ 멈춰
     assert speaker.said[-1] == "멈출게요"
@@ -160,11 +160,55 @@ def test_unknown_command_is_silent():
     assert speaker.said == []
 
 
-def test_state_right_after_command_reply_is_said():
-    announcer, speaker, _ = make()
+def test_moving_right_after_command_reply_is_covered_by_reply():
+    # 📣 이리 와: "갈게요" 소리가 출발을 알렸으니 바로 뒤 출발 소리는 내지 않는다(짧게)
+    announcer, speaker, clock = make()
     announcer.on_command({"cmd": "approach", "target": "user"})
+    clock.now = 0.2
+    assert announcer.on_state("moving") is None
+    assert speaker.said == ["갈게요"]
+    clock.now = 4.0
+    announcer.on_state("arrived")  # 도착은 그대로 낸다
+    assert speaker.said == ["갈게요", "도착했습니다"]
+
+
+def test_result_states_right_after_reply_are_said():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "move", "dist_cm": 10})
+    clock.now = 0.3
+    announcer.on_state("stopped")
+    assert speaker.said == ["움직일게요", "멈췄습니다"]
+
+
+def test_moving_long_after_reply_is_said():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "approach", "target": "user"})
+    clock.now = 2.5
     announcer.on_state("moving")
     assert speaker.said == ["갈게요", "움직이는 중입니다"]
+
+
+def test_reply_covers_only_one_moving():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "approach", "target": "user"})
+    clock.now = 0.2
+    announcer.on_state("moving")  # 대신함
+    clock.now = 0.5
+    announcer.on_state("idle")
+    clock.now = 1.0
+    announcer.on_state("moving")  # 이미 한 번 대신했으므로 간격 규칙만 따른다(3초 안이라 조용)
+    clock.now = 5.0
+    announcer.on_state("idle")
+    announcer.on_state("moving")
+    assert speaker.said == ["갈게요", "움직이는 중입니다"]
+
+
+def test_stop_reply_does_not_cover_moving():
+    announcer, speaker, clock = make()
+    announcer.on_command({"cmd": "stop"})
+    clock.now = 0.5
+    announcer.on_state("moving")
+    assert speaker.said == ["멈출게요", "움직이는 중입니다"]
 
 
 def test_unknown_state_is_silent():

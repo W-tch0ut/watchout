@@ -51,6 +51,9 @@ PRECISE_MAX_CM = 10.0
 PRECISE_SPEED_MPS = 0.05
 # 조이스틱 조종 (#205). 폰은 이보다 자주(0.15초마다) 다시 보낸다. 끊기면 이 시간 안에 선다
 DRIVE_HOLD_S = 0.5
+# 보호자 조이스틱(source guardian)은 인터넷(Firebase)을 거쳐 0.2초 간격이 0.5~1초로 벌어진다.
+# 0.5초면 값 사이마다 서 버려 바퀴가 웅 소리만 내고 거의 안 간다 (2026-12-10 실물)
+GUARDIAN_DRIVE_HOLD_S = 1.0
 # 조이스틱 속도 상한: 앞은 위 MAX_LINEAR_SPEED_MPS, 뒤·옆은 카메라가 못 봐서 느리게
 MAX_DRIVE_BACK_MPS = 0.15
 MAX_DRIVE_TURN_RAD_S = 1.0
@@ -135,7 +138,8 @@ def plan_motion(
     if cmd.cmd == "strafe":
         return _plan_strafe(cmd.args.get("dist_cm"), lim)
     if cmd.cmd == DRIVE_CMD:
-        return plan_drive(cmd.args)
+        hold = GUARDIAN_DRIVE_HOLD_S if cmd.source == "guardian" else DRIVE_HOLD_S
+        return plan_drive(cmd.args, hold)
     return None
 
 
@@ -215,7 +219,7 @@ def _speed(value: object, low: float, high: float) -> float | None:
     return 0.0 if abs(v) < DRIVE_DEADBAND else v
 
 
-def plan_drive(args: dict) -> Motion | None:
+def plan_drive(args: dict, hold_s: float = DRIVE_HOLD_S) -> Motion | None:
     """조이스틱 조종 (#205): {"vx": 앞 + m/s, "vy": 왼쪽 + m/s, "wz": 왼쪽 + rad/s}.
 
     - 앞은 MAX_LINEAR_SPEED_MPS, 뒤·옆은 MAX_DRIVE_BACK_MPS, 회전은 MAX_DRIVE_TURN_RAD_S까지 자른다.
@@ -239,7 +243,7 @@ def plan_drive(args: dict) -> Motion | None:
         kind = MotionKind.STRAFE
     else:
         kind = MotionKind.TURN  # angle_rad 0: 각도가 아니라 시간(DRIVE_HOLD_S)으로 끝난다
-    return Motion(kind, vx, wz, DRIVE_HOLD_S, DRIVE_LABEL, linear_y=vy, continuous=True)
+    return Motion(kind, vx, wz, hold_s, DRIVE_LABEL, linear_y=vy, continuous=True)
 
 
 def unsupported_message(cmd: Command) -> str:
