@@ -1,6 +1,7 @@
 // 백그라운드 감지 서비스 (포그라운드 서비스, health 종류). 로봇카 연결과 상관없이 낙상 감지를 켜 둔다 (#215).
 // 서비스 수명·wakelock·요청(Intent action) 나눠 주기와 "켜 둘지" 판단(sync)만 하고, 센서 계산은 DetectionPipeline,
 // 낙상 흐름은 FallFlow, 알림은 ServiceNotifications에 맡긴다 (#42, #45, #138, #141).
+// 요청을 받으면 무엇을 먼저 할지(포그라운드로 올리기 먼저)는 ServiceStartPlan이 정한다 (#242).
 package com.watchout.wear.core
 
 import android.app.Service
@@ -18,6 +19,7 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.JoltDetector
+import com.watchout.gesture.ServiceStartPlan
 import com.watchout.gesture.WatchLink
 
 /**
@@ -52,18 +54,37 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        // 여기서는 가벼운 일만 한다. 센서·낙상 모델 준비는 startForeground 뒤([startDetection])에 한다 (#242):
+        // onCreate가 길면 그만큼 startForeground가 늦어져 "시간 안에 포그라운드로 안 올라옴"으로 앱이 죽는다
         notifications = ServiceNotifications(this)
         notifications.createChannels()
-        settings = DetectionSettings(this).also { it.register() }
-        fallFlow = FallFlow(this, notifications)
-        pipeline = DetectionPipeline(this, settings, fallFlow, this)
     }
 
+    /**
+     * 요청을 받는다. 무엇을 먼저 할지는 [ServiceStartPlan]이 정한다 (#242):
+     * `startForegroundService()`로 온 시작 요청은 켜 둘 때가 아니어도 **먼저 [enterForeground]** 한 뒤 끈다.
+     * 끌 때는 늘 `stopSelf(startId)`로 끈다. 그러면 뒤에 온 시작 요청이 남아 있을 때 서비스가 끝나지 않아서,
+     * 그 요청이 startForeground 전에 끝나 앱이 죽는 일(2026-12-09 23:19)이 없다.
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            // intent가 null: 시스템이 죽은 서비스를 다시 켰다 (START_STICKY). 아직 켜 둘 때면 감지를 다시 시작한다
-            null -> if (shouldRun(this)) start() else stopSelf()
-            ACTION_START -> start()
+        val request = when (intent?.action) {
+            null -> ServiceStartPlan.Request.RESTART // 시스템이 죽은 서비스를 다시 켰다 (START_STICKY)
+            ACTION_START -> ServiceStartPlan.Request.START
+            else -> ServiceStartPlan.Request.WORK
+        }
+        when (ServiceStartPlan.decide(request, shouldRun(this), ready = ::pipeline.isInitialized)) {
+            ServiceStartPlan.Step.FOREGROUND_AND_RUN -> if (enterForeground(startId)) startDetection()
+            ServiceStartPlan.Step.FOREGROUND_THEN_STOP -> if (enterForeground(startId)) stopSelf(startId)
+            ServiceStartPlan.Step.STOP -> stopSelf(startId)
+            ServiceStartPlan.Step.DO_WORK -> intent?.let(::doWork)
+        }
+        // 메모리가 모자라 죽으면 시스템이 다시 켜 준다 (#215). 전에는 NOT_STICKY라 한 번 죽으면 앱을 열 때까지 감지가 꺼져 있었다
+        return START_STICKY
+    }
+
+    /** 돌고 있는 서비스에 보낸 일 */
+    private fun doWork(intent: Intent) {
+        when (intent.action) {
             ACTION_SEND -> CarCommand.fromId(intent.getStringExtra(EXTRA_CMD) ?: "")?.let {
                 PhoneCommands.send(this, it, CarButtons.SOURCE, null)
             }
@@ -73,24 +94,27 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
             ACTION_SAMSUNG_FALL -> fallFlow.sendSamsungFall()
             ACTION_SAMSUNG_CHECK -> fallFlow.samsungCheckIn()
         }
-        // 메모리가 모자라 죽으면 시스템이 다시 켜 준다 (#215). 전에는 NOT_STICKY라 한 번 죽으면 앱을 열 때까지 감지가 꺼져 있었다
-        return START_STICKY
     }
 
     override fun onDestroy() {
-        // 센서와 센서 스레드를 먼저 멈추고, 그다음 메인에 남은 일을 지운다
-        pipeline.stop()
-        fallFlow.release()
-        settings.unregister()
+        // 센서와 센서 스레드를 먼저 멈추고, 그다음 메인에 남은 일을 지운다. 감지를 시작하기 전에 끝났으면 만든 것이 없다
+        if (::pipeline.isInitialized) pipeline.stop()
+        if (::fallFlow.isInitialized) fallFlow.release()
+        if (::settings.isInitialized) settings.unregister()
         main.removeCallbacksAndMessages(null)
         wakeLock?.let { if (it.isHeld) it.release() }
+        val wasRunning = running
         running = false
         WatchState.detecting = false
-        WatchState.log("⏹ 감지 멈춤")
+        if (wasRunning) WatchState.log("⏹ 감지 멈춤")
         super.onDestroy()
     }
 
-    private fun start() {
+    /**
+     * 포그라운드로 올린다. 막히면 "눌러서 켜기" 알림을 남기고 이 요청 번호로 끈다(false).
+     * 시스템이 다시 켰을 때(START_STICKY) 앱이 백그라운드면 안드로이드 12+가 막을 수 있다. 앱을 열면 sync가 다시 켠다.
+     */
+    private fun enterForeground(startId: Int): Boolean {
         val notification = notifications.ongoing("낙상·제스처 감지 중")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -99,20 +123,30 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
                 startForeground(Notifications.ID_ONGOING, notification)
             }
         } catch (e: RuntimeException) {
-            // 시스템이 다시 켰을 때(START_STICKY) 앱이 백그라운드면 안드로이드 12+가 막을 수 있다.
-            // 그러면 "눌러서 켜기" 알림을 남기고 멈춘다 (앱을 열면 sync가 다시 켠다)
             Log.w(TAG, "포그라운드 시작이 막힘: ${e.message}")
             notifyPending(this)
-            stopSelf()
-            return
+            stopSelf(startId)
+            return false
         }
+        return true
+    }
+
+    /** 감지를 시작한다 (포그라운드로 올린 뒤). 처음이면 센서·낙상 흐름을 만든다 */
+    private fun startDetection() {
         PhoneLink.cancelNotification(this, Notifications.ID_PENDING)
+        if (!::pipeline.isInitialized) {
+            settings = DetectionSettings(this).also { it.register() }
+            fallFlow = FallFlow(this, notifications)
+            pipeline = DetectionPipeline(this, settings, fallFlow, this)
+        }
         if (pipeline.running) return
         holdCpu()
         pipeline.start()
         running = true
         WatchState.detecting = true
         WatchState.log("👂 낙상·제스처 감지 시작")
+        // 앱 프로세스가 새로 떴으면 로봇카 연결 상태를 모른다. 폰이 마지막으로 알려 준 것을 읽는다 (빛 신호, #242)
+        PhoneLink.loadStatus(this)
     }
 
     /**

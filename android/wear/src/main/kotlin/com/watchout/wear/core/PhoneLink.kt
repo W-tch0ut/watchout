@@ -34,7 +34,7 @@ import com.watchout.wear.MainActivity
  * 워치 ↔ 폰 연결 (Wear OS Data Layer). 규약은 [WatchLink].
  *
  * - 폰이 알려준 로봇카 연결 상태를 받아 화면에 보여준다. 감지 서비스([WatchOutService])는 로봇카 연결과 상관없이
- *   켜 둔다 (#215, [WatchOutService.sync]). 연결이 끊기면 빛 신호만 끈다.
+ *   켜 둔다 (#215, [WatchOutService.sync]). 연결이 끊기면 빛 신호만 끈다 (#242).
  * - 알아들은 명령을 폰에 보낸다([sendToPhone]). 낙상 의심은 닿았는지 확인하고 다시 보낸다([sendReliably]). 폰이 로봇카에 전달한다.
  * - 폰이 시작한 제스처 등록을 [RemoteRegistrar]에 넘기고, 내 제스처 목록을 폰에 올린다.
  * - 폰에서 보낸 "이리 와"·"멈춰"를 듣고 빛 신호를 켜고 끈다 ([WatchLink.MSG_BEACON], #125).
@@ -118,6 +118,19 @@ object PhoneLink {
                 items.release()
                 text?.let(::applyChat)
             }
+        loadStatus(app)
+        // 감지 서비스가 꺼져 있으면(백그라운드라 막혔거나 죽었으면) 화면이 열린 지금 켠다 (#215)
+        onMain { WatchOutService.sync(app) }
+        publishGestures(app)
+    }
+
+    /**
+     * 폰이 마지막으로 알려 준 로봇카 연결 상태를 Data Layer에서 읽어 반영한다.
+     * 앱 화면이 열릴 때와 감지 서비스가 켜질 때 부른다. 앱 프로세스가 새로 뜨면 [WatchState.connection]이
+     * "연결 안 됨"에서 시작하는데, 이걸 읽지 않으면 연결돼 있어도 "이리 와" 빛 신호를 켜지 않는다 (#242).
+     */
+    fun loadStatus(context: Context) {
+        val app = context.applicationContext
         val uri = Uri.Builder().scheme("wear").path(WatchLink.PATH_STATUS).build()
         Wearable.getDataClient(app).getDataItems(uri).addOnSuccessListener { items ->
             val last = items.lastOrNull()
@@ -125,9 +138,6 @@ object PhoneLink {
             items.release()
             text?.let { applyStatus(app, it) }
         }
-        // 감지 서비스가 꺼져 있으면(백그라운드라 막혔거나 죽었으면) 화면이 열린 지금 켠다 (#215)
-        onMain { WatchOutService.sync(app) }
-        publishGestures(app)
     }
 
     // ── 폰이 알려 준 것 반영 (바인더 스레드에서도 불린다) ──
@@ -147,8 +157,8 @@ object PhoneLink {
             WatchState.connectionMessage = status.message
             WatchState.carStatus = if (status.state == LinkState.CONNECTED) status.message else ""
             // 로봇카가 "이리 와"로 왔다가 멈추면 워치 빛 신호를 끈다 (#105).
-            // 폰이 로봇카 연결을 끊으면 로봇카가 빛을 찾으러 올 수 없으니 끈다 (#215)
-            if (status.state == LinkState.OFF) Beacon.stop(context) else Beacon.onCarState(context, status.carState)
+            // 폰이 로봇카 연결을 끊으면 바로, 끊긴 채 10초가 지나면 끈다. 로봇카가 빛을 찾으러 올 수 없다 (#215·#242)
+            Beacon.onCarLink(context, status.state, status.carState)
             if (before != WatchState.connection) {
                 WatchState.log(if (status.state == LinkState.OFF) "⏹ 로봇카 연결 끊김" else "🔗 ${status.carName} ${status.state.label}")
             }
@@ -279,8 +289,8 @@ class PhoneLinkListener : WearableListenerService() {
             }
             WatchLink.MSG_GESTURES_IMPORT -> PhoneLink.importGestures(applicationContext, text)
             // 폰(채팅·버튼)이 로봇카에 명령을 보냈다 (#125). 워치에서 보낼 때와 같은 규칙으로 빛을 켜고 끈다.
-            // 그래서 로봇카가 도착하면 끄기(#105, applyStatus → Beacon.onCarState)도 그대로 동작한다
-            WatchLink.MSG_BEACON -> WatchLink.parseBeaconNotice(text)?.let { Beacon.onCommandSent(applicationContext, it) }
+            // 그래서 로봇카가 도착하면 끄기(#105, applyStatus → Beacon.onCarLink)도 그대로 동작한다
+            WatchLink.MSG_BEACON -> WatchLink.parseBeaconNotice(text)?.let { Beacon.onPhoneCommand(applicationContext, it) }
             // 개발자 모드: 폰에서 누른 "갤럭시 낙상 알림 흉내" (#141)
             WatchLink.MSG_SAMSUNG_SIM -> WatchLink.parseSamsungSim(text)?.let { SamsungFallSim.start(applicationContext, it) }
         }
