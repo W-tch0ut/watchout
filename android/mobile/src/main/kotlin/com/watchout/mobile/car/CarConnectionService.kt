@@ -158,6 +158,8 @@ class CarConnectionService : Service(), CarLink.Listener {
         carOnline = null // 차가 붙여 둔 online(retained)이 곧 다시 온다
         setState(LinkState.CONNECTED, "연결됨")
         CarHub.log("🔗 ${car?.name} 연결")
+        // 앱의 🔊/🔇 설정을 다시 붙인다 (차·브로커를 다시 켜서 지난 값이 없어졌을 수 있다)
+        car?.let { c -> link?.sendRetained(CarProtocol.speakerTopic(c.id), CarProtocol.speaker(SpeakerPrefs.isOn(this, c.id))) }
     }
 
     override fun onDisconnected(reason: String) {
@@ -351,6 +353,27 @@ class CarConnectionService : Service(), CarLink.Listener {
             val c = service.car ?: return false
             if (CarHub.link.value.state != LinkState.CONNECTED) return false
             return service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
+        }
+
+        /** 앱 🔊/🔇: 로봇카 소리 안내를 켜고 끈다 (설정은 차마다 저장, 연결될 때마다 다시 붙임). 보냈으면 true */
+        fun setSpeaker(context: Context, on: Boolean): Boolean {
+            val service = instance ?: return false
+            val c = service.car ?: return false
+            SpeakerPrefs.set(context, c.id, on)
+            if (CarHub.link.value.state != LinkState.CONNECTED) return false
+            return service.link?.sendRetained(CarProtocol.speakerTopic(c.id), CarProtocol.speaker(on)) ?: false
+        }
+
+        /**
+         * 🛑 강제 정지: 명령 줄을 건너뛰어 바로 보내고(stop이라 [CarLink.send]가 급한 길로 보낸다),
+         * 팔에도 직접 멈춤을 보낸다. 로봇카로 보냈으면 true.
+         */
+        fun forwardEmergencyStop(json: String): Boolean {
+            val service = instance ?: return false
+            val c = service.car ?: return false
+            val sent = service.link?.send(CarProtocol.cmdTopic(c.id), json) ?: false
+            service.link?.send(CarProtocol.armCmdTopic(c.id), CarProtocol.ARM_STOP)
+            return sent
         }
 
         /** 워치가 보낸 명령을 로봇카로 */

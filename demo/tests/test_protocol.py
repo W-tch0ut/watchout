@@ -390,3 +390,29 @@ def test_guard_callback_keeps_the_thread_alive_and_reports():
     guarded(None, None, "stop")
     assert calls == ["bad", "stop"]
     assert [type(e) for e in errors] == [ValueError]
+
+
+def test_emergency_stop_is_still_a_stop():
+    """🛑 강제 정지는 stop + emergency. 모르는 차도 그냥 stop으로 멈춘다."""
+    cmd = protocol.parse_command(protocol.emergency_stop("button", 5))
+    assert cmd.cmd == "stop" and cmd.source == "button" and cmd.ts == 5
+    assert protocol.is_emergency_stop(cmd)
+    assert not protocol.is_emergency_stop(protocol.parse_command('{"cmd":"stop"}'))
+    assert not protocol.is_emergency_stop(
+        protocol.parse_command('{"cmd":"stop","emergency":"yes"}')
+    )
+    # 폰 CarProtocol.emergencyStop()이 만드는 모양 그대로
+    phone = '{"cmd":"stop","emergency":true,"source":"button","gesture":null,"ts":1}'
+    assert protocol.is_emergency_stop(protocol.parse_command(phone))
+
+
+def test_ping_topic_and_prefix():
+    assert protocol.ping_topic("wo-pi", "+") == "watchout/cars/wo-pi/ping/+"
+    assert protocol.ping_topic("wo-pi", "p1").startswith(protocol.ping_prefix("wo-pi"))
+
+
+def test_ping_interval():
+    # 폰 CarLink가 보내는 모양 그대로
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":1000}') == 1.0
+    for old in ('{"ts":1}', '{"every_ms":0}', '{"every_ms":"x"}', '{"every_ms":true}', "nope"):
+        assert protocol.parse_ping_every_s(old) is None
