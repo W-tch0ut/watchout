@@ -31,7 +31,8 @@ object PhoneCommands {
     fun send(context: Context, json: String, wireCmd: String?, logLine: String) {
         PhoneLink.sendToPhone(context, WatchLink.MSG_CMD, json)
         if (isMainThread()) WatchState.log(logLine) else onMain { WatchState.log(logLine) }
-        // "이리 와"면 화면을 깜빡여 로봇카가 나를 찾게 하고, 다른 명령이면 깜빡임을 끈다 (#102)
-        Beacon.onCommandSent(context, wireCmd)
+        // "이리 와"면 화면을 깜빡여 로봇카가 나를 찾게 하고, 다른 명령이면 깜빡임을 끈다 (#102).
+        // 로봇카에 연결돼 있지 않으면 명령은 보내되(폰이 전달할 수도 있다) 빛은 켜지 않는다 (#242)
+        Beacon.onWatchCommand(context, wireCmd)
     }
 }

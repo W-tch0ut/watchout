@@ -13,8 +13,11 @@ package "com.watchout.wear.core" {
         - pipeline: DetectionPipeline
         - fallFlow: FallFlow
         - wakeLock: WakeLock?
+        + onCreate(): Unit
         + onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
-        - start(): Unit
+        - doWork(intent: Intent): Unit
+        - enterForeground(startId: Int): Boolean
+        - startDetection(): Unit
         - holdCpu(): Unit
         + onFallSuspected(impactG: Float): Unit
         + onJolt(jolt: JoltDetector.Jolt): Unit
@@ -130,6 +133,7 @@ package "com.watchout.wear.core" {
         + sendReliably(context: Context, path: String, text: String, onResult: (Boolean) -> Unit): Unit
         + onAppOpened(context: Context): Unit
         + applyStatus(context: Context, json: String): Unit
+        + loadStatus(context: Context): Unit
         + applyChat(json: String): Unit
         + applyPetAvatar(bytes: ByteArray?): Unit
         + applyRole(context: Context, role: String): Unit
@@ -220,6 +224,15 @@ package "com.watchout.wear" {
 }
 
 package "com.watchout.gesture (:gesture)" {
+    class ServiceStartPlan <<object>> {
+        + decide(request: Request, shouldRun: Boolean, ready: Boolean): Step
+    }
+    note right of ServiceStartPlan
+      START(startForegroundService)은 켜 둘 때가 아니어도
+      먼저 startForeground → stopSelf(startId) (#242)
+      RESTART: 켜 둘 때만 포그라운드, 아니면 그냥 끔
+      WORK: 준비된 서비스만 처리
+    end note
     class CarProtocol <<object>> {
         + {static} command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String
         + {static} fallSuspected(ts: Long, impactG: Float, source: String): String
@@ -505,7 +518,9 @@ SamsungFallSim --> SamsungFallWatcher : 흉내 알림 (waitMs 5초)
 SamsungFallSim --> SamsungFallListener : act() 같은 길
 SamsungFallListener --> WatchOutService : 감지 즉시 samsungCheck()\n30초 무응답이면 samsungFall()
 PhoneLink --> WatchOutService : sync (로봇카 연결과 상관없이 낙상 감지, #215)
-PhoneLink --> Beacon : 로봇카 연결이 끊기면 빛 끄기
+PhoneLink --> Beacon : onCarLink: 로봇카 연결이 끊기면 빛 끄기 (#242)
+WatchOutService --> ServiceStartPlan : 요청마다 할 일 (포그라운드 먼저, #242)
+WatchOutService --> PhoneLink : loadStatus (감지 시작 때)
 PhoneLink --> WatchState
 RemoteRegistrar *-- GestureCapture
 RemoteRegistrar --> DtwMatcher
