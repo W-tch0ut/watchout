@@ -15,6 +15,7 @@
 """
 
 import json
+import os
 import queue
 import re
 import socket
@@ -39,11 +40,13 @@ BIG_FILE = 50 * 1024 * 1024  # 이보다 큰 파일은 백업에서 뺌 (50MB)
 KEY_FILE = Path.home() / ".ssh" / "id_ed25519"  # 비밀번호 없이 들어가는 열쇠 (있으면 먼저 시도)
 PIS = [  # (화면 이름, 사용자, 기본 주소, 주의 문구)
     # backup = 백업할 Pi 폴더(집 폴더 기준), stop_own = 끄기 전에 내 파이썬 프로그램을 '정중히' 멈출지
+    # 주소 고르는 순서: 화면에서 저장한 값(data/pi_hosts.json) → 환경변수 → 기기 이름(.local) (#219)
+    #   IP 를 코드에 적지 않는다: 공유기·보드가 바뀌면 다른 기계(예: 차)를 가리키게 된다
     {
         "id": "wi",
         "name": "보관용 Pi (wi)",
         "user": "wi",
-        "host": "192.168.0.88",
+        "host": os.environ.get("MOBILE_ARM_WI_HOST", "wi.local"),
         "warn": "",
         "backup": ["mobile_arm/data"],
         "stop_own": True,
@@ -52,7 +55,7 @@ PIS = [  # (화면 이름, 사용자, 기본 주소, 주의 문구)
         "id": "wo-pi",
         "name": "차 Pi (wo-pi)",
         "user": "wo",
-        "host": "wo-pi.local",
+        "host": os.environ.get("MOBILE_ARM_CAR_HOST", "wo-pi.local"),
         "backup": ["shared/mobile_arm/data"],
         "stop_own": False,  # 팀 공용 → 남의 프로그램은 건드리지 않음
         "warn": "팀이 같이 쓰는 차 Pi 입니다.\n"

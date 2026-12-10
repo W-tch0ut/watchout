@@ -11,10 +11,13 @@ ArmStudio 앱 없이 파이썬 코드가 USB 로 팔을 직접 움직인다. 같
 | `arm_port.py` | 팔 포트를 안전하게 고름. 자동차 보드(`/dev/rrc`)·라이다는 거부 |
 | `arm_ik.py` | **좌표 → 관절 계산** (역기구학). 닿지 않는 곳(너무 멂·바닥 아래·뒤쪽)은 거부 |
 | `arm_skills.py` | 팔 기술: `pick_at(좌표)` · `handover()`(당기면 놓기) · `carry` · `fold`. **움직이는 도중에도 안전 확인** |
-| `mission_fetch.py` | 임무 순서표: 물체 찾기 → 다가가기 → 집기 → 사람 찾기 → 다가가기 → 건네기 → 물러나기 → 접기 |
-| `car_link.py` | 차 연결 창구: `FakeCar`(가상) · `Ros2Car`(실제 차, ROS2). 끝나면 꼭 0 속도 |
+| `arm_service.py` · `scripts/30_arm_service.py` | **지금 차에서 쓰는 팔 서비스** (#123). `arm/cmd` 를 듣고 단계별(잡기 · 건네기 등)로 움직임 |
 | `ros_common.py` | ROS2 켜기 · 끄기 공용 (깊이 카메라 · 차 연결이 같이 씀) |
-| `grab_service.py` | 폰의 **grab(집어 와)** 명령 받기 → 임무 실행 → 진행 · 결과 알림 (#82 노드가 넘겨 줌) |
+| `legacy/` | **예전 방식(#92 초안, 팔이 혼자 찾기~건네기)** 모음 — 운영에서 안 씀, 가상 시험 · 점검용 (#219). 아래 4줄 |
+| `legacy/mission_fetch.py` | 임무 순서표: 물체 찾기 → 다가가기 → 집기 → 사람 찾기 → 다가가기 → 건네기 → 물러나기 → 접기 |
+| `legacy/car_link.py` | 차 연결 창구: `FakeCar`(가상) · `Ros2Car`(실제 차, ROS2). 끝나면 꼭 0 속도 |
+| `legacy/grab_service.py` | 옛 **grab(집어 와)** 받기 → 임무 실행. MQTT 는 가상 시험 전용 토픽(`arm_sim/…`)만 씀 |
+| `legacy/11·17·21_*.py` | 옛 임무(가상) · 차 점검(`--nudge`) · 옛 grab 서비스(가상) |
 | `sim_world.py` | 가상 세계 (실물 없이 임무 전체 시험) |
 | `vision/locate.py` | 화면 속 상자 → 차 기준 위치 (m). `DepthLocator` = 깊이 카메라의 잰 거리로 계산 |
 | `vision/depth_camera.py` | 차량 깊이 카메라(HP60C)를 ROS2 로 **받기만** (차 프로그램과 안 부딪힘) |
@@ -42,11 +45,11 @@ ArmStudio 앱 없이 파이썬 코드가 USB 로 팔을 직접 움직인다. 같
     .venv\Scripts\python scripts\06_camera_detect.py            # 카메라로 사람·물체 인식 (q 로 끝)
     .venv\Scripts\python scripts\07_collect_images.py my_cup    # 학습 사진 모으기 (Space 저장)
     .venv\Scripts\python scripts\10_measure_range.py            # 이 팔의 관절 범위 재기 (모터에 안 씀)
-    .venv\Scripts\python scripts\11_fetch_mission.py --sim      # 찾아서 사람에게 건네기 (가상 세계)
+    .venv\Scripts\python legacy\11_fetch_mission.py --sim      # 찾아서 사람에게 건네기 (가상 세계)
     .venv\Scripts\python scripts\13_train.py --check            # 내 물체 학습 준비 확인 (뺀 --check = 학습)
     .venv\Scripts\python scripts\14_export_for_hailo.py         # 내 모델 → Hailo 변환 준비
     .venv\Scripts\python scripts\16_grip_cam_calib.py cup COM5  # 손목 카메라 보정 (한 번, 팔이 차 위에서)
-    .venv\Scripts\python scripts\11_fetch_mission.py --sim --bias 0.04 -0.03   # 위치 오차를 손목 카메라가 고치나 (가상)
+    .venv\Scripts\python legacy\11_fetch_mission.py --sim --bias 0.04 -0.03   # 위치 오차를 손목 카메라가 고치나 (가상)
 
 Pi 에서는 포트를 안 적어도 된다: 팔 보드 **일련번호**로 자동으로 찾는다 (`arm_port.ARM_SERIAL`).
 
@@ -194,12 +197,16 @@ Hailo 칩은 기본적으로 **한 프로그램만** 잡을 수 있다. 두 번�
   우리는 0.067초마다 보내므로 감시 프로그램에 걸리지 않음
 - 임무는 '멈췄다' 확인을 최대 5초 기다리고, 없으면 집지 않고 다시 다가가기부터
 
-**점검 (`17_car_check.py`)**
+**점검 (`legacy/17_car_check.py`)**
 
-    python scripts/17_car_check.py --watch           # 읽기만: odom · IMU 숫자와 '멈췄나' (1초마다)
-    python scripts/17_car_check.py --nudge 0.10      # 앞으로 10cm (확인 후). 뒤로는 -0.10
+    python legacy/17_car_check.py --watch           # 읽기만: odom · IMU 숫자와 '멈췄나' (1초마다)
+    python legacy/17_car_check.py --nudge 0.10      # 앞으로 10cm (확인 후). 뒤로는 -0.10
 
 `--watch` 로 차를 가만히 둘 때 · 손으로 밀 때 숫자를 보고 `config.py` 의 `IMU_QUIET_GYRO` · `IMU_QUIET_ACC_STD` 를 정한다.
+
+⚠ `--nudge`(direct 모드)는 **점검 도구**다: 차 노드의 장애물 멈춤(StopPolicy)을 거치지 않고 `controller/cmd_vel` 로 직접 보낸다.
+다른 프로그램이 있는지는 **출발 직전에 한 번만** 본다 → `--nudge` 가 끝날 때까지 차 노드(`car.watchout_car_node`)를
+끈 채로 두고, 앞뒤 50cm 를 비운다 (#219). 운영 중 팔이 차를 움직일 때는 차 노드에 `move`·`turn`·`strafe` 를 부탁한다(#122).
 
 **#82 요청 메시지 = 팀 형식(#34, 팀 리포 `CLAUDE.md` "명령 메시지 형식")** — 새 형식을 만들지 않는다
 
@@ -216,7 +223,7 @@ Hailo 칩은 기본적으로 **한 프로그램만** 잡을 수 있다. 두 번�
 - `MOBILE_ARM_CAR_MODE=request` 로 켠다. MQTT 아이디 · 비밀번호를 걸면 `MOBILE_ARM_MQTT_USER` · `MOBILE_ARM_MQTT_PASS`
   (환경변수 · `.env` 로만, 코드에 쓰지 않기)
 
-## 폰의 grab 명령 받기 (`grab_service.py`, `21_grab_service.py`)
+## (옛) 폰의 grab 명령 받기 (`legacy/grab_service.py`, `legacy/21_grab_service.py`)
 
     폰 ──{"cmd":"grab","target":"cup"}──▶ #82 노드 ──arm/cmd──▶ 팔: 찾기 → 다가가기 → 집기 → 사람 찾기 → 건네기
     폰 ◀────────────── #82 노드 ◀──arm/status── 진행(working, 단계 이름) · 결과(done)
@@ -236,8 +243,12 @@ Hailo 칩은 기본적으로 **한 프로그램만** 잡을 수 있다. 두 번�
   `medicine` · `glasses` 는 아직 모름 → 바로 "학습 필요" 로 답함. 내 모델에 같은 이름으로 학습하면 자동으로 됨
 - 한 번에 grab 하나만. 하는 중에 온 grab 은 거절
 
-    python scripts/21_grab_service.py --sim            # 가상 세계 + 키보드로 명령 (grab cup / stop / q)
-    python scripts/21_grab_service.py --sim --mqtt     # 가상 세계 + 진짜 MQTT (차 Pi 에서 #82 연결 시험)
+    python legacy/21_grab_service.py --sim            # 가상 세계 + 키보드로 명령 (grab cup / stop / q)
+    python legacy/21_grab_service.py --sim --mqtt     # 가상 세계 + 진짜 MQTT (가상 시험 전용 토픽 arm_sim/cmd · arm_sim/status)
+
+- `--mqtt` 는 진짜 `arm/cmd`·`arm/status` 를 **쓰지 않는다** (#219). 그 토픽은 팔 서비스(30) 것이고 차 노드가 듣는다.
+  전에는 같은 토픽을 써서 30 과 같이 켜면 명령 하나에 답이 둘(가짜 결과 포함) → 차 노드가 엉뚱하게 잠기거나 풀릴 수 있었다.
+  시험할 때는 `arm_sim/cmd` 로 보내고 `arm_sim/status` 를 본다 (차 노드는 이 토픽을 듣지 않음)
 
 ## 내 물체 학습 (YOLO11s)
 

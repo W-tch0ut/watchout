@@ -1,8 +1,8 @@
 """임무 실행: 물체를 찾아 집어서 사람에게 건네기
 
-    python scripts/11_fetch_mission.py --sim                      가상 세계 (가짜 팔 + 가짜 차 + 가상 물체 · 사람)
-    python scripts/11_fetch_mission.py --sim --obj 1.5 -0.8       물체 위치를 바꿔서 (방 기준 m)
-    python scripts/11_fetch_mission.py --sim --seed 3             흔들림을 다르게
+    python legacy/11_fetch_mission.py --sim                      가상 세계 (가짜 팔 + 가짜 차 + 가상 물체 · 사람)
+    python legacy/11_fetch_mission.py --sim --obj 1.5 -0.8       물체 위치를 바꿔서 (방 기준 m)
+    python legacy/11_fetch_mission.py --sim --seed 3             흔들림을 다르게
 
 실물(팔 + 카메라 + 자동차) 실행은 아래가 다 준비되면 연다:
   ① 고정 자세 (04_teach_poses.py)  ② 깊이 카메라 위치 실측(config) + 손목 카메라 보정 (16_grip_cam_calib.py)

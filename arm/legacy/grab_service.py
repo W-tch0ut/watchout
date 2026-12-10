@@ -17,6 +17,7 @@ import threading
 import time
 
 import config
+from config import camera_names  # noqa: F401  (예전에 여기서 가져가던 코드를 위해 이름을 남김)
 
 KO_NAMES = {
     "phone": "휴대폰",
@@ -25,16 +26,6 @@ KO_NAMES = {
     "glasses": "안경",
     "cup": "컵",
 }  # 팀 protocol.py 와 같음
-
-
-def camera_names(target):
-    """팀 target 이름 → 카메라가 아는 이름 목록. 모르면 빈 목록"""
-    names = list(config.GRAB_TARGETS.get(target, []))
-    if (
-        target in config.TARGET_CLASSES and target not in names
-    ):  # 내 모델에 같은 이름으로 학습했으면
-        names.append(target)
-    return names
 
 
 def _ko(target):
@@ -149,12 +140,17 @@ class GrabService:
 
 
 class MqttGrabLink:
-    """GrabService 를 MQTT 에 연결: ARM_CMD_TOPIC 을 듣고, ARM_STATUS_TOPIC 으로 보냄 (차 Pi 컨테이너의 paho-mqtt)"""
+    """GrabService 를 MQTT 에 연결 (차 Pi 컨테이너의 paho-mqtt).
+
+    가상 시험 전용 토픽(ARM_SIM_CMD_TOPIC 을 듣고 ARM_SIM_STATUS_TOPIC 으로 보냄)만 쓴다 (#219).
+    진짜 arm/cmd·arm/status 는 팔 서비스(30) 것이라, 같이 켜면 가짜 결과가 차 노드를 헷갈리게 한다."""
 
     def __init__(self, log=print):
         import paho.mqtt.client as mqtt
 
         self.log = log
+        self.cmd_topic = config.ARM_SIM_CMD_TOPIC  # 진짜 팔 토픽과 겹치지 않게
+        self.status_topic = config.ARM_SIM_STATUS_TOPIC
         self.service = None
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="mobile_arm_grab")
         from mqtt_login import use_mqtt_login
@@ -162,11 +158,11 @@ class MqttGrabLink:
         use_mqtt_login(self.client)  # 브로커에 비밀번호를 걸었으면 (환경변수에서만 읽음, #135)
         self.client.on_message = self._on_message
         self.client.connect(config.CAR_MQTT_HOST, config.CAR_MQTT_PORT, keepalive=30)
-        self.client.subscribe(config.ARM_CMD_TOPIC, qos=1)
+        self.client.subscribe(self.cmd_topic, qos=1)
         self.client.loop_start()
 
     def publish(self, msg):
-        self.client.publish(config.ARM_STATUS_TOPIC, json.dumps(msg, ensure_ascii=False), qos=1)
+        self.client.publish(self.status_topic, json.dumps(msg, ensure_ascii=False), qos=1)
 
     def _on_message(self, client, userdata, msg):
         try:

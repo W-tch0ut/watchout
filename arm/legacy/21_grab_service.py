@@ -1,15 +1,16 @@
 """grab 명령 받기 서비스 — 폰이 "컵 가져와" 하면 팔이 찾아서 집어 건네고, 진행 · 결과를 알린다.
 
-    python scripts/21_grab_service.py --sim               가상 세계 + 키보드로 명령 (폰 대신)
-    python scripts/21_grab_service.py --sim --mqtt        가상 세계 + 진짜 MQTT 로 명령 받기 (차 Pi, #82 연결 시험)
-    python scripts/21_grab_service.py --sim --obj-name "cell phone"   가상 물체를 휴대폰으로
+    python legacy/21_grab_service.py --sim               가상 세계 + 키보드로 명령 (폰 대신)
+    python legacy/21_grab_service.py --sim --mqtt        가상 세계 + 진짜 MQTT 로 명령 받기 (가상 시험 전용 토픽 arm_sim/cmd)
+    python legacy/21_grab_service.py --sim --obj-name "cell phone"   가상 물체를 휴대폰으로
 
 키보드 명령 (--sim): grab cup · grab phone · grab medicine · stop · reset(건넨 물체를 바닥에 되돌림) · q(끝)
 한 번 건네면 가상 물체는 사람 손에 있어서 바닥에 없다 → 다시 해 보려면 reset
 ⚠ 가상 세계 시험 전용. 실제 차의 팔은 팔 서비스(scripts/30_arm_service.py, #123)가 맡는다:
    가져오기는 차가 1·2·4단계, 팔 서비스가 3 잡기 · 5 건네기 (CLAUDE.md "팔 서비스").
-   이 21 은 찾기부터 건네기까지 혼자 다 하는 예전 방식(#92 초안)이라 30 과 같은 arm/cmd 토픽 · 팔 보드를 쓴다
-   → 차에서 --mqtt 로 30 과 함께 켜지 않는다. 팔 서비스 흐름의 가상 시험은 arm/sim_arm_actions.py.
+   이 21 은 찾기부터 건네기까지 혼자 다 하는 예전 방식(#92 초안)이다. --mqtt 는 진짜 arm/cmd 가 아니라
+   가상 시험 전용 토픽(arm_sim/cmd · arm_sim/status)만 써서 30 과 같이 켜도 섞이지 않는다 (#219).
+   팔 서비스 흐름의 가상 시험은 arm/sim_arm_actions.py.
 """
 
 import argparse
@@ -95,12 +96,9 @@ link = None
 if args.mqtt:
     from grab_service import MqttGrabLink
 
-    print(
-        "⚠ 팔 서비스(30_arm_service.py)가 켜져 있으면 같은 arm/cmd 명령을 둘이 받아요 → 30을 끄고 시험"
-    )
-
     link = MqttGrabLink()
     publish = link.publish
+    print(f"ℹ 가상 시험 전용 토픽만 써요 (팔 서비스 30 과 안 섞임): {link.cmd_topic}")
 else:
     publish = explain  # 키보드 모드: 폰 대신 화면에 표시 + 실패 이유 설명
 service = GrabService(publish=publish, make_mission=make_mission)
@@ -111,7 +109,7 @@ print(f"가상 물체: '{args.obj_name}' {args.obj} (방 기준 m)")
 print(f"팀 이름 → 카메라 이름: {config.GRAB_TARGETS}")
 try:
     if args.mqtt:
-        print(f"MQTT 로 명령 기다리는 중: {config.ARM_CMD_TOPIC}  (Ctrl+C 로 끝)")
+        print(f"MQTT 로 명령 기다리는 중: {link.cmd_topic}  (Ctrl+C 로 끝)")
         while True:
             time.sleep(0.5)  # 명령은 MQTT 가 뒤에서 받아 처리
     else:

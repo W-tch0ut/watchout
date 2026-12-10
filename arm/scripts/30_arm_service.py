@@ -24,7 +24,7 @@ from arm_port import arm_port  # noqa: E402
 from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_speeds, twist_goal  # noqa: E402
 from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
-from grab_service import camera_names  # noqa: E402
+from config import camera_names  # noqa: E402  (옛 grab_service.py 에 기대지 않음, #219)
 from mqtt_login import connect_failed, login_refused, mqtt_login, use_mqtt_login  # noqa: E402
 from soarm import Robot, RobotError  # noqa: E402
 from soarm.robot import deg_to_pos  # noqa: E402
