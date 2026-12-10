@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 import config
-from arm_ik import check_reach, plan_reach
+from arm_ik import TICKS_PER_DEG, check_reach, plan_reach
 from soarm import RobotError
 
 OPEN, CLOSE = 70, 0  # 그리퍼 % (0 = 닫힘). CLOSE 는 '끝까지 닫으려 함' → 물체에 막혀 멈춤
@@ -170,8 +170,7 @@ class ArmSkills:
             pos = self.bot.positions()
             err = (
                 max(abs(pos[s] - g) for s, g in goals.items() if pos.get(s) is not None)
-                * 360
-                / 4095
+                / TICKS_PER_DEG
             )
             if err <= ARRIVE_DEG:
                 break
@@ -348,7 +347,7 @@ class ArmSkills:
         """지금 접힌 자세인가 (차가 출발해도 되는가)"""
         goals, pos = fold_goals(self.bot), self.bot.positions()
         return all(
-            abs(pos[s] - g) * 360 / 4096 <= tol_deg for s, g in goals.items() if s in (2, 3, 4)
+            abs(pos[s] - g) / TICKS_PER_DEG <= tol_deg for s, g in goals.items() if s in (2, 3, 4)
         )
 
     def look(self):

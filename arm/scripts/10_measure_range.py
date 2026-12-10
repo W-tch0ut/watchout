@@ -56,7 +56,7 @@ try:
             lo[sid] = min(lo.get(sid, p), p)
             hi[sid] = max(hi.get(sid, p), p)
         line = "  ".join(
-            f"{sid}:{(hi[sid] - lo[sid]) * 360 / 4095:5.0f}°" for sid in NAMES if sid in lo
+            f"{sid}:{(hi[sid] - lo[sid]) * 360 / 4096:5.0f}°" for sid in NAMES if sid in lo
         )
         print(f"\r움직인 폭  {line}   ", end="", flush=True)
         time.sleep(0.05)
@@ -80,7 +80,7 @@ for sid, name in NAMES.items():
     if sid in seam:
         problems.append(f"{name}: 0/4095 경계를 넘음 → 강사 확인 후 calibrate 필요")
     elif span < MIN_SPAN:
-        problems.append(f"{name}: {span * 360 / 4095:.0f}° 만 움직임 (끝에서 끝까지 다시)")
+        problems.append(f"{name}: {span * 360 / 4096:.0f}° 만 움직임 (끝에서 끝까지 다시)")
     else:
         joints[str(sid)] = {"min": lo[sid] + MARGIN, "max": hi[sid] - MARGIN}
 joints["5"] = {"min": 0, "max": 4095}  # 손목 비틀기는 한 바퀴 전체

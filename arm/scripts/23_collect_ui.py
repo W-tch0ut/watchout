@@ -27,15 +27,12 @@ from vision.camera import Camera  # noqa: E402
 from vision.imgio import load_image, save_image  # noqa: E402
 
 IMG_DIR = config.DATASET_DIR / "images"
-OBJECTS = [
+DEFAULT_OBJECTS = [
     ("cup", "컵"),
     ("phone", "휴대폰"),
     ("remote", "리모컨"),
     ("glasses", "안경 케이스"),
 ]  # (폴더 이름, 보이는 이름)
-
-
-DEFAULT_OBJECTS = OBJECTS
 # 물체가 아닌 '사진 묶음' 폴더 — classes.txt 에는 절대 넣지 않음 (이름표 화면에서 상자 · 물체 없음으로 처리)
 #   background: 우리 물체가 하나도 없는 사진 (빈 바닥 · 공 · 파이 · 상자 · 전선 · 팔/차 몸체) → 이름표 '∅ 물체 없음'
 #   mixed     : 물체 2~3개를 함께 · 겹치게 (+ 모르는 물건 옆에) → 이름표에서 물체마다 상자
@@ -56,7 +53,6 @@ def _load_objects():
     ] + PHOTO_GROUPS  # 기본 4개 순서 유지 + 새 물체 + 사진 묶음
 
 
-OBJECTS = _load_objects()
 VIEW_H = 600  # 화면에 보이는 카메라 높이 (픽셀)
 
 
@@ -81,7 +77,9 @@ class CollectApp:
         norm = ("맑은 고딕", 11)
 
         tk.Label(side, text="① 찍을 물체 고르기", font=big).pack(anchor="w")
-        self.obj = tk.StringVar(value=OBJECTS[0][0])
+        # 물체 목록은 이 화면이 들고 있다 (전역 변수 X, #219). 물체를 추가하면 build_objects 가 다시 읽음
+        self.objects = _load_objects()
+        self.obj = tk.StringVar(value=self.objects[0][0])
         self.obj_frame = tk.Frame(side)  # 물체 버튼들 (물체가 늘면 다시 그림)
         self.obj_frame.pack(anchor="w")
         self.obj_buttons = {}
@@ -166,12 +164,11 @@ class CollectApp:
     # ── 물체 버튼 · 물체 추가 ──
     def build_objects(self):
         """물체 버튼을 (다시) 그림 + 숫자키 1~9 연결"""
-        global OBJECTS
-        OBJECTS = _load_objects()
+        self.objects = _load_objects()
         for b, _ in self.obj_buttons.values():
             b.destroy()
         self.obj_buttons = {}
-        for i, (key, label) in enumerate(OBJECTS, 1):
+        for i, (key, label) in enumerate(self.objects, 1):
             b = tk.Radiobutton(
                 self.obj_frame,
                 variable=self.obj,
@@ -185,8 +182,10 @@ class CollectApp:
             )
             b.pack(anchor="w", pady=1)
             self.obj_buttons[key] = (b, f"{i}. {label}" if i <= 9 else f"   {label}")
-        for i, (key, _) in enumerate(OBJECTS[:9], 1):
+        for i, (key, _) in enumerate(self.objects[:9], 1):
             self.root.bind(str(i), lambda e, k=key: (self.obj.set(k), self.refresh_counts()))
+        for i in range(len(self.objects) + 1, 10):
+            self.root.unbind(str(i))  # 물체가 줄었으면 남는 숫자키는 아무것도 안 고르게
         self.refresh_counts()
 
     def add_object(self):
