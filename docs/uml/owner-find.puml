@@ -1,4 +1,5 @@
 ' 가져오기 4단계: 물건을 든 채로 워치 빛 신호를 찾아 주인에게 다가가기 (car/owner_find.py, #136)
+' 이리 와(car/owner_call.py, #208)도 같은 순서를 쓴다 (rest_pose="fold")
 ' "다음에 무엇을 할지"만 정한다. 빛 찾기는 성완님 arm/vision/beacon.py find_beacon, 볼 곳 순서는 plan_moves.
 @startuml owner-find-classes
 skinparam classAttributeIconSize 0
@@ -19,7 +20,8 @@ class OwnerFindConfig <<data>> {
     + settle_s: float
     + observe_s: float
     + min_turn_deg: float
-    + fallback_to_person: bool
+    + fallback_to_person: bool = True
+    + rest_pose: str = "carry"
     + max_run_s: float
     + max_rechecks: int
     + views(): list[View]
@@ -98,18 +100,18 @@ repeat
           break
         endif
       repeat while (다시 보기)
-    :팔 carry (35cm 안) (3번째도 어긋났으면 그만큼 돌고);
+    :팔 rest_pose (가져오기 carry·이리 와 fold) (3번째도 어긋났으면 그만큼 돌고);
     :차 노드 approach (정면의 사람 앞 0.50m);
     :beacon (주인 앞 도착);
     stop
   endif
 repeat while (아직 볼 곳이 남음?) is (다음 곳)
-if (fallback_to_person?) then (예)
-  :팔 carry → 가장 가까운 사람에게 approach;
+if (fallback_to_person? (이리 와는 끔, 2026-12-10)) then (예)
+  :팔 rest_pose → 가장 가까운 사람에게 approach;
   :nearest_person (주인이 아닐 수 있음);
 else
-  :not_found;
+  :not_found (아무에게도 가지 않고 알림);
 endif
-:팔은 carry로 둔다 (물건을 들고 있음);
+:팔은 rest_pose로 둔다 (가져오기는 물건을 들고 있어 carry);
 stop
 @enduml

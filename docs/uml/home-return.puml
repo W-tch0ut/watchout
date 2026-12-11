@@ -89,6 +89,7 @@ class HomeTracker {
     + heading_anchored: bool
     + dock_marker: Pose
     + advance(linear_mps: float, side_mps: float, angular_radps: float, dt: float, yaw_rate: float | None): None
+    - _near_dock(): bool
     + observe(sighting: MarkerSighting): None
     + pose_from_marker(sighting: MarkerSighting): Pose
     + position_from_marker(sighting: MarkerSighting, theta: float): Pose
@@ -96,6 +97,10 @@ class HomeTracker {
     + relocalize(): None
     + reanchor_heading(): None
 }
+note bottom of HomeTracker
+  docked: 주차 자리에서 5cm · 15° 안이면 그대로 (2026-12-09).
+  한 번 벗어나면 돌아와도 False, 주차(set_docked)로만 다시 True.
+end note
 
 class HomeConfig <<data>> {
     + entry_m: float

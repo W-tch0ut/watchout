@@ -19,6 +19,11 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 - 팔이 잡는 동안(arm/status working): 팔의 move·turn·strafe 부탁만 받는다
   (car/arm_handoff.py, #122).
   명령에 id가 있으면 끝났을 때 status에 같은 id를 넣는다.
+- 사람에게 다가가기 ("이리 와", approach target user): 먼저 팔을 들고 둘러보며 워치·폰 빛을 찾아
+  그쪽으로 돈다 (car/owner_call.py, #208). 빛을 못 찾으면 아무에게도 가지 않고 알린다.
+  그다음 팔을 접고, 사람 찾기 칩(헤일로)으로 차 카메라에 보이는 정면 사람을 계속 보며
+  사람 앞 0.5m까지 간다 (car/approach_policy.py PersonApproach).
+  --no-owner-call이면 빛을 찾지 않고 바로 다가간다. 칩을 못 열면 예전처럼 앞으로 몇 초만 간다.
 - 물건 앞에 가기 (#169): approach + target "object" + x_cm·y_cm(차 중심 기준 물건 위치)를 받으면
   그 위치를 /odom으로 기억하며 다가가 팔이 잡을 자리에 선다 (car/object_memory.py,
   car/object_approach.py). 물건보다 10cm 넘게 가까운 것만 장애물로 본다.
@@ -53,6 +58,8 @@ import signal
 import socket
 import threading
 import time
+import uuid
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -61,10 +68,20 @@ import rclpy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
+from std_msgs.msg import Bool
 
+from arm.vision.beacon import BeaconConfig, find_beacon
+from car.approach_policy import (
+    CAR_NODE_LINEAR_MPS,
+    ApproachConfig,
+    ApproachState,
+    OwnerLockSelector,
+    PersonApproach,
+)
+from car.approach_policy import finish_status as person_finish_status
 from car.arm_handoff import ARM_SOURCE, ArmHandoff, Gate, gate_message
 from car.auto_home import DEFAULT_DELAY_S, AutoHome, departure_message
 from car.camera_switch import CameraSwitch
@@ -86,6 +103,7 @@ from car.depth_obstacle_node import (
 )
 from car.dispatch_recorder import FRAME_INTERVAL_S, ClipOutcome, DispatchRecorder
 from car.drive_guard import DriveGuard
+from car.fall_approach import ARM_UP_MAX_OBSTACLE_HEIGHT_M
 from car.fall_check import (
     DemoJudge,
     FallCheckSteps,
@@ -94,6 +112,7 @@ from car.fall_check import (
     encode_small_jpeg,
 )
 from car.fall_check import run_fall_check as run_check
+from car.front_solid import FrontSolid, front_solid
 from car.gyro_yaw import GyroYaw
 from car.home_marker import (
     DEFAULT_MARKER_ID,
@@ -130,6 +149,20 @@ from car.motion import (
 )
 from car.object_approach import ObjectApproach, ObjectApproachConfig, finish_status
 from car.object_memory import OdomPose, RememberedObject, parse_object_goal, yaw_from_quaternion
+from car.owner_approach import DEFAULT_CLOSE_ARRIVE_M, OwnerApproach, OwnerApproachState, Sighting
+from car.owner_approach import finish_status as owner_approach_status
+from car.owner_call import (
+    ARM_FIRST_REPLY_S,
+    WRIST_HFOV_DEG,
+    OwnerCallPorts,
+    call_config,
+    run_owner_call,
+)
+from car.owner_call import finish_message as owner_finish_message
+from car.owner_find import OwnerFind
+from car.owner_view import BeaconMark, draw_owner_view
+from car.person_detector import DEFAULT_MODEL_PATH, HailoPersonDetector
+from car.person_target import PersonTarget, make_targets
 from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
 from cloud.video_service import VideoService
@@ -141,6 +174,9 @@ COLOR_INFO_TOPIC = f"{CAMERA_NS}/rgb0/camera_info"
 ODOM_TOPIC = "/odom"  # nav_msgs/Odometry, 바퀴 + 자이로 (ekf, 약 68Hz)
 WRIST_TOPIC = "/arm/wrist_cam/image/compressed"  # arm/scripts/30_arm_service.py와 같다
 DEFAULT_CLIP_DIR = "/tmp/watchout_clips"  # 출동 영상 작업·보낼 칸 (#199)
+# 차가 집(주차 자리)에 있는지 차 안에 알린다 (#208). 주인 찾기는 집이면 앞만 본다.
+# 늦게 붙은 프로그램도 받게 마지막 값을 남겨 둔다 (TRANSIENT_LOCAL)
+HOME_DOCKED_TOPIC = "/watchout/home_docked"
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
@@ -159,6 +195,22 @@ DEFAULT_LENS_X_M = 0.09
 # 차 중심 → 팔 받침 축. 받침 축은 차 중심 뒤 3cm (#136 floor_map 실물 보정).
 DEFAULT_ARM_BASE_X_M = -0.03
 OBJECT_TARGET = "object"  # approach의 target: 사람(user) 대신 바닥 물건 (#169)
+USER_TARGET = "user"
+# 이리 와: 빛으로 주인 쪽을 보고 선 뒤라, 사람을 놓쳐도 이만큼은 곧장 간다 (0.5m/s면 2m)
+PERSON_KEEP_GOING_S = 4.0
+# 칩의 첫 장은 약 0.5초 걸려서 열 때 미리 한 번 돌려 둔다
+WARMUP_FRAME = np.zeros((480, 640, 3), dtype=np.uint8)
+# 이리 와 빛 찾기 (#208): 시험 도구 owner_run.py와 같은 값 (2026-12-07~08 실물)
+BEACON_CFG = BeaconConfig(ring_allow=10_000, max_cells=300)
+WRIST_BUFFER_FRAMES = 80  # 손목 사진 약 9장/초 → 8초 남짓 (한 곳에서 최대 3.6초 본다)
+OWNER_POLL_S = 0.05
+OWNER_SOURCE = "owner"  # 빛 찾기 중 차 노드가 스스로 하는 회전
+OWNER_ARM_OK = "pose_ok"  # 팔 pose·pan·tilt 성공 답 (arm/arm_service.py)
+# 빛 찾기 화면 (car/owner_view.py): 상황판 "주인 찾기" 칸이 보는 토픽. 보는 사람이 있을 때만 그린다
+OWNER_VIEW_TOPIC = "/watchout/owner_view/image"
+OWNER_VIEW_PERIOD_S = 0.2
+OWNER_VEL_MAX_AGE_S = 0.3  # 팔 든 채 다가가기 속도가 이보다 오래되면 0을 보낸다
+BEACON_MARK_HOLD_S = 3.0  # 찾은 빛 원을 이만큼 화면에 남긴다
 GO_HOME = protocol.Command(cmd="go_home", source="", gesture=None, ts=0)
 
 
@@ -225,6 +277,17 @@ class WatchOutCarNode(Node):
                 camera_height_m=args.camera_height_m, camera_pitch_deg=args.camera_pitch_deg
             )
         )
+        # 이리 와에서 팔을 든 채 다가가는 동안만 쓴다: 팔 꼭대기가 약 48cm라 55cm까지 본다
+        self._arm_up_sensor = DepthObstacleSensor(
+            DepthObstacleConfig(
+                camera_height_m=args.camera_height_m,
+                camera_pitch_deg=args.camera_pitch_deg,
+                max_obstacle_height_m=ARM_UP_MAX_OBSTACLE_HEIGHT_M,
+            )
+        )
+        # 팔 든 채 다가가기(빛 찾기 스레드)가 정한 속도 (앞, 옆, 회전)와 정한 시각. 아니면 None
+        self._owner_vel: tuple[float, float, float] | None = None
+        self._owner_vel_at = 0.0
         self._driver = CarDriver(StopPolicy())
         self._limits = MotionLimits(
             linear_speed_mps=args.speed,
@@ -278,8 +341,41 @@ class WatchOutCarNode(Node):
         self._object_goal: RememberedObject | None = None
         self._object_cmd: protocol.Command | None = None
         self._object_reason = ""  # 마지막으로 로그에 남긴 판단 이유 (바뀔 때만 남긴다)
+        # 사람에게 다가가기. 칩은 다가갈 때만 연다 (시험 도구 등 다른 프로그램도 칩을 쓴다)
+        self._person = PersonApproach(
+            ApproachConfig(
+                max_linear_mps=args.person_speed,
+                drive_without_distance=True,
+                keep_going_s=PERSON_KEEP_GOING_S,
+            ),
+            # 정면(빛으로 맞춘 주인 쪽) 사람을 고른 뒤 그 사람만 따라간다. 가장 가까운 사람을 고르면
+            # 지나가던 사람을 따라갔다 (2026-12-09 실물)
+            selector=OwnerLockSelector(),
+        )
+        self._person_lock = threading.Lock()  # 칩: MQTT 스레드가 열고, ROS 스레드가 쓰고 닫는다
+        self._person_detector: HailoPersonDetector | None = None
+        self._person_cmd: protocol.Command | None = None
+        self._person_reason = ""
+        # 이리 와 빛 찾기 (#208): 따로 스레드에서 돈다. 멈춤은 _owner_cancel로 바로 그만둔다
+        self._owner_busy = threading.Lock()
+        self._owner_cancel = threading.Event()
+        self._arm_reply = threading.Condition()
+        self._arm_waiters: dict[str, dict] = {}  # 팔 명령 id → {"heard": 답 들음, "done": 끝 답}
+        # 빛 찾기 화면: 마지막으로 본 사람 상자·빛 (그리기 스레드가 읽는다)
+        self._view_lock = threading.Lock()
+        self._view_people: list[tuple[float, float, float, float]] = []
+        self._view_beacon: tuple[float, BeaconMark] | None = None
+        self._view_status = ""
+        self._owner_view_pub = (
+            self.create_publisher(Image, OWNER_VIEW_TOPIC, 2) if args.owner_view else None
+        )
+        self._depth_mm: np.ndarray | None = None
+        self._depth_info: CameraIntrinsics | None = None
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._docked_pub = self.create_publisher(Bool, HOME_DOCKED_TOPIC, latched)
+        self._docked_sent: bool | None = None
         # 타이머 속도와 멈춤이 서로 끼어들지 않게 모든 속도는 이 문으로 보낸다 (#182)
         self._gate = StopGate(self._send)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
@@ -304,8 +400,11 @@ class WatchOutCarNode(Node):
             self._video = VideoService(
                 outbox_dir=self._recorder.outbox_dir, on_drive=self._on_guardian_drive
             )
+        # 이리 와 빛 찾기 동안만 손목 사진을 모아 둔다 (메모리에서만, 저장하지 않음)
+        self._wrist_frames: deque[tuple[float, bytes]] = deque(maxlen=WRIST_BUFFER_FRAMES)
+        self._wrist_collect = False
+        self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
         if self._recorder is not None:
-            self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
 
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{self.car_id}")
@@ -330,7 +429,9 @@ class WatchOutCarNode(Node):
     def _on_info(self, msg: CameraInfo) -> None:
         with self._lock:
             if not self._sensor.has_intrinsics:
-                self._sensor.set_intrinsics(intrinsics_from_info(msg))
+                self._depth_info = intrinsics_from_info(msg)
+                self._sensor.set_intrinsics(self._depth_info)
+                self._arm_up_sensor.set_intrinsics(self._depth_info)
 
     def _on_depth(self, msg: Image) -> None:
         try:
@@ -340,7 +441,11 @@ class WatchOutCarNode(Node):
             return
         with self._lock:
             if self._sensor.has_intrinsics:
-                self._sensor.update(depth, time.monotonic())
+                now = time.monotonic()
+                self._sensor.update(depth, now)
+                self._depth_mm = depth
+                if self._owner_vel is not None:
+                    self._arm_up_sensor.update(depth, now)
 
     def _on_imu(self, msg: Imu) -> None:
         with self._lock:
@@ -407,10 +512,16 @@ class WatchOutCarNode(Node):
         drive_blocked = False  # 조이스틱이 앞이 막혀 섰다 (#205)
         drive_cmd: protocol.Command | None = None
         new_stage: HomeState | None = None
+        person_done: ApproachState | None = None
+        person_step: str | None = None
+        # 사람 찾기는 시간이 걸려(약 30ms) 잠금 밖에서 한다
+        driving = self._person.state is ApproachState.DRIVING
+        people = self._find_people(now) if driving else []
         with self._lock:
             # 계산을 시작할 때의 멈춤 번호. 보내기 전에 멈춤이 끼어들면 이 속도는 버려진다 (#182)
             ticket = self._gate.ticket()
             reading = self._sensor.latest()
+            docked = self._tracker.docked
             if self._home.active:
                 cmd = self._home.update(self._tracker.pose, self._tracker.last_fix_at, reading, now)
                 out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
@@ -430,6 +541,20 @@ class WatchOutCarNode(Node):
                 elif cmd.reason != self._object_reason:
                     self._object_reason = cmd.reason
                     object_step = _describe_object_step(cmd.reason, seen, reading)
+            elif driving and self._person.state is ApproachState.DRIVING:
+                cmd = self._person.update(people, reading, now)
+                out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
+                if self._person.state is not ApproachState.DRIVING:
+                    person_done = self._person.state
+                elif cmd.reason != self._person_reason:
+                    self._person_reason = cmd.reason
+                    person_step = (
+                        f"{cmd.reason} | {_describe_people(people)} | {_describe_depth(reading)}"
+                    )
+            elif self._owner_vel is not None:
+                # 이리 와: 팔 든 채 다가가기가 장애물(55cm까지)을 보고 정한 속도
+                fresh = now - self._owner_vel_at <= OWNER_VEL_MAX_AGE_S
+                out = self._owner_vel if fresh else (0.0, 0.0, 0.0)
             else:
                 tick = self._driver.tick(reading, now, yaw_rate=self._yaw_rate)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
@@ -455,19 +580,28 @@ class WatchOutCarNode(Node):
             self._status("idle", "팔 응답이 없어 멈췄어요")
             return
         self._gate.send(ticket, out)
+        if docked is not self._docked_sent:  # 바뀔 때만 알린다 (#208)
+            self._docked_pub.publish(Bool(data=docked))
+            self._docked_sent = docked
         if new_stage is not None:
             self._on_home_stage(new_stage)
         if object_step is not None:
             log(self, f"approach object: {object_step}")
+        if person_step is not None:
+            log(self, f"approach user: {person_step}")
         if home_done is not None:
             self._on_home_finished(home_done)
         elif object_done is not None:
             self._on_object_finished(object_done)
+        elif person_done is not None:
+            self._on_person_finished(person_done)
         elif tick is not None and tick.finished is not None:
             self._on_motion_finished(tick)
         elif drive_blocked:
             # 조이스틱이 앞이 막혀 선 그 순간 알린다 (같은 말은 2초에 한 번, #205)
             self._drive_status("stopped", protocol.DRIVE_BLOCKED_MSG, _cmd_id(drive_cmd))
+        if not driving:
+            self._release_person_detector()
         if go_home:
             self._start_home(None, auto=True)
 
@@ -495,8 +629,10 @@ class WatchOutCarNode(Node):
             self._driver.active is not None
             or self._home.active
             or self._object.active
+            or self._person.state is ApproachState.DRIVING
             or self._handoff.active
             or self._fall_busy.locked()
+            or self._owner_busy.locked()
         )
 
     def _on_motion_finished(self, tick: Tick) -> None:
@@ -508,8 +644,10 @@ class WatchOutCarNode(Node):
                 turned = f", turned {math.degrees(self._driver.turned_rad):+.1f}°"
         log(self, f"motion finished: {tick.finished.value} ({tick.reason}{turned})")
         self._motion_done.set()
-        if self._fall_busy.locked():
-            return  # 낙상 확인 중에는 상태를 낙상 흐름이 보낸다
+        if self._fall_busy.locked() or self._owner_busy.locked():
+            # 낙상 확인·빛 찾기 중에는 상태를 그 흐름이 보낸다 (돌 때마다 "대기 중"이 가면
+            # 워치 빛이 "로봇카가 섰다"로 보고 꺼진다)
+            return
         with self._lock:
             cmd, self._active_cmd = self._active_cmd, None
         cmd_id = _cmd_id(cmd)
@@ -545,13 +683,19 @@ class WatchOutCarNode(Node):
         self._cmd_pub.publish(twist)
 
     def stop_now(self) -> None:
+        self._owner_cancel.set()  # 빛 찾기는 다음 할 일을 하지 않고 그만둔다
+        if self._owner_busy.locked():
+            self._stop_arm()  # 둘러보던 팔도 그 자리에서 멈춘다
         with self._lock:
             self._driver.stop()
             self._home.stop()
             self._object.stop()
+            self._person.stop()
             self._active_cmd = None
             self._home_cmd = None
             self._object_cmd = None
+            self._person_cmd = None
+            self._owner_vel = None
             self._record_sent((0.0, 0.0, 0.0), time.monotonic())
         self._motion_done.set()
         self._gate.stop(FINAL_STOP_REPEAT)
@@ -628,6 +772,7 @@ class WatchOutCarNode(Node):
             if arm is not None:
                 with self._lock:
                     self._handoff.on_arm_status(arm, time.monotonic())
+                self._on_arm_reply(arm)
 
     def _on_guardian_drive(self, payload: str) -> None:
         """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
@@ -673,6 +818,9 @@ class WatchOutCarNode(Node):
         if self._fall_busy.locked():
             self._status("checking", "낙상 확인 중이라 멈춤만 받아요", cmd_id)
             return
+        if self._owner_busy.locked():
+            self._status("moving", "주인을 찾는 중이라 멈춤만 받아요", cmd_id)
+            return
         with self._lock:
             gate = self._handoff.decide(cmd)
             skip = self._handoff.skip_obstacle_check(cmd)
@@ -688,6 +836,12 @@ class WatchOutCarNode(Node):
         if cmd.cmd == "approach" and cmd.args.get("target") == OBJECT_TARGET:
             self._start_object(cmd)
             return
+        if cmd.cmd == "approach" and self._wants_person(cmd):
+            if self.args.owner_call:
+                self._start_owner_call(cmd)
+                return
+            if self._start_person(cmd):
+                return
         motion = plan_motion(cmd, self._limits, skip_obstacle_check=skip)
         if motion is None:
             self._status("idle", unsupported_message(cmd), cmd_id)
@@ -711,6 +865,9 @@ class WatchOutCarNode(Node):
             return
         if self._fall_busy.locked():
             self._drive_status("checking", "낙상 확인 중이라 멈춤만 받아요", cmd_id)
+            return
+        if self._owner_busy.locked():
+            self._drive_status("moving", "주인을 찾는 중이라 멈춤만 받아요", cmd_id)
             return
         with self._lock:
             gate = self._handoff.decide(cmd)
@@ -756,6 +913,8 @@ class WatchOutCarNode(Node):
             self._home_cmd = None
             self._object.stop()
             self._object_cmd = None
+            self._person.stop()
+            self._person_cmd = None
             self._driver.start(motion, time.monotonic())
             self._active_cmd = cmd
 
@@ -777,6 +936,8 @@ class WatchOutCarNode(Node):
                 self._active_cmd = None
                 self._home.stop()
                 self._home_cmd = None
+                self._person.stop()
+                self._person_cmd = None
                 self._object_goal = remembered
                 self._object.start(now)
                 self._object_cmd = cmd
@@ -798,6 +959,384 @@ class WatchOutCarNode(Node):
         state, msg = finish_status(reason)
         self._status(state, msg, _cmd_id(cmd))
 
+    # ---------- 사람에게 다가가기 ----------
+
+    def _wants_person(self, cmd: protocol.Command) -> bool:
+        return self.args.person_approach and cmd.args.get("target", USER_TARGET) == USER_TARGET
+
+    def _start_person(self, cmd: protocol.Command) -> bool:
+        """칩을 열고 다가가기를 시작한다. 칩을 못 열면 False (예전 방식으로 간다).
+
+        MQTT 스레드에서 연다(약 1초). 그동안 온 멈춤은 그 뒤에 바로 처리된다.
+        """
+        with self._person_lock:
+            if not self._open_person_detector():
+                return False
+            with self._lock:
+                self._driver.stop()
+                self._active_cmd = None
+                self._home.stop()
+                self._home_cmd = None
+                self._object.stop()
+                self._object_cmd = None
+                self._person.start(time.monotonic())
+                self._person_cmd = cmd
+                self._person_reason = ""
+        speed = self.args.person_speed
+        log(self, f"approach user ({cmd.source or 'app'}) → watching people, up to {speed:.2f} m/s")
+        self._status("moving", "사용자에게 가는 중", _cmd_id(cmd))
+        return True
+
+    def _open_person_detector(self) -> bool:
+        """_person_lock 안에서 부른다. 칩이 열려 있거나 새로 열었으면 True."""
+        if self._person_detector is not None:
+            return True
+        detector = HailoPersonDetector(self.args.person_model)
+        try:
+            detector.open()
+        except Exception as err:  # 칩이 없거나 다른 프로그램이 쓰는 중
+            self.get_logger().warn(f"person detector unavailable ({err})")
+            return False
+        detector.detect(WARMUP_FRAME)
+        self._person_detector = detector
+        return True
+
+    def _find_people(self, now: float) -> list[PersonTarget]:
+        """ROS 스레드에서 부른다. 최근 컬러 사진 속 사람들 (방향·거리). 사진은 저장하지 않는다."""
+        msg, at = self._color_msg, self._color_at
+        with self._lock:
+            depth, info = self._depth_mm, self._depth_info
+        if msg is None or depth is None or info is None or now - at > MAX_FRAME_AGE_S:
+            return []
+        with self._person_lock:
+            if self._person_detector is None:
+                return []
+            try:
+                frame = bgr_from_buffer(
+                    bytes(msg.data), msg.width, msg.height, msg.step, msg.encoding
+                )
+                return make_targets(self._person_detector.detect(frame), depth, info, at)
+            except Exception as err:  # 한 장 실패해도 다음 사진으로 계속한다
+                self.get_logger().error(f"person frame skipped: {err}")
+                return []
+
+    def _release_person_detector(self) -> None:
+        """ROS 스레드에서 부른다. 다가가기가 끝났으면 칩을 놓아 다른 프로그램이 쓰게 한다."""
+        with self._person_lock:
+            if self._person_detector is None or self._person.state is ApproachState.DRIVING:
+                return
+            if self._owner_busy.locked():
+                return  # 빛 찾기가 손목 사진에서 사람을 찾는 중
+            detector, self._person_detector = self._person_detector, None
+            detector.close()
+
+    def _on_person_finished(self, state: ApproachState) -> None:
+        with self._lock:
+            cmd, self._person_cmd = self._person_cmd, None
+        log(self, f"approach user finished: {state.value}")
+        phone_state, msg = person_finish_status(state)
+        self._status(phone_state, msg, _cmd_id(cmd))
+
+    # ---------- 이리 와: 빛으로 주인 찾기 (#208) ----------
+
+    def _start_owner_call(self, cmd: protocol.Command) -> None:
+        """MQTT 스레드에서 부른다. 빛 찾기를 따로 스레드로 돌린다 (그동안에도 멈춤을 받게)."""
+        cmd_id = _cmd_id(cmd)
+        if not self._owner_busy.acquire(blocking=False):
+            self._status("moving", "주인을 찾는 중이에요", cmd_id)
+            return
+        self._owner_cancel.clear()
+        with self._lock:
+            self._driver.stop()
+            self._active_cmd = None
+            self._home.stop()
+            self._home_cmd = None
+            self._object.stop()
+            self._object_cmd = None
+            self._person.stop()
+            self._person_cmd = None
+            docked = self._tracker.docked
+        source = cmd.source or "app"
+        log(self, f"approach user ({source}) → look for the owner's light (docked {docked})")
+        self._status("moving", "주인을 찾는 중이에요", cmd_id)
+        threading.Thread(
+            target=self._run_owner_call, args=(cmd, docked), daemon=True, name="owner-call"
+        ).start()
+
+    def _run_owner_call(self, cmd: protocol.Command, docked: bool) -> None:
+        """빛 찾기 → 돌기 → 다가가기. _owner_busy를 쥔 채로 들어오고, 끝나면 놓는다."""
+        cmd_id = _cmd_id(cmd)
+        reply: tuple[str, str] | None = None
+        try:
+            with self._person_lock:
+                chip = self._open_person_detector()
+            if not chip:
+                reply = ("idle", "사람 찾기 칩을 열지 못해 주인을 못 찾아요")
+                return
+            with self._wrist_lock:
+                self._wrist_frames.clear()
+                self._wrist_collect = True
+            self._arm_camera(True, protocol.ARM_BEACON_EXPOSURE)  # 어둡게: 워치 빛이 번지지 않게
+            self._start_owner_view()
+            flow = OwnerFind(call_config(docked))
+            flow.start(time.monotonic())
+            result = run_owner_call(flow, self._owner_ports(cmd))
+            log(self, f"owner call finished: {result}")
+            # 멈춤이면 멈춤이 답했고, 도착·못 감은 사람 다가가기가 답했다
+            if result is not None and result.reason not in ("beacon", "cannot_reach"):
+                reply = owner_finish_message(result)
+        except Exception as err:  # 빛 찾기가 죽어도 차는 멈춰 있어야 한다
+            self.stop_now()
+            self.get_logger().error(f"owner call failed: {err}")
+            reply = ("idle", "주인 찾기에 실패해 멈췄어요")
+        finally:
+            with self._wrist_lock:
+                self._wrist_collect = False
+                self._wrist_frames.clear()
+            if self._camera.on:
+                self._arm_camera(True)  # 녹화·보호자 실시간은 계속: 자동 밝기로 되돌린다
+            else:
+                self._arm_camera(False)
+            self._owner_busy.release()
+            if reply is not None:
+                self._status(reply[0], reply[1], cmd_id)
+
+    def _owner_ports(self, cmd: protocol.Command) -> OwnerCallPorts:
+        return OwnerCallPorts(
+            arm=self._owner_arm,
+            turn=self._owner_turn,
+            approach=lambda: self._owner_approach(cmd),
+            collect=self._collect_wrist,
+            people=self._wrist_people,
+            find=self._find_owner_beacon,
+            now=time.monotonic,
+            sleep=time.sleep,
+            cancelled=self._owner_cancel.is_set,
+            log=lambda msg: log(self, msg),
+        )
+
+    def _on_arm_reply(self, arm: protocol.ArmStatus) -> None:
+        """MQTT 스레드. 빛 찾기가 기다리는 팔 명령의 답이면 깨운다."""
+        if arm.cmd_id is None:
+            return
+        with self._arm_reply:
+            waiter = self._arm_waiters.get(arm.cmd_id)
+            if waiter is None:
+                return
+            waiter["heard"] = True
+            if arm.state == "done":
+                waiter["done"] = arm
+            self._arm_reply.notify_all()
+
+    def _owner_arm(self, cmd: dict, timeout_s: float) -> bool:
+        """팔 명령 하나를 보내고 끝 답을 기다린다. 성공(pose_ok)이면 True.
+
+        ARM_FIRST_REPLY_S 안에 한마디도 없으면 팔 서비스가 꺼진 것으로 본다.
+        멈춤이 들어오면 바로 False.
+        """
+        cmd_id = f"owner-{uuid.uuid4().hex[:8]}"
+        payload = json.dumps({**cmd, "id": cmd_id, "source": "car"}, ensure_ascii=False)
+        start = time.monotonic()
+        with self._arm_reply:
+            self._arm_waiters[cmd_id] = {"heard": False, "done": None}
+        self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), payload, qos=1)
+        try:
+            with self._arm_reply:
+                while True:
+                    waiter = self._arm_waiters[cmd_id]
+                    if waiter["done"] is not None or self._owner_cancel.is_set():
+                        break
+                    waited = time.monotonic() - start
+                    if waited > timeout_s or (not waiter["heard"] and waited > ARM_FIRST_REPLY_S):
+                        break
+                    self._arm_reply.wait(OWNER_POLL_S * 2)
+        finally:
+            with self._arm_reply:
+                self._arm_waiters.pop(cmd_id, None)
+        done = waiter["done"]
+        result = "no reply" if done is None else done.result
+        log(self, f"owner call: arm {cmd} → {result}")
+        return done is not None and done.result == OWNER_ARM_OK
+
+    def _owner_turn(self, angle_deg: float) -> bool:
+        """제자리 회전 (자이로로 잰 각도, #237). 다 돌았으면 True."""
+        turn = protocol.Command(
+            cmd="turn", source=OWNER_SOURCE, gesture=None, ts=0, args={"angle_deg": angle_deg}
+        )
+        motion = plan_motion(turn, self._limits)
+        if motion is None:
+            return False
+        self._motion_done.clear()
+        self._start_motion(motion, None)
+        done = self._wait_unless_cancelled(self._motion_done, motion.duration_s * 2 + 2.0)
+        return done and not self._owner_cancel.is_set()
+
+    def _owner_approach(self, cmd: protocol.Command) -> bool:
+        """팔을 든 채 손목 카메라로 빛을 확인한 사람만 보며 다가간다 (OwnerApproach).
+
+        사람 앞에 도착하면 True. 속도는 _owner_vel에 두고 타이머가 멈춤 문(#182)으로 보낸다.
+        끝나면 폰에 결과를 알린다. 팔은 빛 찾기(run_owner_call)가 끝에 접는다.
+        """
+        import cv2
+
+        cmd_id = _cmd_id(cmd)
+        flow = OwnerApproach()
+        with self._lock:
+            self._owner_vel, self._owner_vel_at = (0.0, 0.0, 0.0), time.monotonic()
+        self._status("moving", "사용자에게 가는 중", cmd_id)
+        flow.start(time.monotonic())
+        seen_at: float | None = None
+        sighting: Sighting | None = None
+        reason = ""
+        try:
+            while not self._owner_cancel.is_set():
+                with self._wrist_lock:
+                    last = self._wrist_frames[-1] if self._wrist_frames else None
+                if last is not None and last[0] != seen_at:
+                    seen_at = last[0]
+                    bgr = cv2.imdecode(np.frombuffer(last[1], dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if bgr is not None:
+                        sighting = Sighting(self._wrist_people(bgr), seen_at)
+                now = time.monotonic()
+                with self._lock:
+                    reading = self._arm_up_sensor.latest()
+                    depth, info = self._depth_mm, self._depth_info
+                front = self._front_solid(reading, depth, info)
+                move = flow.update(sighting, reading, now, front)
+                with self._lock:
+                    if self._owner_vel is None:
+                        break  # 멈춤이 끼어들었다
+                    self._owner_vel = (move.linear_mps, move.side_mps, move.angular_radps)
+                    self._owner_vel_at = now
+                if move.reason != reason:
+                    reason = move.reason
+                    seen = 0 if sighting is None else len(sighting.boxes)
+                    log(
+                        self,
+                        f"owner approach: {reason} | owner {_describe_box(flow.owner_box)} "
+                        f"| people {seen} | {_describe_depth(reading)} | {_describe_front(front)}",
+                    )
+                if flow.finished:
+                    break
+                time.sleep(CONTROL_PERIOD_S)
+        finally:
+            with self._lock:
+                self._owner_vel = None
+        if self._owner_cancel.is_set():
+            return False  # 멈춤이 답했다
+        if not flow.finished:
+            flow.stop()
+        self._status(*owner_approach_status(flow.state), cmd_id)
+        return flow.state is OwnerApproachState.ARRIVED
+
+    def _front_solid(self, reading, depth, info) -> FrontSolid | None:
+        """앞이 가까울 때만: 앞을 막은 점이 앞쪽에 몰렸는지 (사람인지 다른 물건인지 보려고)."""
+        if reading is None or reading.center_m is None or depth is None or info is None:
+            return None
+        if reading.center_m > DEFAULT_CLOSE_ARRIVE_M:
+            return None
+        return front_solid(
+            depth,
+            info,
+            reading.center_m,
+            camera_height_m=self.args.camera_height_m,
+            camera_pitch_deg=self.args.camera_pitch_deg,
+            max_height_m=ARM_UP_MAX_OBSTACLE_HEIGHT_M,
+        )
+
+    def _wait_unless_cancelled(self, event: threading.Event, timeout_s: float) -> bool:
+        end = time.monotonic() + timeout_s
+        while not self._owner_cancel.is_set() and time.monotonic() < end:
+            if event.wait(OWNER_POLL_S * 2):
+                return True
+        return event.is_set()
+
+    def _collect_wrist(self, start: float, seconds: float) -> tuple[list[np.ndarray], list[float]]:
+        """start부터 seconds 동안 온 손목 사진(컬러)과 시각. 그때까지 기다린다 (멈춤이면 바로)."""
+        import cv2
+
+        end = start + seconds
+        while time.monotonic() < end and not self._owner_cancel.is_set():
+            time.sleep(OWNER_POLL_S)
+        with self._wrist_lock:
+            picked = [(t, jpeg) for t, jpeg in self._wrist_frames if start <= t < end]
+        frames, times = [], []
+        for t, jpeg in picked:
+            bgr = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if bgr is not None:
+                frames.append(bgr)
+                times.append(t)
+        return frames, times
+
+    def _wrist_people(self, bgr: np.ndarray) -> list[tuple[float, float, float, float]]:
+        with self._person_lock:
+            if self._person_detector is None:
+                return []
+            boxes = self._person_detector.detect(bgr)
+        people = [(b.x0, b.y0, b.x1, b.y1) for b in boxes]
+        with self._view_lock:
+            self._view_people = people
+        return people
+
+    def _find_owner_beacon(self, frames, times):
+        """성완님 find_beacon + 화면에 그릴 빛 기억."""
+        res = find_beacon(list(frames), list(times), hfov_deg=WRIST_HFOV_DEG, cfg=BEACON_CFG)
+        with self._view_lock:
+            if res.found:
+                mark = BeaconMark(res.x_px, res.y_px, res.hz, res.size_px, res.contrast)
+                self._view_beacon = (time.monotonic(), mark)
+                self._view_status = f"light {res.hz:.1f}Hz"
+            else:
+                self._view_status = "no light"
+        return res
+
+    # ---------- 빛 찾기 화면 (상황판으로 보기) ----------
+
+    def _start_owner_view(self) -> None:
+        if self._owner_view_pub is None:
+            return
+        with self._view_lock:
+            self._view_people, self._view_beacon, self._view_status = [], None, "looking"
+        threading.Thread(target=self._owner_view_loop, daemon=True, name="owner-view").start()
+
+    def _owner_view_loop(self) -> None:
+        """빛 찾기 동안 0.2초마다 마지막 손목 사진에 표시를 그려 보낸다. 저장하지 않는다."""
+        import cv2
+
+        pub = self._owner_view_pub
+        assert pub is not None
+        while self._owner_busy.locked():
+            time.sleep(OWNER_VIEW_PERIOD_S)
+            if pub.get_subscription_count() == 0:
+                continue  # 아무도 안 보면 그리지 않는다 (CPU)
+            with self._wrist_lock:
+                jpeg = self._wrist_frames[-1][1] if self._wrist_frames else None
+            if jpeg is None:
+                continue
+            bgr = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if bgr is None:
+                continue
+            now = time.monotonic()
+            with self._view_lock:
+                people, status = list(self._view_people), self._view_status
+                held = self._view_beacon
+            beacon = held[1] if held is not None and now - held[0] < BEACON_MARK_HOLD_S else None
+            try:
+                out = draw_owner_view(bgr, people, beacon, f"{status} | people {len(people)}")
+                pub.publish(self._bgr_image(out))
+            except Exception as err:  # 화면이 망가져도 빛 찾기는 그대로 간다
+                self.get_logger().warn(f"owner view failed: {err}")
+                return
+
+    def _bgr_image(self, bgr: np.ndarray) -> Image:
+        msg = Image()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.height, msg.width = int(bgr.shape[0]), int(bgr.shape[1])
+        msg.encoding = "bgr8"
+        msg.step = int(bgr.shape[1]) * 3
+        msg.data = bgr.tobytes()
+        return msg
+
     # ---------- 하우스(집) ----------
 
     def _start_home(self, cmd: protocol.Command | None, *, auto: bool = False) -> None:
@@ -815,6 +1354,8 @@ class WatchOutCarNode(Node):
                 self._active_cmd = None
                 self._object.stop()
                 self._object_cmd = None
+                self._person.stop()
+                self._person_cmd = None
                 self._home.start(
                     time.monotonic(),
                     self._tracker.pose_known,
@@ -925,6 +1466,7 @@ class WatchOutCarNode(Node):
     # ---------- 낙상 ----------
 
     def _handle_fall(self, event: protocol.FallEvent) -> None:
+        self._owner_cancel.set()  # 이리 와 빛 찾기 중이면 그만두고 낙상부터 본다
         if not self._fall_busy.acquire(blocking=False):
             self.get_logger().warn("fall check already running, skipped")
             return
@@ -993,8 +1535,9 @@ class WatchOutCarNode(Node):
         self._arm_camera(True)  # 이미 켜져 있어도 보낸다 (팔 서비스를 다시 켰을 수 있음)
         log(self, "dispatch video started (wrist camera on)")
 
-    def _arm_camera(self, on: bool) -> None:
-        self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), protocol.arm_camera(on), qos=1)
+    def _arm_camera(self, on: bool, exposure: int | None = None) -> None:
+        payload = protocol.arm_camera(on, exposure)
+        self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), payload, qos=1)
 
     def _sync_live_camera(self) -> None:
         """보호자가 실시간 영상을 켜고 끄는 대로 손목 카메라를 켜고 끈다 (#200)."""
@@ -1013,9 +1556,11 @@ class WatchOutCarNode(Node):
         # ROS 스레드에서는 받아 두기만 한다.
         # 풀고 쓰는 일은 녹화 스레드가 해서 주행 타이머를 막지 않는다
         recording = self._recorder is not None and self._recorder.active
-        if recording or self._camera.on:
-            with self._wrist_lock:
+        with self._wrist_lock:
+            if recording or self._camera.on:
                 self._wrist_jpeg = bytes(msg.data)
+            if self._wrist_collect:
+                self._wrist_frames.append((time.monotonic(), bytes(msg.data)))
 
     def _record_loop(self) -> None:
         import cv2
@@ -1051,6 +1596,12 @@ class WatchOutCarNode(Node):
         else:
             log(self, f"dispatch video deleted ({outcome.frames} frames)")
 
+    def close_person_detector(self) -> None:
+        with self._person_lock:
+            if self._person_detector is not None:
+                self._person_detector.close()
+                self._person_detector = None
+
     def close_recorder(self) -> None:
         if self._recorder is not None:
             self._report_clip(self._recorder.close())
@@ -1058,6 +1609,35 @@ class WatchOutCarNode(Node):
     def close_video(self) -> None:
         if self._video is not None:
             self._video.close()  # 남은 실시간 장면을 지우고 토큰을 버린다
+
+
+def _describe_front(front) -> str:
+    """앞 막힘 점: 앞쪽/뒤쪽 점 수와 비율 (사람이면 높고, 물건 너머 사람이면 낮다)."""
+    if front is None:
+        return "solid -"
+    ratio = "-" if front.ratio is None else f"{front.ratio:.2f}"
+    top = "-" if front.top_m is None else f"{front.top_m * 100:.0f}cm"
+    width = "-" if front.width_m is None else f"{front.width_m * 100:.0f}cm"
+    return f"solid {ratio} ({front.near}/{front.behind}) top {top} width {width}"
+
+
+def _describe_box(box) -> str:
+    """사람 상자 (손목 사진 픽셀). 크기로 얼마나 가까운지 실물 기록에서 보려고 높이도 적는다."""
+    if box is None:
+        return "-"
+    x0, y0, x1, y1 = box
+    return f"({x0:.0f},{y0:.0f})-({x1:.0f},{y1:.0f}) h{y1 - y0:.0f}"
+
+
+def _describe_depth(reading) -> str:
+    """앞 거리 왼쪽·가운데·오른쪽 (m, 안 보이면 -). 옆걸음이 어느 쪽을 골랐는지 실물에서 보려고."""
+    if reading is None:
+        return "no depth"
+    parts = (
+        "-" if d is None else f"{d:.2f}"
+        for d in (reading.left_m, reading.center_m, reading.right_m)
+    )
+    return "depth L/C/R " + "/".join(parts)
 
 
 def _describe_object_step(reason: str, seen, reading) -> str:
@@ -1073,6 +1653,16 @@ def _cmd_id(cmd: protocol.Command | None) -> str | None:
         return None
     value = cmd.args.get("id")
     return value if isinstance(value, str) else None
+
+
+def _describe_people(people: list[PersonTarget]) -> str:
+    if not people:
+        return "no person"
+    parts = []
+    for t in people:
+        distance = "--" if t.distance_m is None else f"{t.distance_m:.2f}m"
+        parts.append(f"{distance} {math.degrees(t.bearing_rad):+.0f}deg")
+    return "people: " + ", ".join(parts)
 
 
 def _raise_interrupt(_signum: int, _frame: object) -> None:
@@ -1093,6 +1683,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--speed", type=float, default=DEFAULT_LINEAR_SPEED_MPS, help="앞뒤 속도 m/s")
     p.add_argument("--turn-speed", type=float, default=DEFAULT_TURN_SPEED_RAD_S, help="rad/s")
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
+    p.add_argument(
+        "--no-person-approach",
+        dest="person_approach",
+        action="store_false",
+        help="이리 와를 사람을 보며 가지 않고 앞으로 몇 초만 가기 (예전 방식)",
+    )
+    p.add_argument(
+        "--no-owner-view",
+        dest="owner_view",
+        action="store_false",
+        help="이리 와 빛 찾기 화면(사람 네모·빛 원, 상황판으로 보기)을 보내지 않기",
+    )
+    p.add_argument(
+        "--no-owner-call",
+        dest="owner_call",
+        action="store_false",
+        help="이리 와 때 팔로 빛을 찾지 않고 정면 사람에게 바로 가기 (#208 전 방식)",
+    )
+    p.add_argument(
+        "--person-speed",
+        type=float,
+        default=CAR_NODE_LINEAR_MPS,
+        help="사람에게 다가가는 최고 속도 m/s (≤0.5)",
+    )
+    p.add_argument("--person-model", default=DEFAULT_MODEL_PATH, help="사람 찾기 모델(.hef)")
     p.add_argument("--camera-height-m", type=float, default=DEFAULT_CAMERA_HEIGHT_M)
     p.add_argument("--camera-pitch-deg", type=float, default=DEFAULT_CAMERA_PITCH_DEG)
     p.add_argument("--clip-dir", default=DEFAULT_CLIP_DIR, help="출동 영상 작업·보낼 칸 (#199)")
@@ -1198,6 +1813,7 @@ def main() -> None:
     finally:
         stop.set()
         node.stop_now()
+        node.close_person_detector()
         node.close_recorder()
         node.close_video()
         node.close_mqtt()
