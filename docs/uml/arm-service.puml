@@ -183,7 +183,7 @@ Svc -> Car : done released (r1)  /  holding
 
 == 낙상 신호가 왔는데 팔이 물건을 들고 있을 때 ==
 Car -> Broker : {"cmd":"place","where":"back","id":"pl1"}
-(4단계면 "where":"side","dir":"left"·"right")
+note right : 4단계면 "where":"side","dir":"left"·"right"
 Svc -> Arm : place → (들고 있으면) place_at(집은 자리 / 차 옆) → fold
 Svc -> Car : working (pl1) … done placed (pl1, held, folded)  /  failed (no_spot · blocked · out_of_reach · release_stuck)
 note over Car : 실패해도 high_wide로 낙상 확인을 이어 간다 (응급이 먼저)
