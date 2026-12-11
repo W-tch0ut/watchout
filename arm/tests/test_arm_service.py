@@ -769,5 +769,5 @@ def test_stop_during_place_answers_stopped():
 def test_place_has_its_own_time_limit():
     service, _, _ = make()
 
-    assert DEFAULT_TIME_LIMITS_S["place"] == 25.0
-    assert service.time_limit("place") == 25.0
+    assert DEFAULT_TIME_LIMITS_S["place"] == 20.0  # 실물 가장 느린 16.2초 + 여유
+    assert service.time_limit("place") == 20.0

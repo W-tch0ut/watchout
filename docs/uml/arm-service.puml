@@ -131,7 +131,7 @@ note bottom of ArmService
   최대 1초 기다렸다 한 번 더 bot.stop(), 안 그만두면 stop()이 False (확인 못 함)
   camera 켜기·끄기는 카메라 일꾼 스레드가 순서대로 한다 (MQTT 스레드·stop을 막지 않게, #219)
   heartbeat 2초마다: 동작 중 working, 쉬면 ready
-  동작마다 최대 시간 (pose·look·pan 30초, tilt·twist 20초, grab 90초, place 25초, release 10+50초):
+  동작마다 최대 시간 (pose·look·pan 30초, tilt·twist 20초, grab 90초, place 20초, release 10+50초):
   넘으면 별도 스레드에서 stop을 호출하고, 기다리지 않고 done failed(reason timeout)를 보낸다
   작업이나 정지 호출이 끝나기 전에는 새 동작을 busy로 거절
   시간 초과 후 정지가 미확인이면 작업 종료 뒤 stop이 성공할 때까지 새 동작을 거절
