@@ -19,9 +19,9 @@
    장애물 규칙 그대로)로 다가간다.
    집(주차 자리)에 있으면 차 뒤는 벽이라 차를 돌리지 않고 앞쪽 세 곳만 본다(받침 0°·+60°·-60°,
    약 186°, `config_for_place`, #208 2026-12-08 사용자 결정).
-5. 아홉 곳 다 봐도 빛이 없으면 not_found: 아무에게도 가지 않고 그 자리에 서서 알린다
-   (2026-12-10 사용자 결정, 가져오기·이리 와 모두. 가장 가까운 사람은 주인이 아닐 수 있다).
-   fallback_to_person을 켜면 예전처럼 가장 가까운 사람에게 간다 (결과에 by_beacon=False).
+5. 아홉 곳 다 봐도 빛이 없으면: fallback_to_person이면 그냥 가장 가까운 사람에게 간다
+   (주인이 아닐 수 있다 → 결과에 by_beacon=False). 아니면 not_found.
+   이리 와(car.owner_call)는 끈다: 아무에게도 가지 않고 알린다 (2026-12-10 사용자 결정).
 물건을 들고 있으니 끝나도 팔을 접지 않고 carry로 둔다 (건네기는 5단계, 성완님).
 이리 와(car.owner_call)는 물건이 없으니 끝나면 rest_pose="fold"로 접는다. 다가갈 때는 팔을 접지 않고
 든 채 손목 카메라로 빛을 확인한 사람을 보며 간다(approach_arm_up, car.owner_approach, 2026-12-10).
@@ -82,7 +82,7 @@ class OwnerFindConfig:
     settle_s: float = DEFAULT_SETTLE_S
     observe_s: float = DEFAULT_OBSERVE_S
     min_turn_deg: float = DEFAULT_MIN_TURN_DEG
-    fallback_to_person: bool = False
+    fallback_to_person: bool = True
     rest_pose: str = CARRY_POSE
     """다가가기 전·끝난 뒤 팔 자세. 가져오기는 물건을 들고 있어 carry, 이리 와는 fold."""
     approach_arm_up: bool = False

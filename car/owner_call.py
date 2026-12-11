@@ -122,7 +122,7 @@ class OwnerCallPorts:
 def call_config(docked: bool) -> OwnerFindConfig:
     """이리 와 둘러보기: 집이면 앞쪽만 30°마다 5곳(#208), 빛을 못 찾으면 아무에게도 안 감,
     팔은 든 채 다가감."""
-    base = OwnerFindConfig(rest_pose=CALL_REST_POSE, approach_arm_up=True)
+    base = OwnerFindConfig(rest_pose=CALL_REST_POSE, approach_arm_up=True, fallback_to_person=False)
     cfg = config_for_place(docked, base)
     return replace(cfg, pans_deg=HOME_CALL_PANS_DEG) if docked else cfg
 

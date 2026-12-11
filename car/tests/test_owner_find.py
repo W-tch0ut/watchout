@@ -236,8 +236,8 @@ def test_scan_order_centers_pan_before_car_turn():
     ]
 
 
-def test_no_beacon_falls_back_to_nearest_person_when_enabled():
-    flow = started(OwnerFindConfig(fallback_to_person=True))
+def test_no_beacon_falls_back_to_nearest_person():
+    flow = started()
     run_actions(flow)
     for k in range(len(OwnerFindConfig().views())):
         flow.beacon_seen(None, float(k))
@@ -266,9 +266,9 @@ def test_no_beacon_without_fallback_is_not_found():
     assert flow.finish_actions() == [Action(ActionKind.ARM_POSE, CARRY_POSE)]
 
 
-def test_no_beacon_by_default_goes_to_nobody():
-    """기본은 빛을 못 찾으면 아무에게도 가지 않는다 (2026-12-10 사용자 결정)."""
-    flow = started(OwnerFindConfig(car_turns=0))
+def test_no_beacon_without_fallback_goes_to_nobody():
+    """fallback을 끄면(이리 와) 빛을 못 찾았을 때 아무에게도 가지 않는다 (2026-12-10 사용자 결정)."""
+    flow = started(OwnerFindConfig(car_turns=0, fallback_to_person=False))
     run_actions(flow)
     for k in range(3):
         flow.beacon_seen(None, float(k))

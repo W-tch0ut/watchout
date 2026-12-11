@@ -20,7 +20,7 @@ class OwnerFindConfig <<data>> {
     + settle_s: float
     + observe_s: float
     + min_turn_deg: float
-    + fallback_to_person: bool = False
+    + fallback_to_person: bool = True
     + rest_pose: str = "carry"
     + max_run_s: float
     + max_rechecks: int
@@ -106,7 +106,7 @@ repeat
     stop
   endif
 repeat while (아직 볼 곳이 남음?) is (다음 곳)
-if (fallback_to_person? (기본 끔, 2026-12-10)) then (예)
+if (fallback_to_person? (이리 와는 끔, 2026-12-10)) then (예)
   :팔 rest_pose → 가장 가까운 사람에게 approach;
   :nearest_person (주인이 아닐 수 있음);
 else
