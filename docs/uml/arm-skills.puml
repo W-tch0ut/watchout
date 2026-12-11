@@ -23,6 +23,7 @@ class ArmSkills {
     + is_folded(tol_deg: float): bool
     + look(): None
     + handover(wait_s: float): bool
+    + place_at(xyz: tuple): str
     + missing_poses(): list[str]
     - _move(goals: dict, label: str, speed: int, timeout: float): None
     - _ease_grip(): None
@@ -173,5 +174,34 @@ while (wait_s 초 안?) is (예)
 endwhile (아니요)
 :carry 자세로 (물건은 계속 듦);
 :False (안 가져감);
+stop
+@enduml
+
+@startuml arm-skills-place
+title 내려놓기 — place_at(xyz) (낙상 신호 때, 팔 서비스 place)
+start
+if (닿는 자리?) then (아니요)
+  :"out_of_reach";
+  stop
+endif
+:놓을 자리 6cm 위로 (PLACE_TRANSIT 450);
+:잡을 때와 같은 높이까지 천천히 (SLOW);
+if (손끝이 목표보다 2.5cm 넘게 위에서 멈춤?) then (예: 손·발일 수 있음)
+  :그 자리에 멈춤 (bot.stop), 놓지 않음;
+  :"blocked";
+  stop
+endif
+:그리퍼를 지금 + 30%p 만 벌리기 (450, stop이면 벌리지 않음);
+if (20%p 넘게 벌어졌나?) then (아니요: 물건이 끼어 있음)
+  :손 빼지 않고 그 자리에 멈춤;
+  :"release_stuck";
+  stop
+endif
+:손 빼기 3cm (SLOW) → 6cm (250);
+:"" (성공 → 팔 서비스가 접고 folded 확인);
+note right
+  2026-12-10 실물 7번: 14.4~16.0초
+  (놓기까지 약 9초, 예전 19.8초)
+end note
 stop
 @enduml

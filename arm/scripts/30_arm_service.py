@@ -21,8 +21,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
 from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
-from arm_service import HEARTBEAT_S, ArmService, GrabResult, Stopped, synced_speeds, twist_goal  # noqa: E402
+from arm_service import (  # noqa: E402
+    HEARTBEAT_S,
+    ArmService,
+    GrabResult,
+    PlaceResult,
+    Stopped,
+    synced_speeds,
+    twist_goal,
+)
 from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
+from arm_skills import OPEN as OPEN_PCT  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from config import camera_names  # noqa: E402  (옛 grab_service.py 에 기대지 않음, #219)
 from mqtt_login import connect_failed, login_refused, mqtt_login, use_mqtt_login  # noqa: E402
@@ -69,6 +78,10 @@ TWIST_LIMIT_DEG = 120.0
 # 손목(관절 4) 서보값이 커지면 카메라가 아래를 본다 (2026-12-02 실물 확인) → 위(+)로 가려면 줄인다
 WRIST_UP_SIGN = -1
 JPEG_QUALITY = 70
+# place where=side: 차 옆 바닥에 내려놓는 자리 (m, 팔 받침 기준 앞·왼쪽). 받침을 약 54° 돌림
+# (둘러보기 한계 60° 안, 케이블 여유). 차 중심 기준 앞 약 11cm · 옆 19cm = 차 옆면(폭 17.5cm)에서
+# 약 10cm 밖. 2026-12-10 실물: 왼쪽·오른쪽 모두 바퀴·차체에 닿지 않음
+PLACE_SIDE_XY = (0.14, 0.19)
 # stop 뒤 작업 스레드가 그만두기를 기다리는 최대 시간. ArmSkills는 0.05~0.1초마다 멈춤을 확인한다
 STOP_CONFIRM_S = 1.0
 
@@ -169,6 +182,7 @@ class RealActions:
         self.skills = ArmSkills(bot, should_quit=should_quit, log=log)
         self.stream = WristStream(log)
         self.log = log
+        self._pick_xyz = None  # 지금 든 물건을 집은 자리 (팔 기준 m). place back 이 다시 놓는 곳
         self._idle = threading.Event()  # 동작이 없으면 set (stop이 동작이 그만두기를 기다릴 때 씀)
         self._idle.set()
 
@@ -304,8 +318,10 @@ class RealActions:
             return GrabResult(False, "out_of_reach", True)
 
         def go():
+            self._pick_xyz = None
             if not self.skills.pick_at(xyz, names=names or None):
                 return GrabResult(False, "empty", True)
+            self._pick_xyz = xyz  # 낙상 때 place back 이면 여기에 다시 놓는다
             self.skills.carry()  # 들고 이동하는 자세 (35cm 안)
             return GrabResult(True)
 
@@ -315,10 +331,62 @@ class RealActions:
         def go():
             given = self.skills.handover(wait_s=wait_s)
             if given:
+                self._pick_xyz = None
                 self.skills.fold(FOLD_SPEED)  # 건넸으면 접기 (팔을 접은 다음 released)
             return given
 
         return self._act(go)
+
+    def place(self, where, side):
+        """낙상 신호 때 든 물건을 바닥에 내려놓고 접는다 (그다음 차가 high_wide 로 사람을 본다).
+        들고 있지 않으면 움직이지 않는다 (차가 곧 high_wide 로 올리니 접을 필요 없음)."""
+
+        def go():
+            if not self._maybe_holding():
+                self._pick_xyz = None
+                return PlaceResult(False, held=False)
+            if where == "back":
+                if self._pick_xyz is None:  # 서비스를 다시 켰거나 집은 기록이 없음
+                    return PlaceResult(False, "no_spot")
+                xyz = self._pick_xyz
+            else:
+                x, y = PLACE_SIDE_XY
+                floor = -config.ARM_BASE_HEIGHT + config.GRASP_HEIGHT  # 잡을 때와 같은 높이
+                xyz = (x, y if side == "left" else -y, floor)
+            self.skills.holding = True  # 들고 있다고 봄 → place_at 이 놓으면 False 로 바꾼다
+            try:
+                why = self.skills.place_at(xyz)
+                if why:
+                    return PlaceResult(False, why)
+                self._pick_xyz = None
+                self.skills.fold(FOLD_SPEED)
+                folded = (
+                    self.skills.is_folded()
+                )  # fold 는 막혀도 오류 없이 끝나므로 자세를 직접 확인
+            except SkillStopped:
+                raise  # 멈춤은 그대로 stopped 로 (놓기 전이면 물건은 쥔 채)
+            except RobotError as e:
+                if self.skills.holding:  # 놓기 전 오류 → 그대로 실패(error)
+                    raise
+                # 놓은 뒤 손 빼기·접기 오류 → 물건은 놓았으니 placed + 덜 접힘 (차가 다시 놓으라고 하지 않게)
+                self._pick_xyz = None
+                self.log(f"  ✗ 놓은 뒤 손 빼기·접기 실패: {e}")
+                folded = False
+            return PlaceResult(True, folded=folded)
+
+        return self._act(go)
+
+    def _maybe_holding(self):
+        """물건을 들고 있을 수 있나. 집은 기록(skills.holding)이 먼저이고, 기록이 없을 때(서비스를
+        다시 켬)만 그리퍼를 본다. 끝까지 벌어져 있으면 빈손 — _holding()은 '닫은 뒤'에만 맞아서
+        벌어진 빈손도 '덜 닫힘 = 잡음'으로 본다. 애매하면 들고 있다고 보고 내려놓는다 (떨어뜨리지 않게)."""
+        if self.skills.holding:
+            return True
+        pct = self.bot.gripper_percent()
+        if pct is not None and pct >= OPEN_PCT - 5:
+            return False
+        held, _ = self.skills._holding("내려놓기 전")
+        return held
 
     def stop(self) -> bool:
         """팔을 바로 멈춘다 (#219). 전에는 동작 중이면 ArmSkills가 멈춤 확인에 닿을 때까지
