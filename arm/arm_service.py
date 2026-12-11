@@ -20,6 +20,10 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
   {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
                                      → 잡는 동안 working(2초마다), done picked / failed
   {"cmd":"release"}                  사람이 잡아당기면 놓기   → done released / holding
+  {"cmd":"place","where":"back"}     든 물건을 바닥에 내려놓고 접기 → done placed / failed(reason)
+  {"cmd":"place","where":"side","dir":"left"}   (낙상 신호 때 차가 보냄, 아래 PLACE_*)
+                                     back = 방금 집은 자리(잡기 단계), side = 차 옆 바닥(dir 필수)
+                                     들고 있지 않으면 움직이지 않고 바로 placed (held: false)
   {"cmd":"stop"}                     언제든 가장 먼저 멈춤     → done stopped
 답 (arm/status): {"id":..., "state":"working"|"done"|"ready", "result":..., "msg":..., "ts":...}
   쉬는 동안 몇 초마다 ready를 보낸다 (차가 "팔 서비스가 살아 있다"를 안다).
@@ -58,7 +62,14 @@ DEFAULT_TIME_LIMITS_S = {
     "tilt": 20.0,
     "twist": 20.0,
     "grab": 90.0,  # 손목 카메라로 맞추며 잡기 + carry 자세
+    # 놓을 자리 위 → 천천히 내리기 → 놓기 → 손 빼기 → 접기. 2026-12-10 실측 19.8초 → 빠르게 고치고
+    # 다섯 번 재서 가장 느린 것이 15~16초 안이면 20초로 되돌린다 (GPT 와 상의)
+    "place": 25.0,
 }
+# place: 어디에 내려놓나. back = 방금 집은 자리(물건이 있던 곳이라 비어 있음, 잡기 단계에서만),
+# side = 차 옆 바닥(주인한테 가는 단계, 앞에 사람이 있을 수 있어서). 2026-12-09 팀원과 합의
+PLACE_WHERE = ("back", "side")
+PLACE_DIRS = ("left", "right")  # side 일 때 차 왼쪽·오른쪽 (사람이 어디 있는지 아는 차가 고름)
 # 건네기는 천천히 뻗기 + 사람을 release_wait_s(10초) 기다리기 + 접기까지 하므로 그 시간에 이만큼 더 준다.
 # 가상 세계(sim_arm_actions)에서 사람이 1초 만에 받아도 약 25초 → 늦게 받는 경우까지 넉넉히 60초.
 RELEASE_EXTRA_S = 50.0
@@ -71,6 +82,18 @@ class GrabResult:
     """실패 이유 (no_position, out_of_reach, not_found, empty, stopped …)."""
     retry: bool = False
     """다시 다가가서 요청하면 될 수도 있는 실패인가."""
+
+
+@dataclass(frozen=True)
+class PlaceResult:
+    placed: bool
+    reason: str = ""
+    """실패 이유 (no_spot: back 인데 집은 자리를 모름, out_of_reach, blocked: 내려가다 막힘,
+    release_stuck: 놓으려 했는데 집게가 안 벌어짐)."""
+    held: bool = True
+    """처음에 물건을 들고 있었나 (False 면 움직이지 않고 바로 placed)."""
+    folded: bool = True
+    """놓은 뒤 손 빼기·접기까지 끝났나. False 여도 물건은 놓았다 (차는 다시 놓으라고 하지 않는다)."""
 
 
 class ArmActions(Protocol):
@@ -89,6 +112,8 @@ class ArmActions(Protocol):
     def grab(self, target: str, car_xy_m: tuple[float, float] | None) -> GrabResult: ...
 
     def release(self, wait_s: float) -> bool: ...
+
+    def place(self, where: str, side: str | None) -> PlaceResult: ...
 
     # 팔을 바로 멈춘다. False = 동작 쪽이 정해진 시간 안에 그만두지 않아 멈췄는지 확인 못 함
     def stop(self) -> bool | None: ...
@@ -260,6 +285,13 @@ class ArmService:
             return lambda: self._do_grab(target, xy)
         if cmd == "release":
             return self._do_release
+        if cmd == "place":
+            where, side = data.get("where"), data.get("dir")
+            if where not in PLACE_WHERE:
+                raise BadCommand(f"where는 {' · '.join(PLACE_WHERE)} 중 하나예요")
+            if where == "side" and side not in PLACE_DIRS:
+                raise BadCommand(f"side에는 dir({' · '.join(PLACE_DIRS)})이 있어야 해요")
+            return lambda: self._do_place(where, side if where == "side" else None)
         raise BadCommand(f"모르는 명령이에요 ({cmd})")
 
     def _do_pose(self, name: str) -> tuple[str, str, dict]:
@@ -292,6 +324,20 @@ class ArmService:
         if self._actions.release(self._release_wait_s):
             return "released", "건넸어요", {}
         return "holding", "아무도 안 받아서 들고 있어요", {}
+
+    def _do_place(self, where: str, side: str | None) -> tuple[str, str, dict]:
+        result = self._actions.place(where, side)
+        if not result.held:
+            return "placed", "들고 있는 물건이 없어요", {"held": False}
+        if result.placed:
+            if not result.folded:  # 놓기는 했으니 placed. 접기가 안 끝난 것만 알린다
+                return (
+                    "placed",
+                    "내려놓았는데 팔을 다 접지 못했어요",
+                    {"held": True, "folded": False},
+                )
+            return "placed", "바닥에 내려놓았어요", {"held": True, "folded": True}
+        return "failed", f"못 내려놓았어요 ({result.reason})", {"reason": result.reason}
 
     # ---------- 실행 ----------
 

@@ -12,6 +12,7 @@ from arm_service import (  # noqa: E402
     RELEASE_EXTRA_S,
     ArmService,
     GrabResult,
+    PlaceResult,
     Stopped,
     synced_speeds,
     twist_goal,
@@ -23,8 +24,9 @@ WAIT = 2.0
 class FakeActions:
     """부른 순서를 적어 두는 가짜 팔. hold=True면 stop이 올 때까지 동작이 끝나지 않는다."""
 
-    def __init__(self, grab_result=None, released=True, hold=False):
+    def __init__(self, grab_result=None, released=True, hold=False, place_result=None):
         self.calls = []
+        self.place_result = place_result or PlaceResult(True)
         self.grab_result = grab_result or GrabResult(True)
         self.released = released
         self.hold = hold
@@ -65,6 +67,11 @@ class FakeActions:
         self.calls.append(("release", wait_s))
         self._work()
         return self.released
+
+    def place(self, where, side):
+        self.calls.append(("place", where, side))
+        self._work()
+        return self.place_result
 
     def stop(self):
         self.calls.append(("stop",))
@@ -673,3 +680,94 @@ def test_release_limit_is_longer_than_waiting_for_person():
 def test_time_limits_must_be_positive():
     with pytest.raises(ValueError):
         ArmService(FakeActions(), lambda _m: None, time_limits_s={"grab": 0})
+
+
+# ---------- place (낙상 신호 때 든 물건 내려놓기, 2026-12-09 팀원과 합의) ----------
+
+
+@pytest.mark.parametrize(
+    ("command", "call"),
+    [
+        ({"where": "back"}, ("place", "back", None)),
+        ({"where": "back", "dir": "left"}, ("place", "back", None)),  # back 에서 dir 은 무시
+        ({"where": "side", "dir": "right"}, ("place", "side", "right")),
+    ],
+)
+def test_place_runs_and_answers_placed(command, call):
+    service, actions, sent = make()
+
+    service.handle({"cmd": "place", "id": "pl1", **command})
+    assert service.wait_idle(WAIT)
+
+    assert actions.calls == [call]
+    assert sent[0]["state"] == "working" and sent[0]["step"] == "place"
+    answer = done(sent, "pl1")[0]
+    assert answer["result"] == "placed"
+    assert answer["held"] is True
+    assert answer["folded"] is True
+
+
+def test_place_that_could_not_fold_is_still_placed():
+    """놓은 뒤 접기만 실패하면 placed + folded false (차가 다시 놓으라고 하지 않게)"""
+    service, _, sent = make(FakeActions(place_result=PlaceResult(True, folded=False)))
+
+    service.handle({"cmd": "place", "where": "back", "id": "pl6"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "pl6")[0]
+    assert answer["result"] == "placed"
+    assert answer["folded"] is False
+
+
+def test_place_when_not_holding_is_placed_at_once():
+    service, _, sent = make(FakeActions(place_result=PlaceResult(False, held=False)))
+
+    service.handle({"cmd": "place", "where": "side", "dir": "left", "id": "pl2"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "pl2")[0]
+    assert answer["result"] == "placed"
+    assert answer["held"] is False
+
+
+@pytest.mark.parametrize("reason", ["no_spot", "blocked", "out_of_reach", "release_stuck"])
+def test_place_failure_gives_reason(reason):
+    service, _, sent = make(FakeActions(place_result=PlaceResult(False, reason)))
+
+    service.handle({"cmd": "place", "where": "back", "id": "pl3"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "pl3")[0]
+    assert answer["result"] == "failed"
+    assert answer["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [{}, {"where": "front"}, {"where": "side"}, {"where": "side", "dir": "up"}],
+)
+def test_bad_place_is_refused_without_moving(command):
+    service, actions, sent = make()
+
+    service.handle({"cmd": "place", "id": "pl4", **command})
+
+    assert actions.calls == []
+    assert done(sent, "pl4")[0]["reason"] == "bad_command"
+
+
+def test_stop_during_place_answers_stopped():
+    service, actions, sent = make(FakeActions(hold=True))
+
+    service.handle({"cmd": "place", "where": "back", "id": "pl5"})
+    assert actions.started.wait(WAIT)
+    service.handle({"cmd": "stop", "id": "s1"})
+    service.wait_idle(WAIT)
+
+    assert done(sent, "pl5")[0]["result"] == "stopped"
+
+
+def test_place_has_its_own_time_limit():
+    service, _, _ = make()
+
+    assert DEFAULT_TIME_LIMITS_S["place"] == 25.0
+    assert service.time_limit("place") == 25.0
