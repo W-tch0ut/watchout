@@ -267,7 +267,7 @@ def test_no_beacon_without_fallback_is_not_found():
 
 
 def test_no_beacon_without_fallback_goes_to_nobody():
-    """fallback을 끄면(이리 와) 빛을 못 찾았을 때 아무에게도 가지 않는다 (2026-12-10 사용자 결정)."""
+    """fallback을 끄면(이리 와) 빛을 못 찾았을 때 아무에게도 안 간다 (2026-12-10 사용자 결정)."""
     flow = started(OwnerFindConfig(car_turns=0, fallback_to_person=False))
     run_actions(flow)
     for k in range(3):
