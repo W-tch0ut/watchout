@@ -1,0 +1,187 @@
+' 이리 와: 팔로 워치·폰 빛을 찾아 주인 쪽으로 돈 뒤 다가가기 (car/owner_call.py, #208)
+' 차 노드가 OwnerCallPorts로 팔·바퀴·손목 사진·사람 찾기를 넘긴다 (차 없이 가짜로 시험).
+@startuml owner-call-classes
+skinparam classAttributeIconSize 0
+
+class OwnerCallPorts <<data>> {
+    + arm: (cmd: dict, timeout_s: float) -> bool
+    + turn: (angle_deg: float) -> bool
+    + approach: () -> bool
+    + collect: (start: float, seconds: float) -> (list[ndarray], list[float])
+    + people: (bgr: ndarray) -> list[Box]
+    + find: (frames, times) -> BeaconFound
+    + now: () -> float
+    + sleep: (s: float) -> None
+    + cancelled: () -> bool
+    + log: (msg: str) -> None
+}
+
+class Look <<data>> {
+    + found: bool
+    + angle_deg: float
+    + info: str
+    + on_person: bool
+}
+
+class "owner_call" as owner_call_module <<module>> {
+    + HOME_CALL_PANS_DEG: tuple[float, ...] = (0, 30, 60, -30, -60)
+    + OWNER_LOST: str = "owner_lost"
+    + EDGE_PX: float = 4
+    + call_config(docked: bool): OwnerFindConfig
+    + run_owner_call(flow: OwnerFind, ports: OwnerCallPorts): OwnerFindResult | None
+    + look_scan(ports, start: float, seconds: float): Look
+    + look_verify(ports, start: float, seconds: float): Look
+    + look_beacon_sliding(ports, start: float, window_s: float, total_s: float): tuple
+    + pick_owner(boxes: list[Box], ref_x: float): Box | None
+    + near_beacon(box: Box, beacon_x: float): bool
+    + beacon_in_box(box: Box, x_px: float, y_px: float): bool
+    + arm_command(action: Action): dict
+    + do_action(ports, action: Action): bool
+    + finish_message(result: OwnerFindResult | None): tuple[str, str]
+}
+
+class OwnerFind
+class OwnerFindConfig <<data>> {
+    + rest_pose: str
+    + approach_arm_up: bool
+}
+
+class OwnerApproachConfig <<data>> {
+    + arrive_distance_m: float = 0.50
+    + close_box_ratio: float = 0.5
+    + lock_max_deg: float = 15
+    + max_jump_px: float = 120
+    + drive_mps: float = 0.15
+    + min_front_solid: float = 0.6
+    + min_person_top_m: float = 0.20
+    + sidestep: SidestepConfig = 0.10m/s
+    + max_sidesteps: int = 2
+    + miss_grace_s: float = 0.5
+    + accel_mps2: float = 0.3
+}
+
+class FrontSolid <<data>> {
+    + near: int
+    + behind: int
+    + top_m: float | None
+    + width_m: float | None
+    + ratio: float | None
+}
+
+class "front_solid" as front_solid_module <<module>> {
+    + front_solid(depth_mm, intrinsics, distance_m: float, ...): FrontSolid
+}
+
+class Sidestep
+
+class Sighting <<data>> {
+    + boxes: list[Box]
+    + stamp: float
+}
+
+enum OwnerApproachState {
+    IDLE
+    DRIVING
+    SIDESTEP
+    ARRIVED
+    BLOCKED
+    LOST
+    DISTANCE_LIMIT
+    TIME_LIMIT
+    STOPPED
+}
+
+class OwnerApproach {
+    - _cfg: OwnerApproachConfig
+    - _owner: Box | None
+    - _sidestep: Sidestep
+    - _front: FrontSolid | None
+    + start(now: float): None
+    + stop(): OwnerApproachCommand
+    + update(sighting: Sighting | None, obstacle: ObstacleReading | None, now: float, front: FrontSolid | None): OwnerApproachCommand
+    + front_is_person(): bool
+    + pick(boxes: list[Box]): Box | None
+    + bearing_deg(box: Box): float
+    + is_close(box: Box): bool
+}
+class OwnerFindResult <<data>>
+class WatchoutCarNode {
+    - _owner_busy: Lock
+    - _owner_cancel: Event
+    - _arm_waiters: dict[str, dict]
+    - _wrist_frames: deque[tuple[float, bytes]]
+    - _arm_up_sensor: DepthObstacleSensor
+    - _owner_vel: tuple[float, float, float] | None
+    - _start_owner_call(cmd: Command): None
+    - _run_owner_call(cmd: Command, docked: bool): None
+    - _owner_arm(cmd: dict, timeout_s: float): bool
+    - _owner_turn(angle_deg: float): bool
+    - _owner_approach(cmd: Command): bool
+    - _collect_wrist(start: float, seconds: float): tuple
+    - _wrist_people(bgr: ndarray): list[Box]
+    - _find_owner_beacon(frames, times): BeaconFound
+    - _owner_view_loop(): None
+}
+
+class BeaconMark <<data>> {
+    + x_px: float
+    + y_px: float
+    + hz: float
+    + size_px: float
+    + contrast: float
+}
+
+class "owner_view" as owner_view_module <<module>> {
+    + draw_owner_view(bgr: ndarray, people: list[Box], beacon: BeaconMark | None, status: str): ndarray
+}
+
+owner_call_module --> OwnerFind : 순서
+owner_call_module --> OwnerCallPorts : 부름
+owner_call_module --> Look : 만듦
+owner_call_module --> OwnerFindConfig : call_config()
+OwnerFind --> OwnerFindResult : 만듦
+WatchoutCarNode --> owner_call_module : run_owner_call()
+WatchoutCarNode ..> OwnerCallPorts : 만들어 넘김
+OwnerApproach *-- OwnerApproachConfig
+OwnerApproach *-- Sidestep : 사람이 아닌 것에 막히면 비켜 감
+OwnerApproach --> FrontSolid : 도착 전 확인
+front_solid_module --> FrontSolid : 만듦
+WatchoutCarNode --> front_solid_module : 앞이 0.70m 안일 때
+OwnerApproach --> Sighting
+OwnerApproach --> OwnerApproachState
+WatchoutCarNode --> OwnerApproach : _owner_approach()\n팔 든 채 손목 사진으로 다가감\n속도는 타이머가 보냄
+WatchoutCarNode --> owner_view_module : 0.2초마다 그려 /watchout/owner_view/image (보는 사람 있을 때만)
+owner_view_module --> BeaconMark
+@enduml
+
+@startuml owner-call-sequence
+title 이리 와 (폰·워치·음성 approach target user)
+actor "폰" as phone
+participant "차 노드" as node
+participant "owner_call" as call
+participant "팔 서비스" as arm
+participant "PersonApproach" as person
+
+phone -> node : cmd approach (user)
+node -> phone : status moving "주인을 찾는 중이에요"
+node -> call : run_owner_call (따로 스레드)
+call -> arm : pose high_wide (집이면 앞 3곳만)
+loop 볼 곳마다 (빛을 찾을 때까지)
+  call -> arm : pan / tilt
+  call -> call : 손목 사진 모아 find_beacon\n+ 빛이 사람 근처인지
+end
+alt 빛 찾음
+  call -> node : 빛 쪽으로 turn (자이로 각도)
+  call -> call : 다시 보기 (빛 가진 사람이 정면인가)
+  call -> arm : pose fold
+  call -> node : approach
+  node -> person : 정면 사람 앞 0.5m까지 (옆걸음 포함)
+  person -> phone : status arrived
+else 다 봐도 빛 없음
+  call -> arm : pose fold
+  node -> phone : status idle "빛을 못 찾았어요 …"
+else 팔이 답 없음 (5초)
+  node -> phone : status idle "팔이 응답하지 않아 …"
+end
+note over node : 멈춤은 언제든: 빛 찾기 그만, 팔에도 stop\n낙상 신호가 오면 빛 찾기를 그만두고 낙상 확인
+@enduml

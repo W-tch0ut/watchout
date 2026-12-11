@@ -17,9 +17,14 @@
    창문·전등 쪽 깜빡임을 정면에서 한 번 보고 바로 다가가 엉뚱하게 움직였다).
 4. 정면이 맞으면: 팔을 carry(달려도 35cm 안)로 내리고 차 노드 approach(정면의 사람 앞 0.50m까지,
    장애물 규칙 그대로)로 다가간다.
-5. 아홉 곳 다 봐도 빛이 없으면: fallback_to_person이면 그냥 가장 가까운 사람에게 간다
-   (주인이 아닐 수 있다 → 결과에 by_beacon=False). 아니면 not_found.
+   집(주차 자리)에 있으면 차 뒤는 벽이라 차를 돌리지 않고 앞쪽 세 곳만 본다(받침 0°·+60°·-60°,
+   약 186°, `config_for_place`, #208 2026-12-08 사용자 결정).
+5. 아홉 곳 다 봐도 빛이 없으면 not_found: 아무에게도 가지 않고 그 자리에 서서 알린다
+   (2026-12-10 사용자 결정, 가져오기·이리 와 모두. 가장 가까운 사람은 주인이 아닐 수 있다).
+   fallback_to_person을 켜면 예전처럼 가장 가까운 사람에게 간다 (결과에 by_beacon=False).
 물건을 들고 있으니 끝나도 팔을 접지 않고 carry로 둔다 (건네기는 5단계, 성완님).
+이리 와(car.owner_call)는 물건이 없으니 끝나면 rest_pose="fold"로 접는다. 다가갈 때는 팔을 접지 않고
+든 채 손목 카메라로 빛을 확인한 사람을 보며 간다(approach_arm_up, car.owner_approach, 2026-12-10).
 
 이 모듈은 "다음에 무엇을 할지"만 정한다 (object_search·fall_flow와 같은 방식).
 실행하는 쪽: next_action() 실행 → action_done() (실패면 action_failed()),
@@ -34,7 +39,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from car.object_search import SEARCH_POSE, Action, ActionKind, View, plan_moves
@@ -77,12 +82,18 @@ class OwnerFindConfig:
     settle_s: float = DEFAULT_SETTLE_S
     observe_s: float = DEFAULT_OBSERVE_S
     min_turn_deg: float = DEFAULT_MIN_TURN_DEG
-    fallback_to_person: bool = True
+    fallback_to_person: bool = False
+    rest_pose: str = CARRY_POSE
+    """다가가기 전·끝난 뒤 팔 자세. 가져오기는 물건을 들고 있어 carry, 이리 와는 fold."""
+    approach_arm_up: bool = False
+    """True면 다가가기 전에 팔을 rest_pose로 내리지 않는다 (팔을 든 채 다가감, 이리 와)."""
     max_run_s: float = DEFAULT_MAX_RUN_S
     max_rechecks: int = DEFAULT_MAX_RECHECKS
     """빛 쪽으로 돈 뒤 어긋나 있으면 더 돌고 다시 보는 최대 횟수."""
 
     def __post_init__(self) -> None:
+        if not self.rest_pose:
+            raise ValueError("rest_pose must be a pose name")
         if not self.pans_deg or self.car_turns < 0:
             raise ValueError("need at least one pan angle and car_turns >= 0")
         if self.max_rechecks < 0:
@@ -99,6 +110,12 @@ class OwnerFindConfig:
             for turn in range(self.car_turns + 1)
             for pan in self.pans_deg
         ]
+
+
+def config_for_place(docked: bool, base: OwnerFindConfig | None = None) -> OwnerFindConfig:
+    """집(주차 자리)이면 차를 돌리지 않고 앞만 본다 (뒤는 벽, #208). 아니면 세 방향(360°)."""
+    base = base or OwnerFindConfig()
+    return replace(base, car_turns=0) if docked else base
 
 
 @dataclass(frozen=True)
@@ -168,7 +185,12 @@ class OwnerFind:
         self._by_beacon = False
         self._rechecks = 0
         first = self._views.popleft()
-        self._actions = deque([Action(ActionKind.ARM_POSE, SEARCH_POSE), *plan_moves(None, first)])
+        moves = plan_moves(None, first)
+        if not any(m.kind is ActionKind.ARM_PAN for m in moves):
+            # 팔 드는 자세(high_wide)는 받침을 움직이지 않는다. 지난번 받침 각도가 남아 있으면
+            # 엉뚱한 쪽을 정면으로 착각한다 (2026-12-10 실물: 팔 전원이 끊겨 60°에 남음)
+            moves.insert(0, Action(ActionKind.ARM_PAN, first.pan_deg))
+        self._actions = deque([Action(ActionKind.ARM_POSE, SEARCH_POSE), *moves])
         self._view = first
         self._observing = False
 
@@ -284,8 +306,13 @@ class OwnerFind:
         self._stage = OwnerStage.VERIFY
 
     def _go_to_owner(self, turn: float | None) -> None:
-        """팔을 carry로 내리고 (turn이 있으면 그만큼 돌아) 정면의 사람에게 다가간다."""
-        moves = [Action(ActionKind.ARM_POSE, CARRY_POSE)]
+        """팔을 rest_pose로 내리고 (turn이 있으면 그만큼 돌아) 정면의 사람에게 다가간다.
+
+        approach_arm_up이면 팔은 든 채로 둔다 (손목 카메라로 보며 다가감).
+        """
+        moves = (
+            [] if self._cfg.approach_arm_up else [Action(ActionKind.ARM_POSE, self._cfg.rest_pose)]
+        )
         if turn is not None and abs(turn) >= self._cfg.min_turn_deg:
             moves.append(Action(ActionKind.CAR_TURN, round(turn, 1)))
         moves.append(Action(ActionKind.CAR_APPROACH))
@@ -300,7 +327,7 @@ class OwnerFind:
         self._actions.clear()
 
     def finish_actions(self) -> list[Action]:
-        """끝난 뒤 할 일: 물건을 들고 있으니 접지 않고 carry 자세로 둔다."""
+        """끝난 뒤 할 일: rest_pose로 둔다 (가져오기는 물건을 들고 있으니 접지 않고 carry)."""
         if self._stage is OwnerStage.DONE:
-            return [Action(ActionKind.ARM_POSE, CARRY_POSE)]
+            return [Action(ActionKind.ARM_POSE, self._cfg.rest_pose)]
         return []

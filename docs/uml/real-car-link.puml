@@ -250,7 +250,8 @@ Phone -> Broker : 연결, status·fall/result 구독
 Node -> Broker : status {"state":"idle"}
 Broker -> Phone
 
-== 명령 (예: 이리 와) ==
+== 명령 (예: 앞으로 가기) ==
+note over Node : 이리 와(approach user)는 먼저 팔로 빛을 찾는다 (owner-call.puml, #208)
 Phone -> Broker : cmd {"cmd":"approach",...}
 Broker -> Node
 Node -> Driver : plan_motion → start(FORWARD, 5초)
