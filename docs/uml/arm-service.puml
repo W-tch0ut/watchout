@@ -19,7 +19,7 @@ interface ArmActions {
     + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
     + release(wait_s: float): bool
     + stop(): bool | None
-    + camera(on: bool): None
+    + camera(on: bool, exposure: int | str | None): None
 }
 
 class ArmService {
@@ -49,9 +49,9 @@ class ArmService {
     - _stop(cmd_id: str | None): None
     - _on_timeout(worker: Thread): None
     - _finish_stop(): bool
-    - _camera(cmd_id: str | None, on: object): None
+    - _camera(cmd_id: str | None, on: object, exposure: object): None
     - _camera_loop(): None
-    - _camera_now(cmd_id: str | None, on: bool): None
+    - _camera_now(cmd_id: str | None, on: bool, exposure: object): None
 }
 
 class Stopped <<exception>>
@@ -76,7 +76,7 @@ package "scripts/30_arm_service.py (차에서만)" {
         + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
         + release(wait_s: float): bool
         + stop(): bool
-        + camera(on: bool): None
+        + camera(on: bool, exposure: int | str | None): None
         - _is_raised(): bool
         - _move_synced(goals: dict[int, int], label: str, speed: int): None
     }
@@ -84,7 +84,8 @@ package "scripts/30_arm_service.py (차에서만)" {
         - _cam: Camera
         - _pub: Publisher
         - _thread: Thread
-        + set(on: bool): None
+        - _exposure: int | None
+        + set(on: bool, exposure: int | str | None): None
     }
 }
 

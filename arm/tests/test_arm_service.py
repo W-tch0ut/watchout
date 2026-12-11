@@ -70,10 +70,10 @@ class FakeActions:
         self.calls.append(("stop",))
         self.stopped.set()
 
-    def camera(self, on):
+    def camera(self, on, exposure=None):
         if on == "broken":
             raise RuntimeError("no camera")
-        self.calls.append(("camera", on))
+        self.calls.append(("camera", on) if exposure is None else ("camera", on, exposure))
 
 
 def make(actions=None, **kwargs):
@@ -254,7 +254,7 @@ class SlowCamera(FakeActions):
         self.release_camera = threading.Event()
         self.camera_started = threading.Event()
 
-    def camera(self, on):
+    def camera(self, on, exposure=None):
         self.camera_started.set()
         self.release_camera.wait(WAIT)
         self.calls.append(("camera", on))
@@ -295,7 +295,7 @@ def test_camera_jobs_keep_their_order_and_report_errors():
 
 def test_camera_error_is_reported_from_the_camera_worker():
     class Broken(FakeActions):
-        def camera(self, on):
+        def camera(self, on, exposure=None):
             raise RuntimeError("no camera")
 
     service, _, sent = make(Broken())
@@ -303,6 +303,46 @@ def test_camera_error_is_reported_from_the_camera_worker():
     assert service.wait_camera(WAIT)
 
     assert done(sent, "c1")[0]["reason"] == "camera_error"
+
+
+def test_camera_passes_fixed_exposure_for_beacon_search():
+    """빛 찾기는 노출을 5ms(50)로 고정하고 auto로 되돌린다 (#208).
+
+    노출이 없는 켜기(상황판이 몇 초마다 보냄)는 None으로 넘겨 지금 노출을 그대로 둔다.
+    """
+    actions = FakeActions()
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "camera", "on": True, "exposure": 50, "id": "c1"})
+    service.handle({"cmd": "camera", "on": True, "id": "dashboard"})
+    service.handle({"cmd": "camera", "on": True, "exposure": "auto", "id": "c3"})
+    assert service.wait_camera(WAIT)
+
+    assert actions.calls == [("camera", True, 50), ("camera", True), ("camera", True, "auto")]
+    assert done(sent, "c1")[0]["result"] == "camera_on"
+    assert done(sent, "c3")[0]["result"] == "camera_on"
+
+
+@pytest.mark.parametrize("bad", [0, 5001, 2.5, "50", "AUTO", True])
+def test_camera_rejects_strange_exposure(bad):
+    actions = FakeActions()
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "camera", "on": True, "exposure": bad, "id": "c1"})
+    assert service.wait_camera(WAIT)
+
+    assert done(sent, "c1")[0]["reason"] == "bad_command"
+    assert actions.calls == []
+
+
+def test_camera_off_ignores_exposure():
+    actions = FakeActions()
+    service, _, _ = make(actions)
+
+    service.handle({"cmd": "camera", "on": False, "exposure": 50, "id": "c1"})
+    assert service.wait_camera(WAIT)
+
+    assert actions.calls == [("camera", False)]
 
 
 def test_heartbeat_says_ready_when_idle_and_working_while_busy():

@@ -23,8 +23,20 @@ def test_arm_topics_and_stop():
 
 
 def test_arm_camera_turns_the_wrist_camera_on_and_off():
-    assert json.loads(protocol.arm_camera(True)) == {"cmd": "camera", "on": True, "source": "car"}
-    assert json.loads(protocol.arm_camera(False))["on"] is False
+    assert json.loads(protocol.arm_camera(True)) == {
+        "cmd": "camera",
+        "on": True,
+        "source": "car",
+        "exposure": "auto",
+    }
+    assert json.loads(protocol.arm_camera(False)) == {"cmd": "camera", "on": False, "source": "car"}
+
+
+def test_arm_camera_can_fix_exposure_for_beacon_search():
+    msg = json.loads(protocol.arm_camera(True, protocol.ARM_BEACON_EXPOSURE))
+    assert msg == {"cmd": "camera", "on": True, "source": "car", "exposure": 50}
+    # 없으면 자동 밝기를 적어 보낸다 (팔 서비스는 노출 없는 켜기에 지금 노출을 유지하므로)
+    assert json.loads(protocol.arm_camera(True))["exposure"] == "auto"
 
 
 # ── 명령 읽기·설명 ──────────────────────────────────────

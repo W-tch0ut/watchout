@@ -85,6 +85,7 @@ class WristStream:
         self._running = False
         self._thread = None
         self._upright = True
+        self._exposure = None  # None = 자동 밝기, 숫자 = 고정 노출 (0.1ms 단위)
 
     def set_upright(self, rotate_image):
         """화면을 소프트웨어로 돌릴지 (True: 평소 세로 화면, False: high_wide 가로 화면)"""
@@ -97,7 +98,14 @@ class WristStream:
 
         return Camera._ROT.get(config.CAMERA_ROTATE if self._upright else WIDE_IMAGE_ROTATE)
 
-    def set(self, on):
+    def set(self, on, exposure=None):
+        """exposure: 숫자 = 노출 고정, "auto" = 자동, None = 지금 그대로 (처음 켤 때는 자동)."""
+        if not on:
+            self._exposure = None
+        elif exposure is not None:
+            self._exposure = None if exposure == "auto" else exposure
+            if self._running:
+                self._cam.set_exposure(self._exposure)  # 켜 있으면 노출만 바꾼다
         if on and not self._running:
             self._start()
         elif not on and self._running:
@@ -112,6 +120,8 @@ class WristStream:
 
         self._cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
         self._cam.rotate = self._rotate_code()
+        # 자동이어도 꼭 보낸다: 카메라 장치는 지난번 고정 노출을 기억하고 있을 수 있다
+        self._cam.set_exposure(self._exposure)
         self._node, self._stop_ros = ros_node("arm_wrist_cam")
         self._pub = self._node.create_publisher(CompressedImage, WRIST_TOPIC, 1)
         self._running = True
@@ -144,6 +154,7 @@ class WristStream:
         if self._thread.is_alive():
             self.log("⚠ wrist camera loop still running (2s) → closing anyway")
         self._thread = None
+        self._cam.set_exposure(None)  # 다음에 여는 프로그램을 위해 자동 밝기로 되돌린다
         self._cam.stop()
         self._stop_ros()
         self._cam = self._node = self._pub = self._stop_ros = None
@@ -324,8 +335,8 @@ class RealActions:
         self.bot.stop()
         return True
 
-    def camera(self, on):
-        self.stream.set(on)
+    def camera(self, on, exposure=None):
+        self.stream.set(on, exposure)
 
 
 def main():

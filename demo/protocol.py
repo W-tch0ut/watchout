@@ -265,9 +265,23 @@ def arm_stop() -> str:
     return json.dumps({"cmd": "stop", "source": "car"}, ensure_ascii=False)
 
 
-def arm_camera(on: bool) -> str:
-    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다."""
-    return json.dumps({"cmd": "camera", "on": on, "source": "car"}, ensure_ascii=False)
+# 빛 찾기 동안 손목 카메라 노출 (0.1ms 단위 = 5ms, #208). 자동 밝기는 어두운 방에서 노출이 길어
+# 워치 빛이 계속 하얗게 번져 깜빡임이 안 찍혔다 (2026-12-10 실측: 자동 0/22 · 5ms 19/22)
+ARM_BEACON_EXPOSURE = 50
+ARM_EXPOSURE_AUTO = "auto"
+
+
+def arm_camera(on: bool, exposure: int | None = None) -> str:
+    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다.
+
+    exposure: 노출 고정 (0.1ms 단위, 빛 찾기). None이면 자동 밝기("auto").
+    켤 때는 늘 노출을 적어 보낸다: 팔 서비스는 노출이 없는 켜기(상황판)를 받으면 지금 노출을
+    그대로 두므로, 녹화가 빛 찾기의 어두운 노출을 물려받지 않게 한다.
+    """
+    msg: dict[str, object] = {"cmd": "camera", "on": on, "source": "car"}
+    if on:
+        msg["exposure"] = ARM_EXPOSURE_AUTO if exposure is None else exposure
+    return json.dumps(msg, ensure_ascii=False)
 
 
 def parse_arm_status(payload: bytes | str) -> ArmStatus | None:

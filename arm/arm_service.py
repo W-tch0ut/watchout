@@ -17,6 +17,10 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
   {"cmd":"tilt","deg":15}           손목만 위(+)·아래(-)로 기울이기 (지금 자세 기준) → done pose_ok
   {"cmd":"twist","deg":5}            손목 비틀기만 돌리기 (화면 수평 맞추기, 지금 자세 기준) → done pose_ok
   {"cmd":"camera","on":true}         손목 카메라 화면 보내기·멈추기 → done camera_on / camera_off
+  {"cmd":"camera","on":true,"exposure":50}   노출 고정 (0.1ms 단위, 50 = 5ms. 빛 찾기, #208).
+                                     "exposure":"auto"는 자동 밝기. exposure가 없으면 지금 노출 그대로
+                                     (처음 켤 때는 자동). 상황판이 화면을 유지하려고 몇 초마다 보내는
+                                     켜기가 빛 찾기의 어두운 노출을 되돌리지 않게. 끄면 자동으로 되돌린다
   {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
                                      → 잡는 동안 working(2초마다), done picked / failed
   {"cmd":"release"}                  사람이 잡아당기면 놓기   → done released / holding
@@ -48,6 +52,12 @@ MAX_PAN_DEG = 60.0
 MAX_TILT_DEG = 45.0
 # 건네기: 이 시간 동안 아무도 안 받으면 holding (성완님 제안)
 DEFAULT_RELEASE_WAIT_S = 10.0
+# camera exposure: 손목 카메라 노출 고정 범위 (0.1ms 단위, 리눅스 V4L2 exposure_time_absolute).
+# 빛 찾기는 50(5ms): 자동 밝기는 어두운 방에서 노출이 길어져 워치 빛이 계속 하얗게 번져
+# 깜빡임이 안 찍혔다 (2026-12-10 실측: 자동 0/22 · 5ms 19/22, 사람 찾기는 그대로)
+CAMERA_EXPOSURE_MIN = 1
+CAMERA_EXPOSURE_MAX = 5000
+CAMERA_EXPOSURE_AUTO = "auto"
 # 동작마다 최대 시간 (초). 넘으면 stop과 똑같이 팔을 바로 멈추고 done failed(reason timeout)로 답한다.
 # 팔이 어딘가에서 멈춰 버려도 working이 끝없이 나가 차(#122)가 영원히 잠기지 않게.
 # 실물: 접기 약 3초, high 펴기 약 3.5초, 받침 120° 약 3.5초 (CLAUDE.md "팔 서비스") → 넉넉히.
@@ -93,7 +103,9 @@ class ArmActions(Protocol):
     # 팔을 바로 멈춘다. False = 동작 쪽이 정해진 시간 안에 그만두지 않아 멈췄는지 확인 못 함
     def stop(self) -> bool | None: ...
 
-    def camera(self, on: bool) -> None: ...
+    def camera(self, on: bool, exposure: int | str | None = None) -> None:
+        """exposure: 숫자 = 노출 고정, "auto" = 자동 밝기, None = 지금 노출 그대로."""
+        ...
 
 
 class Stopped(Exception):
@@ -145,7 +157,7 @@ class ArmService:
         self._stop_finished.set()
         self._stop_failed = False
         # 카메라 켜기·끄기 줄 (MQTT 스레드를 막지 않게 따로 돌린다, #219)
-        self._camera_jobs: queue.Queue[tuple[str | None, bool]] = queue.Queue()
+        self._camera_jobs: queue.Queue[tuple[str | None, bool, object]] = queue.Queue()
         self._camera_thread: threading.Thread | None = None
         self._camera_idle = threading.Condition()
         self._camera_pending = 0
@@ -173,7 +185,7 @@ class ArmService:
             self._stop(cmd_id)
             return
         if cmd == "camera":
-            self._camera(cmd_id, data.get("on"))
+            self._camera(cmd_id, data.get("on"), data.get("exposure"))
             return
         try:
             job = self._job(cmd, data)
@@ -393,7 +405,7 @@ class ArmService:
                     cmd_id, "failed", "팔 정지를 확인하지 못했어요", reason="stop_unconfirmed"
                 )
 
-    def _camera(self, cmd_id: str | None, on: object) -> None:
+    def _camera(self, cmd_id: str | None, on: object, exposure: object = None) -> None:
         """카메라 켜기·끄기는 줄(queue)에 넣고 카메라 일꾼 스레드가 차례로 한다.
         카메라 열기·ROS 연결은 오래 걸릴 수 있어서, MQTT 스레드에서 하면 그동안 온
         stop이 기다린다 (#219)."""
@@ -402,9 +414,25 @@ class ArmService:
                 cmd_id, "failed", "camera에는 on: true/false가 있어야 해요", reason="bad_command"
             )
             return
+        if (
+            exposure is not None
+            and exposure != CAMERA_EXPOSURE_AUTO
+            and not (
+                isinstance(exposure, int)
+                and not isinstance(exposure, bool)
+                and CAMERA_EXPOSURE_MIN <= exposure <= CAMERA_EXPOSURE_MAX
+            )
+        ):
+            self._done(
+                cmd_id,
+                "failed",
+                f'exposure는 {CAMERA_EXPOSURE_MIN}~{CAMERA_EXPOSURE_MAX} 정수나 "auto"여야 해요',
+                reason="bad_command",
+            )
+            return
         with self._camera_idle:
             self._camera_pending += 1
-            self._camera_jobs.put((cmd_id, on))
+            self._camera_jobs.put((cmd_id, on, exposure))
             if self._camera_thread is None:  # 처음 한 번만 일꾼을 만든다 (보낸 순서대로 하나씩)
                 self._camera_thread = threading.Thread(
                     target=self._camera_loop, name="arm-camera", daemon=True
@@ -418,17 +446,17 @@ class ArmService:
 
     def _camera_loop(self) -> None:
         while True:
-            cmd_id, on = self._camera_jobs.get()
+            cmd_id, on, exposure = self._camera_jobs.get()
             try:
-                self._camera_now(cmd_id, on)
+                self._camera_now(cmd_id, on, exposure)
             finally:
                 with self._camera_idle:
                     self._camera_pending -= 1
                     self._camera_idle.notify_all()
 
-    def _camera_now(self, cmd_id: str | None, on: bool) -> None:
+    def _camera_now(self, cmd_id: str | None, on: bool, exposure: object) -> None:
         try:
-            self._actions.camera(on)
+            self._actions.camera(on, exposure if on else None)
         except Exception as err:  # 카메라가 안 열려도 서비스는 산다
             self._log(f"camera failed: {err!r}")
             self._done(cmd_id, "failed", "손목 카메라를 못 열었어요", reason="camera_error")
