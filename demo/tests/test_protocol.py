@@ -99,6 +99,18 @@ def test_object_approach_is_described_as_going_to_the_object():
     assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"
 
 
+def test_null_or_non_text_tags_are_read_as_empty_not_none_text():
+    # str(None)이면 "None"이 되어 진짜 출처처럼 보인다 → 글자가 아니면 기본값 ""
+    cmd = protocol.parse_command('{"cmd":"stop","source":null,"ts":null}')
+    assert cmd.cmd == "stop"
+    assert cmd.source == ""
+    assert protocol.parse_command('{"cmd":"stop","source":5}').source == ""
+    fall = protocol.parse_fall('{"event":"fall_suspected","source":null}')
+    assert fall.source == ""
+    status = protocol.parse_arm_status('{"state":"done","result":null}')
+    assert status.result == ""
+
+
 def test_bad_messages_are_ignored():
     assert protocol.parse_command(b"\xff\xfe") is None
     assert protocol.parse_command("not json") is None

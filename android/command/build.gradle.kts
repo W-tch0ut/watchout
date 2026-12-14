@@ -5,6 +5,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // Android Lint를 순수 Kotlin 모듈에도 돌린다 (CI :gesture:lint·:command:lint, #261)
+    alias(libs.plugins.android.lint)
 }
 
 java {

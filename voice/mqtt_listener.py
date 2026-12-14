@@ -61,6 +61,24 @@ def topics(car_id: str) -> list[tuple[str, int]]:
     ]
 
 
+def report_callback_error(error: BaseException) -> None:
+    """콜백에서 난 예외를 남긴다. 메시지 내용은 찍지 않는다 (예외 종류와 글만)."""
+    print(f"[소리 안내] 메시지 처리 중 오류, 계속 듣습니다: {type(error).__name__}: {error}")
+
+
+def message_handler(announcer: Announcer, car_id: str, on_error=report_callback_error):
+    """MQTT on_message 콜백. 예외가 나도 밖으로 내지 않는다 (protocol.guard_callback, #214).
+
+    paho 2.x는 콜백 예외를 다시 던져 loop_forever를 끝내고, 이 프로그램은 스스로 다시 켜지지
+    않는다. 메시지 하나(또는 스피커 오류) 때문에 그 뒤 안내가 모두 끊기지 않게 한다.
+    """
+
+    def on_message(client, userdata, message):
+        dispatch(announcer, parse_message(message.topic, message.payload, car_id))
+
+    return protocol.guard_callback(on_message, on_error)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="로봇카 소리 안내: MQTT 명령·상태 → 스피커 (#68)")
     p.add_argument("--id", default="wo-pi", help="차 id (차 노드의 --id와 같게)")
@@ -91,13 +109,11 @@ def main(argv: list[str] | None = None) -> int:
     def on_disconnect(client, userdata, flags, reason_code, properties):
         print(f"[소리 안내] 연결 끊김 ({reason_code}). 다시 연결합니다.")
 
-    def on_message(client, userdata, message):
-        dispatch(announcer, parse_message(message.topic, message.payload, args.id))
-
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"voice-{args.id}")
-    client.on_connect = on_connect
-    client.on_disconnect = on_disconnect
-    client.on_message = on_message
+    # 콜백 예외로 loop_forever가 끝나지 않게 모두 감싼다 (#214, demo/car.py와 같은 방식)
+    client.on_connect = protocol.guard_callback(on_connect, report_callback_error)
+    client.on_disconnect = protocol.guard_callback(on_disconnect, report_callback_error)
+    client.on_message = message_handler(announcer, args.id)
     protocol.use_mqtt_login(client)  # 환경변수 WATCHOUT_MQTT_USER·PASS가 있으면 (#135)
     client.connect_async(args.mqtt_host, args.mqtt_port, keepalive=30)
     try:

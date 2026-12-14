@@ -35,6 +35,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          # OpenCV가 있어야 도는 테스트(집 마커·영상 시각 찍기·응급 사진 등)를 건너뛰지 않게 한다 (#261).
+          # 화면 없는 판(headless), 판 번호는 demo/requirements.txt의 opencv-python과 같다
+          pip install opencv-python-headless==5.1.0.95
 
       - name: Lint (ruff check)
         run: ruff check --output-format=github .
@@ -43,16 +46,7 @@ jobs:
         run: ruff format --check .
 
       - name: 테스트 (pytest)
-        run: |
-          set +e
-          pytest
-          code=$?
-          # 종료 코드 5 = 테스트가 하나도 없음. 코드가 생기기 전까지는 통과로 처리한다.
-          if [ "$code" -eq 5 ]; then
-            echo "::notice::아직 테스트가 없습니다."
-            exit 0
-          fi
-          exit "$code"
+        run: pytest
 
   # 로봇카 컨테이너(h1-car)는 Python 3.10 + NumPy 1.26이다. 차에서 도는 코드가 거기서도 되는지 본다 (#214)
   python-car:
@@ -72,8 +66,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest==9.2.0 paho-mqtt==2.2.0 numpy==1.26.4 sounddevice==0.5.6
 
-      - name: 테스트 (car·demo·voice)
-        run: pytest car demo voice
+      # cloud: 차가 출동 영상·실시간 영상을 올리는 모듈 (#200), test_beacon: 워치 빛 찾기 (numpy만 씀)
+      - name: 테스트 (car·demo·voice·cloud·빛 찾기)
+        run: pytest car demo voice cloud arm/tests/test_beacon.py
 
   # 서버 함수(응급 푸시·펫 채팅·받아쓰기) 테스트 (#214)
   functions:
@@ -146,13 +141,15 @@ jobs:
       - name: Gradle 캐시
         uses: gradle/actions/setup-gradle@v4
 
-      # :gesture·:command 단위 테스트 → 워치 앱 빌드 → 폰 앱 테스트·빌드 → Android Lint
+      # :gesture·:command 단위 테스트·Lint → 워치 앱 빌드 → 폰 앱 테스트·빌드 → Android Lint
+      # (:gesture·:command는 순수 Kotlin 모듈이라 com.android.lint 플러그인으로 Lint를 돈다, #261)
       # (google-services.json이 없어도 :mobile은 빌드된다. android/mobile/build.gradle.kts 참고)
       # (필요한 Android SDK 플랫폼은 AGP가 자동으로 내려받는다)
       - name: 테스트·빌드·Lint
         run: |
           chmod +x gradlew
-          ./gradlew --console=plain :gesture:test :command:test :wear:assembleDebug :wear:lintAppDebug :wear:lintToolsDebug \
+          ./gradlew --console=plain :gesture:test :command:test :gesture:lint :command:lint \
+            :wear:assembleDebug :wear:lintAppDebug :wear:lintToolsDebug \
             :mobile:testDebugUnitTest :mobile:assembleDebug :mobile:lintDebug
 
   # TODO(#30): ktlint 추가
