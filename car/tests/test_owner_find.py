@@ -22,8 +22,12 @@ def run_actions(flow, now=0.0):
     return done
 
 
+# 빛 찾기·돌기·다시 보기 동작은 받침 세 곳으로 본다 (기본 다섯 곳 순서는 아래 따로 확인)
+THREE_PANS = (0.0, 60.0, -60.0)
+
+
 def started(config=None):
-    flow = OwnerFind(config)
+    flow = OwnerFind(config if config is not None else OwnerFindConfig(pans_deg=THREE_PANS))
     flow.start(0.0)
     return flow
 
@@ -206,7 +210,7 @@ def test_beacon_ahead_but_far_off_turns_without_pan():
 
 
 def test_check_time_during_recheck():
-    flow = started(OwnerFindConfig(max_run_s=10.0))
+    flow = started(OwnerFindConfig(max_run_s=10.0, pans_deg=THREE_PANS))
     run_actions(flow)
     flow.beacon_seen(20.0, 2.0)
 
@@ -215,31 +219,33 @@ def test_check_time_during_recheck():
 
 
 def test_scan_order_centers_pan_before_car_turn():
-    flow = started()
+    # 기본: 받침 0 → +30 → +60 → -30 → -60° (60°만 보면 30° 언저리가 사각지대, 2026-12-14)
+    flow = started(OwnerFindConfig())
     seen = []
     run_actions(flow)
-    for k in range(5):
+    for k in range(6):
         seen.append(flow.view)
         flow.beacon_seen(None, float(k))
         moves = run_actions(flow, float(k))
-        if k == 2:  # -60°를 본 뒤 차를 돌린다
+        if k == 4:  # -60°를 본 뒤 차를 돌린다
             assert moves == [Action(ActionKind.ARM_PAN, 0.0), Action(ActionKind.CAR_TURN, 120.0)]
     seen.append(flow.view)
 
     assert [(v.car_heading_deg, v.pan_deg) for v in seen] == [
         (0.0, 0.0),
+        (0.0, 30.0),
         (0.0, 60.0),
+        (0.0, -30.0),
         (0.0, -60.0),
         (120.0, 0.0),
-        (120.0, 60.0),
-        (120.0, -60.0),
+        (120.0, 30.0),
     ]
 
 
 def test_no_beacon_falls_back_to_nearest_person():
     flow = started()
     run_actions(flow)
-    for k in range(len(OwnerFindConfig().views())):
+    for k in range(len(OwnerFindConfig(pans_deg=THREE_PANS).views())):
         flow.beacon_seen(None, float(k))
         if flow.stage is OwnerStage.SCAN:
             run_actions(flow, float(k))
@@ -255,7 +261,7 @@ def test_no_beacon_falls_back_to_nearest_person():
 
 
 def test_no_beacon_without_fallback_is_not_found():
-    flow = started(OwnerFindConfig(fallback_to_person=False, car_turns=0))
+    flow = started(OwnerFindConfig(fallback_to_person=False, car_turns=0, pans_deg=THREE_PANS))
     run_actions(flow)
     for k in range(3):
         flow.beacon_seen(None, float(k))
@@ -268,7 +274,7 @@ def test_no_beacon_without_fallback_is_not_found():
 
 def test_no_beacon_without_fallback_goes_to_nobody():
     """fallback을 끄면(이리 와) 빛을 못 찾았을 때 아무에게도 안 간다 (2026-12-10 사용자 결정)."""
-    flow = started(OwnerFindConfig(car_turns=0, fallback_to_person=False))
+    flow = started(OwnerFindConfig(car_turns=0, fallback_to_person=False, pans_deg=THREE_PANS))
     run_actions(flow)
     for k in range(3):
         flow.beacon_seen(None, float(k))
@@ -324,7 +330,7 @@ def test_approach_failure_ends_cannot_reach():
 
 
 def test_time_limit():
-    flow = started(OwnerFindConfig(max_run_s=10.0))
+    flow = started(OwnerFindConfig(max_run_s=10.0, pans_deg=THREE_PANS))
     run_actions(flow)
 
     flow.beacon_seen(None, 10.0)
@@ -334,7 +340,7 @@ def test_time_limit():
 
 
 def test_check_time_during_approach():
-    flow = started(OwnerFindConfig(max_run_s=10.0))
+    flow = started(OwnerFindConfig(max_run_s=10.0, pans_deg=THREE_PANS))
     run_actions(flow)
     flow.beacon_seen(0.0, 2.0)
 
@@ -375,14 +381,14 @@ def test_bad_settings():
 
 def test_at_home_only_the_front_is_searched_without_turning_the_car():
     views = config_for_place(docked=True).views()
-    assert [v.pan_deg for v in views] == [0.0, 60.0, -60.0]
+    assert [v.pan_deg for v in views] == [0.0, 30.0, 60.0, -30.0, -60.0]
     assert {v.car_heading_deg for v in views} == {0.0}
 
 
 def test_away_from_home_all_three_directions_are_searched():
     views = config_for_place(docked=False).views()
     assert {v.car_heading_deg for v in views} == {0.0, 120.0, 240.0}
-    assert len(views) == 9
+    assert len(views) == 15
 
 
 def test_place_keeps_the_other_settings():
