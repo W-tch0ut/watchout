@@ -121,6 +121,9 @@ class DetectionPipeline(
     private var lastHitMs = Long.MIN_VALUE / 2
     private var wasCollectPaused = false
 
+    /** 제스처를 볼 일이 없어 동작 자르기를 쉬는 중 (#259). 다시 볼 때 자르기를 처음부터 */
+    private var segmenterIdle = true
+
     // ── 시작·멈춤 (메인 스레드) ──
 
     /** 감지 시작 (메인 스레드). 찬 손 설정은 이때 한 번 읽는다 */
@@ -128,6 +131,7 @@ class DetectionPipeline(
         if (running) return
         running = true
         hand = HandPref.get(context)
+        segmenterIdle = true // 제스처를 볼 때가 되면 matchGesture가 자르기를 새로 시작하고 광센서를 켠다
         height.reset()
         joltDetector.reset()
         fallModel?.reset()
@@ -167,10 +171,11 @@ class DetectionPipeline(
     }
 
     /**
-     * 심박 광센서는 제스처 모양에만 쓴다. "화면 볼 때만"이면 제스처를 화면이 켜져 있을 때만 비교하므로
-     * 그때만 켠다 (늘 켜 두면 25Hz로 LED와 CPU를 계속 씀, 2026-12-07 실측, #179)
+     * 심박 광센서는 제스처 모양에만 쓴다(낙상·보러 오기는 안 씀). 그래서 제스처를 실제로 볼 때만 켠다:
+     * "화면 볼 때만"인데 화면이 꺼짐(#179, 늘 켜 두면 25Hz로 LED와 CPU를 계속 씀, 2026-12-07 실측),
+     * 등록한 제스처가 없음, 등록 중·낙상 흐름 진행 중이면 끈다 (#259, [segmenterIdle]은 [matchGesture]가 정한다)
      */
-    private fun wantPpg(): Boolean = !settings.gestureScreenOnly || screenOn
+    private fun wantPpg(): Boolean = !segmenterIdle
 
     /** 메인 스레드로 넘긴다. 그사이 멈췄으면 실행하지 않는다 */
     private fun postMain(block: () -> Unit) {
@@ -271,21 +276,31 @@ class DetectionPipeline(
         }
     }
 
-    /** 동작 하나가 끝날 때마다 "내 제스처"와 비교한다. 등록 중·낙상 처리 중에는 쉰다 */
+    /**
+     * 동작 하나가 끝날 때마다 "내 제스처"와 비교한다. 등록 중·낙상 흐름 진행 중에는 쉰다.
+     * 배터리 (#259): 등록한 제스처가 없거나, "화면 볼 때만"인데 화면이 꺼져 있으면 동작 자르기([MotionSegmenter])도 하지 않는다.
+     * 전에는 50Hz 샘플마다 자르기를 다 해 놓고 마지막에 버렸다. 쉬다가 다시 볼 때는 자르기를 처음부터 시작한다
+     * (쉬기 전의 동작 반쪽이 이어 붙지 않게)
+     */
     private fun matchGesture(s: SensorSample) {
-        if (WatchState.registering || fall.busy) return
-        val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
         if (gesturesVersion != WatchState.gesturesVersion) {
             gestures = CustomGestureStore(context).load()
             gesturesVersion = WatchState.gesturesVersion
         }
-        if (gestures.isEmpty()) return
         // 손목을 들어 화면을 볼 때만 제스처를 받는다 (삼성 손 제스처처럼). 평소 손짓으로 로봇카를 잘못 부르는 일을 줄인다.
-        // 항상 켜진 화면(AOD)은 꺼진 것으로 본다
-        if (settings.gestureScreenOnly && !power.isInteractive) {
-            if (settings.devMode) Log.i("WatchOutGesture", "화면 꺼짐: 제스처 비교 안 함")
+        // 항상 켜진 화면(AOD)은 꺼진 것으로 본다 (화면 꺼짐 방송 = 상호작용 안 됨)
+        val screenGate = settings.gestureScreenOnly && !screenOn
+        val idle = WatchState.registering || fall.busy || gestures.isEmpty() || screenGate
+        if (idle) {
+            if (!segmenterIdle && screenGate && settings.devMode) Log.i("WatchOutGesture", "화면 꺼짐: 제스처 비교 안 함")
+            segmenterIdle = true
             return
         }
+        if (segmenterIdle) {
+            segmenter.reset()
+            segmenterIdle = false
+        }
+        val frames = segmenter.onSample(s.normalizedFor(hand)) ?: return
         // 한 번 알아들으면 잠깐 쉰다. 손짓 하나가 여러 번 잡히거나, 손을 내리는 동작이 또 잡히지 않게
         if (s.timestampMs - lastHitMs < HIT_COOLDOWN_MS) return
         gate?.check(frames)?.let { r ->

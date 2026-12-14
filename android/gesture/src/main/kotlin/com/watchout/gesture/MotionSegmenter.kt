@@ -155,12 +155,19 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
             ppgNoise = a * ppgNoise + (1 - a) * ppgAbs
         }
         prevT = t
-        stats = stats.copy(
-            maxGyro = maxOf(stats.maxGyro, frame.gyroMagnitude),
-            maxLinear = maxOf(stats.maxLinear, frame.linearMagnitude),
-            maxPpgChange = if (ppgReady) maxOf(stats.maxPpgChange, ppgAbs) else stats.maxPpgChange,
-            ppgStart = if (ppgReady) ppgStart else stats.ppgStart,
-        )
+        // 요약이 바뀔 때만 새로 만든다 (#259). 전에는 50Hz 샘플마다 copy로 새 객체를 만들었다 (값은 같다)
+        val gyroMag = frame.gyroMagnitude
+        val linearMag = frame.linearMagnitude
+        if (gyroMag > stats.maxGyro || linearMag > stats.maxLinear ||
+            (ppgReady && (ppgAbs > stats.maxPpgChange || ppgStart != stats.ppgStart))
+        ) {
+            stats = stats.copy(
+                maxGyro = maxOf(stats.maxGyro, gyroMag),
+                maxLinear = maxOf(stats.maxLinear, linearMag),
+                maxPpgChange = if (ppgReady) maxOf(stats.maxPpgChange, ppgAbs) else stats.maxPpgChange,
+                ppgStart = if (ppgReady) ppgStart else stats.ppgStart,
+            )
+        }
 
         when (state) {
             State.IDLE -> {

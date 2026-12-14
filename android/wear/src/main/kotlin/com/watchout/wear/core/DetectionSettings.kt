@@ -11,7 +11,7 @@ import com.watchout.gesture.CollectPause
  * 샘플마다 SharedPreferences를 읽지 않도록 값을 들고 있다가, 설정이 바뀌면 다시 읽는다.
  * 센서 스레드가 읽고 메인 스레드가 바꾸므로 @Volatile.
  */
-class DetectionSettings(context: Context) {
+class DetectionSettings(context: Context, private val onFallChanged: (on: Boolean) -> Unit = {}) {
 
     private val prefs = context.getSharedPreferences(WatchOutService.PREFS, Context.MODE_PRIVATE)
 
@@ -51,8 +51,17 @@ class DetectionSettings(context: Context) {
 
     fun unregister() = prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
+    /**
+     * 설정을 다시 읽는다. SharedPreferences 리스너는 메인 스레드에서 불린다.
+     * 낙상 감지 켜짐이 바뀌면 [onFallChanged]를 부른다 (#259). 처음 읽을 때([register])는 기본값(켜짐)과 다를 때만.
+     * - 꺼짐: 로봇카에 연결돼 있으면 서비스는 제스처 때문에 계속 도는데, 그때 "괜찮으세요?" 카운트다운이 그대로 흘러
+     *   낙상 의심을 보내던 문제를 막는다
+     * - CPU 깨워 두기는 낙상 감지가 켜져 있을 때만 한다 (제스처만이면 쥐지 않음)
+     */
     private fun refresh() {
+        val wasFallOn = fallOn
         fallOn = prefs.getBoolean(WatchOutService.KEY_FALL_ON, true)
+        if (wasFallOn != fallOn) onFallChanged(fallOn)
         devMode = prefs.getBoolean(WatchOutService.KEY_DEV_MODE, false)
         gestureScreenOnly = prefs.getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true)
         fallModelOn = prefs.getBoolean(WatchOutService.KEY_FALL_MODEL_ON, true)
