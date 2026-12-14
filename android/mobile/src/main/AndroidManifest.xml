@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- 폰을 다시 켜면 마지막으로 연결한 로봇카에 다시 붙는다 (#216). 연결해 둔 차가 없으면 아무것도 안 한다 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 로봇카가 일하는 동안만 화면이 꺼진 폰 CPU를 깨워 둔다 (#260 BusyWakeHold): 1초 확인 편지가 멈추면 차가 스스로 선다 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 로봇카 연결 알림, 가족 응급 푸시(#77) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

@@ -57,7 +57,7 @@ class SearchConfig <<data>> {
     + confirm_frames: int
     + settle_s: float
     + observe_s: float
-    + pans_deg: tuple[float, ...]
+    + pans_deg: tuple[float, ...] = (0, 30, 60, -30, -60)
     + near_tilt_deg: float
     + far_tilt_deg: float
     + car_turn_deg: float

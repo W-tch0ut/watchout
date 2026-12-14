@@ -99,6 +99,18 @@ def test_object_approach_is_described_as_going_to_the_object():
     assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"
 
 
+def test_null_or_non_text_tags_are_read_as_empty_not_none_text():
+    # str(None)이면 "None"이 되어 진짜 출처처럼 보인다 → 글자가 아니면 기본값 ""
+    cmd = protocol.parse_command('{"cmd":"stop","source":null,"ts":null}')
+    assert cmd.cmd == "stop"
+    assert cmd.source == ""
+    assert protocol.parse_command('{"cmd":"stop","source":5}').source == ""
+    fall = protocol.parse_fall('{"event":"fall_suspected","source":null}')
+    assert fall.source == ""
+    status = protocol.parse_arm_status('{"state":"done","result":null}')
+    assert status.result == ""
+
+
 def test_bad_messages_are_ignored():
     assert protocol.parse_command(b"\xff\xfe") is None
     assert protocol.parse_command("not json") is None
@@ -458,3 +470,30 @@ def test_retry_command_round_trip():
     cmd = protocol.parse_command(protocol.retry(source="button", ts=5))
     assert cmd is not None and cmd.cmd == protocol.RETRY_CMD and cmd.ts == 5
     assert cmd.description == "멈춘 일을 다시 합니다"
+
+
+def test_finite_float_rejects_huge_and_non_numbers():
+    """JSON 정수는 자릿수 제한이 없다: float()·isfinite()가 OverflowError를 냈다 (#262)"""
+    huge = 10**400
+    assert protocol.finite_float(huge) is None
+    assert protocol.finite_float(-huge) is None
+    assert protocol.finite_float(float("nan")) is None
+    assert protocol.finite_float(True) is None
+    assert protocol.finite_float("1") is None
+    assert protocol.finite_float(3) == 3.0
+    assert protocol.finite_float(-0.5) == -0.5
+
+
+def test_huge_numbers_in_messages_do_not_raise():
+    big = "1" + "0" * 400
+    event = protocol.parse_fall('{"event":"fall_suspected","ts":1,"impact_g":' + big + "}")
+    assert event is not None and event.impact_g == 0.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":' + big + "}") is None
+
+
+def test_too_long_ping_interval_is_treated_like_an_old_phone():
+    """간격을 아주 길게 믿으면 차의 연결 끊김 멈춤이 사실상 꺼진다 (#262)"""
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":5000}') == 5.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10000}') == 10.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10001}') is None
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":3600000}') is None

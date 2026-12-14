@@ -1,7 +1,7 @@
 # 코드 지도 (SW 쪽)
 
 어떤 파일이 어떤 일을 하는지 한 줄씩 정리했다. 2026-12-07 코드 정리 기준이고, 파일마다 맨 위 주석에 더 자세한 설명이 있다.
-로봇카(`car/`)·로봇팔(`arm/`)·음성 안내(`voice/`)·비전(`vision/`)은 HW팀 코드라 여기에는 없다.
+로봇카(`car/`, 카메라 쓰러짐 판단 포함)·로봇팔(`arm/`)·음성 안내(`voice/`)는 HW팀 코드라 여기에는 없다.
 
 ```
 워치 (android/wear) ──Data Layer──▶ 폰 (android/mobile) ──MQTT──▶ 로봇카 (car/ · PC 데모는 demo/)
@@ -99,7 +99,8 @@
 |---|---|
 | `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스(시스템이 죽이면 마지막 차로 다시 켜짐), 메시지 나눠 주기, 명령·낙상 보내기 |
 | `LastCarStore.kt` · `CarBootReceiver.kt` | 마지막으로 붙은 차 기억(끊기만 지움), 폰을 켜거나 앱을 업데이트하면 서비스 다시 켜기 (#216) |
-| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping, `stop`은 앞 명령을 기다리지 않고 먼저), 살아 있는지 판단 |
+| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(직접 다시 연결: 1초부터 늘려 20초마다, 오래 못 붙으면 같은 차 다시 찾기 #260, 1초 ping, `stop`은 앞 명령을 기다리지 않고 먼저), 살아 있는지 판단 |
+| `BusyWakeHold.kt` | 로봇카가 일하는 동안만 폰 CPU를 깨워 두기(부분 wakelock, 시간 상한, #260) |
 | `CarLogin.kt` · `ui/CarLoginDialog.kt` | 차 MQTT 아이디·비밀번호(차마다 저장, 입력 검사)와 거절됐을 때 뜨는 입력 팝업 (#189) |
 | `CarFinder.kt` · `CarHub.kt` · `CarViewModel.kt` | 로봇카 찾기, 앱 전체 로봇카 상태, 🚗 화면 두뇌 |
 | `CheckInQueue.kt` | 로봇카가 바쁠 때 "보러 오기"를 2분까지 들고 있기 |

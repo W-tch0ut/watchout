@@ -15,9 +15,10 @@
 - 천천히(0.15m/s) 간다. 팔이 35cm를 넘는 자세라 낙상 흐름과 이리 와에서만 허락된 움직임이다.
   주인 상자 가운데가 10°보다 틀어지면 제자리에서 돌고, 3° 안이면 곧장 간다.
 - 도착: 차 깊이 카메라로 잰 앞 거리가 arrive_distance_m 안이고, 주인 상자가 화면 높이의
-  close_box_ratio 이상(가까이 있음)이고, 앞을 막은 것이 사람으로 보일 때(front_solid 비율이
-  min_front_solid 이상)만 arrived. 2026-12-10 실물: 다른 물건 바로 뒤에 앉은 주인이 물건 앞 0.5m에서
-  화면 78%로 크게 보여 물건을 주인으로 착각했다. 물건 앞 정지는 안 된다(사용자 결정).
+  close_box_ratio 이상(가까이 있음)이고, 앞을 막은 것이 사람으로 보일 때(앞을 막은 것의 꼭대기가
+  min_person_top_m 이상, 최근 0.5초 최고값)만 arrived. 2026-12-10 실물: 다른 물건 바로 뒤에
+  앉은 주인이 물건 앞 0.5m에서 화면 78%로 크게 보여 물건을 주인으로 착각했다.
+  물건 앞 정지는 안 된다(사용자 결정).
 - 앞이 막혔는데 사람이 아니면(또는 주인이 작으면) 옆걸음으로 비켜 간다 (car.sidestep, 팔을 든 채
   0.10m/s로 더 천천히, 한 번에 최대 0.50m, 최대 max_sidesteps번). 비키는 동안에도 손목 카메라로 같은
   주인을 계속 본다. 앞이 뚫리면 다시 주인 쪽으로 돌아 다가간다. 비킬 곳이 없거나 다 비켜도 막혀
@@ -36,6 +37,7 @@ fall_approach.ARM_UP_MAX_OBSTACLE_HEIGHT_M(55cm)까지 봐야 한다.
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -78,13 +80,13 @@ DEFAULT_ACCEL_MPS2 = 0.3
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
 DEFAULT_OBSTACLE_STOP_M = 0.40  # #80 멈춤 거리와 같음
 DEFAULT_MAX_RUN_S = 60.0  # 비켜 가기가 들어가 45초에서 늘림
-# 앞을 막은 점들이 이만큼 앞쪽(가장 가까운 거리 근처)에 몰려 있으면 사람(다리)으로 본다.
-# 가는 물건 다리 사이로 뒤 사람이 보이면 낮다. 실물 기록(owner approach 로그의 solid)으로 맞출 값.
-DEFAULT_MIN_FRONT_SOLID = 0.6
 # 앞을 막은 것의 꼭대기가 이보다 낮으면 사람이 아니다 (바닥의 줄자·신발·책). 차 깊이 카메라는
 # 0.5m 앞에서 바닥부터 약 35cm까지 보여 서 있거나 앉은 사람 다리는 넉넉히 넘는다
 # (2026-12-11 실물: 주인 2m 앞 바닥의 줄자 앞에서 도착했음)
-DEFAULT_MIN_PERSON_TOP_M = 0.20
+# 차 깊이 카메라(바닥 9.3cm)는 0.5m 안 사람의 다리 아래쪽만 봐서 꼭대기가 19~26cm로 재진다.
+# 20cm에서 한 장(19cm)이 걸려 주인 앞에서 비켜 감 (2026-12-14 실물) → 15cm, 최근 0.5초 최고값
+DEFAULT_MIN_PERSON_TOP_M = 0.15
+PERSON_TOP_WINDOW_S = 0.5
 # 팔을 든 채 옆걸음은 처음이라 사람 다가가기(0.15)보다 천천히 (실물로 흔들림 확인 필요)
 ARM_UP_SIDESTEP = SidestepConfig(side_speed_mps=0.10)
 DEFAULT_MAX_SIDESTEPS = 2
@@ -148,14 +150,13 @@ class OwnerApproachConfig:
     obstacle_max_age_s: float = DEFAULT_OBSTACLE_MAX_AGE_S
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     max_run_s: float = DEFAULT_MAX_RUN_S
-    min_front_solid: float = DEFAULT_MIN_FRONT_SOLID
     min_person_top_m: float = DEFAULT_MIN_PERSON_TOP_M
     sidestep: SidestepConfig = ARM_UP_SIDESTEP
     max_sidesteps: int = DEFAULT_MAX_SIDESTEPS
 
     def __post_init__(self) -> None:
-        if not 0 < self.min_front_solid <= 1:
-            raise ValueError("min_front_solid must be in (0, 1]")
+        if self.min_person_top_m < 0:
+            raise ValueError("min_person_top_m must be >= 0")
         if self.max_sidesteps < 0:
             raise ValueError("max_sidesteps must be >= 0")
         if self.image_width_px <= 0 or self.image_height_px <= 0 or self.hfov_deg <= 0:
@@ -242,6 +243,7 @@ class OwnerApproach:
         self._sidestep = Sidestep(self._cfg.sidestep)
         self._sidesteps = 0
         self._front: FrontSolid | None = None
+        self._tops: deque[tuple[float, float]] = deque()  # (시각, 앞 꼭대기 높이)
 
     @property
     def state(self) -> OwnerApproachState:
@@ -272,6 +274,7 @@ class OwnerApproach:
         self._sidestep.cancel()
         self._sidesteps = 0
         self._front = None
+        self._tops.clear()
 
     def stop(self) -> OwnerApproachCommand:
         return self._finish(OwnerApproachState.STOPPED)
@@ -291,6 +294,10 @@ class OwnerApproach:
         if self._state not in (OwnerApproachState.DRIVING, OwnerApproachState.SIDESTEP):
             return _stop(self._state.value)
         self._front = front
+        if front is not None and front.ratio is not None and front.top_m is not None:
+            self._tops.append((now, front.top_m))
+        while self._tops and now - self._tops[0][0] > PERSON_TOP_WINDOW_S:
+            self._tops.popleft()
         cfg = self._cfg
         since = self._started_at if self._last_update is None else self._last_update
         dt = max(0.0, now - since)
@@ -374,11 +381,16 @@ class OwnerApproach:
 
     def front_is_person(self) -> bool:
         """앞을 막은 것이 사람(다리)으로 보이는가. 모르면 아니다(물건 앞에서 서지 않게)."""
-        ratio = None if self._front is None else self._front.ratio
-        if ratio is None or ratio < self._cfg.min_front_solid:
-            return False
-        top = None if self._front is None else self._front.top_m
-        return top is None or top >= self._cfg.min_person_top_m
+        # 앞쪽 몰림 비율은 보지 않는다: 서 있는 사람 0.596, 가는 물건 다리 1.00, 소파의 사람
+        # 0.15~0.78로 사람과 물건을 못 가른다 (2026-12-11 실물). 시연에 큰 장애물은 안 쓰고 줄자
+        # 같은 낮은 것만 쓸 수 있어서 높이만 본다 (2026-12-11 사용자 결정).
+        # 한 장이 낮게 재지는 것은 최근 0.5초 최고값으로 넘긴다 (2026-12-14 실물)
+        if self._front is None or self._front.ratio is None:
+            return False  # 앞을 못 봄
+        if self._front.top_m is None:
+            return True
+        top = max(t for _, t in self._tops) if self._tops else self._front.top_m
+        return top >= self._cfg.min_person_top_m
 
     # ---------- 안쪽 ----------
 

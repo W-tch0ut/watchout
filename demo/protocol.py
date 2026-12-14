@@ -37,7 +37,8 @@
     {"online": false} 차 프로그램이 끝날 때 붙인다. 갑자기 죽으면 브로커가 유언(Last Will)으로
     대신 붙인다. retained라서 폰이 나중에 접속해도 지금 차가 살아 있는지 바로 안다.
 - watchout/cars/{id}/ping/{폰 client id} (폰 → 폰, #126)
-    폰이 5초마다 자기한테 보내는 확인 편지. 차는 듣지 않는다 (브로커 길이 살아 있는지 폰이 확인).
+    {"ts": ..., "every_ms": 1000}  폰이 1초마다 자기한테 보내는 확인 편지 (브로커 길이 살아 있는지
+    폰이 확인). 차 노드도 같이 듣고, 끊기면 스스로 멈춘다 (car/link_guard.py, parse_ping_every_s).
 
 로봇카 찾기: 차가 UDP 방송(포트 47474)으로 1초마다 자기를 알린다.
 """
@@ -117,11 +118,16 @@ def ping_prefix(car_id: str) -> str:
     return f"watchout/cars/{car_id}/ping/"
 
 
+# 확인 편지 간격으로 믿는 가장 긴 값. 폰은 1초(예전 5초)마다 보낸다 (#126)
+MAX_PING_EVERY_MS = 10_000
+
+
 def parse_ping_every_s(payload: bytes | str) -> float | None:
     """확인 편지 {"ts":…,"every_ms":1000} → 간격(초). 없거나 이상하면 None (예전 폰 앱)."""
     data = _load(payload)
-    value = None if data is None else data.get("every_ms")
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    value = finite_float(None if data is None else data.get("every_ms"))
+    # 너무 큰 간격을 믿으면 차의 연결 끊김 멈춤이 사실상 꺼진다 (#262) → 예전 폰 앱처럼 본다
+    if value is None or value <= 0 or value > MAX_PING_EVERY_MS:
         return None
     return value / 1000.0
 
@@ -169,7 +175,7 @@ def parse_command(payload: bytes | str) -> Command | None:
         return None
     return Command(
         cmd=data["cmd"],
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
         gesture=data["gesture"] if isinstance(data.get("gesture"), str) else None,
         ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
@@ -334,7 +340,7 @@ def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
     cmd_id = data.get("id")
     return ArmStatus(
         state=data["state"],
-        result=str(data.get("result", "")),
+        result=_as_str(data.get("result")),
         cmd_id=cmd_id if isinstance(cmd_id, str) else None,
     )
 
@@ -360,7 +366,7 @@ def parse_fall(payload: bytes | str) -> FallEvent | None:
     return FallEvent(
         ts=_as_int(data.get("ts")),
         impact_g=_as_float(data.get("impact_g")),
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
     )
 
 
@@ -548,6 +554,29 @@ def guard_callback(
     return guarded
 
 
+def finite_float(value: object) -> float | None:
+    """JSON 숫자 → 실수. 숫자가 아니거나(bool·글자 포함) 무한·NaN·실수 범위 밖이면 None.
+
+    JSON 정수는 자릿수 제한이 없어 `1`뒤에 0이 400개 같은 값이 온다. 그런 정수는 float()·
+    math.isfinite()가 OverflowError를 내서, MQTT 받는 스레드가 끝날 수 있다 (#262).
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _as_str(value: object, default: str = "") -> str:
+    """JSON 값 → 글자. 글자가 아니면(null·숫자 등) default.
+
+    `str(None)`은 "None"이 되어 진짜 값처럼 보이므로 쓰지 않는다.
+    """
+    return value if isinstance(value, str) else default
+
+
 def _as_int(value: object, default: int = 0) -> int:
     """JSON 값 → 정수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
     if isinstance(value, bool):
@@ -556,7 +585,7 @@ def _as_int(value: object, default: int = 0) -> int:
         return value
     try:
         number = float(value)  # type: ignore[arg-type]  # "123", 1.5 등
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 아주 긴 숫자 글자 (#262)
         return default
     return int(number) if math.isfinite(number) else default
 
@@ -567,7 +596,7 @@ def _as_float(value: object, default: float = 0.0) -> float:
         return default
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 실수 범위 밖 정수 (#262)
         return default
     return number if math.isfinite(number) else default
 

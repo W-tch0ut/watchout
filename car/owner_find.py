@@ -45,7 +45,9 @@ from enum import Enum
 from car.object_search import SEARCH_POSE, Action, ActionKind, View, plan_moves
 
 CARRY_POSE = "carry"
-DEFAULT_PANS_DEG = (0.0, 60.0, -60.0)
+# 손목 카메라 화면이 좌우로 약 66°라 받침 ±60°면 앞쪽 약 180°. 0·±60°만 보면 두 화면 가장자리가
+# 만나는 약 30° 언저리를 놓쳐(2026-12-11 빛, 2026-12-14 인형) ±30°도 본다.
+DEFAULT_PANS_DEG = (0.0, 30.0, 60.0, -30.0, -60.0)
 # 손목을 위로 15°: 정면(0°)은 서 있는 사람의 손목 높이까지만 보여 차 카메라와 별 차이가 없었다
 # (2026-12-04 사용자 의견). 바닥 쪽은 차 카메라가 본다. 2m 앞에서 바닥 약 0.1m~2.2m 높이를 본다.
 DEFAULT_TILT_DEG = 15.0

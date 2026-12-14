@@ -42,8 +42,9 @@ DEFAULT_MIN_SCORE = 0.4
 DEFAULT_CONFIRM_FRAMES = 3
 DEFAULT_SETTLE_S = 0.5
 DEFAULT_OBSERVE_S = 1.5
-# 손목 카메라 화면이 좌우로 약 66°를 봐서 받침 ±60°면 앞쪽 약 180°.
-DEFAULT_PANS_DEG = (0.0, 60.0, -60.0)
+# 손목 카메라 화면이 좌우로 약 66°라 받침 ±60°면 앞쪽 약 180°. 0·±60°만 보면 두 화면 가장자리가
+# 만나는 약 30° 언저리를 놓쳐(2026-12-11 빛, 2026-12-14 인형) ±30°도 본다.
+DEFAULT_PANS_DEG = (0.0, 30.0, 60.0, -30.0, -60.0)
 # high_wide(정면)에서 숙이는 각도. 가까운 곳 → 먼 곳 순서로 본다.
 DEFAULT_NEAR_TILT_DEG = -30.0
 DEFAULT_FAR_TILT_DEG = -15.0
@@ -72,9 +73,15 @@ DEFAULT_MAX_CONFIRMS = 4
 # 확인해서 아니었던 방향 근처(±)의 후보는 다시 확인하지 않는다
 DEFAULT_REJECTED_NEAR_DEG = 10.0
 # collect_all일 때 후보 기준: 멈춰서 보는 동안 이 점수 이상이 이만큼, 그중 최고가 이 점수 이상
-DEFAULT_CANDIDATE_MIN_SCORE = 0.3
+# 옆으로 누운 인형 1.1m: 0.25~0.39가 4장 (2026-12-14 실물) → 0.25부터 세고, 3장 넘으면 0.3도 후보
+DEFAULT_CANDIDATE_MIN_SCORE = 0.25
+DEFAULT_CANDIDATE_MANY_FRAMES = 3
+DEFAULT_CANDIDATE_MANY_SCORE = 0.3
 DEFAULT_CANDIDATE_FRAMES = 2
 DEFAULT_CANDIDATE_BEST_SCORE = 0.4
+# 한 장뿐이어도 이 점수 이상이면 후보 (2026-12-11 실물: 1m 남짓에 옆으로 누운 인형이 곳마다
+# 한 장씩(0.33, 0.51)만 잡혀 후보가 없었다. 가까이 가서 다시 보기가 진짜인지 가른다)
+DEFAULT_CANDIDATE_SINGLE_SCORE = 0.5
 # collect_all이어도 한 곳에서 이 점수 이상이 이만큼 잡히면 확실한 것으로 보고 바로 끝낸다
 DEFAULT_SURE_MIN_SCORE = 0.5
 DEFAULT_SURE_FRAMES = 5
@@ -200,6 +207,9 @@ class SearchConfig:
     candidate_min_score: float = DEFAULT_CANDIDATE_MIN_SCORE
     candidate_frames: int = DEFAULT_CANDIDATE_FRAMES
     candidate_best_score: float = DEFAULT_CANDIDATE_BEST_SCORE
+    candidate_single_score: float = DEFAULT_CANDIDATE_SINGLE_SCORE
+    candidate_many_frames: int = DEFAULT_CANDIDATE_MANY_FRAMES
+    candidate_many_score: float = DEFAULT_CANDIDATE_MANY_SCORE
     sure_min_score: float = DEFAULT_SURE_MIN_SCORE
     sure_frames: int = DEFAULT_SURE_FRAMES
     """collect_all일 때 바로 끝내는 기준. 0이면 끝까지 다 본다."""
@@ -217,6 +227,10 @@ class SearchConfig:
             raise ValueError("need near_tilt_deg < far_tilt_deg <= 0 (near looks further down)")
         if not 0 <= self.candidate_min_score <= self.candidate_best_score <= 1:
             raise ValueError("need 0 <= candidate_min_score <= candidate_best_score <= 1")
+        if not self.candidate_best_score <= self.candidate_single_score <= 1:
+            raise ValueError("need candidate_best_score <= candidate_single_score <= 1")
+        if not self.candidate_min_score <= self.candidate_many_score <= 1:
+            raise ValueError("need candidate_min_score <= candidate_many_score <= 1")
         if not 0 <= self.sure_min_score <= 1 or self.sure_frames < 0:
             raise ValueError("sure_min_score must be in [0, 1] and sure_frames >= 0")
         if self.candidate_frames < 1:
@@ -430,9 +444,14 @@ class ObjectSearch:
 
     def _is_candidate(self) -> bool:
         cfg = self._cfg
-        return len(self._hits) >= cfg.candidate_frames and (
-            max(d.score for d in self._hits) >= cfg.candidate_best_score
-        )
+        if not self._hits:
+            return False
+        top = max(d.score for d in self._hits)
+        if top >= cfg.candidate_single_score:
+            return True
+        if len(self._hits) >= cfg.candidate_many_frames and top >= cfg.candidate_many_score:
+            return True  # 약하게라도 여러 장: 가까이 가서 다시 본다
+        return len(self._hits) >= cfg.candidate_frames and top >= cfg.candidate_best_score
 
     def _is_sure(self) -> bool:
         cfg = self._cfg
