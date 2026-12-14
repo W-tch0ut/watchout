@@ -210,15 +210,17 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
-        scope.launch {
+        val app = applicationContext
+        // 서비스 범위가 아니라 앱 범위에서 돌린다 (#257): 문자를 보내는 도중 서비스가 꺼져도 취소되지 않게
+        replyScope.launch {
             // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다). 문구는 FallRouter가 정한다 (#216)
             val route = router.onResult(result)
             CarHub.log(route.log)
             // 확정 + 알림 저장이면 차가 출동 영상을 올릴 토큰을 넘긴다 (#200). 실패해도 알림 흐름은 그대로
             route.outcome?.let { o -> launch { container.carVideoAuth.onFallOutcome(o, result.ts) { send(CarProtocol::videoAuthTopic, it) } } }
-            route.alert?.let { FallNotifier.show(this@CarConnectionService, it) }
+            route.alert?.let { FallNotifier.show(app, it) }
             // 사진은 워치로 보내지 않는다
-            route.watchReply?.let { WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, it) }
+            route.watchReply?.let { WatchBridge.send(app, WatchLink.MSG_FALL_RESULT, it) }
         }
     }
 

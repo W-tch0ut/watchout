@@ -16,7 +16,7 @@ import com.watchout.command.RobotCommand
  * | `watchout/cars/{carId}/cmd` | 폰 → 차 | 명령 `{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":...}` |
  * | `watchout/cars/{carId}/status` | 차 → 폰 | 상태 `{"state":"moving","msg":"사용자에게 가는 중"}` |
  * | `watchout/cars/{carId}/fall` | 폰 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1,"source":"sensor"}` |
- * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}` |
+ * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}`. 카메라로 판단하지 못했으면 `"checked":false` (#257) |
  * | `watchout/cars/{carId}/online` | 차 → 폰 | 차 프로그램이 살아 있나 `{"online":true}` / 유언 `{"online":false}` (retained, #126) |
  * | `watchout/cars/{carId}/ping/{clientId}` | 폰 → 폰 | 폰이 5초마다 자기한테 보내는 확인 편지 (QoS 0, #126) |
  * | `watchout/cars/{carId}/video/auth` | 폰 → 차 | 출동 영상·실시간 영상을 서버에 올릴 토큰 ([videoAuth], #200) |
@@ -185,8 +185,11 @@ object CarProtocol {
     fun parseFallResult(text: String): FallResult? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
         val confirmed = m["confirmed"] as? Boolean ?: return null
+        // 없으면 판단한 것으로 본다 (옛 로봇카). 판단하지 못했으면 확정일 수 없다 (#257)
+        val checked = m["checked"] as? Boolean ?: true
         return FallResult(
-            confirmed = confirmed,
+            confirmed = confirmed && checked,
+            checked = checked,
             message = m["msg"] as? String ?: "",
             ts = (m["ts"] as? Number)?.toLong(),
             impactG = (m["impact_g"] as? Number)?.toFloat(),
@@ -274,6 +277,8 @@ data class CarStatus(val state: String, val message: String)
  * @property ts 확인을 요청한 낙상 의심의 시각 (폰이 보낸 값을 돌려받는다)
  * @property moving 사진에서 본 움직임. 쓰러짐이 확정됐을 때만 있다
  * @property photoB64 응급 사진(JPEG, Base64). 쓰러짐이 확정됐을 때만 있다
+ * @property checked 로봇카가 카메라로 판단을 했나. false면 "쓰러짐 아님"이 아니라 "모름"이다
+ *   (비전이 아직 없음·확인하다 오류, #257). 폰은 이것을 로봇카가 못 간 낙상 의심(#224)처럼 보호자에게 알린다
  */
 data class FallResult(
     val confirmed: Boolean,
@@ -282,6 +287,7 @@ data class FallResult(
     val impactG: Float? = null,
     val moving: Boolean? = null,
     val photoB64: String? = null,
+    val checked: Boolean = true,
 )
 
 /**

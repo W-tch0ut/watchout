@@ -428,3 +428,19 @@ def test_ping_interval():
     assert protocol.parse_ping_every_s('{"ts":1,"every_ms":1000}') == 1.0
     for old in ('{"ts":1}', '{"every_ms":0}', '{"every_ms":"x"}', '{"every_ms":true}', "nope"):
         assert protocol.parse_ping_every_s(old) is None
+
+
+def test_unjudged_fall_result_says_checked_false_and_is_never_confirmed():
+    """카메라로 판단하지 못함(#257): checked:false, 확정일 수 없고 사진·움직임도 넣지 않는다"""
+    event = protocol.FallEvent(ts=1796000000000, impact_g=3.1, source="sensor")
+    data = json.loads(
+        protocol.fall_result(
+            True, "모름", event=event, moving=False, photo_jpeg=b"\x01", checked=False
+        )
+    )
+    assert data["checked"] is False
+    assert data["confirmed"] is False
+    assert "moving" not in data and "photo_b64" not in data
+    assert data["ts"] == 1796000000000
+    # 판단했으면 checked를 넣지 않는다 (옛 폰과 같은 모양)
+    assert "checked" not in json.loads(protocol.fall_result(False, "아님", event=event))

@@ -165,16 +165,22 @@ package "com.watchout.mobile.emergency" {
         - sms: SmsSender
         - settings: SmsSettingsStore
         - pending: LinkedHashMap<Long, Pending>
+        - lastUncheckedAt: Long?
         + onFallForwarded(json: String): Unit
         + pendingSource(ts: Long?): String?
         + onResult(result: FallResult): RobotFallOutcome
         + onNotDelivered(suspected: FallSuspected): RobotFallOutcome
-        - notifyGuardians(uid: String, suspected: FallSuspected, alert: NewAlert, moving: Boolean?, confirmed: Boolean): Notified
+        - notifyUncheckedOnce(suspected: FallSuspected, why: String): RobotFallOutcome
+        - notifyGuardians(uid: String, suspected: FallSuspected, alert: NewAlert, moving: Boolean?, confirmed: Boolean, test: Boolean, uncheckedBy: String): Notified
         - loadGuardiansWithRetry(uid: String): List<Guardian>?
         + {static} MAX_WAIT_MILLIS: Long
         + {static} MAX_PENDING: Int
         + {static} decodePhoto(b64: String?): AlertPhoto?
+        + {static} GUARDIAN_LOAD_TIMEOUT_MS: Long
+        + {static} ALERT_SAVE_TIMEOUT_MS: Long
+        + {static} UNCHECKED_REPEAT_MILLIS: Long
         + {static} shouldNotifyUnchecked(source: String?): Boolean
+        + {static} isTestSource(source: String?): Boolean
     }
     interface RobotFallOutcome
     class Ignored {
@@ -187,8 +193,12 @@ package "com.watchout.mobile.emergency" {
         + noSmsPermission: Boolean
         + guardiansLoadFailed: Boolean
         + alertId: String?
+        + confirmed: Boolean
+        + test: Boolean
     }
     class NotConfirmed <<object>>
+    class NotChecked <<object>>
+    class AlreadyNotified <<object>>
     class NotSignedIn <<object>>
     enum IgnoreReason {
         NOT_REQUESTED
@@ -322,13 +332,15 @@ PhotoZoom --> Zoom
 RobotFallOutcome <|.. Ignored
 RobotFallOutcome <|.. Notified
 RobotFallOutcome <|.. NotConfirmed
+RobotFallOutcome <|.. NotChecked
+RobotFallOutcome <|.. AlreadyNotified
 RobotFallOutcome <|.. NotSignedIn
 Ignored --> IgnoreReason
 RobotFallHandler --> RobotFallOutcome
 RobotFallHandler o-- AlertRepository
 RobotFallHandler o-- SmsSender
 RobotFallHandler --> AlertPhoto
-note right of RobotFallHandler : FallRouter(phone-watch-link.puml)가 로봇카 결과를 넘겨주고\n폰 알림·워치 답 글자를 정한다 (#78, #216).\n보호자 목록 읽기가 실패하면 1초 뒤 한 번 더,\n그래도 실패하면 guardiansLoadFailed (보호자 0명과 구별)
+note right of RobotFallHandler : FallRouter(phone-watch-link.puml)가 로봇카 결과를 넘겨주고\n폰 알림·워치 답 글자를 정한다 (#78, #216).\n보호자 목록 읽기가 실패하면 1초 뒤 한 번 더,\n그래도 실패하면 guardiansLoadFailed (보호자 0명과 구별)\n문자를 먼저 보내고 알림 저장은 10초까지만 기다림,\n목록 읽기는 한 번에 5초까지 (인터넷 없음, #257)
 
 PushTokenRepository <|.. FirestorePushTokenRepository
 PushRegistrar o-- PushTokenRepository
@@ -420,16 +432,24 @@ else 응답 없음
   S -> H : onFallForwarded (ts 기억)
   S -> CAR : MQTT fall
   CAR -> CAR : 다가가기 → 카메라 확인\n(영상은 로봇카 안에서만 분석)
-  CAR -> S : fall/result {confirmed, ts, moving, photo_b64}
+  CAR -> S : fall/result {confirmed, checked, ts, moving, photo_b64}
   S -> H : onResult(result)
   alt 내가 보낸 ts와 다름 / 요청 없음 / 5분 지남
     H --> S : Ignored — 무시 (가짜 메시지로 문자가 나가지 않게)
+  else checked = false (카메라로 판단 못 함, #257)
+    alt sensor·samsung이고 5분 안에 알린 적 없음
+      H -> 보호자 : 문자 "낙상이 의심됩니다" (사진·움직임 없음)
+      H -> DB : 알림 저장 (source=unchecked)
+      H --> S : Notified(confirmed=false) — 출동 영상 토큰 없음
+    else 보러 오기·시험 버튼 / 조금 전에 알림
+      H --> S : NotChecked / AlreadyNotified — 알리지 않음
+    end
   else confirmed = false
     H --> S : NotConfirmed — 알리지 않음
   else confirmed = true
-    H -> DB : 알림 저장 (source=robot, moving, 사진 ≤ 500KB)
-    H -> 보호자 : 등록된 번호마다 문자 (SmsTemplate, 사진은 앱에서)
-    note right of H : 저장이 실패해도 문자는 보낸다\n119 번호로는 보내지 않는다
+    H -> 보호자 : 등록된 번호마다 문자 (SmsTemplate, 사진은 앱에서. 시험 버튼이면 [테스트])
+    H -> DB : 알림 저장 (source=robot 또는 test, moving, 사진 ≤ 500KB)
+    note right of H : 문자는 저장을 기다리지 않는다 (인터넷 없이도 유심으로, #257)\n저장은 같이 시작해 10초까지만 기다림\n119 번호로는 보내지 않는다
     H --> S : Notified(앱 알림, 문자 n명)
     S -> 환자 : 폰 알림 "보호자에게 알렸어요 · 🚑 119 연락(시뮬레이션)"
     DB --> 보호자 : 보호자 앱 받은 알림 (사진·움직임·[확인했어요])

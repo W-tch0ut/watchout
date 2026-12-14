@@ -201,6 +201,8 @@ package "com.watchout.mobile (폰)" {
     못 보냄 → "로봇카에 연결되지 않아 확인하러 못 가요"
     + 워치에서 온 진짜 낙상이면 워치에 fall_result
     {"confirmed":false,"delivered":false,"msg",ts,impact_g}.
+    로봇카가 판단하지 못한 결과(checked:false, #257)도 워치에는 같은 실패 모양,
+    보호자에게는 "확인 못 한 낙상 의심". 출동 영상 토큰(outcome)은 확정일 때만.
     + sensor·samsung이면 FallRoute.unchecked → notifyUnchecked로
     보호자에게 "확인 못 한 낙상 의심"(앱 알림 unchecked + 문자) (#224)
     보러 오기(check)는 알림 없이 기다리기·로그만
@@ -459,7 +461,9 @@ package "com.watchout.mobile (폰)" {
         + save(): Unit
     }
     class SmsTemplate <<object>> {
-        + compose(s: SmsSettings, time: LocalDateTime, impactG: Float, confirmedBy: String, moving: Boolean?): String
+        + compose(s: SmsSettings, time: LocalDateTime, impactG: Float, confirmedBy: String, moving: Boolean?, trigger: String?, header: String): String
+        + TEST_HEADER: String
+        + UNJUDGED_BY: String
         + preview(s: SmsSettings, now: LocalDateTime): String
         + PHOTO_LINE: String
     }

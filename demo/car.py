@@ -13,6 +13,7 @@
     demo\\.venv\\Scripts\\python -m demo.car
     demo\\.venv\\Scripts\\python -m demo.car --vision ask   # 쓰러짐 확인을 직접 y/n
     demo\\.venv\\Scripts\\python -m demo.car --vision deny  # 늘 '쓰러지지 않음'
+    demo\\.venv\\Scripts\\python -m demo.car --vision none  # 늘 '판단 못 함' (checked:false, #257)
 
 처음 실행하면 Windows 방화벽이 Python의 네트워크 허용을 물어본다. '허용'해야 폰이 접속할 수 있다.
 """
@@ -245,7 +246,12 @@ class DemoCar:
             self.busy.release()
 
     def _check_fall(self, event: protocol.FallEvent) -> None:
-        """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다"""
+        """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다.
+
+        확인하다 오류가 나도 결과는 꼭 보낸다(#257): 안 보내면 폰은 5분 기다리다 잊고
+        보호자는 아무것도 모른다.
+        """
+        sent = False
         try:
             log(f"🆘 낙상 의심 수신 (충격 {event.impact_g:.1f}g, {event.source})")
             if self.video is not None:
@@ -257,23 +263,37 @@ class DemoCar:
             photo = capture_photo(OUTBOX / f"fall__{datetime.now():%Y%m%d-%H%M%S}.jpg")
             log(f"📷 사진: {photo if photo else '카메라 없음'}")
             confirmed = self._vision_check()
+            if confirmed is None:
+                log("❓ 카메라로 판단하지 못함 → 폰이 보호자에게 '확인 못 한 낙상 의심'으로 알림")
+                if self.video is not None:
+                    self.video.on_result(False)
+                self._result(False, "로봇카가 카메라로 판단하지 못했어요", event, checked=False)
+                sent = True
+                return
             if not confirmed:
                 log("👀 쓰러진 모습이 아님 → 알리지 않음 (사진도 보내지 않음)")
                 if self.video is not None:
                     self.video.on_result(False)
                 self._result(False, "쓰러진 모습이 보이지 않았어요", event)
+                sent = True
                 return
             moving = False  # 데모: 움직임 판단은 비전 AI(#46)가 맡는다
             log("✅ 쓰러짐 확인 → 폰에 결과·사진 전달 (보호자 알림·문자는 폰이 보냄)")
             self._simulate_119(event, photo, moving)
             self._result(True, "로봇카 카메라로 쓰러짐 확인", event, moving, small_jpeg(photo))
+            sent = True
             if self.video is not None:
                 self.video.on_result(True)
                 log("📹 출동 영상 녹화 중 (낙상 신호부터 5분) — 폰이 토큰을 주면 서버에 올립니다")
+        except Exception as e:  # 어떤 오류든 결과는 보낸다
+            log(f"⚠ 낙상 확인 중 오류: {type(e).__name__}")
+            if not sent:
+                self._result(False, "로봇카가 확인하다 문제가 생겼어요", event, checked=False)
         finally:
             self._status("idle", "대기 중")
 
-    def _vision_check(self) -> bool:
+    def _vision_check(self) -> bool | None:
+        """쓰러짐이면 True, 아니면 False, 판단하지 못했으면 None (#257)."""
         mode = self.args.vision
         if mode == "auto":
             log("🧠 쓰러짐 판단: (데모) 자동으로 '쓰러짐'")
@@ -281,7 +301,13 @@ class DemoCar:
         if mode == "deny":
             log("🧠 쓰러짐 판단: (데모) 자동으로 '아님'")
             return False
-        answer = input("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ").strip().lower()
+        if mode == "none":
+            log("🧠 쓰러짐 판단: (데모) 판단하지 못함")
+            return None
+        try:
+            answer = input("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ").strip().lower()
+        except EOFError:  # 입력 창 없이 켬: 멈추지 않고 '판단 못 함'
+            return None
         return answer.startswith("y")
 
     def _simulate_119(self, event: protocol.FallEvent, photo: Path | None, moving: bool) -> None:
@@ -308,9 +334,10 @@ class DemoCar:
         event: protocol.FallEvent,
         moving: bool | None = None,
         photo_jpeg: bytes | None = None,
+        checked: bool = True,
     ) -> None:
         payload = protocol.fall_result(
-            confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg
+            confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg, checked=checked
         )
         self.client.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
 
@@ -351,7 +378,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=1883)
     parser.add_argument(
         "--vision",
-        choices=["auto", "ask", "deny"],
+        choices=["auto", "ask", "deny", "none"],
         default="auto",
         help="쓰러짐 확인 방식 (데모. 실제 비전 AI는 S2 담당 #46)",
     )
