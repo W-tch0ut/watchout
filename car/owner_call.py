@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
@@ -44,6 +45,10 @@ CALL_REST_POSE = "fold"
 # 빛을 못 잡았다(화면 끝은 빛 찾기가 잘 안 됨, 2026-12-11 실물).
 # 30°마다 봐서 화면이 절반 넘게 겹친다
 HOME_CALL_PANS_DEG = (0.0, 30.0, 60.0, -30.0, -60.0)
+# 집 밖에서도 같은 각도로 본다 (2026-12-14 실물: 집 밖 0·±60°에서 빛을 놓침, 사용자 결정)
+CALL_PANS_DEG = HOME_CALL_PANS_DEG
+# 다 둘러봐도 주인한테 못 가면(빛 못 찾음·놓침) 처음부터 한 번 더 둘러본다 (2026-12-14 사용자 결정)
+CALL_ROUNDS = 2
 # high_wide 가로 화면 화각 (낙상 흐름·시험 도구와 같은 값)
 WRIST_HFOV_DEG = 66.0
 # 한 곳에서 빛을 보는 시간 = observe_s x 이 수 (박자가 어긋나면 1.2초로는 놓친다, 2026-12-08)
@@ -124,7 +129,42 @@ def call_config(docked: bool) -> OwnerFindConfig:
     팔은 든 채 다가감."""
     base = OwnerFindConfig(rest_pose=CALL_REST_POSE, approach_arm_up=True, fallback_to_person=False)
     cfg = config_for_place(docked, base)
-    return replace(cfg, pans_deg=HOME_CALL_PANS_DEG) if docked else cfg
+    return replace(cfg, pans_deg=CALL_PANS_DEG)  # 집 밖도 30°마다 (차 방향마다 5곳)
+
+
+# ---------- 주인 앞 기억 (2026-12-14 사용자 결정) ----------
+# 이리 와로 주인 앞에 선 자리에서 안 움직였으면 물어와는 이리 와를 건너뛰고 바로 등지고 돈다.
+# 화면으로 "주인 앞인가"를 보면 2m 사람도 크게 보여 틀렸다(2026-12-11) → 차가 움직였는지만 본다.
+# 물어와로 그 자리에 돌아오면(오차 약 6cm) 돌아온 자리를 새 주인 앞으로 기억한다(오차가 쌓이지 않게)
+AT_OWNER_MOVE_M = 0.10
+AT_OWNER_TURN_DEG = 20.0
+AT_OWNER_MAX_S = 600.0  # 오래되면 주인이 자리를 옮겼을 수 있다
+
+
+@dataclass(frozen=True)
+class OwnerSpot:
+    """주인 앞이라고 기억한 차 자리 (차 노드 위치 기준)와 기억한 때 (monotonic 초)."""
+
+    x: float
+    y: float
+    theta: float
+    """방향 (rad)."""
+    at: float
+
+
+def still_at_owner(spot: OwnerSpot | None, x: float, y: float, theta: float, now: float) -> bool:
+    """기억한 주인 앞 자리에서 거의 안 움직였고 오래되지 않았나. 기억이 없으면 False."""
+    if spot is None or now - spot.at > AT_OWNER_MAX_S:
+        return False
+    turned = abs((math.degrees(theta - spot.theta) + 180.0) % 360.0 - 180.0)
+    return math.hypot(x - spot.x, y - spot.y) <= AT_OWNER_MOVE_M and turned <= AT_OWNER_TURN_DEG
+
+
+def look_again(result: OwnerFindResult | None, round_no: int) -> bool:
+    """round_no(1부터)번째 둘러보기가 끝난 뒤 한 번 더 둘러볼지. 멈춤(None)이면 안 함."""
+    if result is None or round_no >= CALL_ROUNDS:
+        return False
+    return result.reason in ("not_found", OWNER_LOST)
 
 
 # ---------- 사람과 빛 (순수 계산) ----------
@@ -334,7 +374,9 @@ def do_action(ports: OwnerCallPorts, action: Action) -> bool:
     return ports.arm(cmd, ARM_TIMEOUTS_S[cmd["cmd"]])
 
 
-def run_owner_call(flow: OwnerFind, ports: OwnerCallPorts) -> OwnerFindResult | None:
+def run_owner_call(
+    flow: OwnerFind, ports: OwnerCallPorts, retry_left: bool = False, keep_arm: bool = False
+) -> OwnerFindResult | None:
     """이리 와 한 번 (flow는 start()한 것). 결과, 멈춤으로 그만두면 None.
 
     팔이 실패하면(꺼짐·시간 초과) 더 하지 않고 arm_failed로 끝낸다. 빛을 못 찾으면 not_found.
@@ -388,11 +430,16 @@ def run_owner_call(flow: OwnerFind, ports: OwnerCallPorts) -> OwnerFindResult | 
         owner_seen = owner_seen or (verifying and look.on_person)
         flow.beacon_seen(look.angle_deg if look.found else None, ports.now())
     if lost:
-        do_action(ports, Action(ActionKind.ARM_POSE, CALL_REST_POSE))
+        if not retry_left:  # 한 번 더 둘러볼 거면 팔을 든 채 둔다 (접었다 펴는 데만 몇 초)
+            do_action(ports, Action(ActionKind.ARM_POSE, CALL_REST_POSE))
         return OwnerFindResult(False, OWNER_LOST, True, None)
     if arm_failed:
         assert flow.result is not None
         return replace(flow.result, reason=ARM_FAILED)
+    if retry_left and look_again(flow.result, 1):
+        return flow.result  # 처음부터 한 번 더 둘러본다: 팔은 든 채
+    if keep_arm and flow.result is not None and flow.result.found:
+        return flow.result  # 물어와가 이어서 팔을 든 채 돈다: 접었다 펴지 않는다
     for action in flow.finish_actions():
         if not ports.cancelled():
             do_action(ports, action)

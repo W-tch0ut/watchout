@@ -18,7 +18,8 @@ SIDE_PERSON = (500.0, 150.0, 560.0, 330.0)  # 오른쪽 약 22°
 
 
 PERSON_FRONT = FrontSolid(near=200, behind=20)  # 앞을 막은 것이 사람 다리
-THIN_LEGS_FRONT = FrontSolid(near=40, behind=200)  # 가는 물건 다리 사이로 뒤 사람이 보임
+# 앞을 막은 낮은 물건 (꼭대기 10cm: 상자·신발). 사람인지는 높이만 본다 (2026-12-11 사용자 결정)
+LOW_FRONT = FrontSolid(near=200, behind=20, top_m=0.10)
 TAPE_FRONT = FrontSolid(near=1408, behind=0, top_m=0.06)  # 바닥의 줄자 (2026-12-11 실물)
 
 
@@ -187,11 +188,11 @@ def test_arrives_when_front_is_close_owner_looks_big_and_front_is_a_person():
     assert flow.state is OwnerApproachState.ARRIVED
 
 
-def test_thin_legged_object_in_front_of_big_owner_is_not_arrival_and_steps_aside():
+def test_low_object_in_front_of_big_owner_steps_aside():
     # 2026-12-10 실물: 물건 바로 뒤에 앉은 주인이 크게(78%) 보여 물건 앞에서 "도착"했다
     flow = started()
 
-    cmd = flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, THIN_LEGS_FRONT)
+    cmd = flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, LOW_FRONT)
 
     assert flow.state is OwnerApproachState.SIDESTEP
     assert cmd.reason == "sidestep"
@@ -234,7 +235,7 @@ def test_small_owner_behind_close_obstacle_steps_aside_toward_owner_side():
 
 def test_steps_aside_then_drives_on_when_front_clears():
     flow = started()
-    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, THIN_LEGS_FRONT)
+    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, LOW_FRONT)
     t = 0.2
     while flow.state is OwnerApproachState.SIDESTEP and t < 10:
         center = 0.48 if t < 2.0 else None  # 약 0.19m 비킨 뒤 앞이 뚫림
@@ -253,7 +254,7 @@ def test_blocked_when_it_cannot_step_aside():
         Sighting([CLOSE_OWNER], 0.1),
         clear(0.1, center=0.45, left=0.3, right=0.3),
         0.1,
-        THIN_LEGS_FRONT,
+        LOW_FRONT,
     )
 
     assert flow.state is OwnerApproachState.BLOCKED
@@ -262,10 +263,10 @@ def test_blocked_when_it_cannot_step_aside():
 
 def test_blocked_when_still_blocked_after_max_shift():
     flow = started()
-    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.45), 0.1, THIN_LEGS_FRONT)
+    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.45), 0.1, LOW_FRONT)
     t = 0.2
     while not flow.finished and t < 20:
-        flow.update(Sighting([CLOSE_OWNER], t), clear(t, center=0.45), t, THIN_LEGS_FRONT)
+        flow.update(Sighting([CLOSE_OWNER], t), clear(t, center=0.45), t, LOW_FRONT)
         t += 0.1
 
     assert flow.state is OwnerApproachState.BLOCKED
@@ -274,21 +275,21 @@ def test_blocked_when_still_blocked_after_max_shift():
 
 def test_gives_up_after_max_sidesteps():
     flow = started(max_sidesteps=1)
-    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, THIN_LEGS_FRONT)
+    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, LOW_FRONT)
     t = 0.2
     while flow.state is OwnerApproachState.SIDESTEP:
         flow.update(Sighting([CLOSE_OWNER], t), clear(t, center=None), t)
         t += 0.1
     assert flow.state is OwnerApproachState.DRIVING
 
-    flow.update(Sighting([CLOSE_OWNER], t), clear(t, center=0.48), t, THIN_LEGS_FRONT)
+    flow.update(Sighting([CLOSE_OWNER], t), clear(t, center=0.48), t, LOW_FRONT)
 
     assert flow.state is OwnerApproachState.BLOCKED
 
 
 def test_sidestep_waits_without_obstacle_data():
     flow = started()
-    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, THIN_LEGS_FRONT)
+    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, LOW_FRONT)
 
     cmd = flow.update(Sighting([CLOSE_OWNER], 0.2), None, 0.2)
 
@@ -332,11 +333,11 @@ def test_lost_close_owner_with_near_person_front_is_arrival():
     assert flow.state is OwnerApproachState.ARRIVED
 
 
-def test_lost_close_owner_behind_object_is_lost_not_arrival():
+def test_lost_close_owner_behind_low_object_is_lost_not_arrival():
     flow = started()
     flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.9), 0.1)
 
-    flow.update(Sighting([], 1.7), clear(1.7, center=0.6), 1.7, THIN_LEGS_FRONT)
+    flow.update(Sighting([], 1.7), clear(1.7, center=0.6), 1.7, LOW_FRONT)
 
     assert flow.state is OwnerApproachState.LOST
 
@@ -387,7 +388,7 @@ def test_overlap():
         {"arrive_distance_m": 0.8},
         {"aligned_deg": 12.0},
         {"lost_timeout_s": 0.0},
-        {"min_front_solid": 0.0},
+        {"min_person_top_m": -0.1},
         {"max_sidesteps": -1},
     ],
 )
@@ -402,3 +403,40 @@ def test_finish_status_messages():
     assert finish_status(OwnerApproachState.LOST) == ("idle", "주인을 놓쳐 멈췄어요")
     for state in OwnerApproachState:
         assert finish_status(state)[1]
+
+
+def test_tall_front_is_a_person_whatever_the_point_spread():
+    """앞쪽 몰림 비율은 안 본다: 서 있는 사람 0.596, 소파의 사람 0.15~0.78 (2026-12-11 실물)."""
+    flow = started()
+
+    flow.update(
+        Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.48), 0.1, FrontSolid(40, 200, top_m=0.25)
+    )
+
+    assert flow.front_is_person()
+    assert flow.state is OwnerApproachState.ARRIVED
+
+
+def test_one_low_reading_right_after_tall_ones_is_still_a_person():
+    """2026-12-14 실물: 주인 앞에서 한 장만 19cm로 재져 비켜 갔다 → 최근 0.5초 최고값을 본다."""
+    flow = started()
+    tall = FrontSolid(200, 20, top_m=0.22)
+    flow.update(Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.9), 0.1, tall)
+
+    flow.update(
+        Sighting([CLOSE_OWNER], 0.3), clear(0.3, center=0.48), 0.3, FrontSolid(200, 20, top_m=0.12)
+    )
+
+    assert flow.front_is_person()
+    assert flow.state is OwnerApproachState.ARRIVED
+
+
+def test_low_readings_after_the_window_are_not_a_person():
+    flow = started()
+    flow.update(
+        Sighting([CLOSE_OWNER], 0.1), clear(0.1, center=0.9), 0.1, FrontSolid(200, 20, top_m=0.22)
+    )
+
+    flow.update(Sighting([CLOSE_OWNER], 0.7), clear(0.7, center=0.9), 0.7, LOW_FRONT)
+
+    assert not flow.front_is_person()

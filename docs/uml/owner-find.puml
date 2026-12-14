@@ -13,7 +13,7 @@ enum OwnerStage {
 }
 
 class OwnerFindConfig <<data>> {
-    + pans_deg: tuple[float, ...]
+    + pans_deg: tuple[float, ...] = (0, 30, 60, -30, -60)
     + tilt_deg: float
     + car_turn_deg: float
     + car_turns: int
