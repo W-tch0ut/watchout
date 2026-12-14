@@ -479,7 +479,9 @@ package "com.watchout.wear.core (워치)" {
     }
     class RemoteRegistrar <<object>> {
         - shapes: List<FloatArray>
+        + {static} IDLE_TIMEOUT_MS: Long
         + handle(context: Context, req: RegRequest): Unit
+        - restartTimeout(app: Context): Unit
     }
     class WatchOutService {
         + {static} start(context: Context): Unit
@@ -654,6 +656,10 @@ PHONE -> DL : {"action":"save"}
 DL -> REG : DtwMatcher.register → CustomGestureStore 저장
 REG -> DL : reg_state SAVED + /watchout/gestures 목록
 DL -> PHONE : "등록했어요 ✓", 목록 갱신
+opt 폰에서 2분 동안 요청이 없음 (폰 앱이 죽음·연결 끊김, #259)
+    REG -> REG : IDLE_TIMEOUT_MS 지남 → 센서 끄기, 백그라운드 제스처 다시 켜기
+    REG -> DL : reg_state CANCELLED "폰 응답이 없어 취소했어요"
+end
 @enduml
 
 @startuml phone-watch-link-liveness

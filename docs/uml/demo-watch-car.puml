@@ -18,6 +18,7 @@ package "com.watchout.wear.core" {
         - doWork(intent: Intent): Unit
         - enterForeground(startId: Int): Boolean
         - startDetection(): Unit
+        - updateCpuHold(): Unit
         - holdCpu(): Unit
         + onFallSuspected(impactG: Float): Unit
         + onJolt(jolt: JoltDetector.Jolt): Unit
@@ -55,11 +56,13 @@ package "com.watchout.wear.core" {
         - gestures: List<CustomGesture>
         - lastHitMs: Long
         - wasCollectPaused: Boolean
+        - segmenterIdle: Boolean
         + running: Boolean
         + start(): Unit
         + stop(): Unit
         - onSample(s: SensorSample): Unit
         - collectPaused(): Boolean
+        - wantPpg(): Boolean
         - checkFall(s: SensorSample): Unit
         - probeImpact(s: SensorSample): Unit
         - checkTwist(s: SensorSample): Unit
@@ -80,6 +83,7 @@ package "com.watchout.wear.core" {
         + cancel(): Unit
         + dismissByTwist(): Unit
         + showResult(json: String): Unit
+        + detectionOff(): Unit
         + release(): Unit
         - run(effects: List<Effect>): Unit
         - apply(e: Effect): Unit
@@ -95,6 +99,7 @@ package "com.watchout.wear.core" {
         + cancelFall(): Unit
     }
     class DetectionSettings {
+        - onFallChanged: (Boolean) -> Unit
         + fallOn: Boolean
         + devMode: Boolean
         + gestureScreenOnly: Boolean
@@ -164,12 +169,15 @@ package "com.watchout.wear.core" {
         + publishGestures(context: Context): Unit
         + exportGestures(context: Context): Unit
         + importGestures(context: Context, json: String): Unit
-        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean): Unit
+        + notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean, alertOnce: Boolean): Unit
         + cancelNotification(context: Context, id: Int): Unit
     }
     class PhoneLinkListener
     class RemoteRegistrar <<object>> {
+        + {static} IDLE_TIMEOUT_MS: Long
+        - timeoutJob: Job?
         + handle(context: Context, req: RegRequest): Unit
+        - restartTimeout(app: Context): Unit
     }
     class SamsungFallSim <<object>> {
         + {static} WAIT_MS: Long
@@ -277,6 +285,8 @@ package "com.watchout.gesture (:gesture)" {
         - checkInTs: Long?
         - pending: PendingFall?
         - closeAt: Long?
+        - askedAt: Long
+        - lastBuzzLeft: Int
         + screen: Screen?
         + asking: Boolean
         + busy: Boolean
@@ -291,6 +301,9 @@ package "com.watchout.gesture (:gesture)" {
         + tick(nowMs: Long): List<Effect>
         + msUntilTick(nowMs: Long): Long?
         + release(): List<Effect>
+        + onDetectionOff(): List<Effect>
+        + {static} START_BUZZ_PATTERN: LongArray
+        + {static} START_BUZZ_MS: Long
         + {static} parseResult(json: String): Result?
     }
     class "FallCoordinator.Screen" as FallScreenState <<data>> {
@@ -313,6 +326,10 @@ package "com.watchout.gesture (:gesture)" {
     StartAsking · CountdownBuzz · StopAsking · TwistBuzz
     Send(ts, impactG, source) · Notify · CancelNotification
     WakeScreen · FailBuzz · Log
+    CountdownBuzz는 남은 초가 6·3으로 바뀔 때 한 번씩
+    (시작 경고 START_BUZZ_MS 동안은 안 울림, #259)
+    busy = 묻는 중·보내는 중·확인하러 가는 중만
+    (결과 화면은 제스처·보러 오기를 막지 않음, #259)
     end note
     class FallDetector {
         - height: HeightTracker?
