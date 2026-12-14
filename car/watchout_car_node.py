@@ -408,9 +408,15 @@ class WatchOutCarNode(Node):
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
 
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{self.car_id}")
-        self.mqtt.on_connect = self._on_mqtt_connect
-        self.mqtt.on_disconnect = self._on_mqtt_disconnect
-        self.mqtt.on_message = self._on_mqtt_message
+        # 콜백 예외는 paho 받는 스레드를 끝내 그 뒤 stop·낙상 신호를 못 받는다 (#214, #262)
+        guard = protocol.guard_callback
+        self.mqtt.on_connect = guard(self._on_mqtt_connect, self._on_callback_error)
+        self.mqtt.on_disconnect = guard(self._on_mqtt_disconnect, self._on_callback_error)
+        self.mqtt.on_message = guard(self._on_mqtt_message, self._on_callback_error)
+
+    def _on_callback_error(self, err: BaseException) -> None:
+        # 메시지 내용은 남기지 않는다 (영상 토큰 등이 들어 있을 수 있음)
+        self.get_logger().error(f"MQTT callback failed: {type(err).__name__}: {err}")
 
     def _make_marker_detector(self, args: argparse.Namespace) -> MarkerDetector | None:
         try:
