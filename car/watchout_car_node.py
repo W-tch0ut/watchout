@@ -43,7 +43,7 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 
 차 컨테이너(h1-car) 안에서, 카메라·controller 런치를 켠 뒤 실행한다 (docs/robot-car-connect.md).
 
-    python3 -m car.watchout_car_node --vision ask
+    python3 -m car.watchout_car_node --vision ask   # 낙상 확인을 y/n (기본 none: 판단 못 함)
 """
 
 from __future__ import annotations
@@ -420,9 +420,15 @@ class WatchOutCarNode(Node):
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
 
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"car-{self.car_id}")
-        self.mqtt.on_connect = self._on_mqtt_connect
-        self.mqtt.on_disconnect = self._on_mqtt_disconnect
-        self.mqtt.on_message = self._on_mqtt_message
+        # 콜백 예외는 paho 받는 스레드를 끝내 그 뒤 stop·낙상 신호를 못 받는다 (#214, #262)
+        guard = protocol.guard_callback
+        self.mqtt.on_connect = guard(self._on_mqtt_connect, self._on_callback_error)
+        self.mqtt.on_disconnect = guard(self._on_mqtt_disconnect, self._on_callback_error)
+        self.mqtt.on_message = guard(self._on_mqtt_message, self._on_callback_error)
+
+    def _on_callback_error(self, err: BaseException) -> None:
+        # 메시지 내용은 남기지 않는다 (영상 토큰 등이 들어 있을 수 있음)
+        self.get_logger().error(f"MQTT callback failed: {type(err).__name__}: {err}")
 
     def _make_marker_detector(self, args: argparse.Namespace) -> MarkerDetector | None:
         try:
@@ -1721,7 +1727,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--embedded-broker", action="store_true", help="mosquitto 대신 amqtt를 직접 연다"
     )
-    p.add_argument("--vision", choices=DemoJudge.MODES, default="ask", help="쓰러짐 판단 (#46 전)")
+    # 기본 none: ask는 입력 창 없이 켜면 멈췄고, deny는 진짜 낙상도 "아님"으로 보냈다 (#262)
+    p.add_argument(
+        "--vision",
+        choices=DemoJudge.MODES,
+        default="none",
+        help="쓰러짐 판단 (#46 전): none 판단 못 함(checked:false), ask y/n, auto, deny",
+    )
     p.add_argument("--speed", type=float, default=DEFAULT_LINEAR_SPEED_MPS, help="앞뒤 속도 m/s")
     p.add_argument("--turn-speed", type=float, default=DEFAULT_TURN_SPEED_RAD_S, help="rad/s")
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")

@@ -7,6 +7,8 @@ import pytest
 
 from car.fall_check import (
     MSG_CONFIRMED,
+    MSG_FAILED,
+    MSG_UNCHECKED,
     DemoJudge,
     FallCheckSteps,
     bgr_from_buffer,
@@ -137,3 +139,67 @@ def test_describe_result_without_photo():
     # 카메라 컬러 영상이 없으면 사진·움직임이 둘 다 빠진다. 로그로 바로 알 수 있어야 한다.
     payload = json.dumps({"confirmed": True})
     assert describe_result(payload) == "confirmed=True, moving=None, photo=none"
+
+
+# ---------- 판단 못 함·확인 중 오류 (#262) ----------
+
+
+def test_unjudged_sends_checked_false_without_photo():
+    """비전 없이 켠 차(--vision none): "아님"이 아니라 "판단 못 함"을 보낸다."""
+    rec = Recorder([gray_frame(100), gray_frame(100)])
+    payload = json.loads(run_fall_check(EVENT, DemoJudge("none"), rec.steps()))
+    assert payload["checked"] is False
+    assert payload["confirmed"] is False
+    assert payload["msg"] == MSG_UNCHECKED
+    assert payload["ts"] == EVENT.ts and payload["impact_g"] == EVENT.impact_g
+    assert "photo_b64" not in payload and "moving" not in payload
+
+
+def test_judged_results_have_no_checked_field():
+    """판단했으면 checked를 넣지 않는다 (옛 폰과 같은 모양)."""
+    rec = Recorder([gray_frame(100)])
+    payload = json.loads(run_fall_check(EVENT, DemoJudge("deny"), rec.steps()))
+    assert payload["confirmed"] is False and "checked" not in payload
+
+
+def test_ask_without_input_window_is_unjudged():
+    """자동 실행(입력 창 없음)에서 ask는 input()이 EOFError를 냈다."""
+
+    def no_input(prompt):
+        raise EOFError
+
+    assert DemoJudge("ask", ask=no_input).judge(None) is None
+
+
+def test_error_while_checking_still_sends_checked_false_then_raises():
+    """확인하다 예외가 나도 결과는 보낸다: 안 보내면 폰은 5분 기다리다 잊는다."""
+    rec = Recorder([])
+    steps = rec.steps()
+
+    def broken_approach():
+        raise RuntimeError("wheels")
+
+    steps.approach = broken_approach
+    with pytest.raises(RuntimeError):
+        run_fall_check(EVENT, DemoJudge("auto"), steps)
+    assert len(rec.results) == 1
+    payload = json.loads(rec.results[0])
+    assert payload["checked"] is False and payload["confirmed"] is False
+    assert payload["msg"] == MSG_FAILED and payload["ts"] == EVENT.ts
+    assert ("status", "idle") in rec.calls
+
+
+def test_error_after_sending_does_not_send_twice():
+    rec = Recorder([gray_frame(100)])
+    steps = rec.steps()
+    calls = []
+
+    def status(state, msg):
+        calls.append(state)
+        if state == "idle" and len(calls) == 3:
+            raise RuntimeError("status")
+
+    steps.status = status
+    with pytest.raises(RuntimeError):
+        run_fall_check(EVENT, DemoJudge("deny"), steps)
+    assert len(rec.results) == 1  # "아님" 하나만, 실패 결과를 덧붙이지 않음

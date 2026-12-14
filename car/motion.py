@@ -27,7 +27,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
-from demo.protocol import DRIVE_CMD, Command
+from demo.protocol import DRIVE_CMD, Command, finite_float
 
 # 2026-11-30 최소리(#80 실차 시험): 0.03m/s도 바퀴가 돈다 (전에 안 돈 건 전원선 접촉 불량).
 # 0.15m/s 주행에서 0.66m부터 감속, 39.5cm에서 멈췄다.
@@ -144,12 +144,9 @@ def plan_motion(
 
 
 def _number(value: object) -> float | None:
-    # bool은 int의 한 종류라서 따로 막는다 ({"dist_cm": true} 같은 잘못된 값)
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    if not math.isfinite(value) or value == 0:
-        return None
-    return float(value)
+    # bool({"dist_cm": true})·실수 범위 밖 정수(#262)는 finite_float가 막는다
+    number = finite_float(value)
+    return None if number is None or number == 0 else number
 
 
 def _speed_for(cm: float, normal_mps: float) -> float:
@@ -213,9 +210,10 @@ def _speed(value: object, low: float, high: float) -> float | None:
     """조이스틱 속도 하나: 숫자가 아니면 None, 범위 밖은 자르고, 아주 작으면 0."""
     if value is None:
         return 0.0  # 안 보낸 축은 0
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    number = finite_float(value)
+    if number is None:
         return None
-    v = min(max(float(value), low), high)
+    v = min(max(number, low), high)
     return 0.0 if abs(v) < DRIVE_DEADBAND else v
 
 
