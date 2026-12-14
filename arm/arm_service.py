@@ -526,6 +526,8 @@ class ArmService:
             cmd_id, on, exposure = self._camera_jobs.get()
             try:
                 self._camera_now(cmd_id, on, exposure)
+            except Exception as err:  # 답 보내기 오류 하나로 일꾼이 죽으면 뒤 요청이 영영 밀린다
+                self._log(f"camera job failed: {err!r}")
             finally:
                 with self._camera_idle:
                     self._camera_pending -= 1

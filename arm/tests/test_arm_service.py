@@ -870,3 +870,23 @@ def test_pose_shortfall_treats_unread_joint_as_not_reached():
     sid, diff = pose_shortfall({1: 2048, 4: 2000}, {1: 2048, 4: None})
     assert sid == 4
     assert diff == float("inf")
+
+
+def test_camera_worker_survives_a_publish_error():
+    # 답 보내기가 한 번 오류를 내도 카메라 일꾼은 살아서 다음 요청을 한다 (#263)
+    calls = {"n": 0}
+    sent = []
+
+    def flaky_publish(msg):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("publish failed")
+        sent.append(msg)
+
+    actions = FakeActions()
+    service = ArmService(actions, flaky_publish, log=lambda _msg: None)
+    service.handle({"cmd": "camera", "on": True, "id": "c1"})
+    service.handle({"cmd": "camera", "on": False, "id": "c2"})
+
+    assert service.wait_camera(WAIT)
+    assert done(sent, "c2")[0]["result"] == "camera_off"
