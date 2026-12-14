@@ -265,4 +265,32 @@ class CarProtocolTest {
         assertEquals("p1", m["patient"])
         assertEquals(1_796_000_000_000L, m["ts"])
     }
+
+    // ── 멈춘 까닭·다시 하기 (#269) ──
+
+    @Test
+    fun `status의 까닭과 retry를 읽고 없거나 이상하면 없는 것으로 본다`() {
+        assertEquals(
+            CarStatus("stopped", "막힘", reason = "obstacle", retry = true),
+            CarProtocol.parseStatus("""{"state":"stopped","msg":"막힘","reason":"obstacle","retry":true}"""),
+        )
+        assertEquals(CarStatus("idle", "대기 중"), CarProtocol.parseStatus("""{"state":"idle","msg":"대기 중"}"""))
+        val odd = CarProtocol.parseStatus("""{"state":"stopped","msg":"","reason":"","retry":"yes"}""")!!
+        assertEquals(null, odd.reason)
+        assertEquals(null, odd.retry)
+    }
+
+    @Test
+    fun `다시 하기 명령은 파이썬과 같은 모양이다`() {
+        assertEquals("""{"cmd":"retry","source":"button","ts":5}""", CarProtocol.retry("button", 5))
+    }
+
+    @Test
+    fun `아는 까닭만 짧은 글자가 있다`() {
+        assertEquals("장애물", CarProtocol.stopReasonLabel("obstacle"))
+        assertEquals("연결 끊김", CarProtocol.stopReasonLabel("link_lost"))
+        assertEquals(null, CarProtocol.stopReasonLabel("battery_low"))
+        assertEquals(null, CarProtocol.stopReasonLabel(null))
+    }
 }
+

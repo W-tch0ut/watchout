@@ -41,6 +41,18 @@ from demo.outbox import save_to_outbox
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
 MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
+# --stop-reason 으로 멈출 때 다시 할 수 없다고 답하는 까닭 (#269, 실제 차가 정할 값의 흉내)
+NO_RETRY_REASONS = frozenset({"estop", "arm_unconfirmed", "fall_check", "wheel_stuck"})
+STOP_REASON_MSG = {
+    "obstacle": "🚧 앞에 장애물이 있어 멈췄어요",
+    "link_lost": "폰과 연결이 끊겨 멈췄어요",
+    "timeout": "시간이 지나 멈췄어요",
+    "lost_person": "사람을 놓쳐 멈췄어요",
+    "estop": "강제 정지로 멈췄어요",
+    "arm_unconfirmed": "팔이 멈췄는지 확인하지 못했어요",
+    "fall_check": "낙상을 확인하는 중이에요",
+    "wheel_stuck": "바퀴가 막혀 멈췄어요",
+}
 DRIVE_HOLD_S = 0.5  # 조이스틱(drive, #205): 이만큼 안에 다음 drive가 없으면 조종이 끝난 것으로 본다
 DRIVE_REPORT_GAP_S = 2.0  # 같은 답(장애물)은 이만큼에 한 번만
 
@@ -121,6 +133,7 @@ class DemoCar:
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
+        self._last_task: protocol.Command | None = None  # 🔁 다시 하기로 처음부터 할 일 (#269)
         # 보호자 응급 영상 (#200): --video면 웹캠으로 출동 영상·실시간 영상을 흉내 낸다
         self.video = None
         if getattr(args, "video", False):
@@ -159,8 +172,11 @@ class DemoCar:
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained)
         self._status("idle", "대기 중")
 
-    def _status(self, state: str, msg: str) -> None:
-        self.client.publish(protocol.status_topic(self.car_id), protocol.status(state, msg), qos=1)
+    def _status(
+        self, state: str, msg: str, reason: str | None = None, retry: bool | None = None
+    ) -> None:
+        payload = protocol.status(state, msg, reason=reason, retry=retry)
+        self.client.publish(protocol.status_topic(self.car_id), payload, qos=1)
 
     def _on_message(self, client, userdata, message) -> None:
         if message.topic == protocol.cmd_topic(self.car_id):
@@ -188,6 +204,16 @@ class DemoCar:
             self._handle_drive(cmd)
             return
         self._drive_until = 0.0
+        if cmd.cmd == protocol.RETRY_CMD:
+            task = self._last_task
+            if task is None:
+                log("🔁 다시 하기 → 다시 할 일이 없어요")
+                self._status("idle", "다시 할 일이 없어요", retry=False)
+                return
+            log(f"🔁 다시 하기 → {task.cmd}")
+            cmd = task
+        # 사람이 멈췄으면 다시 하기를 내밀지 않는다. 그 밖의 일은 멈출 때 다시 할 수 있게 기억
+        self._last_task = None if cmd.cmd == "stop" else cmd
         who = f"제스처 '{cmd.gesture}'" if cmd.gesture else "버튼"
         icon = "🦾" if cmd.cmd == "grab" else "🚗"
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
@@ -229,8 +255,17 @@ class DemoCar:
         self._drive_until = now + DRIVE_HOLD_S
 
     def _done_moving(self) -> None:
-        if not self.busy.locked():
-            self._status("idle", "대기 중")
+        if self.busy.locked():
+            return
+        reason = getattr(self.args, "stop_reason", None)
+        if reason and self._last_task is not None:
+            # --stop-reason: 일을 끝내지 못하고 멈춘 척 (폰 🔁 다시 하기 시험, #269)
+            retry = reason not in NO_RETRY_REASONS
+            log(f"⏸ 멈춤 ({reason}, 다시 하기 {'됨' if retry else '안 됨'})")
+            self._status("stopped", STOP_REASON_MSG.get(reason, reason), reason=reason, retry=retry)
+            return
+        self._last_task = None
+        self._status("idle", "대기 중")
 
     # ---------- 낙상 ----------
 
@@ -386,6 +421,11 @@ def main() -> None:
         "--blocked-ahead",
         action="store_true",
         help="조이스틱으로 앞으로 가려 하면 장애물 때문에 못 간다고 답한다 (폰 알림 시험, #205)",
+    )
+    parser.add_argument(
+        "--stop-reason",
+        choices=list(protocol.STOP_REASONS),
+        help="명령을 받으면 끝내지 못하고 이 까닭으로 멈춘 척한다 (폰 🔁 다시 하기 시험, #269)",
     )
     parser.add_argument(
         "--video",

@@ -216,6 +216,8 @@ def describe(cmd: str, args: dict) -> str:
         return "제자리로 돌아갑니다"
     if cmd == DRIVE_CMD:
         return "🎮 조종 중"
+    if cmd == RETRY_CMD:
+        return "멈춘 일을 다시 합니다"
     if cmd == "grab":
         target = args.get("target")
         name = GRAB_TARGETS.get(str(target), str(target))
@@ -243,11 +245,48 @@ def _object_particle(word: str) -> str:
 # ── 상태 (차 → 폰) ────────────────────────────────────
 
 
-def status(state: str, msg: str, cmd_id: str | None = None) -> str:
-    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122)."""
+# 멈춘 까닭 (#269, 초안: 차 쪽과 이름을 맞춘다). 폰은 아는 이름이면 짧은 글자를 붙이고,
+# 모르는 이름이면 msg만 보여 준다 (이름을 늘려도 폰이 깨지지 않음)
+STOP_REASONS = (
+    "obstacle",  # 장애물
+    "link_lost",  # 폰과 연결 끊김
+    "timeout",  # 시간 초과
+    "lost_person",  # 사람(주인)을 놓침
+    "estop",  # 🛑 강제 정지
+    "arm_unconfirmed",  # 팔이 멈췄는지 확인 안 됨
+    "fall_check",  # 낙상 확인 중·응급
+    "wheel_stuck",  # 바퀴가 막힘
+)
+
+# 폰 [🔁 다시 하기] (#269): 멈춘 일을 처음부터 다시.
+# 차가 다시 할 수 없으면 status(retry=False)로 답한다
+RETRY_CMD = "retry"
+
+
+def retry(source: str = "button", ts: int = 0) -> str:
+    """다시 하기 명령. 폰 CarProtocol.retry와 같은 모양."""
+    return json.dumps({"cmd": RETRY_CMD, "source": source, "ts": ts}, ensure_ascii=False)
+
+
+def status(
+    state: str,
+    msg: str,
+    cmd_id: str | None = None,
+    reason: str | None = None,
+    retry: bool | None = None,
+) -> str:
+    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122).
+
+    하던 일을 멈췄으면 까닭(`reason`, STOP_REASONS)과 다시 할 수 있는지(`retry`)를 넣는다 (#269).
+    둘 다 없으면 예전과 같은 모양이다.
+    """
     data: dict = {"state": state, "msg": msg}
     if cmd_id is not None:
         data["id"] = cmd_id
+    if reason is not None:
+        data["reason"] = reason
+    if retry is not None:
+        data["retry"] = retry
     return json.dumps(data, ensure_ascii=False)
 
 

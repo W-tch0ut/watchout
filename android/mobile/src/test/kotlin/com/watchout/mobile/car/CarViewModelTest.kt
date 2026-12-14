@@ -79,6 +79,13 @@ private class FakeSession : CarSession {
     }
     override val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
 
+    /** 🔁 다시 하기를 보낸 수 (#269) */
+    var retries = 0
+    override fun sendRetry(): Boolean {
+        retries++
+        return sendOk
+    }
+
     /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
     val samsungSims = mutableListOf<Boolean>()
     var watchOk = true
@@ -476,5 +483,67 @@ class CarViewModelTest {
         vm.emergencyStop()
 
         assertEquals(CarViewModel.ESTOP_FAILED, vm.state.value.commandMessage)
+    }
+
+    // ── 멈춤 카드·🔁 다시 하기 (#269) ──
+
+    private val obstacle = CarStatus("stopped", "🚧 앞에 장애물이 있어 멈췄어요", reason = "obstacle", retry = true)
+
+    /** vm은 처음 쓸 때 만들어지므로, status를 흘리기 전에 먼저 만들어 듣게 한다 (SharedFlow는 지난 값을 안 줌) */
+    private fun connectAndListen() {
+        vm.state.value
+        connect()
+    }
+
+    @Test
+    fun `멈춘 까닭을 받으면 카드를 띄우고 다시 하기를 누르면 보내고 닫는다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+
+        val notice = vm.state.value.stopNotice!!
+        assertEquals("⏸ 멈췄어요 · 장애물", notice.title)
+        assertTrue(notice.retryable)
+
+        vm.retryStopped()
+
+        assertEquals(1, session.retries)
+        assertEquals(null, vm.state.value.stopNotice)
+    }
+
+    @Test
+    fun `차가 다시 할 수 없다고 하면 눌러도 보내지 않는다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(CarStatus("stopped", "강제 정지로 멈췄어요", reason = "estop", retry = false))
+
+        assertFalse(vm.state.value.stopNotice!!.retryable)
+        vm.retryStopped()
+
+        assertEquals(0, session.retries)
+    }
+
+    @Test
+    fun `못 보냈으면 카드를 남겨 다시 누를 수 있다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        session.sendOk = false
+
+        vm.retryStopped()
+
+        assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
+        assertTrue(vm.state.value.stopNotice != null)
+    }
+
+    @Test
+    fun `연결이 끊기거나 닫기를 누르면 카드가 사라진다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        session.link.value = CarLinkState(LinkState.ERROR, car, "로봇카 응답 없음")
+        assertEquals(null, vm.state.value.stopNotice)
+
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        vm.dismissStopNotice()
+        assertEquals(null, vm.state.value.stopNotice)
+        assertEquals(0, session.retries) // 닫기는 로봇카에 아무것도 안 보낸다
     }
 }

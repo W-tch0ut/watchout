@@ -83,6 +83,8 @@ interface CarSession {
     /** 로봇카 status 하나하나 (#205, 같은 값이 다시 와도 흘러온다) */
     val carStatus: Flow<CarStatus> get() = emptyFlow()
 
+    /** 🔁 다시 하기 (#269): 로봇카가 멈춘 일을 처음부터 다시. 로봇카로 보냈으면 true */
+    fun sendRetry(): Boolean = false
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -118,6 +120,14 @@ class ServiceCarSession(context: Context) : CarSession {
     ) == ForwardResult.SENT
 
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
+
+    override fun sendRetry(): Boolean {
+        val sent = CarConnectionService.forwardCommand(
+            CarProtocol.retry(CarButtons.SOURCE, System.currentTimeMillis()),
+        ) == ForwardResult.SENT
+        CarHub.log("📱 🔁 다시 하기" + if (sent) "" else " (로봇카 연결 안 됨)")
+        return sent
+    }
 
     override fun emergencyStop(): Boolean {
         val json = CarProtocol.emergencyStop(CarButtons.SOURCE, System.currentTimeMillis())
@@ -187,6 +197,8 @@ data class CarUiState(
     val drive: DriveUiState = DriveUiState(),
     /** 로봇카 소리 안내가 켜져 있나 (🔊/🔇) */
     val speakerOn: Boolean = true,
+    /** 로봇카가 하던 일을 멈춘 까닭 + 🔁 다시 하기 카드 (#269). 없으면 null */
+    val stopNotice: StopNotice? = null,
 ) {
     /** 로봇카 비밀번호 팝업을 띄울까 (#189) */
     val showLogin: Boolean get() = link.loginPrompt != null && link.car != null && !loginDismissed
@@ -229,7 +241,9 @@ class CarViewModel(
                 // 차가 새로 거절했으면(다시 시도 뒤 등) 닫았던 팝업을 다시 띄운다
                 val newPrompt = l.loginPrompt != null && it.link.loginPrompt == null
                 val speaker = l.car?.let(session::speakerOn) ?: it.speakerOn
-                it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt, speakerOn = speaker)
+                // 연결이 끊기면 멈춤 카드도 닫는다 (#269): 다시 붙으면 차가 지금 까닭을 다시 알려 준다
+                val notice = it.stopNotice.takeIf { l.state == LinkState.CONNECTED }
+                it.copy(link = l, loginDismissed = it.loginDismissed && !newPrompt, speakerOn = speaker, stopNotice = notice)
             }
             if (l.state != LinkState.CONNECTED && drive.unlock != DriveUnlock.LOCKED) {
                 endDriving(LOCK_DISCONNECTED) // 연결이 끊기면 조이스틱도 잠근다 (#205)
@@ -238,6 +252,7 @@ class CarViewModel(
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
         session.carStatus.onEach { s ->
             if (drive.onCarState(s.state, driving)) refreshDrive()
+            _state.update { it.copy(stopNotice = StopNotice.next(it.stopNotice, s)) } // #269
         }.launchIn(viewModelScope)
     }
 
@@ -367,6 +382,29 @@ class CarViewModel(
      * ✋ 멈춰 (#124). 멈춤은 가장 먼저(CLAUDE.md): 연결 상태를 따지기 전에 일단 보낸다.
      * 로봇카에 못 갔어도 워치 빛 신호는 끈다 ([PhoneCarCommands]).
      */
+    /**
+     * 멈춤 카드의 [🔁 다시 하기] (#269). 차가 멈춘 일을 처음부터 다시 한다.
+     * 차는 출발 전에 연결·강제 정지 풀림·앞 장애물·팔 멈춤을 다시 보고, 안 되면 status로 까닭을 알려 준다.
+     * 보냈으면 카드를 닫는다 (차가 다시 멈추면 새 카드가 뜬다).
+     */
+    fun retryStopped() {
+        if (_state.value.stopNotice?.retryable != true) return
+        if (!_state.value.canCommand) {
+            _state.update { it.copy(commandMessage = NOT_CONNECTED) }
+            return
+        }
+        val sent = session.sendRetry()
+        _state.update {
+            it.copy(
+                commandMessage = if (sent) "🔁 다시 하라고 했어요" else SEND_FAILED,
+                stopNotice = if (sent) null else it.stopNotice,
+            )
+        }
+    }
+
+    /** 멈춤 카드 [닫기] (#269). 로봇카에는 아무것도 보내지 않는다 */
+    fun dismissStopNotice() = _state.update { it.copy(stopNotice = null) }
+
     fun stopCar() {
         val sent = session.sendCommand(CarCommand.STOP)
         val message = when {

@@ -444,3 +444,17 @@ def test_unjudged_fall_result_says_checked_false_and_is_never_confirmed():
     assert data["ts"] == 1796000000000
     # 판단했으면 checked를 넣지 않는다 (옛 폰과 같은 모양)
     assert "checked" not in json.loads(protocol.fall_result(False, "아님", event=event))
+
+
+def test_status_with_stop_reason_and_retry():
+    """#269: 멈춘 까닭·다시 할 수 있나. 넣지 않으면 옛 모양 그대로."""
+    assert json.loads(protocol.status("idle", "대기 중")) == {"state": "idle", "msg": "대기 중"}
+    data = json.loads(protocol.status("stopped", "막힘", reason="obstacle", retry=True))
+    assert data == {"state": "stopped", "msg": "막힘", "reason": "obstacle", "retry": True}
+    assert "obstacle" in protocol.STOP_REASONS
+
+
+def test_retry_command_round_trip():
+    cmd = protocol.parse_command(protocol.retry(source="button", ts=5))
+    assert cmd is not None and cmd.cmd == protocol.RETRY_CMD and cmd.ts == 5
+    assert cmd.description == "멈춘 일을 다시 합니다"

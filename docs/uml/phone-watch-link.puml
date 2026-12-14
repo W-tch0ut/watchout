@@ -364,6 +364,7 @@ package "com.watchout.mobile (폰)" {
         + sendDrive(speed: DriveSpeed): Boolean
         + sendDriveStop(): Boolean
         + carStatus: Flow<CarStatus>
+        + sendRetry(): Boolean
     }
     class ServiceCarSession
     interface CarFinder {
@@ -387,10 +388,25 @@ package "com.watchout.mobile (폰)" {
         + startDriving(): Unit
         + endDriving(message: String?): Unit
         + setDriveInput(input: DriveInput): Unit
+        + retryStopped(): Unit
+        + dismissStopNotice(): Unit
         - drive: DriveControl
         - stopSending(): Unit
         - watchDrive(): Unit
     }
+    class StopNotice <<data>> {
+        + reason: String
+        + reasonLabel: String?
+        + message: String
+        + retryable: Boolean
+        + title: String
+        + {static} next(current: StopNotice?, status: CarStatus): StopNotice?
+    }
+    note bottom of StopNotice
+    #269 로봇카가 멈춘 까닭(status reason) 카드.
+    retry:true일 때만 [🔁 다시 하기] → {"cmd":"retry"}.
+    차가 다시 움직이거나 연결이 끊기면 닫음. 저절로 다시 출발하지 않음.
+    end note
     enum DriveUnlock {
         LOCKED
         MANUAL
@@ -568,6 +584,7 @@ WatchOutService --> CarButtons : 워치 버튼 WATCH_QUICK, source
 CarViewModel o-- CarFinder
 CarViewModel o-- CarSession
 CarViewModel *-- DriveControl
+CarViewModel --> StopNotice : carStatus → next (#269)
 CarViewModel --> DriveUiState
 DriveControl --> DriveUnlock
 DriveControl --> DriveInput
