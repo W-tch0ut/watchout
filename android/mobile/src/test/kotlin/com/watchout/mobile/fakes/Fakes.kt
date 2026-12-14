@@ -107,6 +107,9 @@ class FakeAlertRepository : AlertRepository {
     val unreadable = mutableSetOf<String>()
     var failCreate = false
     var failAck = false
+
+    /** 저장이 끝나지 않는다 (인터넷이 없을 때 Firestore 쓰기처럼 기다리기만 함, #257) */
+    var hangCreate = false
     private var nextId = 1
 
     private fun of(uid: String) = alerts.getOrPut(uid) { MutableStateFlow(emptyList()) }
@@ -118,6 +121,7 @@ class FakeAlertRepository : AlertRepository {
 
     override suspend fun create(patientUid: String, alert: NewAlert): String {
         if (failCreate) error("network")
+        if (hangCreate) kotlinx.coroutines.awaitCancellation()
         created += patientUid to alert
         val id = "a${nextId++}"
         of(patientUid).value += EmergencyAlert(

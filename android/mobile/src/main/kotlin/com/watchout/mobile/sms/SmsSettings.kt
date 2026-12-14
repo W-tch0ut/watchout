@@ -49,6 +49,12 @@ object SmsTemplate {
     /** "상황" 줄 끝: 로봇카가 확인하러 가지 못함 (#224) */
     const val UNCHECKED_BY = "로봇카에 연결되지 않아 카메라로 확인하지 못함"
 
+    /** "상황" 줄 끝: 로봇카가 갔지만 카메라로 판단하지 못함 (`checked:false`, #257) */
+    const val UNJUDGED_BY = "로봇카가 카메라로 판단하지 못함"
+
+    /** 첫 줄: 시험 버튼으로 시작한 낙상이 확정됐을 때 (#257). 보호자가 진짜 응급으로 알지 않게 */
+    const val TEST_HEADER = "[WatchOut 테스트] 낙상 테스트입니다. 실제 상황이 아니에요."
+
     /**
      * @param trigger "상황" 줄 앞부분. null이면 "워치 충격 Xg, 10초간 응답 없음"
      * @param header 첫 줄 ([CONFIRMED_HEADER] 또는 [UNCHECKED_HEADER])
@@ -86,19 +92,53 @@ interface SmsSettingsStore {
     fun save(settings: SmsSettings)
 }
 
-/** 폰 안(앱 전용 저장소)에 저장한다. 앱 백업에서는 빠진다(data_extraction_rules.xml) */
-class PrefsSmsSettingsStore(context: Context) : SmsSettingsStore {
+/**
+ * 폰 안(앱 전용 저장소)에 **계정마다 따로** 저장한다 (#257). 앱 백업에서는 빠진다(data_extraction_rules.xml).
+ * 전에는 폰에 하나라서 다른 환자로 로그인하면 앞사람 이름·주소·참고(약)가 응급 문자에 들어갔다.
+ * 옛 값(계정 구분 없음)은 처음 읽는 계정으로 한 번 옮기고 지운다 (업데이트 뒤 처음 쓰는 사람은 대개 같은 사람).
+ *
+ * @param currentUid 로그인한 계정. 로그인하지 않았으면 null (그때는 빈 값을 읽고, 저장하지 않는다)
+ */
+class PrefsSmsSettingsStore(context: Context, private val currentUid: () -> String?) : SmsSettingsStore {
     private val prefs = context.getSharedPreferences("sms_settings", Context.MODE_PRIVATE)
 
-    override fun load() = SmsSettings(
-        name = prefs.getString("name", "").orEmpty(),
-        address = prefs.getString("address", "").orEmpty(),
-        note = prefs.getString("note", "").orEmpty(),
-    )
+    override fun load(): SmsSettings {
+        val uid = currentUid() ?: return SmsSettings()
+        migrateLegacy(uid)
+        return SmsSettings(
+            name = prefs.getString(key(uid, NAME), "").orEmpty(),
+            address = prefs.getString(key(uid, ADDRESS), "").orEmpty(),
+            note = prefs.getString(key(uid, NOTE), "").orEmpty(),
+        )
+    }
 
-    override fun save(settings: SmsSettings) = prefs.edit {
-        putString("name", settings.name)
-        putString("address", settings.address)
-        putString("note", settings.note)
+    override fun save(settings: SmsSettings) {
+        val uid = currentUid() ?: return
+        prefs.edit {
+            putString(key(uid, NAME), settings.name)
+            putString(key(uid, ADDRESS), settings.address)
+            putString(key(uid, NOTE), settings.note)
+        }
+    }
+
+    private fun migrateLegacy(uid: String) {
+        if (LEGACY.none(prefs::contains)) return
+        prefs.edit {
+            if (!prefs.contains(key(uid, NAME))) {
+                putString(key(uid, NAME), prefs.getString(NAME, "").orEmpty())
+                putString(key(uid, ADDRESS), prefs.getString(ADDRESS, "").orEmpty())
+                putString(key(uid, NOTE), prefs.getString(NOTE, "").orEmpty())
+            }
+            LEGACY.forEach(::remove)
+        }
+    }
+
+    private companion object {
+        const val NAME = "name"
+        const val ADDRESS = "address"
+        const val NOTE = "note"
+        val LEGACY = listOf(NAME, ADDRESS, NOTE)
+
+        fun key(uid: String, field: String) = "$uid/$field"
     }
 }

@@ -243,4 +243,44 @@ class FallRouterTest {
         assertTrue(text.contains("보호자 목록을 못 읽어"))
         assertFalse(text.contains("문자 0명"))
     }
+
+    // ── #257: 로봇카가 판단하지 못함 ──
+
+    private fun unjudged(ts: Long = fallTs) =
+        FallResult(false, "카메라로 판단하지 못했어요", ts = ts, impactG = 3.1f, checked = false)
+
+    @Test
+    fun `로봇카가 판단하지 못하면 보호자에게 알렸다고 하고 워치에는 실패로 돌려주며 영상 토큰은 넘기지 않는다 (#257)`() = runTest {
+        router.forward(fall(), fromWatch = true, transport = connected)
+
+        val route = router.onResult(unjudged())
+
+        assertEquals(FallRouter.UNJUDGED_NOTIFIED_TITLE, route.alert!!.title)
+        assertNull(route.outcome) // 출동 영상은 쓰러짐이 확정됐을 때만 (#200)
+        val reply = Json.parseFlat(route.watchReply!!)
+        assertEquals(false, reply["confirmed"])
+        assertEquals(false, reply["delivered"])
+        assertEquals(1, sms.sent.size)
+    }
+
+    @Test
+    fun `보러 왔는데 판단하지 못했으면 조용히 기록만 한다 (#257)`() = runTest {
+        router.forward(fall(CarProtocol.SOURCE_CHECK), fromWatch = true, transport = connected)
+
+        val route = router.onResult(unjudged())
+
+        assertEquals(FallRouter.CHECK_UNJUDGED, route.log)
+        assertNull(route.alert)
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `폰 시험 낙상이 확정되면 테스트로 알렸다고 한다 (#257)`() = runTest {
+        router.forward(fall(CarProtocol.SOURCE_PHONE_TEST), fromWatch = false, transport = connected)
+
+        val route = router.onResult(FallResult(true, "확인", ts = fallTs, impactG = 3.1f))
+
+        assertTrue(route.alert!!.title.contains("테스트"))
+        assertEquals(AlertSource.TEST, alerts.created.single().second.source)
+    }
 }
