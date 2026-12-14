@@ -75,6 +75,38 @@ object CarProtocol {
     /** 로봇카가 앞이 막혀 섰을 때의 상태 (조종 중에 받으면 "장애물 때문에 못 가요", #205) */
     const val STATE_STOPPED = "stopped"
 
+    /** 🔁 다시 하기 (#269): 로봇카가 멈춘 일을 처음부터 다시. 다시 할 수 없으면 차가 status(`retry:false`)로 답한다 */
+    const val RETRY_CMD = "retry"
+
+    /**
+     * 로봇카가 멈춘 까닭(`status`의 `reason`, #269) → 화면에 붙이는 짧은 글자.
+     * 초안 이름이라 차 쪽과 맞춘다(`demo/protocol.py` STOP_REASONS). 모르는 이름이면 null → 차가 보낸 msg만 보여 준다.
+     */
+    fun stopReasonLabel(reason: String?): String? = when (reason) {
+        "obstacle" -> "장애물"
+        "link_lost" -> "연결 끊김"
+        "timeout" -> "시간 초과"
+        "lost_person" -> "사람을 놓침"
+        "beacon_not_found" -> "빛을 못 찾음"
+        "lost_object" -> "물건을 놓침"
+        "out_of_reach" -> "팔이 안 닿음"
+        "marker_not_found" -> "집 마커를 놓침"
+        "sensor_unavailable" -> "센서를 못 씀"
+        "arm_no_reply" -> "팔 응답 없음"
+        "grab_failed" -> "못 잡음"
+        "stop_unconfirmed" -> "팔 멈춤 확인 안 됨"
+        "estop" -> "강제 정지"
+        "fall_check" -> "낙상 확인 중"
+        "wheel_stuck" -> "바퀴 막힘"
+        else -> null
+    }
+
+    /**
+     * 🔁 다시 하기는 멈춘 뒤 이만큼만 (#269). 카드도 이만큼 뒤 닫는다.
+     * 차(`demo/protocol.py` `RETRY_VALID_S`)도 이보다 늦게 온 retry는 받지 않는다
+     */
+    const val RETRY_VALID_MS = 60_000L
+
     /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
     private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")
 
@@ -145,6 +177,10 @@ object CarProtocol {
      */
     fun drive(vx: Double, vy: Double, wz: Double, source: String, ts: Long): String =
         Json.obj(linkedMapOf("cmd" to DRIVE_CMD, "vx" to vx, "vy" to vy, "wz" to wz, "source" to source, "ts" to ts))
+
+    /** 🔁 다시 하기 (#269): `{"cmd":"retry","source":"button","ts":…}`. 파이썬 `demo/protocol.py`의 `retry`와 같은 모양 */
+    fun retry(source: String, ts: Long): String =
+        Json.obj(linkedMapOf("cmd" to RETRY_CMD, "source" to source, "ts" to ts))
 
     /**
      * 이미 JSON으로 만든 명령(`RobotCommand.toJson()`)에 어디서 왔는지와 시각을 덧붙인다.
@@ -233,9 +269,18 @@ object CarProtocol {
 
     // ── 로봇카 상태·살아 있음 (차 → 폰) ──
 
+    /**
+     * `{"state":"stopped","msg":"…","reason":"obstacle","retry":true}`. `reason`·`retry`(#269)는 없어도 된다(옛 차).
+     * 값이 이상하면(글자가 아님 등) 없는 것으로 본다.
+     */
     fun parseStatus(text: String): CarStatus? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
-        return CarStatus(m["state"] as? String ?: "unknown", m["msg"] as? String ?: "")
+        return CarStatus(
+            state = m["state"] as? String ?: "unknown",
+            message = m["msg"] as? String ?: "",
+            reason = (m["reason"] as? String)?.takeIf { it.isNotBlank() },
+            retry = m["retry"] as? Boolean,
+        )
     }
 
     /** 로봇카가 지금 한가한가 (status의 state 값으로) */
@@ -270,7 +315,12 @@ data class CarInfo(val id: String, val name: String, val host: String, val port:
     val key: String get() = "$id@$host:$port"
 }
 
-data class CarStatus(val state: String, val message: String)
+/**
+ * 로봇카 상태 (`status`).
+ * @property reason 하던 일을 멈춘 까닭 (#269, 예: `obstacle`). 없으면 null
+ * @property retry 🔁 다시 하기를 할 수 있나 (#269). 차가 보내지 않았으면 null
+ */
+data class CarStatus(val state: String, val message: String, val reason: String? = null, val retry: Boolean? = null)
 
 /**
  * 로봇카의 낙상 확인 결과 (#78).

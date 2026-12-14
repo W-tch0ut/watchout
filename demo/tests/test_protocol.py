@@ -458,6 +458,24 @@ def test_unjudged_fall_result_says_checked_false_and_is_never_confirmed():
     assert "checked" not in json.loads(protocol.fall_result(False, "아님", event=event))
 
 
+def test_status_with_stop_reason_and_retry():
+    """#269: 멈춘 까닭·다시 할 수 있나. 넣지 않으면 옛 모양 그대로."""
+    assert json.loads(protocol.status("idle", "대기 중")) == {"state": "idle", "msg": "대기 중"}
+    data = json.loads(protocol.status("stopped", "막힘", reason="obstacle", retry=True))
+    assert data == {"state": "stopped", "msg": "막힘", "reason": "obstacle", "retry": True}
+    assert "obstacle" in protocol.STOP_REASONS
+    # 팔 답 reason과 같은 이름, 팔이 못 잡음 (팔 담당 의견)
+    assert {"stop_unconfirmed", "grab_failed"} <= set(protocol.STOP_REASONS)
+    assert "arm_unconfirmed" not in protocol.STOP_REASONS
+    assert protocol.NO_RETRY_REASONS <= set(protocol.STOP_REASONS)
+
+
+def test_retry_command_round_trip():
+    cmd = protocol.parse_command(protocol.retry(source="button", ts=5))
+    assert cmd is not None and cmd.cmd == protocol.RETRY_CMD and cmd.ts == 5
+    assert cmd.description == "멈춘 일을 다시 합니다"
+
+
 def test_finite_float_rejects_huge_and_non_numbers():
     """JSON 정수는 자릿수 제한이 없다: float()·isfinite()가 OverflowError를 냈다 (#262)"""
     huge = 10**400

@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +50,7 @@ import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarUiState
 import com.watchout.mobile.car.CarViewModel
 import com.watchout.mobile.car.PhoneBeacon
+import com.watchout.mobile.car.StopNotice
 import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.safety.SafetyPhrase
 
@@ -118,6 +120,10 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             // 조종 중에는 목록 위에 반투명 조종 층(DriveOverlay)이 겹친다. 아래 🛑 강제 정지는 이 상자 밖이라 늘 누를 수 있다
             Box(Modifier.weight(1f)) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+                    state.stopNotice?.let { notice ->
+                        // 로봇카가 하던 일을 멈춘 까닭 + 🔁 다시 하기 (#269). 저절로 다시 가지 않고 사람이 눌러야 한다
+                        item { StopNoticeCard(notice, onRetry = vm::retryStopped, onDismiss = vm::dismissStopNotice) }
+                    }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             CommandButtons(
@@ -223,6 +229,33 @@ fun CarRequiredScreen(vm: CarViewModel) {
 }
 
 // ── 화면 조각 ──
+
+/**
+ * 로봇카가 멈춘 까닭 카드 (#269): "⏸ 멈췄어요 · 장애물" + 차가 보낸 문구.
+ * 차가 다시 할 수 있다고 했을 때만 [🔁 다시 하기]가 보인다(차가 정함). [닫기]는 카드만 닫는다.
+ */
+@Composable
+private fun StopNoticeCard(notice: StopNotice, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(notice.title, style = MaterialTheme.typography.titleMedium)
+            if (notice.message.isNotBlank()) Text(notice.message, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (notice.retryable) "1분 안에만 다시 할 수 있어요" else "지금은 다시 할 수 없어요",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (notice.retryable) {
+                    Button(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("🔁 다시 하기") }
+                }
+                TextButton(onClick = onDismiss) { Text("닫기") }
+            }
+        }
+    }
+}
 
 /** [로봇카 찾기] 버튼과 찾은 로봇카 목록. 누르면 연결한다 */
 @Composable

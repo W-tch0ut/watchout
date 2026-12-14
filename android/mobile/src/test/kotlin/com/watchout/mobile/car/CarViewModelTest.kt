@@ -4,6 +4,7 @@ package com.watchout.mobile.car
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.MainDispatcherExtension
 import com.watchout.gesture.CarStatus
@@ -78,6 +79,13 @@ private class FakeSession : CarSession {
         return true
     }
     override val carStatus = MutableSharedFlow<CarStatus>(extraBufferCapacity = 8)
+
+    /** 🔁 다시 하기를 보낸 수 (#269) */
+    var retries = 0
+    override fun sendRetry(): Boolean {
+        retries++
+        return sendOk
+    }
 
     /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
     val samsungSims = mutableListOf<Boolean>()
@@ -476,5 +484,105 @@ class CarViewModelTest {
         vm.emergencyStop()
 
         assertEquals(CarViewModel.ESTOP_FAILED, vm.state.value.commandMessage)
+    }
+
+    // ── 멈춤 카드·🔁 다시 하기 (#269) ──
+
+    private val obstacle = CarStatus("stopped", "🚧 앞에 장애물이 있어 멈췄어요", reason = "obstacle", retry = true)
+
+    /** vm은 처음 쓸 때 만들어지므로, status를 흘리기 전에 먼저 만들어 듣게 한다 (SharedFlow는 지난 값을 안 줌) */
+    private fun connectAndListen() {
+        vm.state.value
+        connect()
+    }
+
+    @Test
+    fun `멈춘 까닭을 받으면 카드를 띄우고 다시 하기를 누르면 보내고 닫는다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+
+        val notice = vm.state.value.stopNotice!!
+        assertEquals("⏸ 멈췄어요 · 장애물", notice.title)
+        assertTrue(notice.retryable)
+
+        vm.retryStopped()
+
+        assertEquals(1, session.retries)
+        assertEquals(null, vm.state.value.stopNotice)
+    }
+
+    @Test
+    fun `차가 다시 할 수 없다고 하면 눌러도 보내지 않는다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(CarStatus("stopped", "강제 정지로 멈췄어요", reason = "estop", retry = false))
+
+        assertFalse(vm.state.value.stopNotice!!.retryable)
+        vm.retryStopped()
+
+        assertEquals(0, session.retries)
+    }
+
+    @Test
+    fun `못 보냈으면 카드를 남겨 다시 누를 수 있다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        session.sendOk = false
+
+        vm.retryStopped()
+
+        assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
+        assertTrue(vm.state.value.stopNotice != null)
+    }
+
+    @Test
+    fun `연결이 끊기거나 닫기를 누르면 카드가 사라진다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        session.link.value = CarLinkState(LinkState.ERROR, car, "로봇카 응답 없음")
+        assertEquals(null, vm.state.value.stopNotice)
+
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        vm.dismissStopNotice()
+        assertEquals(null, vm.state.value.stopNotice)
+        assertEquals(0, session.retries) // 닫기는 로봇카에 아무것도 안 보낸다
+    }
+
+    @Test
+    fun `멈춰나 강제 정지를 누르면 다시 하기 카드를 닫는다 (팔 담당 의견)`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        vm.stopCar()
+        assertEquals(null, vm.state.value.stopNotice)
+
+        session.carStatus.tryEmit(obstacle)
+        vm.emergencyStop()
+        assertEquals(null, vm.state.value.stopNotice)
+        assertEquals(0, session.retries)
+    }
+
+    @Test
+    fun `멈춘 지 1분이 지나면 다시 하기를 보내지 않고 카드를 닫는다`() {
+        driveVm.state.value // 시험 시계(now)를 쓰는 vm
+        connect()
+        session.carStatus.tryEmit(obstacle)
+        now += CarProtocol.RETRY_VALID_MS
+
+        driveVm.retryStopped()
+
+        assertEquals(0, session.retries)
+        assertEquals(null, driveVm.state.value.stopNotice)
+        assertEquals(CarViewModel.RETRY_EXPIRED, driveVm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `낙상 확인 중(checking)에 온 fall_check도 카드를 띄운다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(CarStatus("checking", "낙상 확인 중이라 멈춤만 받아요", reason = "fall_check", retry = false))
+
+        val notice = vm.state.value.stopNotice!!
+        assertFalse(notice.retryable)
+        session.carStatus.tryEmit(CarStatus("checking", "카메라로 확인 중"))
+        assertEquals(notice, vm.state.value.stopNotice) // 확인 안내가 더 와도 그대로
     }
 }

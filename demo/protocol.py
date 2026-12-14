@@ -222,6 +222,8 @@ def describe(cmd: str, args: dict) -> str:
         return "제자리로 돌아갑니다"
     if cmd == DRIVE_CMD:
         return "🎮 조종 중"
+    if cmd == RETRY_CMD:
+        return "멈춘 일을 다시 합니다"
     if cmd == "grab":
         target = args.get("target")
         name = GRAB_TARGETS.get(str(target), str(target))
@@ -249,11 +251,63 @@ def _object_particle(word: str) -> str:
 # ── 상태 (차 → 폰) ────────────────────────────────────
 
 
-def status(state: str, msg: str, cmd_id: str | None = None) -> str:
-    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122)."""
+# 멈춘 까닭 (#269, 초안: 차 쪽과 이름을 맞춘다). 폰은 아는 이름이면 짧은 글자를 붙이고,
+# 모르는 이름이면 msg만 보여 준다 (이름을 늘려도 폰이 깨지지 않음).
+# 사람이 누른 ✋ 멈춰는 까닭을 보내지 않는다 (카드를 띄우지 않음, PR #270 차 쪽 검토)
+STOP_REASONS = (
+    "obstacle",  # 장애물 (비켜 가도 막힘 포함)
+    "link_lost",  # 폰과 연결 끊김, 차 와이파이 끊김
+    "timeout",  # 시간 초과, 보낸 거리 상한
+    "lost_person",  # 사람(주인)을 놓침
+    "beacon_not_found",  # 이리 와: 워치·폰 빛을 못 찾음
+    "lost_object",  # 물건을 못 찾음·놓침
+    "out_of_reach",  # 물건이 팔이 닿는 자리에서 벗어남
+    "marker_not_found",  # 집 마커를 놓침·집 앞에 똑바로 못 섬
+    "sensor_unavailable",  # 사람 찾기 칩·/odom 같은 차 센서를 못 씀 (대개 잠깐)
+    "arm_no_reply",  # 팔 응답 없음 (팔 전원 빠짐 등)
+    "grab_failed",  # 팔이 물건을 못 잡음
+    "stop_unconfirmed",  # 팔이 멈췄는지 확인 안 됨 (팔 답 reason과 같은 이름)
+    "estop",  # 🛑 강제 정지
+    "fall_check",  # 낙상 확인 중·응급 (state는 checking)
+    "wheel_stuck",  # 바퀴가 막힘 (이름만 정해 둠: 지금 차는 알지 못해 보내지 않음)
+)
+
+# 차가 늘 retry:false로 보내는 까닭: 사람이 확인해야 하거나 응급이라
+# 버튼 한 번으로 다시 하면 안 된다
+NO_RETRY_REASONS = frozenset({"estop", "stop_unconfirmed", "fall_check", "wheel_stuck"})
+
+# 폰 [🔁 다시 하기] (#269): 멈춘 일을 처음부터 다시.
+# 차가 다시 할 수 없으면 status(retry=False)로 답한다
+RETRY_CMD = "retry"
+# 다시 하기는 멈춘 뒤 이만큼만 받는다 (폰 카드도 이만큼 뒤 닫힘, CarProtocol.RETRY_VALID_MS).
+# 오래 지나면 사람·물건 자리가 바뀌어 "처음부터"가 엉뚱한 일이 될 수 있다
+RETRY_VALID_S = 60.0
+
+
+def retry(source: str = "button", ts: int = 0) -> str:
+    """다시 하기 명령. 폰 CarProtocol.retry와 같은 모양."""
+    return json.dumps({"cmd": RETRY_CMD, "source": source, "ts": ts}, ensure_ascii=False)
+
+
+def status(
+    state: str,
+    msg: str,
+    cmd_id: str | None = None,
+    reason: str | None = None,
+    retry: bool | None = None,
+) -> str:
+    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122).
+
+    하던 일을 멈췄으면 까닭(`reason`, STOP_REASONS)과 다시 할 수 있는지(`retry`)를 넣는다 (#269).
+    둘 다 없으면 예전과 같은 모양이다.
+    """
     data: dict = {"state": state, "msg": msg}
     if cmd_id is not None:
         data["id"] = cmd_id
+    if reason is not None:
+        data["reason"] = reason
+    if retry is not None:
+        data["retry"] = retry
     return json.dumps(data, ensure_ascii=False)
 
 
