@@ -262,7 +262,9 @@ class VideoService:
         def watching() -> bool:
             return relay.active and not self._stop.is_set() and self._relay is relay
 
-        return RemoteDrive(session, self._on_drive, watching, self._drive_opener).run()
+        return RemoteDrive(
+            session, self._on_drive, watching, self._drive_opener, clock=self._clock
+        ).run()
 
     @property
     def pending_uploads(self) -> int:

@@ -7,19 +7,20 @@ import json
 
 from cloud import remote_drive as rd
 from cloud.auth import FirebaseSession
-from cloud.tests.fakes import PATIENT, FakeClock, FakeHttp, make_auth
+from cloud.tests.fakes import NOW_S, PATIENT, FakeClock, FakeHttp, make_auth
 from cloud.video_service import VideoService
 from demo.protocol import parse_command
 
 DB = make_auth().db_url
+NOW_MS = int(NOW_S * 1000)
 
 
 def put(data, path="/"):
     return ["event: put", "data: " + json.dumps({"path": path, "data": data}), ""]
 
 
-def value(vx=0.2, vy=0.0, wz=0.0, seq=1):
-    return {"vx": vx, "vy": vy, "wz": wz, "seq": seq}
+def value(vx=0.2, vy=0.0, wz=0.0, seq=1, ts=NOW_MS):
+    return {"vx": vx, "vy": vy, "wz": wz, "seq": seq, "ts": ts}
 
 
 class FakeStream:
@@ -35,8 +36,9 @@ class FakeStream:
 def run(lines, active=lambda: True):
     sent = []
     stream = FakeStream(lines)
-    session = FirebaseSession(make_auth(), http=FakeHttp(), clock=FakeClock())
-    reason = rd.RemoteDrive(session, sent.append, active, stream).run()
+    clock = FakeClock()
+    session = FirebaseSession(make_auth(), http=FakeHttp(), clock=clock)
+    reason = rd.RemoteDrive(session, sent.append, active, stream, clock=clock).run()
     return [parse_command(p) for p in sent], reason, stream
 
 
@@ -113,9 +115,37 @@ def test_out_of_range_or_bad_values_are_not_followed():
         {"vx": "fast", "vy": 0, "wz": 0, "seq": 2},
         {"vx": True, "vy": 0, "wz": 0, "seq": 2},
         {"vx": 0.1, "vy": 0, "wz": 0},
+        {"vx": 0.1, "vy": 0, "wz": 0, "seq": 2},  # ts 없음 (#258)
+        {"vx": 0.1, "vy": 0, "wz": 0, "seq": 2, "ts": None},
     ):
         cmds, _, _ = run(put(None) + put(bad))
         assert cmds == [], bad
+
+
+def test_stale_value_is_not_followed():
+    """인터넷이 끊긴 동안 모였다가 늦게 온 값(쓴 지 1.5초 넘음)은 따르지 않는다 (#258)."""
+    old = NOW_MS - int(rd.MAX_AGE_S * 1000) - 1
+    cmds, _, _ = run(put(None) + put(value(seq=1, ts=old)) + put(value(seq=2, ts=old)))
+    assert cmds == []
+
+
+def test_value_just_within_max_age_is_followed():
+    edge = NOW_MS - int(rd.MAX_AGE_S * 1000)
+    cmds, _, _ = run(put(None) + put(value(seq=1, ts=edge)))
+    assert speeds(cmds)[0] == (0.2, 0.0, 0.0)
+
+
+def test_stale_value_while_moving_stops():
+    old = NOW_MS - 5_000
+    lines = put(None) + put(value(0.2, seq=1)) + put(value(0.2, seq=2, ts=old))
+    cmds, _, _ = run(lines)
+    assert speeds(cmds) == [(0.2, 0.0, 0.0), (0.0, 0.0, 0.0)]  # 멈춤 한 번, 끝날 때 더 없음
+
+
+def test_slightly_future_ts_is_followed():
+    """폰 시계를 서버 시계로 맞춰도 조금 앞설 수 있다 → 미래 값은 오래된 값이 아니다."""
+    cmds, _, _ = run(put(None) + put(value(seq=1, ts=NOW_MS + 800)))
+    assert speeds(cmds)[0] == (0.2, 0.0, 0.0)
 
 
 def test_not_watching_is_not_followed_and_ends():

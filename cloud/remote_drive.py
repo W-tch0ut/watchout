@@ -1,14 +1,20 @@
 """보호자 실시간 영상 화면의 조이스틱 받기 (#205, docs/guardian-video.md "보호자 조이스틱").
 
 보호자는 실시간 영상을 보는 동안 조이스틱을 밀면 Realtime Database `live/{환자}/drive`에
-`{"vx":..,"vy":..,"wz":..,"seq":n}`을 쓴다
-(손가락이 닿아 있는 동안 0.2초마다 seq를 하나씩 올려 새로 쓴다).
+`{"vx":..,"vy":..,"wz":..,"seq":n,"ts":<ms>}`을 쓴다
+(손가락이 닿아 있는 동안 0.2초마다 seq를 하나씩 올려 새로 쓴다. `ts`는 폰이 쓴 때를
+폰 시계 + Firebase 서버 시계 차이로 맞춘 epoch ms, #258).
 차는 이 칸을 **스트리밍(SSE)**으로 듣고, 새 값(seq가 바뀜)마다 폰 조이스틱과 같은 `drive` 명령
 (`source:"guardian"`)을 만들어 차 노드에 넘긴다. 차 노드는 받은 명령을 MQTT 명령과 똑같이 처리한다.
 
 안전
-- 차 노드는 `drive` 하나에 **0.5초**만 간다(#205).
+- 차 노드는 보호자 `drive` 하나에 **1초**만 간다(`car.motion.GUARDIAN_DRIVE_HOLD_S`, #205).
   보호자 폰·인터넷이 끊겨 새 값이 안 오면 차는 스스로 선다.
+- 쓴 지 **1.5초**보다 오래된 값(`ts`)은 따르지 않는다 (#258). 보호자 폰이 인터넷이 끊긴 동안
+  Firebase가 쓰기를 모아 두었다가 다시 이어지면 한꺼번에 보내므로, 지난 속도로 움직이지 않게 한다.
+  움직이던 중에 오래된 값이 오면 0 속도를 넘긴다. 차 시계가 맞아야 한다(NTP). 차 시계가 많이 틀리면
+  모든 값이 오래된 것으로 보여 조이스틱이 안 먹는다(움직이지 않는 쪽으로 틀린다).
+  규칙(database.rules.json)도 서버 시각과 10초보다 다른 `ts`는 쓰지 못하게 한다.
 - 보는 중(`request.until` > 지금)일 때만 넘긴다.
   규칙도 보는 보호자만 쓰게 한다 (database.rules.json).
 - 연결하자마자 오는 첫 값은 지난 값일 수 있어서 따르지 않는다 (seq만 기억한다).
@@ -21,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
@@ -37,6 +44,8 @@ STREAM_TIMEOUT_S = 45.0
 MAX_VX = 0.3
 MAX_VY = 0.15
 MAX_WZ = 1.0
+# 보호자 폰이 쓴 지 이만큼보다 오래된 값은 따르지 않는다 (#258, 인터넷 끊김 뒤 몰려온 지난 값)
+MAX_AGE_S = 1.5
 
 # (url, timeout_s) -> 받은 줄들. 연결 실패·끊김은 OSError
 Opener = Callable[[str, float], Iterable[bytes]]
@@ -58,8 +67,8 @@ def _number(value: object, limit: float) -> float | None:
     return v
 
 
-def parse_drive(value: object) -> tuple[float, float, float, int] | None:
-    """`drive` 칸 값 → (vx, vy, wz, seq). 모양이 틀리거나 상한을 넘으면 None."""
+def parse_drive(value: object) -> tuple[float, float, float, int, float] | None:
+    """`drive` 칸 값 → (vx, vy, wz, seq, ts_ms). 모양이 틀리거나 상한을 넘거나 ts가 없으면 None."""
     if not isinstance(value, dict):
         return None
     vx = _number(value.get("vx"), MAX_VX)
@@ -70,7 +79,10 @@ def parse_drive(value: object) -> tuple[float, float, float, int] | None:
         return None
     if isinstance(seq, bool) or not isinstance(seq, int | float) or not math.isfinite(seq):
         return None
-    return vx, vy, wz, int(seq)
+    ts = value.get("ts")
+    if isinstance(ts, bool) or not isinstance(ts, int | float) or not math.isfinite(ts):
+        return None
+    return vx, vy, wz, int(seq), float(ts)
 
 
 class SseParser:
@@ -103,8 +115,10 @@ class RemoteDrive:
         on_drive: Callable[[str], None],
         is_active: Callable[[], bool],
         opener: Opener = urllib_stream,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self._session = session
+        self._clock = clock
         self._on_drive = on_drive
         self._is_active = is_active
         self._opener = opener
@@ -175,11 +189,15 @@ class RemoteDrive:
         if parsed is None:
             self._halt()  # 지워졌거나 이상한 값
             return
-        vx, vy, wz, seq = parsed
+        vx, vy, wz, seq, ts_ms = parsed
         if seq == self._seq:
             return  # 같은 값이 다시 옴
         self._seq = seq
         if not self._is_active():
+            return
+        if self._clock() * 1000.0 - ts_ms > MAX_AGE_S * 1000.0:
+            # 인터넷이 끊긴 동안 모였다가 늦게 온 지난 값: 따르지 않고, 움직이던 중이면 멈춘다
+            self._halt()
             return
         self._send(vx, vy, wz)
 
