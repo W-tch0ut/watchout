@@ -13,7 +13,10 @@ from demo import protocol
 
 pytest.importorskip("paho.mqtt.client")  # CI는 requirements.txt로 깔림
 
-# 데모 차는 내장 브로커(amqtt)를 불러온다. 시험에는 필요 없어서 없으면 가짜로 채운다
+# 데모 차는 내장 브로커(amqtt)를 불러온다. 시험에는 필요 없어서
+# 없으면 불러오는 동안만 가짜로 채운다.
+# 가짜를 남겨 두면 다른 테스트(car/tests/test_mqtt_flow_check.py)가 amqtt 가 깔린 줄 알고 돈다.
+_planted: list[str] = []
 if "amqtt.broker" not in sys.modules:
     try:
         import amqtt.broker  # noqa: F401
@@ -23,8 +26,12 @@ if "amqtt.broker" not in sys.modules:
         fake_broker.Broker = object
         sys.modules["amqtt"] = fake
         sys.modules["amqtt.broker"] = fake_broker
-
-from demo import car as democar  # noqa: E402
+        _planted = ["amqtt", "amqtt.broker"]
+try:
+    from demo import car as democar  # noqa: E402
+finally:
+    for _name in _planted:
+        sys.modules.pop(_name, None)
 
 
 class FakeClient:
