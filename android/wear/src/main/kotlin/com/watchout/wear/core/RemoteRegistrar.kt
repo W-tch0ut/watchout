@@ -35,12 +35,19 @@ object RemoteRegistrar {
     /** 끝난 결과(저장·취소)를 화면에 남겨 두는 시간 */
     private const val RESULT_SHOW_MS = 2500L
 
+    /**
+     * 폰에서 아무 요청(시연·저장·취소)이 이만큼 없으면 등록을 취소한다 (#259).
+     * 폰 앱이 죽거나 연결이 끊기면 센서가 계속 돌고 백그라운드 제스처도 계속 꺼진 채로 남았다
+     */
+    const val IDLE_TIMEOUT_MS = 2 * 60 * 1000L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var capture: GestureCapture? = null
     private val shapes = mutableListOf<FloatArray>()
     private var name = ""
     private var command = CarCommand.APPROACH
     private var job: Job? = null
+    private var timeoutJob: Job? = null
 
     // ── 폰 요청 받기 ──
 
@@ -49,7 +56,10 @@ object RemoteRegistrar {
         scope.launch {
             when (req.action) {
                 RegAction.START -> start(app, req.name ?: return@launch, req.command ?: return@launch)
-                RegAction.RECORD -> record(app)
+                RegAction.RECORD -> {
+                    record(app)
+                    restartTimeout(app)
+                }
                 RegAction.SAVE -> save(app)
                 RegAction.CANCEL -> finish(app, RegState(RegPhase.CANCELLED, name, shapes.size, message = "취소했어요"))
                 RegAction.DELETE -> {
@@ -75,6 +85,18 @@ object RemoteRegistrar {
         Haptics.pulse(app, longArrayOf(0, 120))
         // 앱이 꺼져 있으면 등록 화면을 띄운다 (화면이 꺼져 있어도 켜지게)
         PhoneLink.notify(app, Notifications.ID_REG, "제스처 등록: $name", "워치를 보세요. 폰에서 '시연'을 누르면 시작해요", fullScreen = true)
+        restartTimeout(app)
+    }
+
+    /** 폰 요청이 올 때마다 [IDLE_TIMEOUT_MS]를 다시 센다. 지나면 등록을 취소한다 (폰에도 취소를 알린다) */
+    private fun restartTimeout(app: Context) {
+        timeoutJob?.cancel()
+        timeoutJob = scope.launch {
+            delay(IDLE_TIMEOUT_MS)
+            if (capture == null) return@launch
+            WatchState.log("⏱ 폰에서 2분 동안 요청이 없어 제스처 등록을 취소했어요")
+            finish(app, RegState(RegPhase.CANCELLED, name, shapes.size, message = "폰 응답이 없어 취소했어요"))
+        }
     }
 
     private fun record(app: Context) {
@@ -114,6 +136,7 @@ object RemoteRegistrar {
     }
 
     private fun finish(app: Context, last: RegState) {
+        timeoutJob?.cancel()
         job?.cancel()
         stopSensors()
         report(app, last)

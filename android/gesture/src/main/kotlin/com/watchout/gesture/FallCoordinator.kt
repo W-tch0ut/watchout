@@ -18,11 +18,13 @@ package com.watchout.gesture
  *
  * 규칙 (CLAUDE.md "충격(낙상 의심) 감지", 값은 그대로 옮겼다)
  * - 낙상 의심 → "괜찮으세요?" [COUNTDOWN_MS] 카운트다운. 묻는 중에 또 오면 무시한다.
+ *   짧은 진동은 남은 초가 9·6·3으로 바뀔 때 한 번씩, 시작 경고 진동([START_BUZZ_MS]) 동안은 하지 않는다 (#259).
  *   취소가 없으면 폰에 낙상 의심을 보낸다 → 보내기 성공이면 "로봇카가 확인하러 가는 중", 실패면 "폰에 못 보냈어요".
  * - 손목 두 번 돌리기 → 취소하고, 버둥거림일 수 있으니 로봇카가 조용히 보러 온다 (`check`).
- * - 보러 오기(쿵!·학습 모델): 낙상 화면이 떠 있으면 그쪽이 맡는다. [LOOK_SAME_EVENT_MS] 안에 이미 불렀으면 또 부르지 않는다
+ * - 보러 오기(쿵!·학습 모델): 낙상 흐름이 진행 중([busy]: 묻는 중·보내는 중·확인하러 가는 중)이면 그쪽이 맡는다.
+ *   결과 화면만 떠 있으면 막지 않는다 (#259). [LOOK_SAME_EVENT_MS] 안에 이미 불렀으면 또 부르지 않는다
  *   ([JoltDetector]도 스스로 5분 쉬지만, 그것은 감지기 쪽 규칙이다. 여기는 손목 돌리기·갤럭시 감지로 부른 뒤를 막는다).
- * - 갤럭시 감지 즉시 보러 오기: 낙상 화면이 떠 있거나 [SAMSUNG_SAME_FALL_MS] 안에 이미 불렀으면 부르지 않는다.
+ * - 갤럭시 감지 즉시 보러 오기: 낙상 흐름이 진행 중이거나 [SAMSUNG_SAME_FALL_MS] 안에 이미 불렀으면 부르지 않는다.
  * - 갤럭시 응답 없음 → 묻지 않고 바로 보낸다. 이미 묻는 중·보내는 중·확인 중·확정이면 건너뛴다.
  * - 로봇카 결과: 보러 온 결과([CHECK_IN_WAIT_MS] 안)가 "괜찮음"이고 화면이 없으면 기록만. 그 밖에는 결과 화면.
  * - 폰이 "로봇카에 전달 못 함"(`delivered:false`, [parseResult])을 보내면 "낙상 아님"이 아니라 **실패**로 보여 준다.
@@ -105,8 +107,13 @@ class FallCoordinator(
     /** "괜찮으세요?"를 묻는 중인가 (손목 두 번 돌리기를 볼 때) */
     val asking: Boolean get() = screen?.phase == Phase.ASKING
 
-    /** 낙상 화면이 떠 있는가 (그동안 제스처·보러 오기는 쉰다) */
-    val busy: Boolean get() = screen != null
+    /**
+     * 낙상 흐름이 **진행 중**인가: 묻는 중·보내는 중·로봇카가 확인하러 가는 중 (그동안 제스처·보러 오기·갤럭시 즉시 보러 오기는 쉰다).
+     * 결과 화면("폰에 못 보냈어요"·"알렸어요"·"낙상 아님"·"괜찮다고 하셔서")은 떠 있어도 막지 않는다 (#259).
+     * 전에는 화면이 떠 있기만 하면 막아서, 사용자가 쓰러져 실패 화면을 닫지 못하면 몇 시간이고 로봇카가 보러 오지 않았다.
+     * "확인하러 가는 중"([Phase.SENT])은 로봇카가 이미 오고 있어서 막고, [SENT_TIMEOUT_MS] 뒤 저절로 닫히므로 오래 막지 않는다.
+     */
+    val busy: Boolean get() = screen?.phase.let { it == Phase.ASKING || it == Phase.SENDING || it == Phase.SENT }
 
     private val timer = FallAlertTimer(countdownMs)
     private var impactG = 0f
@@ -122,6 +129,10 @@ class FallCoordinator(
     /** 지금 화면을 저절로 닫을 때(nowMs). 없으면 null */
     private var closeAt: Long? = null
 
+    /** 카운트다운을 시작한 때(nowMs)와 마지막으로 짧게 진동한 남은 초. 진동은 초가 바뀔 때 한 번만 (#259) */
+    private var askedAt = 0L
+    private var lastBuzzLeft = -1
+
     private data class PendingFall(val ts: Long, val sentMessage: String, val notifyText: String)
 
     // ── 낙상 의심 → "괜찮으세요?" ──
@@ -133,6 +144,8 @@ class FallCoordinator(
         this.source = source
         timer.reset()
         timer.start(nowMs)
+        askedAt = nowMs
+        lastBuzzLeft = -1
         closeAt = null
         screen = Screen(Phase.ASKING, timer.secondsLeft(nowMs), ASK_MESSAGE)
         return listOf(Effect.Log("⚠ 낙상 의심 (${"%.1f".format(impactG)}g)"), Effect.StartAsking)
@@ -169,7 +182,7 @@ class FallCoordinator(
 
     /** "보러 오기" 감지([JoltDetector]: 쿵! 뒤 가만히·크게 내려감·학습 모델) → 로봇카가 묻지 않고 조용히 온다 */
     fun onJolt(nowMs: Long, jolt: JoltDetector.Jolt): List<Effect> {
-        if (busy) return emptyList() // 같은 넘어짐으로 이미 "괜찮으세요?" 등이 떠 있으면 그쪽이 맡는다
+        if (busy) return emptyList() // 같은 넘어짐으로 이미 묻는 중·보내는 중·확인하러 가는 중이면 그쪽이 맡는다
         if (recentlyCalled(nowMs, LOOK_SAME_EVENT_MS)) return listOf(Effect.Log("· 보러 오기: 방금 이미 불렀어요"))
         val why = when (jolt.reason) {
             JoltDetector.Reason.STILL -> "쿵! 뒤 15초 가만히"
@@ -278,7 +291,12 @@ class FallCoordinator(
             }
             val left = timer.secondsLeft(nowMs)
             screen = Screen(Phase.ASKING, left, ASK_MESSAGE)
-            return if (left % 3 == 0) listOf(Effect.CountdownBuzz) else emptyList()
+            // 남은 초가 3의 배수로 **바뀔 때 한 번만** 짧게 진동한다 (#259). 전에는 250ms 틱마다 `left % 3 == 0`을 봐서
+        // 9·6·3초마다 1초 안에 4번 울렸고, 9초 진동이 시작 경고 진동([START_BUZZ_PATTERN])을 끊었다.
+        // 시작 경고가 끝나기 전(9초 표시 동안)은 울리지 않는다
+        if (left % 3 != 0 || left == lastBuzzLeft || nowMs - askedAt < START_BUZZ_MS) return emptyList()
+        lastBuzzLeft = left
+        return listOf(Effect.CountdownBuzz)
         }
         val at = closeAt ?: return emptyList()
         if (nowMs < at) return emptyList()
@@ -302,8 +320,17 @@ class FallCoordinator(
      */
     fun release(): List<Effect> {
         closeAt = null
+        return onDetectionOff()
+    }
+
+    /**
+     * 서비스는 그대로 돌면서(로봇카 연결 때문에 제스처는 계속) 낙상 감지만 껐을 때 (#259).
+     * 묻는 중이면 [release]처럼 정리하고 보내지 않는다. 그 밖의 화면과 저절로 닫기는 그대로 둔다.
+     */
+    fun onDetectionOff(): List<Effect> {
         if (!timer.cancel() && !asking) return emptyList()
         screen = null
+        closeAt = null
         return listOf(
             Effect.StopAsking(stopVibration = true),
             Effect.CancelNotification,
@@ -356,6 +383,12 @@ class FallCoordinator(
     companion object {
         const val COUNTDOWN_MS = 10_000L
         const val ASK_MESSAGE = "괜찮으세요?"
+
+        /** "괜찮으세요?" 시작 경고 진동 (쉼·울림 ms, 워치 FallFlow가 그대로 쓴다) */
+        val START_BUZZ_PATTERN = longArrayOf(0, 500, 300, 500, 300, 500)
+
+        /** 시작 경고 진동 길이. 이 시간 안에는 카운트다운 진동을 하지 않는다 (경고를 끊지 않게, #259) */
+        val START_BUZZ_MS = START_BUZZ_PATTERN.sum()
 
         /** 카운트다운 화면을 고치는 간격 */
         const val TICK_MS = 250L

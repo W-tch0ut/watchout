@@ -237,8 +237,10 @@ object PhoneLink {
     /**
      * 앱을 여는 알림. [fullScreen]이면 화면이 꺼져 있어도 앱 화면을 바로 띄운다 (권한이 없으면 알림으로).
      * 저절로 사라지지 않는다. 지울 때는 [cancelNotification].
+     * [alertOnce]면 같은 번호의 알림이 떠 있는 동안 다시 올려도 소리·진동을 내지 않는다 (#259: "감지가 꺼져 있어요"가
+     * 로봇카 상태가 올 때마다 다시 올라와 진동하던 문제).
      */
-    fun notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean = false) {
+    fun notify(context: Context, id: Int, title: String, text: String, fullScreen: Boolean = false, alertOnce: Boolean = false) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(Notifications.CH_PHONE, "폰에서 온 알림", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(
@@ -251,6 +253,7 @@ object PhoneLink {
             .setContentText(text)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(alertOnce)
         if (fullScreen) b.setFullScreenIntent(open, true)
         nm.notify(id, b.build())
     }

@@ -24,7 +24,7 @@ interface FallGate {
     /** "괜찮으세요?"를 묻는 중 (손목 두 번 돌리기를 본다) */
     val asking: Boolean
 
-    /** 낙상 화면이 떠 있음 (제스처 비교를 쉰다) */
+    /** 낙상 흐름이 진행 중 (묻는 중·보내는 중·확인하러 가는 중, 제스처 비교를 쉰다). 결과 화면만 떠 있으면 false (#259) */
     val busy: Boolean
 }
 
@@ -82,6 +82,12 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
     fun showResult(json: String) = run(coordinator.onResult(now(), json))
 
     /**
+     * 서비스는 그대로 돌면서(로봇카 연결 때문에 제스처는 계속) 낙상 감지만 껐을 때 (#259).
+     * 묻는 중이었으면 화면과 알림을 정리하고 보내지 않는다. 확인 중·결과 화면은 그대로 둔다.
+     */
+    fun detectionOff() = run(coordinator.onDetectionOff())
+
+    /**
      * 서비스가 끝날 때(감지를 끔). 묻는 중이었으면 화면과 알림을 정리하고 보내지 않는다 (#138).
      * 예약한 일(카운트다운 틱, 화면 닫기)도 지운다. 보내는 중인 메시지의 결과는 더 보지 않는다.
      */
@@ -119,7 +125,7 @@ class FallFlow(private val context: Context, private val notifications: ServiceN
     private fun apply(e: Effect) {
         when (e) {
             Effect.StartAsking -> {
-                Haptics.pulse(context, longArrayOf(0, 500, 300, 500, 300, 500))
+                Haptics.pulse(context, FallCoordinator.START_BUZZ_PATTERN)
                 // 순서가 중요하다: 팝업 알림 → 앱 앞으로 → (잠시 뒤) 화면 켜기
                 notifications.notifyFall(
                     FallCoordinator.ASK_MESSAGE,

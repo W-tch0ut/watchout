@@ -52,11 +52,35 @@ class FallCoordinatorTest {
     }
 
     @Test
-    fun `카운트다운은 3초마다 진동하고 남은 초를 보여 준다`() {
+    fun `카운트다운은 남은 초를 보여 주고, 시작 경고 동안은 진동하지 않는다`() {
         c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
         assertEquals(emptyList<Effect>(), c.tick(500)) // 10초 남음
-        assertEquals(listOf(Effect.CountdownBuzz), c.tick(1_500)) // 9초 남음
+        assertEquals(emptyList<Effect>(), c.tick(1_500), "9초 표시는 시작 경고(2.1초) 중이라 울리지 않는다") // 9초 남음
         assertEquals(9, c.screen?.secondsLeft)
+    }
+
+    @Test
+    fun `카운트다운 진동은 6초·3초에 한 번씩만 (250ms 틱마다 울리지 않음)`() {
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        val buzzTimes = mutableListOf<Long>()
+        var t = 0L
+        while (t < 10_000) {
+            if (Effect.CountdownBuzz in c.tick(t)) buzzTimes += t
+            t += FallCoordinator.TICK_MS
+        }
+        // 남은 초는 올림이라 6초 표시는 4초 지남부터, 3초 표시는 7초 지남부터. 9초 표시(1~2초)는 시작 경고 중
+        assertEquals(listOf(4_000L, 7_000L), buzzTimes)
+        assertEquals(2_100L, FallCoordinator.START_BUZZ_MS)
+    }
+
+    @Test
+    fun `다시 물으면 진동 기억도 처음부터`() {
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        runTicks(0, 5_000) // 6초 진동함
+        c.onCancel(5_000)
+        c.tick(9_000) // 취소 화면 닫기
+        c.onFallSuspected(20_000, 3f, CarProtocol.SOURCE_SENSOR)
+        assertTrue(Effect.CountdownBuzz in runTicks(20_000, 24_500), "새 카운트다운의 6초도 울린다")
     }
 
     @Test
@@ -159,6 +183,33 @@ class FallCoordinatorTest {
         assertTrue(sends(c.onSamsungFall(10_300)).isEmpty()) // 확인 중
         c.onResult(20_000, """{"confirmed":true,"msg":"보호자에게 알렸어요"}""")
         assertTrue(sends(c.onSamsungFall(20_100)).isEmpty()) // 확정
+    }
+
+    @Test
+    fun `진행 중(묻기·보내기·확인하러 가는 중)일 때만 바쁘다`() {
+        assertFalse(c.busy)
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        assertTrue(c.busy) // 묻는 중
+        val ts = sends(runTicks(0, 10_000)).single().ts
+        assertTrue(c.busy) // 보내는 중
+        c.onSendResult(10_100, ts, ok = true)
+        assertTrue(c.busy) // 확인하러 가는 중
+        c.onResult(20_000, """{"confirmed":true,"msg":"보호자에게 알렸어요"}""")
+        assertFalse(c.busy, "알렸어요 화면은 막지 않는다")
+    }
+
+    @Test
+    fun `폰에 못 보냈어요 화면이 떠 있어도 보러 오기와 갤럭시 즉시 보러 오기는 부른다`() {
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        val ts = sends(runTicks(0, 10_000)).single().ts
+        c.onSendResult(13_000, ts, ok = false)
+        assertEquals(Phase.FAILED, c.screen?.phase)
+        assertFalse(c.busy)
+        // 사용자가 쓰러져 화면을 닫지 못해도 몇 시간 뒤 보러 오기는 간다
+        assertEquals(CarProtocol.SOURCE_CHECK, sends(c.onJolt(3 * 60 * 60 * 1000L, jolt)).single().source)
+        val d = FallCoordinator(epochNow = { epoch })
+        d.onResult(0, """{"confirmed":true,"msg":"알렸어요"}""")
+        assertEquals(1, sends(d.onSamsungCheck(1_000)).size)
     }
 
     // ── 폰에 못 보냄 ──
@@ -307,6 +358,26 @@ class FallCoordinatorTest {
         assertNull(c.screen)
         assertTrue(Effect.CancelNotification in e)
         assertTrue(sends(runTicks(0, 20_000)).isEmpty())
+    }
+
+    @Test
+    fun `서비스는 둔 채 낙상 감지만 끄면 묻던 것을 보내지 않는다`() {
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        runTicks(0, 4_000)
+        val e = c.onDetectionOff()
+        assertNull(c.screen)
+        assertTrue(Effect.StopAsking(stopVibration = true) in e)
+        assertTrue(sends(runTicks(4_250, 20_000)).isEmpty())
+    }
+
+    @Test
+    fun `낙상 감지만 꺼도 확인 중 화면과 저절로 닫기는 그대로`() {
+        c.onFallSuspected(0, 3f, CarProtocol.SOURCE_SENSOR)
+        runTicks(0, 10_000)
+        c.onSendResult(10_100, epoch, ok = true)
+        assertEquals(emptyList<Effect>(), c.onDetectionOff())
+        assertEquals(Phase.SENT, c.screen?.phase)
+        assertEquals(FallCoordinator.SENT_TIMEOUT_MS, c.msUntilTick(10_100))
     }
 
     @Test
