@@ -13,7 +13,9 @@ from arm_service import (  # noqa: E402
     ArmService,
     GrabResult,
     PlaceResult,
+    PoseNotReached,
     Stopped,
+    pose_shortfall,
     synced_speeds,
     twist_goal,
 )
@@ -811,3 +813,60 @@ def test_place_has_its_own_time_limit():
 
     assert DEFAULT_TIME_LIMITS_S["place"] == 20.0  # 실물 가장 느린 16.2초 + 여유
     assert service.time_limit("place") == 20.0
+
+
+def test_person_stop_that_cannot_confirm_answers_failed_and_retries_the_board():
+    # 사람이 보낸 stop도 멈춤을 확인 못 하면 stopped가 아니라 failed(stop_unconfirmed)이고,
+    # 그 상태에서 다시 온 stop은 동작이 아직 살아 있어도 팔 보드에 멈춤을 다시 보낸다 (#263)
+    class StuckActions(FakeActions):
+        def stop(self):
+            self.calls.append(("stop",))
+            if self.calls.count(("stop",)) == 1:
+                return False  # 작업이 그만두지 않음
+            self.stopped.set()
+            return True
+
+    actions = StuckActions(hold=True)
+    service, _, sent = make(actions)
+    service.handle({"cmd": "grab", "target": "cup", "id": "g1"})
+    assert actions.started.wait(WAIT)
+
+    service.handle({"cmd": "stop", "id": "s1"})
+    first = done(sent, "s1")[0]
+    assert (first["result"], first["reason"]) == ("failed", "stop_unconfirmed")
+
+    service.handle({"cmd": "pose", "name": "look", "id": "blocked"})
+    assert done(sent, "blocked")[0]["reason"] == "stop_unconfirmed"
+
+    service.handle({"cmd": "stop", "id": "s2"})
+    assert actions.calls.count(("stop",)) == 2  # 다시 보냄
+    assert done(sent, "s2")[0]["result"] == "stopped"
+    assert service.wait_idle(WAIT)
+
+
+def test_pose_that_cannot_reach_answers_not_reached():
+    class BlockedActions(FakeActions):
+        def pose(self, name):
+            super().pose(name)
+            raise PoseNotReached(f"{name} 관절 2 15.0° 모자람")
+
+    service, _, sent = make(BlockedActions())
+    service.handle({"cmd": "pose", "name": "fold", "id": "p1"})
+    assert service.wait_idle(WAIT)
+
+    answer = done(sent, "p1")[0]
+    assert (answer["result"], answer["reason"]) == ("failed", "not_reached")
+
+
+def test_pose_shortfall_finds_the_worst_joint_in_degrees():
+    goals = {1: 2048, 2: 1000, 3: 3000}
+    positions = {1: 2048, 2: 1000 + round(12 * 4096 / 360), 3: 2990}
+    sid, diff = pose_shortfall(goals, positions)
+    assert sid == 2
+    assert diff == pytest.approx(12, abs=0.1)
+
+
+def test_pose_shortfall_treats_unread_joint_as_not_reached():
+    sid, diff = pose_shortfall({1: 2048, 4: 2000}, {1: 2048, 4: None})
+    assert sid == 4
+    assert diff == float("inf")

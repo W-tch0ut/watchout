@@ -127,7 +127,7 @@ GRASP_HEIGHT = 0.03  # 물체를 잡을 높이 (바닥에서 위로). 작은 컵
 DEPTH_RGB_TOPIC = "/ascamera/camera_publisher/rgb0/image"  # 컬러 사진 (bgr8)
 DEPTH_TOPIC = "/ascamera/camera_publisher/depth0/image_raw"  # 거리 사진 (16UC1, mm)
 DEPTH_INFO_TOPIC = "/ascamera/camera_publisher/depth0/camera_info"  # 렌즈 정보 (fx, fy, cx, cy)
-ROS_DOMAIN_ID = os.environ.get("ROS_DOMAIN_ID", "2")  # 차 프로그램과 같은 'ROS2 방 번호'
+ROS_DOMAIN_ID = "2"  # 차 프로그램과 같은 'ROS2 방 번호'. 상수로 둬야 환경변수가 다를 때 ros_common 이 경고한다 (#263)
 # 1 = ROS2 를 자동차 Pi 안에서만 (와이파이로 안 나감). 차 프로그램도 같이 1 이어야 서로 보임 → 팀원과 함께 켜기
 ROS_LOCALHOST_ONLY = os.environ.get("MOBILE_ARM_ROS_LOCALHOST_ONLY", "0") == "1"
 
