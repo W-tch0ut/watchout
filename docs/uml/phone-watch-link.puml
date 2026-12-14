@@ -553,7 +553,8 @@ CarConnectionService *-- BusyWakeHold : 일하는 동안만 깨워 둠 (#260)
 LinkWatchdog --> Verdict
 note right of LinkWatchdog
 #126 Paho만 믿지 않는다.
-1초마다 자기한테 ping, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
+1초마다 자기한테 ping {ts, every_ms}, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
+차 노드도 이 ping을 듣고 3초 안 오면 스스로 멈춘다 (car/link_guard.py).
 차 유언 online:false → CAR_OFFLINE
 end note
 CarConnectionService --> CarHub
