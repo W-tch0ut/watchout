@@ -7,6 +7,9 @@ package "firebase/functions" {
         + TOKEN_WINDOW_MS: Number = 10분
         + LIVE_WINDOW_MS: Number = 24시간
         + LIVE_MS: Number = 3분
+        + CAR_SESSION_MS: Number = 24시간
+        + CLEANUP_GRACE_MS: Number = 1분
+        + REV_KEY: String = "_rev"
         + cleanTokenRequest(data): {alertId}
         + cleanStartRequest(data): {patientUid, alertId}
         + cleanStopRequest(data): {patientUid}
@@ -17,15 +20,23 @@ package "firebase/functions" {
         + liveUntil(nowMs): Number
         + viewersAfterStart(viewers, guardianUid, nowMs): Object
         + viewersAfterStop(viewers, guardianUid, nowMs): Object
-        + requestAfterStart(viewers, by): {until, by}
+        + revOf(viewers): Number
+        + requestAfterStart(viewers, by): {until, by, rev}
         + requestAfterStop(viewers, guardianUid, nowMs): {viewers, request, nextViewer}
+        + requestUpdate(current, next): {until, by, rev} | undefined
+        + nobodyWasWatching(viewersBefore, nowMs): Boolean
+        + endedPatients(ends, nowMs, graceMs): String[]
     }
     class "index.js" as IndexJs <<module>> {
         + carVideoToken({alertId}): {token, expiresAt}
         + startLiveView({patientUid, alertId}): {until}
         + stopLiveView({patientUid}): {until}
+        + cleanupLiveView(): void
+        - writeRequest(live, next): void
+        - clearLive(live): void
     }
     IndexJs --> VideoJs
+    note right of IndexJs : carVideoToken: 앞 차 토큰 revokeRefreshTokens 뒤 새 토큰 (#258)\nrequest는 rev 트랜잭션, cleanupLiveView는 10분마다 liveEnds를 보고 frame·drive 지움
 }
 
 package "cloud (차에서 도는 SW 모듈)" {
@@ -102,6 +113,7 @@ package "cloud (차에서 도는 SW 모듈)" {
         - _seq: int | None
         - _first: bool
         - _moving: bool
+        - _clock: Callable[[], float]
         + run(): str
         + handle(event: str, data: str): None
     }
@@ -109,7 +121,8 @@ package "cloud (차에서 도는 SW 모듈)" {
         + feed(raw: bytes | str): tuple[str, str] | None
     }
     class "remote_drive.py" as RemoteDrivePy <<module>> {
-        + parse_drive(value): tuple[float, float, float, int] | None
+        + MAX_AGE_S: float = 1.5
+        + parse_drive(value): tuple[float, float, float, int, float] | None
         + urllib_stream(url: str, timeout: float): Iterator[bytes]
     }
 
@@ -166,6 +179,7 @@ Car -> Patient : fall/result {confirmed: true}
 Patient -> FS : users/{환자}/alerts/{알림} (source "robot")
 Patient -> Fn : carVideoToken({alertId})
 Fn -> FS : 알림 읽기 (본인 칸, 10분 안)
+Fn -> Fn : revokeRefreshTokens(car_{환자}) (앞 토큰 새로 고침 끊기, #258)
 Fn --> Patient : {token, expiresAt}
 Patient -> Car : MQTT video/auth {token, api_key, bucket, db_url, patient, alert, ts}
 Car -> Svc : on_auth(payload)
@@ -178,7 +192,9 @@ Svc -> Svc : 올리면 차에서 지움 (실패면 30초 뒤, 최대 5번)
 == 실시간 영상 (최대 3분) ==
 Guardian -> Fn : startLiveView({patientUid, alertId})
 Fn -> FS : links/{보호자} · 알림(24시간 안)
-Fn -> RTDB : viewers/{보호자} = 지금+3분, request = {until, by}
+Fn -> RTDB : viewers/{보호자} = 지금+3분, _rev+1 (트랜잭션)
+Fn -> RTDB : (아무도 안 보던 중이면) frame 지우기
+Fn -> RTDB : request = {until, by, rev} (rev가 더 큰 값이 있으면 안 씀, #258)
 Fn --> Guardian : {until}
 loop 1초마다
   Svc -> RTDB : GET request
@@ -188,7 +204,9 @@ Car -> Svc : offer_frame(frame)
 Svc -> RTDB : PUT frame {jpg, ts} (480px, 품질 60, 초당 5장)
 RTDB --> Guardian : frame 바뀜 → 그림 바꾸기
 Guardian -> Fn : stopLiveView({patientUid})
-Fn -> RTDB : viewers/{보호자} 지우기, request.until = 지금
+Fn -> RTDB : viewers/{보호자} 지우기, request.until = 지금, frame·drive 지우기
 Svc -> RTDB : GET request (until 지남)
 Svc -> RTDB : DELETE frame (마지막 장면도 남기지 않음)
+== 정리 (10분마다, #258) ==
+Fn -> RTDB : liveEnds에서 끝난 지 1분 넘은 환자 → 보는 사람 없으면 frame·drive 지우기
 @enduml
