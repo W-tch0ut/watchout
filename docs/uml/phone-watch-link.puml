@@ -739,7 +739,7 @@ LINK -> SVC : onConnected → "연결됨"
 == 평소 (1초마다) ==
 loop tick
     LINK -> LINK : watchdog.check(now) = OK
-    LINK -> B : ping/{id} {"ts":...} (QoS 0)
+    LINK -> B : ping/{id} {"ts":...,"every_ms":1000} (QoS 0)
     B --> LINK : 되돌아옴 → watchdog.onHeard(now)
 end
 

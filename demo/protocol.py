@@ -37,7 +37,8 @@
     {"online": false} 차 프로그램이 끝날 때 붙인다. 갑자기 죽으면 브로커가 유언(Last Will)으로
     대신 붙인다. retained라서 폰이 나중에 접속해도 지금 차가 살아 있는지 바로 안다.
 - watchout/cars/{id}/ping/{폰 client id} (폰 → 폰, #126)
-    폰이 5초마다 자기한테 보내는 확인 편지. 차는 듣지 않는다 (브로커 길이 살아 있는지 폰이 확인).
+    {"ts": ..., "every_ms": 1000}  폰이 1초마다 자기한테 보내는 확인 편지 (브로커 길이 살아 있는지
+    폰이 확인). 차 노드도 같이 듣고, 끊기면 스스로 멈춘다 (car/link_guard.py, parse_ping_every_s).
 
 로봇카 찾기: 차가 UDP 방송(포트 47474)으로 1초마다 자기를 알린다.
 """
@@ -169,7 +170,7 @@ def parse_command(payload: bytes | str) -> Command | None:
         return None
     return Command(
         cmd=data["cmd"],
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
         gesture=data["gesture"] if isinstance(data.get("gesture"), str) else None,
         ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
@@ -295,7 +296,7 @@ def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
     cmd_id = data.get("id")
     return ArmStatus(
         state=data["state"],
-        result=str(data.get("result", "")),
+        result=_as_str(data.get("result")),
         cmd_id=cmd_id if isinstance(cmd_id, str) else None,
     )
 
@@ -321,7 +322,7 @@ def parse_fall(payload: bytes | str) -> FallEvent | None:
     return FallEvent(
         ts=_as_int(data.get("ts")),
         impact_g=_as_float(data.get("impact_g")),
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
     )
 
 
@@ -507,6 +508,14 @@ def guard_callback(
             on_error(e)
 
     return guarded
+
+
+def _as_str(value: object, default: str = "") -> str:
+    """JSON 값 → 글자. 글자가 아니면(null·숫자 등) default.
+
+    `str(None)`은 "None"이 되어 진짜 값처럼 보이므로 쓰지 않는다.
+    """
+    return value if isinstance(value, str) else default
 
 
 def _as_int(value: object, default: int = 0) -> int:

@@ -197,6 +197,38 @@ def test_errors_are_shown(served):
     assert code == 400 and "워치를 찾지 못했어요" in j["error"]
 
 
+def post_raw(base, path, data, headers):
+    req = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+
+def test_post_only_from_this_page_as_json(served):
+    # 다른 웹 페이지가 127.0.0.1로 보내는 요청(CSRF)은 Host가 맞아도 막는다
+    base, fake, _ = served
+    body = json.dumps({"kind": "fall"}).encode()
+    json_type = {"Content-Type": "application/json"}
+
+    code, _ = post_raw(base, "/api/start", body, {**json_type, "Origin": "http://evil.example"})
+    assert code == 403
+    code, _ = post_raw(base, "/api/whitelist", b"{}", {**json_type, "Origin": "null"})
+    assert code == 403
+    # 폼·text/plain(브라우저가 미리 묻지 않고 보내는 모양)은 막는다
+    code, _ = post_raw(base, "/api/start", body, {"Content-Type": "text/plain"})
+    assert code == 403
+    code, _ = post_raw(base, "/api/stop", b"", {})
+    assert code == 403
+    assert fake.recording is False and fake.whitelisted is False
+
+    # 이 화면(같은 주소)에서 보낸 JSON은 받는다
+    same = {"Content-Type": "application/json; charset=utf-8", "Origin": base}
+    code, j = post_raw(base, "/api/start", body, same)
+    assert code == 200 and j["watch"]["recording"] is True
+
+
 def test_watch_started_demo_is_reflected(served):
     base, fake, _ = served
     fake.recording, fake.kind, fake.file = True, "fall", "collect__fall__20261210-150000.csv"
