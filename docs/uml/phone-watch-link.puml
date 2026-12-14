@@ -507,7 +507,8 @@ CarLink *-- LinkWatchdog
 LinkWatchdog --> Verdict
 note right of LinkWatchdog
 #126 Paho만 믿지 않는다.
-5초마다 자기한테 ping, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
+1초마다 자기한테 ping {ts, every_ms}, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
+차 노드도 이 ping을 듣고 3초 안 오면 스스로 멈춘다 (car/link_guard.py).
 차 유언 online:false → CAR_OFFLINE
 end note
 CarConnectionService --> CarHub
@@ -676,10 +677,10 @@ LINK -> LINK : watchdog.onConnected(now)
 LINK -> SVC : onConnected → "연결됨"
 
 
-== 평소 (5초마다) ==
+== 평소 (1초마다) ==
 loop tick
     LINK -> LINK : watchdog.check(now) = OK
-    LINK -> B : ping/{id} {"ts":...} (QoS 0)
+    LINK -> B : ping/{id} {"ts":...,"every_ms":1000} (QoS 0)
     B --> LINK : 되돌아옴 → watchdog.onHeard(now)
 end
 

@@ -351,7 +351,8 @@ sudo systemctl restart mosquitto
 
 ### 폰의 "연결됨"이 진짜인지 확인 (#126)
 
-폰은 5초마다 자기한테 확인 편지(`ping`)를 보내고, 15초 동안 아무것도 못 들으면 "로봇카 응답 없음"을 띄우고 연결을 새로 만든다.
+폰은 1초마다 자기한테 확인 편지(`ping`, `{"ts":…,"every_ms":1000}`)를 보내고, 15초 동안 아무것도 못 들으면 "로봇카 응답 없음"을 띄우고 연결을 새로 만든다.
+차 노드도 이 편지를 듣고, 받은 적이 있는데 3초 동안 안 오면(예전 폰 앱처럼 `every_ms`가 없으면 12초) 하던 동작을 스스로 멈춘다 (`car/link_guard.py`).
 노드는 접속하면 `online {"online":true}`를 붙여 두고(retained), 꺼지거나 죽으면 `{"online":false}`가 붙는다(유언).
 그림: `docs/uml/phone-watch-link.puml`의 `phone-watch-link-liveness`.
 
@@ -359,7 +360,7 @@ sudo systemctl restart mosquitto
 
 | 시험 | 하는 법 | 기대 |
 |---|---|---|
-| 평소 | 폰 연결 후 30초 둔다 | 창에 `watchout/cars/wo-pi/ping/phone-…`이 5초마다 나온다. `ss -tn \| grep 1883`에 폰 주소가 `ESTAB` |
+| 평소 | 폰 연결 후 30초 둔다 | 창에 `watchout/cars/wo-pi/ping/phone-…`이 1초마다 나온다. `ss -tn \| grep 1883`에 폰 주소가 `ESTAB` |
 | 출생 신고 | 노드를 켠다 | 창에 `online {"online": true}`. 폰 연결 직후에도 바로 받는다 |
 | 노드 정상 종료 | 탭 3에서 `Ctrl+C` | 창에 `online {"online": false}`, 폰은 바로 "로봇카 프로그램이 꺼져 있어요" |
 | 노드 갑자기 죽음 | 탭 0에서 `pkill -9 -f watchout_car_node` | 약 22초 안에(keepalive 15초 × 1.5) mosquitto가 `{"online": false}`를 붙이고, 폰도 같은 안내 |
