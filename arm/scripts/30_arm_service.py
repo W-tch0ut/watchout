@@ -225,7 +225,7 @@ class RealActions:
         (물건을 쥐면 덜 닫힌 게 정상). 잡기의 내려가기는 일부러 막혀 서므로 여기서만 본다."""
         target = {sid: g for sid, g in target.items() if sid != 6}
         sid, diff = pose_shortfall(target, self.bot.positions())
-        if diff > 2.0:  # 도착 판정보다 멀면 기록해 둔다 (10° 기준을 실물로 줄이려고)
+        if diff > 2.0:  # 도착 판정보다 멀면 기록해 둔다 (실패 기준을 실물로 맞추려고)
             self.log(f"  {name}: 남은 차이 관절 {sid} {diff:.1f}°")
         if diff > POSE_FAIL_DEG:
             raise PoseNotReached(f"{name} 관절 {sid} {diff:.1f}° 모자람")
