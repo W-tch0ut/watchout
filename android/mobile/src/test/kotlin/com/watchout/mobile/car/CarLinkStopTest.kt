@@ -79,7 +79,7 @@ class CarLinkStopTest {
             override fun onSendFailed(reason: String) = Unit
             override fun onLoginRejected(hadLogin: Boolean) = Unit
         }
-        link = CarLink(car.copy(port = broker.port), listener, login = null, clock = System::nanoTime, waitMs = waitMs)
+        link = CarLink(car.copy(port = broker.port), listener, login = null, clock = { System.nanoTime() / 1_000_000 }, waitMs = waitMs)
         link.connect()
         assertTrue(connected.await(WAIT_S, TimeUnit.SECONDS))
     }

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.watchout.mobile.auth.LoginViewModel
+import com.watchout.mobile.car.CarConnectionService
 import com.watchout.mobile.ui.LoginScreen
 import com.watchout.mobile.ui.PhoneBeaconOverlay
 
@@ -29,6 +30,9 @@ import com.watchout.mobile.ui.PhoneBeaconOverlay
  *   로그인        → [SignedInApp]: 이름 정하기 → 모드 고르기 → [PatientMode](본인) / [GuardianMode](보호자)
  *
  * 로그인·로그아웃하면 currentUser가 바뀌고, 화면이 자동으로 바뀐다.
+ *
+ * 화면이 보일 때마다([onStart]) 기억해 둔 마지막 로봇카 연결 서비스를 다시 켠다 (#260).
+ * 안드로이드 12+는 앱이 뒤에 있을 때 포그라운드 서비스 켜기를 막아서, 부팅·워치 낙상 때 못 켰으면 앱을 열 때 켜진다.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,5 +71,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 이미 돌고 있거나 기억한 차가 없으면(연결 끊기를 눌렀음) 아무것도 하지 않는다 (#260)
+        CarConnectionService.resume(this)
     }
 }
