@@ -236,3 +236,21 @@ def test_drive_bad_values_are_ignored():
             assert plan_motion(cmd) is None
     # 빠진 축은 0
     assert plan_motion(parse_command('{"cmd":"drive","vx":0.1}')).kind is MotionKind.FORWARD
+
+
+# 실수 범위 밖 정수: JSON 정수는 자릿수 제한이 없어 float()가 OverflowError를 냈다 (#262)
+HUGE = "1" + "0" * 400
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"cmd":"drive","vx":' + HUGE + "}",
+        '{"cmd":"drive","vx":0.1,"wz":-' + HUGE + "}",
+        '{"cmd":"move","dist_cm":' + HUGE + "}",
+        '{"cmd":"turn","angle_deg":' + HUGE + "}",
+        '{"cmd":"strafe","dist_cm":' + HUGE + "}",
+    ],
+)
+def test_huge_numbers_are_ignored_without_exception(text):
+    assert plan_motion(cmd(text), LIM) is None

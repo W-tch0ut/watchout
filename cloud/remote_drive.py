@@ -26,14 +26,13 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 
 from cloud.auth import FirebaseSession
-from demo.protocol import drive
+from demo.protocol import drive, finite_float
 
 log = logging.getLogger(__name__)
 
@@ -59,10 +58,8 @@ def urllib_stream(url: str, timeout: float) -> Iterator[bytes]:
 
 
 def _number(value: object, limit: float) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    v = float(value)
-    if not math.isfinite(v) or abs(v) > limit:
+    v = finite_float(value)  # 실수 범위 밖 정수도 None (#262)
+    if v is None or abs(v) > limit:
         return None
     return v
 
@@ -77,12 +74,13 @@ def parse_drive(value: object) -> tuple[float, float, float, int, float] | None:
     seq = value.get("seq")
     if vx is None or vy is None or wz is None:
         return None
-    if isinstance(seq, bool) or not isinstance(seq, int | float) or not math.isfinite(seq):
+    seq_number = finite_float(seq)
+    if seq_number is None:
         return None
-    ts = value.get("ts")
-    if isinstance(ts, bool) or not isinstance(ts, int | float) or not math.isfinite(ts):
+    ts = finite_float(value.get("ts"))  # 실수 범위 밖 정수도 None (#262)
+    if ts is None:
         return None
-    return vx, vy, wz, int(seq), float(ts)
+    return vx, vy, wz, int(seq_number), ts
 
 
 class SseParser:

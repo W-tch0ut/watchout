@@ -456,3 +456,30 @@ def test_unjudged_fall_result_says_checked_false_and_is_never_confirmed():
     assert data["ts"] == 1796000000000
     # 판단했으면 checked를 넣지 않는다 (옛 폰과 같은 모양)
     assert "checked" not in json.loads(protocol.fall_result(False, "아님", event=event))
+
+
+def test_finite_float_rejects_huge_and_non_numbers():
+    """JSON 정수는 자릿수 제한이 없다: float()·isfinite()가 OverflowError를 냈다 (#262)"""
+    huge = 10**400
+    assert protocol.finite_float(huge) is None
+    assert protocol.finite_float(-huge) is None
+    assert protocol.finite_float(float("nan")) is None
+    assert protocol.finite_float(True) is None
+    assert protocol.finite_float("1") is None
+    assert protocol.finite_float(3) == 3.0
+    assert protocol.finite_float(-0.5) == -0.5
+
+
+def test_huge_numbers_in_messages_do_not_raise():
+    big = "1" + "0" * 400
+    event = protocol.parse_fall('{"event":"fall_suspected","ts":1,"impact_g":' + big + "}")
+    assert event is not None and event.impact_g == 0.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":' + big + "}") is None
+
+
+def test_too_long_ping_interval_is_treated_like_an_old_phone():
+    """간격을 아주 길게 믿으면 차의 연결 끊김 멈춤이 사실상 꺼진다 (#262)"""
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":5000}') == 5.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10000}') == 10.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10001}') is None
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":3600000}') is None

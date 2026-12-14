@@ -246,3 +246,10 @@ def test_service_without_on_drive_never_listens():
     svc.live_step()
     assert svc.drive_step() is None
     assert stream.urls == []
+
+
+def test_huge_numbers_are_ignored_without_exception():
+    """실수 범위 밖 정수는 float()가 OverflowError를 냈다 (#262)."""
+    huge = 10**400
+    assert rd.parse_drive({"vx": huge, "vy": 0, "wz": 0, "seq": 1}) is None
+    assert rd.parse_drive({"vx": 0.1, "vy": 0, "wz": 0, "seq": huge}) is None

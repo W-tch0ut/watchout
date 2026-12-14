@@ -14,6 +14,7 @@ import math
 from dataclasses import dataclass
 
 from car.object_approach import ObjectSighting
+from demo.protocol import finite_float
 
 # 찾기 도구가 보는 바닥은 약 2m까지 (#136). 이보다 먼 값은 잘못 온 것으로 본다.
 MAX_GOAL_DISTANCE_M = 2.5
@@ -41,12 +42,10 @@ def parse_object_goal(args: dict) -> tuple[float, float] | None:
 
     받는 쪽은 틀린 메시지를 무시한다 (CLAUDE.md 명령 메시지 형식).
     """
-    x_cm, y_cm = args.get("x_cm"), args.get("y_cm")
-    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (x_cm, y_cm)):
+    x_cm, y_cm = finite_float(args.get("x_cm")), finite_float(args.get("y_cm"))
+    if x_cm is None or y_cm is None:  # 숫자가 아니거나 실수 범위 밖 (#262)
         return None
-    x_m, y_m = float(x_cm) / 100.0, float(y_cm) / 100.0
-    if not (math.isfinite(x_m) and math.isfinite(y_m)):
-        return None
+    x_m, y_m = x_cm / 100.0, y_cm / 100.0
     if math.hypot(x_m, y_m) > MAX_GOAL_DISTANCE_M:
         return None
     return x_m, y_m
