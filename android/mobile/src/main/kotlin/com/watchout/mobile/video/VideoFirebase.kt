@@ -3,7 +3,10 @@
 package com.watchout.mobile.video
 
 import com.google.firebase.FirebaseApp
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 
 /**
  * 차가 서버에 영상을 올릴 때 쓰는 앱의 Firebase 설정 값 (비밀이 아님, docs/guardian-video.md).
@@ -52,4 +55,33 @@ object VideoFirebase {
 
     /** 보호자 조이스틱 칸 (#205): 보는 보호자가 쓰고 로봇카가 듣는다 */
     fun drivePath(patientUid: String) = "live/$patientUid/drive"
+}
+
+/**
+ * Firebase 서버 시계로 맞춘 지금 (epoch ms, #258). 보호자 조이스틱 값의 ts에 쓴다.
+ * Realtime Database의 `.info/serverTimeOffset`(서버 시각 − 폰 시각 어림)을 처음 부를 때부터 듣는다.
+ * 아직 모르면(연결 전) 폰 시계를 그대로 쓴다.
+ */
+object ServerClock {
+    @Volatile private var offsetMs = 0L
+    private var listening = false
+
+    fun now(): Long {
+        listen()
+        return System.currentTimeMillis() + offsetMs
+    }
+
+    @Synchronized
+    private fun listen() {
+        if (listening) return
+        val db = VideoFirebase.database() ?: return
+        listening = true
+        db.getReference(".info/serverTimeOffset").addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                offsetMs = (snapshot.value as? Number)?.toLong() ?: 0L
+            }
+
+            override fun onCancelled(error: DatabaseError) = Unit
+        })
+    }
 }

@@ -19,6 +19,7 @@
 
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
@@ -375,6 +376,7 @@ function alertRef(patientUid, alertId) {
 }
 
 // 환자 폰이 부른다: 차가 그 환자·그 알림 칸에만 쓸 수 있는 토큰 (1시간 안에 차가 로그인해야 한다).
+// 로그인한 뒤 규칙이 받는 것은 24시간까지(auth_time), 새 토큰을 주면 앞 토큰의 새로 고침은 끊긴다 (#258).
 // 알림은 부른 사람의 칸(users/{나}/alerts)에서만 찾으므로 환자 본인만 받을 수 있다.
 // 서명에는 함수 서비스 계정의 "서비스 계정 토큰 생성자" 권한이 필요하다 (docs/guardian-video.md 배포 3).
 exports.carVideoToken = onCall({ region: REGION, timeoutSeconds: 10, maxInstances: 3 }, async (request) => {
@@ -384,10 +386,29 @@ exports.carVideoToken = onCall({ region: REGION, timeoutSeconds: 10, maxInstance
   const snap = await alertRef(patientUid, alertId).get();
   const now = Date.now();
   throwIf(video.checkAlertForToken(snap.exists ? snap.data() : null, now));
-  const token = await getAuth().createCustomToken(video.carUid(patientUid), video.carClaims(patientUid, alertId));
+  const carUid = video.carUid(patientUid);
+  // 앞 알림 때 차가 받은 새로 고침 토큰을 끊는다 (#258). 사용자 지정 토큰으로 받은 새로 고침 토큰은 기한이 없어서,
+  // 끊지 않으면 MQTT에서 훔친 옛 토큰으로 계속 ID 토큰을 받을 수 있다. 이미 받은 ID 토큰은 1시간 안에 끝나고,
+  // 규칙도 로그인(auth_time) 뒤 24시간까지만 받는다 (database.rules.json·storage.rules).
+  await getAuth()
+    .revokeRefreshTokens(carUid)
+    .catch((e) => {
+      if (e?.code !== "auth/user-not-found") throw e; // 처음이면 아직 차 사용자가 없다
+    });
+  const token = await getAuth().createCustomToken(carUid, video.carClaims(patientUid, alertId));
   logger.info("car video token");
   return { token, expiresAt: now + 3600 * 1000 };
 });
+
+/** request를 rev가 더 크거나 같을 때만 쓴다 (video.requestUpdate, #258) */
+async function writeRequest(live, next) {
+  await live.child("request").transaction((current) => video.requestUpdate(current, next));
+}
+
+/** 보는 사람이 없을 때 남은 실시간 칸을 지운다: 장면(frame)과 조이스틱(drive) */
+async function clearLive(live) {
+  await Promise.all([live.child("frame").remove(), live.child("drive").remove()]);
+}
 
 // 보호자 폰이 부른다: 실시간 영상 3분 켜기 → {until}
 // Realtime Database 주소는 함수 환경(FIREBASE_CONFIG)의 기본 인스턴스를 쓴다.
@@ -400,11 +421,22 @@ exports.startLiveView = onCall({ region: REGION, timeoutSeconds: 10, maxInstance
   throwIf(video.checkAlertForLive(snap.exists ? snap.data() : null, now));
 
   const live = getDatabase().ref(`live/${patientUid}`);
-  // viewers만 묶어 바꾼다 (frame은 1초에 5번 바뀌어 같이 묶으면 계속 다시 하게 된다)
-  const result = await live.child("viewers").transaction((viewers) => video.viewersAfterStart(viewers, guardianUid, now));
+  // viewers만 묶어 바꾼다 (frame은 1초에 5번 바뀌어 같이 묶으면 계속 다시 하게 된다).
+  // viewers._rev를 올리고 request에도 같은 rev를 넣어, 끄기와 겹쳐 순서가 바뀌어도 옛 request가 덮지 않게 한다 (#258).
+  let before = null;
+  const result = await live.child("viewers").transaction((viewers) => {
+    before = viewers; // 마지막으로 불린 것이 실제로 쓴 바로 앞 값
+    return video.viewersAfterStart(viewers, guardianUid, now);
+  });
   const viewers = result.snapshot.val() || {};
-  await live.child("request").set(video.requestAfterStart(viewers, link.get("guardianName")));
-  logger.info("live view start", { viewers: Object.keys(viewers).length });
+  // 아무도 안 보던 중이면 frame에 남은 지난 장면(차가 꺼져 못 지운 것)을 먼저 지운다 (#258)
+  if (video.nobodyWasWatching(before, now)) await live.child("frame").remove();
+  const next = video.requestAfterStart(viewers, link.get("guardianName"));
+  await writeRequest(live, next);
+  await getDatabase()
+    .ref(`liveEnds/${patientUid}`)
+    .transaction((until) => Math.max(typeof until === "number" ? until : 0, next.until));
+  logger.info("live view start", { viewers: Object.keys(video.activeViewers(viewers, now)).length });
   return { until: viewers[guardianUid] ?? video.liveUntil(now) };
 });
 
@@ -423,9 +455,30 @@ exports.stopLiveView = onCall({ region: REGION, timeoutSeconds: 10, maxInstances
     const other = await getFirestore().collection("users").doc(patientUid).collection("links").doc(nextViewer).get();
     next.by = video.guardianName(other.exists ? other.get("guardianName") : undefined);
   }
-  await live.child("request").set(next);
-  // 보는 보호자가 아무도 없으면 조이스틱 칸도 지운다 (#205, 차는 보는 동안만 따르지만 남겨 두지 않는다)
-  if (!nextViewer) await live.child("drive").remove();
+  await writeRequest(live, next);
+  // 보는 보호자가 아무도 없으면 장면·조이스틱 칸도 지운다 (#205·#258. 차도 지우지만 차가 꺼져 있을 수 있다)
+  if (!nextViewer) await clearLive(live);
   logger.info("live view stop", { others: nextViewer ? 1 : 0 });
   return { until: next.until };
+});
+
+// 10분마다: 3분이 끝났는데 아무도 끄지 않은(화면을 닫지 못한 채 폰이 꺼짐 등) 실시간 영상의 장면·조이스틱 칸을 지운다 (#258).
+// 차가 켜져 있으면 차가 먼저 지우지만, 차가 꺼지거나 끊기면 마지막 장면이 서버에 남는다.
+// liveEnds/{환자} = 마지막으로 켠 영상의 끝 시각(서버만 씀). 모든 live를 읽지 않으려고(장면이 커서) 이 목록만 본다.
+exports.cleanupLiveView = onSchedule({ region: REGION, schedule: "every 10 minutes", timeoutSeconds: 60 }, async () => {
+  const db = getDatabase();
+  const now = Date.now();
+  const ends = (await db.ref("liveEnds").get()).val();
+  let cleared = 0;
+  for (const patientUid of video.endedPatients(ends, now)) {
+    const live = db.ref(`live/${patientUid}`);
+    const viewers = (await live.child("viewers").get()).val();
+    if (!video.nobodyWasWatching(viewers, now)) continue; // 그새 다시 켰다 (다음에 다시 봄)
+    await clearLive(live);
+    await db.ref(`liveEnds/${patientUid}`).transaction((until) =>
+      typeof until === "number" && until > now ? until : null,
+    );
+    cleared += 1;
+  }
+  logger.info("live view cleanup", { cleared });
 });

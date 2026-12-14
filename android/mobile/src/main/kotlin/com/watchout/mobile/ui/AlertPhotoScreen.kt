@@ -143,7 +143,7 @@ private fun VideoButtonsRow(item: FamilyAlert, onLiveView: () -> Unit) {
         }
         if (shown.download) {
             OutlinedButton(onClick = { asking = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text(if (busy) "영상 찾는 중…" else "⬇ 출동 영상 다운로드", color = Color.White)
+                Text(if (busy) "영상 받는 중…" else "⬇ 출동 영상 다운로드", color = Color.White)
             }
         }
         message?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall) }

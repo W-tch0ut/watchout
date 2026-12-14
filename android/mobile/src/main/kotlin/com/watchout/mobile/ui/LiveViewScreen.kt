@@ -43,6 +43,7 @@ import com.watchout.mobile.video.GuardianDriveApi
 import com.watchout.mobile.video.FirebaseLiveViewApi
 import com.watchout.mobile.video.LiveViewApi
 import com.watchout.mobile.video.LiveViewSession
+import com.watchout.mobile.video.ServerClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,12 +73,15 @@ fun LiveViewScreen(
         LiveViewSession(a.patientUid, a.id, api, CoroutineScope(scope.coroutineContext + SupervisorJob()), liveStopScope)
     }
     val drive = remember(item.key) {
-        GuardianDrive(a.patientUid, driveApi, CoroutineScope(scope.coroutineContext + SupervisorJob()), liveStopScope)
+        GuardianDrive(
+            a.patientUid, driveApi, CoroutineScope(scope.coroutineContext + SupervisorJob()), liveStopScope,
+            stamp = ServerClock::now,
+        )
     }
     DisposableEffect(session) {
         session.start()
         onDispose {
-            drive.release() // 움직이던 중이면 0 속도 (로봇카는 어차피 0.5초 뒤 선다)
+            drive.release() // 움직이던 중이면 0 속도 (로봇카는 어차피 1초 뒤 선다)
             session.leave() // 화면을 떠나면 꼭 서버에 알린다
         }
     }
