@@ -153,10 +153,14 @@ from car.owner_approach import DEFAULT_CLOSE_ARRIVE_M, OwnerApproach, OwnerAppro
 from car.owner_approach import finish_status as owner_approach_status
 from car.owner_call import (
     ARM_FIRST_REPLY_S,
+    CALL_ROUNDS,
     WRIST_HFOV_DEG,
     OwnerCallPorts,
+    OwnerSpot,
     call_config,
+    look_again,
     run_owner_call,
+    still_at_owner,
 )
 from car.owner_call import finish_message as owner_finish_message
 from car.owner_find import OwnerFind
@@ -177,6 +181,10 @@ DEFAULT_CLIP_DIR = "/tmp/watchout_clips"  # 출동 영상 작업·보낼 칸 (#1
 # 차가 집(주차 자리)에 있는지 차 안에 알린다 (#208). 주인 찾기는 집이면 앞만 본다.
 # 늦게 붙은 프로그램도 받게 마지막 값을 남겨 둔다 (TRANSIENT_LOCAL)
 HOME_DOCKED_TOPIC = "/watchout/home_docked"
+# 주인 앞(이리 와로 선 자리에서 안 움직임)을 알린다. 물어와가 듣고 이리 와를 건너뜀 (#271)
+AT_OWNER_TOPIC = "/watchout/at_owner"
+# 물어와가 주인 앞 자리로 돌아오면 True를 보낸다 → 지금 자리를 새 주인 앞으로 기억 (#271)
+OWNER_HERE_TOPIC = "/watchout/owner_here"
 IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
@@ -376,6 +384,10 @@ class WatchOutCarNode(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._docked_pub = self.create_publisher(Bool, HOME_DOCKED_TOPIC, latched)
         self._docked_sent: bool | None = None
+        self._at_owner_pub = self.create_publisher(Bool, AT_OWNER_TOPIC, latched)
+        self._at_owner_sent: bool | None = None
+        self._owner_spot: OwnerSpot | None = None  # _lock 안에서만
+        self.create_subscription(Bool, OWNER_HERE_TOPIC, self._on_owner_here, 10)
         # 타이머 속도와 멈춤이 서로 끼어들지 않게 모든 속도는 이 문으로 보낸다 (#182)
         self._gate = StopGate(self._send)
         self.create_subscription(CameraInfo, INFO_TOPIC, self._on_info, QUEUE_DEPTH)
@@ -522,6 +534,8 @@ class WatchOutCarNode(Node):
             ticket = self._gate.ticket()
             reading = self._sensor.latest()
             docked = self._tracker.docked
+            pose = self._tracker.pose
+            at_owner = still_at_owner(self._owner_spot, pose.x, pose.y, pose.theta, now)
             if self._home.active:
                 cmd = self._home.update(self._tracker.pose, self._tracker.last_fix_at, reading, now)
                 out = (cmd.linear_mps, cmd.side_mps, cmd.angular_radps)
@@ -583,6 +597,10 @@ class WatchOutCarNode(Node):
         if docked is not self._docked_sent:  # 바뀔 때만 알린다 (#208)
             self._docked_pub.publish(Bool(data=docked))
             self._docked_sent = docked
+        if at_owner is not self._at_owner_sent:
+            self._at_owner_pub.publish(Bool(data=at_owner))
+            self._at_owner_sent = at_owner
+            log(self, f"at owner: {at_owner}")
         if new_stage is not None:
             self._on_home_stage(new_stage)
         if object_step is not None:
@@ -987,6 +1005,17 @@ class WatchOutCarNode(Node):
         self._status("moving", "사용자에게 가는 중", _cmd_id(cmd))
         return True
 
+    def _remember_owner_spot(self) -> None:
+        with self._lock:
+            pose = self._tracker.pose
+            self._owner_spot = OwnerSpot(pose.x, pose.y, pose.theta, time.monotonic())
+
+    def _on_owner_here(self, msg: Bool) -> None:
+        """물어와가 주인 앞 자리로 돌아왔다 → 지금 자리를 새 주인 앞으로."""
+        if msg.data:
+            self._remember_owner_spot()
+            log(self, "owner here: remembered this spot")
+
     def _open_person_detector(self) -> bool:
         """_person_lock 안에서 부른다. 칩이 열려 있거나 새로 열었으면 True."""
         if self._person_detector is not None:
@@ -1078,10 +1107,23 @@ class WatchOutCarNode(Node):
                 self._wrist_collect = True
             self._arm_camera(True, protocol.ARM_BEACON_EXPOSURE)  # 어둡게: 워치 빛이 번지지 않게
             self._start_owner_view()
-            flow = OwnerFind(call_config(docked))
-            flow.start(time.monotonic())
-            result = run_owner_call(flow, self._owner_ports(cmd))
-            log(self, f"owner call finished: {result}")
+            keep_arm = cmd.args.get("keep_arm") is True  # 물어와 도중: 주인 앞에서 팔을 안 접는다
+            round_no = 1
+            while True:
+                flow = OwnerFind(call_config(docked))
+                flow.start(time.monotonic())
+                result = run_owner_call(
+                    flow,
+                    self._owner_ports(cmd),
+                    retry_left=round_no < CALL_ROUNDS,
+                    keep_arm=keep_arm,
+                )
+                log(self, f"owner call finished (round {round_no}): {result}")
+                if not look_again(result, round_no) or self._owner_cancel.is_set():
+                    break
+                round_no += 1  # 못 찾음·놓침: 처음부터 한 번 더 둘러본다 (팔은 든 채)
+            if result is not None and result.found and result.reason == "beacon":
+                self._remember_owner_spot()
             # 멈춤이면 멈춤이 답했고, 도착·못 감은 사람 다가가기가 답했다
             if result is not None and result.reason not in ("beacon", "cannot_reach"):
                 reply = owner_finish_message(result)

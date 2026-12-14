@@ -9,15 +9,18 @@ import pytest
 from car.object_search import Action, ActionKind
 from car.owner_call import (
     ARM_FAILED,
+    AT_OWNER_MAX_S,
     CALL_REST_POSE,
     HOME_CALL_PANS_DEG,
     OWNER_LOST,
     WRIST_HFOV_DEG,
     OwnerCallPorts,
+    OwnerSpot,
     arm_command,
     beacon_in_box,
     call_config,
     finish_message,
+    look_again,
     look_beacon_sliding,
     look_scan,
     look_verify,
@@ -25,6 +28,7 @@ from car.owner_call import (
     pick_owner,
     pixel_angle,
     run_owner_call,
+    still_at_owner,
 )
 from car.owner_find import OwnerFind, OwnerFindConfig, OwnerFindResult
 
@@ -169,10 +173,10 @@ class FakeCar:
         )
 
 
-def run(car, docked=True):
+def run(car, docked=True, **kw):
     flow = OwnerFind(call_config(docked))
     flow.start(car.t)
-    return run_owner_call(flow, car.ports())
+    return run_owner_call(flow, car.ports(), **kw)
 
 
 # ---------- 사람과 빛 ----------
@@ -223,7 +227,20 @@ def test_call_config_does_not_fall_back_and_approaches_with_arm_up():
     assert cfg.pans_deg == HOME_CALL_PANS_DEG
     away = call_config(docked=False)
     assert away.car_turns == OwnerFindConfig().car_turns
-    assert away.pans_deg == OwnerFindConfig().pans_deg
+    assert away.pans_deg == HOME_CALL_PANS_DEG  # 집 밖도 30°마다 (2026-12-14)
+
+
+def _result(reason):
+    return OwnerFindResult(found=False, reason=reason, by_beacon=True, bearing_deg=None)
+
+
+def test_look_again_once_when_owner_not_reached():
+    assert look_again(_result("not_found"), 1)
+    assert look_again(_result(OWNER_LOST), 1)
+    assert not look_again(_result("not_found"), 2)  # 두 번째 둘러보기 뒤에는 그만
+    assert not look_again(None, 1)  # 멈춤
+    assert not look_again(_result(ARM_FAILED), 1)  # 팔이 고장이면 다시 해도 안 됨
+    assert not look_again(_result("cannot_reach"), 1)  # 다가가다 막힘은 다가가기가 답함
 
 
 # ---------- 보는 눈 ----------
@@ -490,3 +507,64 @@ def test_finish_message_for_stop_and_arrival():
     assert finish_message(None) == ("idle", "멈췄어요")
     assert finish_message(OwnerFindResult(True, "beacon", True))[0] == "arrived"
     assert finish_message(OwnerFindResult(False, "time_limit"))[0] == "idle"
+
+
+# ---------- 한 번 더 둘러보기·물어와 (2026-12-14 사용자 결정) ----------
+
+
+def test_retry_left_keeps_the_arm_up_when_light_not_found():
+    """한 번 더 둘러볼 거면 팔을 접었다 펴지 않는다."""
+    car = FakeCar(beacon_deg=None, person_deg=0.0)
+    result = run(car, retry_left=True)
+
+    assert result == OwnerFindResult(False, "not_found")
+    assert car.calls[-1] != ("arm", {"cmd": "pose", "name": CALL_REST_POSE})
+    assert look_again(result, 1)
+
+
+def test_retry_left_keeps_the_arm_up_when_owner_lost():
+    car = FakeCar(beacon_deg=40.0, person_deg=48.0)
+    car.stranger_deg = 46.0
+    car.beacon_looks = 2
+    result = run(car, retry_left=True)
+
+    assert result.reason == OWNER_LOST
+    assert ("arm", {"cmd": "pose", "name": CALL_REST_POSE}) not in car.calls
+
+
+def test_keep_arm_skips_folding_after_reaching_the_owner():
+    """물어와 도중 이리 와: 주인 앞에서 팔을 든 채 등지고 돈다."""
+    car = FakeCar(beacon_deg=55.0)
+    result = run(car, keep_arm=True)
+
+    assert result.found and result.reason == "beacon"
+    assert ("approach",) in car.calls
+    assert ("arm", {"cmd": "pose", "name": CALL_REST_POSE}) not in car.calls
+
+
+def test_keep_arm_still_folds_when_the_light_is_not_found():
+    car = FakeCar(beacon_deg=None, person_deg=0.0)
+    run(car, keep_arm=True)
+
+    assert car.calls[-1] == ("arm", {"cmd": "pose", "name": CALL_REST_POSE})
+
+
+# ---------- 주인 앞 기억 ----------
+
+SPOT = OwnerSpot(1.0, 2.0, 0.0, 100.0)
+
+
+def test_still_at_owner_when_the_car_barely_moved():
+    assert still_at_owner(SPOT, 1.05, 2.05, math.radians(10.0), 160.0)
+
+
+def test_not_at_owner_after_moving_turning_or_waiting_too_long():
+    assert not still_at_owner(None, 1.0, 2.0, 0.0, 100.0)
+    assert not still_at_owner(SPOT, 1.2, 2.0, 0.0, 101.0)  # 20cm
+    assert not still_at_owner(SPOT, 1.0, 2.0, math.radians(30.0), 101.0)
+    assert not still_at_owner(SPOT, 1.0, 2.0, 0.0, 100.0 + AT_OWNER_MAX_S + 1.0)
+
+
+def test_turn_check_wraps_around():
+    spot = OwnerSpot(0.0, 0.0, math.radians(179.0), 0.0)
+    assert still_at_owner(spot, 0.0, 0.0, math.radians(-179.0), 1.0)
