@@ -33,7 +33,14 @@ from arm_service import (  # noqa: E402
     synced_speeds,
     twist_goal,
 )
-from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
+from arm_skills import (  # noqa: E402
+    ARRIVE_DEG,
+    READ_LOST_MSG,
+    READ_LOST_S,
+    ArmSkills,
+    fold_goals,
+    known_error_deg,
+)
 from arm_skills import OPEN as OPEN_PCT  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from config import camera_names  # noqa: E402  (옛 grab_service.py 에 기대지 않음, #219)
@@ -249,12 +256,21 @@ class RealActions:
         self.bot.driver.set_all_positions(goals)
         far = max(abs(goals[sid] - start[sid]) for sid in goals)
         deadline = time.time() + 8.0 + far / speed * 1.5
-        prev, still_since = None, None
+        prev, still_since, lost_since = None, None, None
         while True:
             self.skills._check_quit()  # stop이 오면 그 자리에 멈추고 Stopped
             pos = self.bot.positions()
-            err = max(abs(pos[sid] - g) for sid, g in goals.items() if pos.get(sid) is not None)
-            if err / TICKS_PER_DEG <= ARRIVE_DEG:
+            err_deg = known_error_deg(goals, pos)
+            if err_deg is None:  # 하나도 못 읽음 (ArmSkills._move와 같은 규칙, #263)
+                lost_since = lost_since or time.time()
+                if time.time() - lost_since > READ_LOST_S:
+                    self.bot.stop()
+                    raise RobotError(READ_LOST_MSG)
+                time.sleep(0.05)
+                continue
+            lost_since = None
+            err = err_deg * TICKS_PER_DEG
+            if err_deg <= ARRIVE_DEG:
                 break
             if prev is not None and all(
                 pos.get(sid) is not None
