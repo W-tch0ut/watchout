@@ -442,13 +442,15 @@ package "com.watchout.mobile (폰)" {
         + reasonLabel: String?
         + message: String
         + retryable: Boolean
+        + shownAtMs: Long
         + title: String
-        + {static} next(current: StopNotice?, status: CarStatus): StopNotice?
+        + expired(nowMs: Long): Boolean
+        + {static} next(current: StopNotice?, status: CarStatus, nowMs: Long): StopNotice?
     }
     note bottom of StopNotice
-    #269 로봇카가 멈춘 까닭(status reason) 카드.
-    retry:true일 때만 [🔁 다시 하기] → {"cmd":"retry"}.
-    차가 다시 움직이거나 연결이 끊기면 닫음. 저절로 다시 출발하지 않음.
+    #269 로봇카가 멈춘 까닭(status reason) 카드. fall_check는 checking 상태로 와도 띄움.
+    retry:true일 때만 [🔁 다시 하기] → {"cmd":"retry"}, 멈춘 뒤 60초까지 (RETRY_VALID_MS).
+    ✋ 멈춰·🛑 강제 정지, 차가 다시 움직임, 연결 끊김, 60초가 지나면 닫음. 저절로 다시 출발하지 않음.
     end note
     enum DriveUnlock {
         LOCKED

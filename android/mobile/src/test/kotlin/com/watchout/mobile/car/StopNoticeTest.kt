@@ -1,6 +1,7 @@
 // StopNotice 시험 (#269): 로봇카 status로 멈춤 카드를 띄우고 닫는 규칙.
 package com.watchout.mobile.car
 
+import com.watchout.gesture.CarProtocol.RETRY_VALID_MS
 import com.watchout.gesture.CarStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -49,5 +50,26 @@ class StopNoticeTest {
     @Test
     fun `옛 차의 status로는 카드가 생기지 않는다`() {
         assertNull(StopNotice.next(null, CarStatus("stopped", "🚧 앞에 장애물이 있어 앞으로 못 가요")))
+    }
+
+    @Test
+    fun `낙상 확인 중(checking)에 온 까닭도 카드를 띄우고 다시 하기는 없다`() {
+        val n = StopNotice.next(null, CarStatus("checking", "낙상 확인 중이라 멈춤만 받아요", reason = "fall_check", retry = true))!!
+        assertEquals("🆘 낙상 확인 중이라 멈췄어요", n.title)
+        assertFalse(n.retryable) // 차가 잘못 true를 보내도 낙상 확인은 다시 하기 없음
+        assertEquals(n, StopNotice.next(n, CarStatus("checking", "카메라로 확인 중")))
+    }
+
+    @Test
+    fun `팔 이름은 stop_unconfirmed, 못 잡음은 grab_failed`() {
+        assertEquals("⏸ 멈췄어요 · 팔 멈춤 확인 안 됨", StopNotice.next(null, CarStatus("stopped", "", reason = "stop_unconfirmed"))!!.title)
+        assertEquals("⏸ 멈췄어요 · 못 잡음", StopNotice.next(null, CarStatus("idle", "", reason = "grab_failed"))!!.title)
+    }
+
+    @Test
+    fun `띄운 때부터 1분이 지나면 끝난 카드다`() {
+        val n = StopNotice.next(null, obstacle, nowMs = 5_000L)!!
+        assertFalse(n.expired(5_000L + RETRY_VALID_MS - 1))
+        assertTrue(n.expired(5_000L + RETRY_VALID_MS))
     }
 }

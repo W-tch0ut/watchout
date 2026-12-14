@@ -235,6 +235,9 @@ class CarViewModel(
     /** drive를 보내고 있나 (손을 떼면 멈춤을 보낸다) */
     private var driving = false
 
+    /** 멈춤 카드를 [CarProtocol.RETRY_VALID_MS] 뒤 닫는 일 (#269) */
+    private var noticeJob: Job? = null
+
     init {
         session.link.onEach { l ->
             _state.update {
@@ -252,7 +255,10 @@ class CarViewModel(
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
         session.carStatus.onEach { s ->
             if (drive.onCarState(s.state, driving)) refreshDrive()
-            _state.update { it.copy(stopNotice = StopNotice.next(it.stopNotice, s)) } // #269
+            val before = _state.value.stopNotice
+            _state.update { it.copy(stopNotice = StopNotice.next(it.stopNotice, s, clock())) } // #269
+            val after = _state.value.stopNotice
+            if (after != null && after !== before) expireStopNotice(after)
         }.launchIn(viewModelScope)
     }
 
@@ -368,7 +374,8 @@ class CarViewModel(
         if (drive.unlock != DriveUnlock.LOCKED) endDriving()
         val sent = session.emergencyStop()
         val message = if (sent) "🛑 강제 정지했어요 · 다시 움직이려면 버튼으로 시켜 주세요" else ESTOP_FAILED
-        _state.update { it.copy(commandMessage = message) }
+        // 사람이 멈췄으니 다시 하기 카드는 닫는다 (#269, 못 보냈어도: 멈추려는 사람에게 다시 하기를 내밀지 않음)
+        _state.update { it.copy(commandMessage = message, stopNotice = null) }
     }
 
     /** 🔊/🔇 로봇카 소리 안내 켜기·끄기 */
@@ -379,16 +386,17 @@ class CarViewModel(
     }
 
     /**
-     * ✋ 멈춰 (#124). 멈춤은 가장 먼저(CLAUDE.md): 연결 상태를 따지기 전에 일단 보낸다.
-     * 로봇카에 못 갔어도 워치 빛 신호는 끈다 ([PhoneCarCommands]).
-     */
-    /**
      * 멈춤 카드의 [🔁 다시 하기] (#269). 차가 멈춘 일을 처음부터 다시 한다.
      * 차는 출발 전에 연결·강제 정지 풀림·앞 장애물·팔 멈춤을 다시 보고, 안 되면 status로 까닭을 알려 준다.
      * 보냈으면 카드를 닫는다 (차가 다시 멈추면 새 카드가 뜬다).
      */
     fun retryStopped() {
-        if (_state.value.stopNotice?.retryable != true) return
+        val notice = _state.value.stopNotice ?: return
+        if (!notice.retryable) return
+        if (notice.expired(clock())) {
+            _state.update { it.copy(commandMessage = RETRY_EXPIRED, stopNotice = null) }
+            return
+        }
         if (!_state.value.canCommand) {
             _state.update { it.copy(commandMessage = NOT_CONNECTED) }
             return
@@ -405,6 +413,19 @@ class CarViewModel(
     /** 멈춤 카드 [닫기] (#269). 로봇카에는 아무것도 보내지 않는다 */
     fun dismissStopNotice() = _state.update { it.copy(stopNotice = null) }
 
+    /** [CarProtocol.RETRY_VALID_MS] 뒤 이 카드가 아직 떠 있으면 닫는다 (#269) */
+    private fun expireStopNotice(notice: StopNotice) {
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(CarProtocol.RETRY_VALID_MS)
+            _state.update { if (it.stopNotice === notice) it.copy(stopNotice = null) else it }
+        }
+    }
+
+    /**
+     * ✋ 멈춰 (#124). 멈춤은 가장 먼저(CLAUDE.md): 연결 상태를 따지기 전에 일단 보낸다.
+     * 로봇카에 못 갔어도 워치 빛 신호는 끈다 ([PhoneCarCommands]).
+     */
     fun stopCar() {
         val sent = session.sendCommand(CarCommand.STOP)
         val message = when {
@@ -412,7 +433,8 @@ class CarViewModel(
             !_state.value.canCommand -> NOT_CONNECTED
             else -> SEND_FAILED
         }
-        _state.update { it.copy(commandMessage = message) }
+        // 사람이 멈췄으니 다시 하기 카드는 닫는다 (#269)
+        _state.update { it.copy(commandMessage = message, stopNotice = null) }
     }
 
     /**
@@ -539,6 +561,7 @@ class CarViewModel(
         /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
+        const val RETRY_EXPIRED = "멈춘 지 오래돼 다시 할 수 없어요. 버튼으로 새로 시켜 주세요"
         const val ESTOP_FAILED = "🛑 로봇카에 연결되지 않아 못 보냈어요 · 급하면 로봇카 전원 스위치를 꺼 주세요"
 
         fun factory(finder: CarFinder, session: CarSession): ViewModelProvider.Factory =

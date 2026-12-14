@@ -84,3 +84,55 @@ def test_finished_task_is_not_retried_and_old_status_shape_is_kept(monkeypatch):
     assert done == {"state": "idle", "msg": "대기 중"}  # 까닭·retry 없음 = 옛 모양
     car._handle_command(command(protocol.retry()))
     assert statuses(car)[-1]["retry"] is False
+
+
+def test_retry_false_stop_is_not_retried(monkeypatch):
+    """retry:false로 멈춘 일(강제 정지 등)은 다시 하기를 받지 않는다 (팔 담당 의견)"""
+    car = make_car("estop", monkeypatch)
+    car._handle_command(command(APPROACH))
+    car._done_moving()
+    car._handle_command(command(protocol.retry()))
+    last = statuses(car)[-1]
+    assert last["state"] == "idle" and last["retry"] is False
+
+
+def test_retry_while_working_does_not_restart_or_overwrite_state(monkeypatch):
+    car = make_car("obstacle", monkeypatch)
+    car._handle_command(command(APPROACH))
+    car._done_moving()
+    car._handle_command(command('{"cmd":"go_home","source":"button"}'))  # 새 일 시작
+    car._handle_command(command(protocol.retry()))
+    last = statuses(car)[-1]
+    assert last["state"] == "moving" and last["retry"] is False
+    assert "지금 하는 일" in last["msg"]
+
+
+def test_retry_during_fall_check_is_refused_with_checking_state(monkeypatch):
+    car = make_car("obstacle", monkeypatch)
+    car._handle_command(command(APPROACH))
+    car._done_moving()
+    assert car.busy.acquire(blocking=False)  # 낙상 확인 중인 척
+    car._handle_command(command(protocol.retry()))
+    last = statuses(car)[-1]
+    assert last["state"] == "checking" and last["retry"] is False
+
+
+def test_retry_expires(monkeypatch):
+    car = make_car("obstacle", monkeypatch)
+    clock = [100.0]
+    monkeypatch.setattr(democar.time, "monotonic", lambda: clock[0])
+    car._handle_command(command(APPROACH))
+    car._done_moving()
+    clock[0] += protocol.RETRY_VALID_S + 1
+    car._handle_command(command(protocol.retry()))
+    last = statuses(car)[-1]
+    assert last["state"] == "idle" and last["retry"] is False
+
+
+def test_fall_check_stop_is_reported_while_checking(monkeypatch):
+    car = make_car("fall_check", monkeypatch)
+    car._handle_command(command(APPROACH))
+    car._done_moving()
+    last = statuses(car)[-1]
+    assert last["state"] == "checking"
+    assert last["reason"] == "fall_check" and last["retry"] is False

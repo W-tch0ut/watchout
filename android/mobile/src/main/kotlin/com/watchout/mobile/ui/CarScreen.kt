@@ -243,9 +243,10 @@ private fun StopNoticeCard(notice: StopNotice, onRetry: () -> Unit, onDismiss: (
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(notice.title, style = MaterialTheme.typography.titleMedium)
             if (notice.message.isNotBlank()) Text(notice.message, style = MaterialTheme.typography.bodyMedium)
-            if (!notice.retryable) {
-                Text("지금은 다시 할 수 없어요", style = MaterialTheme.typography.bodySmall)
-            }
+            Text(
+                if (notice.retryable) "1분 안에만 다시 할 수 있어요" else "지금은 다시 할 수 없어요",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 if (notice.retryable) {
                     Button(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("🔁 다시 하기") }

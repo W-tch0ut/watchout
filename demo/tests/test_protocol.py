@@ -464,6 +464,10 @@ def test_status_with_stop_reason_and_retry():
     data = json.loads(protocol.status("stopped", "막힘", reason="obstacle", retry=True))
     assert data == {"state": "stopped", "msg": "막힘", "reason": "obstacle", "retry": True}
     assert "obstacle" in protocol.STOP_REASONS
+    # 팔 답 reason과 같은 이름, 팔이 못 잡음 (팔 담당 의견)
+    assert {"stop_unconfirmed", "grab_failed"} <= set(protocol.STOP_REASONS)
+    assert "arm_unconfirmed" not in protocol.STOP_REASONS
+    assert protocol.NO_RETRY_REASONS <= set(protocol.STOP_REASONS)
 
 
 def test_retry_command_round_trip():

@@ -87,12 +87,25 @@ object CarProtocol {
         "link_lost" -> "연결 끊김"
         "timeout" -> "시간 초과"
         "lost_person" -> "사람을 놓침"
+        "beacon_not_found" -> "빛을 못 찾음"
+        "lost_object" -> "물건을 놓침"
+        "out_of_reach" -> "팔이 안 닿음"
+        "marker_not_found" -> "집 마커를 놓침"
+        "sensor_unavailable" -> "센서를 못 씀"
+        "arm_no_reply" -> "팔 응답 없음"
+        "grab_failed" -> "못 잡음"
+        "stop_unconfirmed" -> "팔 멈춤 확인 안 됨"
         "estop" -> "강제 정지"
-        "arm_unconfirmed" -> "팔 멈춤 확인 안 됨"
         "fall_check" -> "낙상 확인 중"
         "wheel_stuck" -> "바퀴 막힘"
         else -> null
     }
+
+    /**
+     * 🔁 다시 하기는 멈춘 뒤 이만큼만 (#269). 카드도 이만큼 뒤 닫는다.
+     * 차(`demo/protocol.py` `RETRY_VALID_S`)도 이보다 늦게 온 retry는 받지 않는다
+     */
+    const val RETRY_VALID_MS = 60_000L
 
     /** 로봇카가 하던 일이 없다고 보는 상태 (이때만 "보러 오기"를 보낸다). 상태를 모르면(빈 값) 한가하다고 본다 */
     private val FREE_STATES = setOf("", "idle", "stopped", "arrived", "not_found", "unknown")

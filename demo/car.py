@@ -41,16 +41,22 @@ from demo.outbox import save_to_outbox
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
 MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
-# --stop-reason 으로 멈출 때 다시 할 수 없다고 답하는 까닭 (#269, 실제 차가 정할 값의 흉내)
-NO_RETRY_REASONS = frozenset({"estop", "arm_unconfirmed", "fall_check", "wheel_stuck"})
+# --stop-reason 으로 멈춘 척할 때의 말 (#269, 실제 차 말의 흉내)
 STOP_REASON_MSG = {
     "obstacle": "🚧 앞에 장애물이 있어 멈췄어요",
     "link_lost": "폰과 연결이 끊겨 멈췄어요",
     "timeout": "시간이 지나 멈췄어요",
-    "lost_person": "사람을 놓쳐 멈췄어요",
+    "lost_person": "주인을 놓쳐 멈췄어요",
+    "beacon_not_found": "빛을 못 찾았어요. 워치나 폰 빛 신호를 켜고 다시 불러 주세요",
+    "lost_object": "물건 위치를 놓쳐 멈췄어요",
+    "out_of_reach": "물건이 팔이 닿는 자리에서 너무 벗어나 멈췄어요",
+    "marker_not_found": "집 마커를 놓쳐서 멈췄어요",
+    "sensor_unavailable": "사람 찾기 칩을 열지 못해 주인을 못 찾아요",
+    "arm_no_reply": "팔 응답이 없어 멈췄어요",
+    "grab_failed": "물건을 잡지 못했어요",
+    "stop_unconfirmed": "팔이 멈췄는지 확인하지 못했어요",
     "estop": "강제 정지로 멈췄어요",
-    "arm_unconfirmed": "팔이 멈췄는지 확인하지 못했어요",
-    "fall_check": "낙상을 확인하는 중이에요",
+    "fall_check": "낙상 확인 중이라 멈춤만 받아요",
     "wheel_stuck": "바퀴가 막혀 멈췄어요",
 }
 DRIVE_HOLD_S = 0.5  # 조이스틱(drive, #205): 이만큼 안에 다음 drive가 없으면 조종이 끝난 것으로 본다
@@ -133,7 +139,11 @@ class DemoCar:
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
-        self._last_task: protocol.Command | None = None  # 🔁 다시 하기로 처음부터 할 일 (#269)
+        # 🔁 다시 하기 (#269): 지금 하는 일, 멈춘 일과 멈춘 때·다시 할 수 있나
+        self._task: protocol.Command | None = None
+        self._stopped_task: protocol.Command | None = None
+        self._stopped_at = 0.0
+        self._stopped_retry = False
         # 보호자 응급 영상 (#200): --video면 웹캠으로 출동 영상·실시간 영상을 흉내 낸다
         self.video = None
         if getattr(args, "video", False):
@@ -205,15 +215,13 @@ class DemoCar:
             return
         self._drive_until = 0.0
         if cmd.cmd == protocol.RETRY_CMD:
-            task = self._last_task
+            task = self._retry_task()
             if task is None:
-                log("🔁 다시 하기 → 다시 할 일이 없어요")
-                self._status("idle", "다시 할 일이 없어요", retry=False)
                 return
-            log(f"🔁 다시 하기 → {task.cmd}")
             cmd = task
-        # 사람이 멈췄으면 다시 하기를 내밀지 않는다. 그 밖의 일은 멈출 때 다시 할 수 있게 기억
-        self._last_task = None if cmd.cmd == "stop" else cmd
+        # 새로 시킨 일(멈춤 포함)이 오면 멈췄던 일은 잊는다: 다시 하기는 마지막 멈춤에만
+        self._stopped_task = None
+        self._task = None if cmd.cmd == "stop" else cmd
         who = f"제스처 '{cmd.gesture}'" if cmd.gesture else "버튼"
         icon = "🦾" if cmd.cmd == "grab" else "🚗"
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
@@ -254,17 +262,51 @@ class DemoCar:
             threading.Timer(MOVE_DEMO_S, self._done_moving).start()
         self._drive_until = now + DRIVE_HOLD_S
 
+    def _retry_task(self) -> protocol.Command | None:
+        """🔁 다시 하기 (#269): 다시 할 일. 못 하면 까닭을 답하고 None.
+
+        일하는 중(명령·낙상 확인)이면 지금 상태를 덮어쓰지 않게 그 상태로 답하고,
+        멈춘 일이 없거나 retry:false로 멈췄거나 RETRY_VALID_S가 지났으면 받지 않는다.
+        """
+        if self.busy.locked():
+            log("🔁 다시 하기 → 낙상 확인 중이라 받지 않아요")
+            self._status("checking", "낙상 확인 중이라 다시 할 수 없어요", retry=False)
+            return None
+        if self._task is not None:
+            log("🔁 다시 하기 → 지금 하는 일이 있어 받지 않아요")
+            self._status("moving", "지금 하는 일이 있어 다시 할 수 없어요", retry=False)
+            return None
+        task = self._stopped_task
+        if task is None or not self._stopped_retry:
+            msg = "다시 할 일이 없어요" if task is None else "이 일은 다시 할 수 없어요"
+        elif time.monotonic() - self._stopped_at > protocol.RETRY_VALID_S:
+            msg = "멈춘 지 오래돼 다시 할 수 없어요. 새로 시켜 주세요"
+        else:
+            log(f"🔁 다시 하기 → {task.cmd}")
+            return task
+        log(f"🔁 다시 하기 → {msg}")
+        self._stopped_task = None
+        self._status("idle", msg, retry=False)
+        return None
+
     def _done_moving(self) -> None:
         if self.busy.locked():
             return
+        task, self._task = self._task, None
         reason = getattr(self.args, "stop_reason", None)
-        if reason and self._last_task is not None:
+        if reason and task is not None:
             # --stop-reason: 일을 끝내지 못하고 멈춘 척 (폰 🔁 다시 하기 시험, #269)
-            retry = reason not in NO_RETRY_REASONS
+            retry = reason not in protocol.NO_RETRY_REASONS
             log(f"⏸ 멈춤 ({reason}, 다시 하기 {'됨' if retry else '안 됨'})")
-            self._status("stopped", STOP_REASON_MSG.get(reason, reason), reason=reason, retry=retry)
+            self._stopped_task, self._stopped_at, self._stopped_retry = (
+                task,
+                time.monotonic(),
+                retry,
+            )
+            # 낙상 확인으로 멈춘 일은 실제 차처럼 checking 상태로 알린다
+            state = "checking" if reason == "fall_check" else "stopped"
+            self._status(state, STOP_REASON_MSG.get(reason, reason), reason=reason, retry=retry)
             return
-        self._last_task = None
         self._status("idle", "대기 중")
 
     # ---------- 낙상 ----------

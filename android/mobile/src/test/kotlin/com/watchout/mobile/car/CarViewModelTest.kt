@@ -4,6 +4,7 @@ package com.watchout.mobile.car
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.MainDispatcherExtension
 import com.watchout.gesture.CarStatus
@@ -545,5 +546,43 @@ class CarViewModelTest {
         vm.dismissStopNotice()
         assertEquals(null, vm.state.value.stopNotice)
         assertEquals(0, session.retries) // 닫기는 로봇카에 아무것도 안 보낸다
+    }
+
+    @Test
+    fun `멈춰나 강제 정지를 누르면 다시 하기 카드를 닫는다 (팔 담당 의견)`() {
+        connectAndListen()
+        session.carStatus.tryEmit(obstacle)
+        vm.stopCar()
+        assertEquals(null, vm.state.value.stopNotice)
+
+        session.carStatus.tryEmit(obstacle)
+        vm.emergencyStop()
+        assertEquals(null, vm.state.value.stopNotice)
+        assertEquals(0, session.retries)
+    }
+
+    @Test
+    fun `멈춘 지 1분이 지나면 다시 하기를 보내지 않고 카드를 닫는다`() {
+        driveVm.state.value // 시험 시계(now)를 쓰는 vm
+        connect()
+        session.carStatus.tryEmit(obstacle)
+        now += CarProtocol.RETRY_VALID_MS
+
+        driveVm.retryStopped()
+
+        assertEquals(0, session.retries)
+        assertEquals(null, driveVm.state.value.stopNotice)
+        assertEquals(CarViewModel.RETRY_EXPIRED, driveVm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `낙상 확인 중(checking)에 온 fall_check도 카드를 띄운다`() {
+        connectAndListen()
+        session.carStatus.tryEmit(CarStatus("checking", "낙상 확인 중이라 멈춤만 받아요", reason = "fall_check", retry = false))
+
+        val notice = vm.state.value.stopNotice!!
+        assertFalse(notice.retryable)
+        session.carStatus.tryEmit(CarStatus("checking", "카메라로 확인 중"))
+        assertEquals(notice, vm.state.value.stopNotice) // 확인 안내가 더 와도 그대로
     }
 }

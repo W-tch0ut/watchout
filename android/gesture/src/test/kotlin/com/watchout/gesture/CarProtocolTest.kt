@@ -4,6 +4,7 @@ package com.watchout.gesture
 import com.watchout.command.GrabTarget
 import com.watchout.command.RobotCommand
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -291,6 +292,18 @@ class CarProtocolTest {
         assertEquals("연결 끊김", CarProtocol.stopReasonLabel("link_lost"))
         assertEquals(null, CarProtocol.stopReasonLabel("battery_low"))
         assertEquals(null, CarProtocol.stopReasonLabel(null))
+    }
+
+    @Test
+    fun `demo protocol STOP_REASONS 이름마다 글자가 있다 (#269)`() {
+        // demo/protocol.py STOP_REASONS와 같은 목록. 한쪽을 바꾸면 같이 바꾼다
+        val names = listOf(
+            "obstacle", "link_lost", "timeout", "lost_person", "beacon_not_found", "lost_object", "out_of_reach",
+            "marker_not_found", "sensor_unavailable", "arm_no_reply", "grab_failed", "stop_unconfirmed", "estop",
+            "fall_check", "wheel_stuck",
+        )
+        names.forEach { assertNotNull(CarProtocol.stopReasonLabel(it), it) }
+        assertEquals(null, CarProtocol.stopReasonLabel("arm_unconfirmed")) // 팔 답 이름 stop_unconfirmed로 바꿈
     }
 }
 
