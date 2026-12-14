@@ -99,7 +99,10 @@ class AppContainer(context: Context) {
 
     // ── 응급 문자 ──
     val smsSender: SmsSender by lazy { AndroidSmsSender(context) }
-    val smsSettingsStore: SmsSettingsStore by lazy { PrefsSmsSettingsStore(context.applicationContext) }
+    // 계정마다 따로 (#257): 다른 환자로 로그인하면 앞사람 주소·약이 문자에 들어가지 않게
+    val smsSettingsStore: SmsSettingsStore by lazy {
+        PrefsSmsSettingsStore(context.applicationContext) { authRepository.currentUser.value?.uid }
+    }
 
     // ── 가족 응급 푸시 ──
     // 가족 응급 푸시(#77): 로그인하면 이 폰의 푸시 주소(FCM 토큰)를 내 계정 아래에 저장한다.

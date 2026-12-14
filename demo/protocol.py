@@ -28,6 +28,9 @@
      "moving": false, "photo_b64": "..."}
     ts·impact_g는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다).
     moving·photo_b64(작은 JPEG, Base64)는 쓰러짐이 확정됐을 때만 넣는다 (#78).
+    카메라로 판단하지 못했으면(비전 없음·확인하다 오류) "checked": false를 넣는다 (#257).
+    "아님"이 아니라 "모름"이라서, 폰은 로봇카가 못 간 낙상 의심(#224)처럼 보호자에게 알린다.
+    없으면 판단한 것으로 본다.
     보호자 알림·문자는 폰이 보낸다 (CLAUDE.md 팀 결정). 로봇카는 문자를 보내지 않는다.
 - watchout/cars/{id}/online (차 → 폰, retained, #126)
     {"online": true}  차 프로그램이 브로커에 접속하면 붙여 둔다 (출생 신고).
@@ -329,9 +332,17 @@ def fall_result(
     event: FallEvent | None = None,
     moving: bool | None = None,
     photo_jpeg: bytes | None = None,
+    checked: bool = True,
 ) -> str:
-    """낙상 확인 결과. 사진·움직임은 쓰러짐이 확정됐을 때만 넣는다."""
+    """낙상 확인 결과. 사진·움직임은 쓰러짐이 확정됐을 때만 넣는다.
+
+    checked=False는 카메라로 판단하지 못했다는 뜻이다(#257). 그때는 확정일 수 없다.
+    """
+    if not checked:
+        confirmed = False
     data: dict = {"confirmed": confirmed, "msg": msg}
+    if not checked:
+        data["checked"] = False
     if event is not None:
         data["ts"] = event.ts
         data["impact_g"] = event.impact_g

@@ -106,7 +106,8 @@ class FallRouter(
             RobotFallOutcome.NotSignedIn -> NOT_DELIVERED_TITLE to
                 "$NOT_DELIVERED. 로그인하지 않아 보호자에게도 알리지 못했어요. 앱에서 로그인해 주세요"
             is RobotFallOutcome.Notified -> UNCHECKED_NOTIFIED_TITLE to "$NOT_DELIVERED. ${describe(outcome)}"
-            else -> NOT_DELIVERED_TITLE to NOT_DELIVERED // 위 둘 말고는 나오지 않는다
+            RobotFallOutcome.AlreadyNotified -> UNCHECKED_NOTIFIED_TITLE to "$NOT_DELIVERED. $ALREADY_NOTIFIED"
+            else -> NOT_DELIVERED_TITLE to NOT_DELIVERED // 위 셋 말고는 나오지 않는다
         }
         return ResultRoute("📨 $title", PhoneAlert(title, text))
     }
@@ -156,7 +157,11 @@ class FallRouter(
 
     // ── 로봇카 결과 (로봇카 → 폰 → 보호자·워치) ──
 
-    /** 로봇카의 낙상 확인 결과를 처리한다. 확정이면 [RobotFallHandler]가 보호자에게 알린다 */
+    /**
+     * 로봇카의 낙상 확인 결과를 처리한다. 확정이면 [RobotFallHandler]가 보호자에게 알린다.
+     * 로봇카가 카메라로 판단하지 못했으면(`checked:false`, #257) "확인 못 한 낙상 의심"으로 알리고,
+     * 워치에는 "낙상 아님"이 아니라 실패(`delivered:false`)로 돌려준다.
+     */
     suspend fun onResult(result: FallResult): ResultRoute {
         val checkIn = handler.pendingSource(result.ts) == CarProtocol.SOURCE_CHECK
         val outcome = handler.onResult(result)
@@ -164,19 +169,31 @@ class FallRouter(
             // "쿵!" 보러 왔는데 괜찮았다 → 알림 없이 기록만 (#45)
             return ResultRoute(CHECK_OK, watchReply = forWatch(result, CHECK_OK))
         }
+        if (checkIn && outcome == RobotFallOutcome.NotChecked) {
+            // "쿵!" 보러 왔는데 판단하지 못했다 → 보러 오기는 조용히 (#45). 워치는 기록만 한다
+            return ResultRoute(CHECK_UNJUDGED, watchReply = unjudgedForWatch(result, CHECK_UNJUDGED))
+        }
+        val unjudged = !result.checked
         val (title, text) = when (outcome) {
             // 가짜·지난 결과는 워치에도 알리지 않는다
             is RobotFallOutcome.Ignored -> return ResultRoute("⚠ ${outcome.reason.message}")
             RobotFallOutcome.NotConfirmed -> "쓰러진 모습이 보이지 않았어요" to "보호자에게 알리지 않았어요"
-            RobotFallOutcome.NotSignedIn -> "쓰러짐 확인 — 로그인이 필요해요" to
+            RobotFallOutcome.NotChecked -> UNJUDGED_TITLE to "${result.message.ifEmpty { UNJUDGED }}. 보호자에게 알리지 않았어요"
+            RobotFallOutcome.AlreadyNotified -> UNJUDGED_NOTIFIED_TITLE to ALREADY_NOTIFIED
+            RobotFallOutcome.NotSignedIn -> (if (unjudged) UNJUDGED_TITLE else "쓰러짐 확인 — 로그인이 필요해요") to
                 "로그인하지 않아 보호자에게 알리지 못했어요. 앱에서 로그인해 주세요"
-            is RobotFallOutcome.Notified -> "쓰러짐 확인 → 보호자에게 알렸어요" to describe(outcome)
+            is RobotFallOutcome.Notified -> when {
+                !outcome.confirmed -> UNJUDGED_NOTIFIED_TITLE to "${result.message.ifEmpty { UNJUDGED }}. ${describe(outcome)}"
+                outcome.test -> "쓰러짐 확인(테스트) → 보호자에게 [테스트]로 알렸어요" to describe(outcome)
+                else -> "쓰러짐 확인 → 보호자에게 알렸어요" to describe(outcome)
+            }
         }
         return ResultRoute(
             "📨 $title",
             PhoneAlert(title, text),
-            forWatch(result, title),
-            outcome = outcome as? RobotFallOutcome.Notified,
+            if (unjudged) unjudgedForWatch(result, title) else forWatch(result, title),
+            // 출동 영상 토큰은 쓰러짐이 확정됐을 때만 차에 넘긴다 (#200, CLAUDE.md 영상 보호)
+            outcome = (outcome as? RobotFallOutcome.Notified)?.takeIf { it.confirmed },
         )
     }
 
@@ -196,6 +213,17 @@ class FallRouter(
         /** 낙상 의심을 로봇카로 보내지 못했을 때 폰·워치에 보이는 말 (#216) */
         const val NOT_DELIVERED = "로봇카에 연결되지 않아 확인하러 못 가요"
 
+        /** 로봇카가 갔지만 카메라로 판단하지 못했을 때 (#257) */
+        const val UNJUDGED = "로봇카가 카메라로 판단하지 못했어요"
+        const val UNJUDGED_TITLE = "⚠ 낙상 의심 — 로봇카가 판단하지 못했어요"
+        const val UNJUDGED_NOTIFIED_TITLE = "⚠ 낙상 의심 — 로봇카가 판단하지 못해 보호자에게 알렸어요"
+
+        /** 같은 낙상으로 조금 전에 이미 보호자에게 알렸을 때 (#257) */
+        const val ALREADY_NOTIFIED = "조금 전에 이미 보호자에게 알렸어요"
+
+        /** "쿵!" 보러 왔는데 판단하지 못했을 때 남기는 기록 (#257) */
+        const val CHECK_UNJUDGED = "🐶 무슨 소리가 들려서 와봤는데, 카메라로 판단하지 못했어요"
+
         /** "쿵!" 보러 왔는데 괜찮았을 때 남기는 기록 (#45) */
         const val CHECK_OK = "🐶 무슨 소리가 들려서 와봤는데, 괜찮았어요"
 
@@ -211,6 +239,17 @@ class FallRouter(
             }
             return "$app · $sms · 🚑 119 연락(시뮬레이션, 실제로 연락하지 않음)"
         }
+
+        /**
+         * 로봇카가 판단하지 못한 결과를 워치에 넘긴다 (#257): "낙상 아님"으로 보이지 않게 `delivered:false`(실패)로.
+         * 워치는 이것을 실패로 보여 주고, 보러 오기면 기록만 한다 (CLAUDE.md #216 형식 그대로)
+         */
+        private fun unjudgedForWatch(result: FallResult, message: String): String = Json.obj(
+            linkedMapOf<String, Any?>("confirmed" to false, "delivered" to false, "msg" to message).apply {
+                result.ts?.let { put("ts", it) }
+                result.impactG?.let { put("impact_g", it) }
+            },
+        )
 
         /** 워치에 넘길 결과: 사진은 빼고 확인 여부·안내 한 줄만 */
         private fun forWatch(result: FallResult, message: String): String =

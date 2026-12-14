@@ -10,9 +10,12 @@ import com.watchout.mobile.fakes.FakeSmsSender
 import com.watchout.mobile.guardian.Guardian
 import com.watchout.mobile.sms.SmsSettings
 import com.watchout.mobile.sms.SmsSettingsStore
+import com.watchout.mobile.sms.SmsTemplate
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -279,5 +282,93 @@ class RobotFallHandlerTest {
         assertEquals(0, outcome.smsSent)
         assertTrue(outcome.alertSaved) // 앱 알림은 따로 간다
         assertTrue(sms.sent.isEmpty())
+    }
+
+    // ── #257: 판단 못 함 · 인터넷 없음 · 시험 · 중복 ──
+
+    private fun unjudged(ts: Long? = fallTs) =
+        FallResult(false, "카메라로 판단하지 못했어요", ts = ts, impactG = 3.2f, checked = false)
+
+    @Test
+    fun `로봇카가 판단하지 못했으면 워치 낙상은 확인 못 한 낙상 의심으로 알린다 (#257)`() = runTest {
+        forward()
+
+        val outcome = handler.onResult(unjudged()) as RobotFallOutcome.Notified
+
+        assertFalse(outcome.confirmed)
+        assertEquals(2, outcome.smsSent)
+        val alert = alerts.created.single().second
+        assertEquals(AlertSource.UNCHECKED, alert.source)
+        assertNull(alert.photo)
+        val text = sms.sent.first().second
+        assertTrue(text.startsWith(SmsTemplate.UNCHECKED_HEADER))
+        assertTrue(text.contains(SmsTemplate.UNJUDGED_BY))
+        assertFalse(text.contains("- 움직임"))
+    }
+
+    @Test
+    fun `판단하지 못했어도 보러 오기와 시험 버튼은 알리지 않는다 (#257)`() = runTest {
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 3.2f, CarProtocol.SOURCE_CHECK))
+        assertEquals(RobotFallOutcome.NotChecked, handler.onResult(unjudged()))
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs + 1, 3.2f, CarProtocol.SOURCE_PHONE_TEST))
+        assertEquals(RobotFallOutcome.NotChecked, handler.onResult(unjudged(fallTs + 1)))
+        assertTrue(alerts.created.isEmpty())
+        assertTrue(sms.sent.isEmpty())
+    }
+
+    @Test
+    fun `알림 저장이 끝나지 않아도 문자는 먼저 보낸다 (#257 인터넷 없음)`() = runTest {
+        alerts.hangCreate = true
+        forward()
+
+        val outcome = handler.onResult(confirmed()) as RobotFallOutcome.Notified
+
+        assertEquals(2, outcome.smsSent)
+        assertFalse(outcome.alertSaved)
+        assertNull(outcome.alertId)
+        assertEquals(RobotFallHandler.ALERT_SAVE_TIMEOUT_MS, currentTime) // 저장은 시간 제한까지만 기다린다
+    }
+
+    @Test
+    fun `보호자 목록 읽기가 끝나지 않으면 시간 제한 뒤 못 읽었다고 한다 (#257)`() = runTest {
+        val hanging = RobotFallHandler(
+            currentUid = { "patient" },
+            loadGuardians = { kotlinx.coroutines.awaitCancellation() },
+            alertRepo = alerts,
+            sms = sms,
+            settings = settings,
+            clock = { now },
+        )
+        hanging.onFallForwarded(CarProtocol.fallSuspected(fallTs, 3.2f, "sensor"))
+
+        val outcome = hanging.onResult(confirmed()) as RobotFallOutcome.Notified
+
+        assertTrue(outcome.guardiansLoadFailed)
+        assertTrue(outcome.alertSaved)
+    }
+
+    @Test
+    fun `시험 버튼 낙상이 확정되면 테스트 알림과 테스트 문자로 보낸다 (#257)`() = runTest {
+        handler.onFallForwarded(CarProtocol.fallSuspected(fallTs, 3.2f, CarProtocol.SOURCE_PHONE_TEST))
+
+        val outcome = handler.onResult(confirmed()) as RobotFallOutcome.Notified
+
+        assertTrue(outcome.test)
+        assertEquals(AlertSource.TEST, alerts.created.single().second.source)
+        assertTrue(sms.sent.first().second.startsWith(SmsTemplate.TEST_HEADER))
+    }
+
+    @Test
+    fun `확인 못 한 낙상 의심은 5분 안에 또 오면 다시 알리지 않는다 (#257)`() = runTest {
+        val first = handler.onNotDelivered(com.watchout.gesture.FallSuspected(fallTs, 3.2f, "sensor"))
+        now += 30_000 // 갤럭시 낙상이 30초 뒤에 온다
+        val second = handler.onNotDelivered(com.watchout.gesture.FallSuspected(fallTs + 30_000, 0f, "samsung"))
+        now += RobotFallHandler.UNCHECKED_REPEAT_MILLIS
+        val third = handler.onNotDelivered(com.watchout.gesture.FallSuspected(fallTs + 999_000, 3.0f, "sensor"))
+
+        assertTrue(first is RobotFallOutcome.Notified)
+        assertEquals(RobotFallOutcome.AlreadyNotified, second)
+        assertTrue(third is RobotFallOutcome.Notified)
+        assertEquals(2, alerts.created.size)
     }
 }

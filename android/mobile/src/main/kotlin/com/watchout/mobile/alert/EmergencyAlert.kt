@@ -22,7 +22,12 @@ enum class AlertSource(val firestoreValue: String) {
     ;
 
     companion object {
-        fun fromFirestore(value: String?): AlertSource = entries.firstOrNull { it.firestoreValue == value } ?: ROBOT
+        /**
+         * 없으면(아주 옛 알림) 로봇카 확정으로 보고, 모르는 값이면 "확인 못 한 의심"으로 본다 (#257):
+         * 모르는 알림을 "쓰러짐 확인"으로 보여 주고 영상 버튼까지 띄우는 것보다 덜 위험하다.
+         */
+        fun fromFirestore(value: String?): AlertSource =
+            if (value == null) ROBOT else entries.firstOrNull { it.firestoreValue == value } ?: UNCHECKED
     }
 }
 

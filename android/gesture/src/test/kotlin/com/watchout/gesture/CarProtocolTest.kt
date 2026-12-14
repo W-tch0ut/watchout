@@ -148,6 +148,12 @@ class CarProtocolTest {
         assertEquals(CarStatus("moving", "가는 중"), CarProtocol.parseStatus("""{"state":"moving","msg":"가는 중"}"""))
         assertEquals(FallResult(true, "알림 보냄"), CarProtocol.parseFallResult("""{"confirmed":true,"msg":"알림 보냄"}"""))
         assertNull(CarProtocol.parseFallResult("""{"msg":"확인 결과 없음"}"""))
+        // 판단하지 못함 (#257): 없으면 판단한 것, false면 confirmed가 true로 와도 확정이 아니다
+        assertEquals(true, CarProtocol.parseFallResult("""{"confirmed":false,"msg":"아님"}""")!!.checked)
+        val unjudged = CarProtocol.parseFallResult("""{"confirmed":true,"checked":false,"msg":"모름"}""")!!
+        assertEquals(false, unjudged.checked)
+        assertEquals(false, unjudged.confirmed)
+        assertEquals(true, CarProtocol.parseFallResult("""{"confirmed":false,"checked":null,"msg":"x"}""")!!.checked)
     }
 
     @Test
