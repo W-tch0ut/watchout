@@ -25,6 +25,10 @@ BLACK = 0  # 꺼진 점 (흰 도형 일부를 지울 때)
 BLINK_EVERY_S = 4.0  # 몇 초마다 눈을 깜빡일지
 BLINK_FOR_S = 0.15  # 눈을 감고 있는 시간
 LOOK_EVERY_S = 1.5  # 바쁠 때 눈동자를 좌우로 옮기는 간격
+# 집에 들어가 서면 차는 arrived("집에 도착했어요")를 한 번 보내고 다음 일까지 아무것도 안 보낸다.
+# 그래서 OLED만의 상태 DOCKED로 받아 "도착!"을 잠깐 보인 뒤 쉬는 중으로 바꾼다 (2026-12-15 사용자)
+DOCKED = "docked"
+DOCKED_HAPPY_S = 3.0
 SHOW_SWAP_S = 1.6  # 재롱잔치 표정 바꾸는 간격: 재롱 음악 150BPM 4박 = 1마디 (car/show.py SHOW_BPM)
 
 
@@ -285,6 +289,7 @@ class FaceModel:
         self._battery_at = 0.0
         self._lock = threading.Lock()
         self._state: str | None = None
+        self._state_at = 0.0  # 지금 상태를 받은 때 (집 도착 → 쉬는 중 바꾸기용)
         self._connected = False
         self._car_online: bool | None = None
 
@@ -295,6 +300,7 @@ class FaceModel:
     def on_state(self, state: str) -> None:
         with self._lock:
             self._state = state
+            self._state_at = self._clock()
 
     def on_online(self, online: bool) -> None:
         with self._lock:
@@ -318,7 +324,11 @@ class FaceModel:
 
     def look(self) -> Look:
         with self._lock:
-            return look_for(self._state, self._connected, self._car_online)
+            state = self._state
+            if state == DOCKED:  # 집 도착: 잠깐 "도착!", 그다음 쉬는 중
+                happy = self._clock() - self._state_at < DOCKED_HAPPY_S
+                state = "arrived" if happy else "idle"
+            return look_for(state, self._connected, self._car_online)
 
     def frame(self, t: float) -> Frame:
         return make_frame(self.look(), t, self.battery())

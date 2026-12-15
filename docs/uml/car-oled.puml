@@ -49,6 +49,8 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + BATTERY_STALE_S: float
         + battery_shapes(percent: int, t: float): list[Shape]
         + SHOW_SWAP_S: float
+        + DOCKED: str
+        + DOCKED_HAPPY_S: float
         + show_shapes(t: float): list[Shape]
         + make_frame(look: Look, t: float, battery: int | None): Frame
     }
@@ -56,6 +58,7 @@ package "로직 (기기·Pillow 없이 pytest)" {
     class FaceModel {
         - _lock: Lock
         - _state: str | None
+        - _state_at: float
         - _connected: bool
         - _car_online: bool | None
         - _battery: int | None
@@ -72,6 +75,8 @@ package "로직 (기기·Pillow 없이 pytest)" {
 
     class mqtt_face <<module>> {
         + FPS: int
+        + SEARCH_WORD: str
+        + DOCKED_WORDS: str
         + parse_message(topic: str, payload: bytes, car_id: str): Event | None
         + apply(model: FaceModel, event: Event | None): None
         + topics(car_id: str): list[tuple[str, int]]

@@ -214,3 +214,18 @@ def test_show_shapes_stay_on_screen():
             xs, ys = shape.xy[0::2], shape.xy[1::2]
             assert min(xs) >= 0 and max(xs) < face.WIDTH
             assert min(ys) >= 0 and max(ys) < face.FACE_HEIGHT
+
+
+def test_docked_shows_arrived_then_idle():
+    now = [100.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state(face.DOCKED)
+    assert model.look() is STATE_LOOKS["arrived"]  # 잠깐 "도착!"
+    now[0] += face.DOCKED_HAPPY_S - 0.1
+    assert model.look() is STATE_LOOKS["arrived"]
+    now[0] += 0.2
+    assert model.look() is STATE_LOOKS["idle"]  # 그다음 쉬는 중
+    model.on_state("moving")  # 다시 일하면 그 상태
+    assert model.look() is STATE_LOOKS["moving"]
