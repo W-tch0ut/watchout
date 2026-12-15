@@ -30,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.gesture.CarButton
 import com.watchout.gesture.CarButtons
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarUiState
@@ -86,6 +88,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         AppTitle()
         // 끊기는 실수로 누르지 않게 문장을 따라 써야 한다 (#113, 보호자 삭제와 같은 안전장치)
         var confirmDisconnect by remember { mutableStateOf(false) }
+        var speakerDialog by remember { mutableStateOf(false) }
         // 개발자 모드에서는 문장 따라 쓰기 없이 바로 끊는다 (#155): 시험하면서 차를 자주 바꿔 연결하기 때문
         val onDisconnect: () -> Unit = {
             if (dev) {
@@ -100,8 +103,18 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             onDisconnect = if (manage) onDisconnect else null,
             onRetry = vm::retry,
             speakerOn = state.speakerOn,
-            onToggleSpeaker = vm::toggleSpeaker,
+            speakerVolume = state.speakerVolume,
+            onOpenSpeaker = { speakerDialog = true },
         )
+        if (speakerDialog) {
+            SpeakerDialog(
+                on = state.speakerOn,
+                volume = state.speakerVolume,
+                onSetOn = vm::setSpeakerOn,
+                onSetVolume = vm::setSpeakerVolume,
+                onDismiss = { speakerDialog = false },
+            )
+        }
         CarLoginDialogHost(state, vm) // 차에 비밀번호가 걸려 있으면 (#189)
         CommandProblemToast(state.commandSeq, state.commandMessage)
         if (confirmDisconnect) {
@@ -457,7 +470,7 @@ private fun BeaconTestButton(onStarted: () -> Unit = {}) {
 /**
  * 폰 ↔ 로봇카 연결 상태. 이름과 상태를 한 줄로 보이고, 그 아래에는 상태 이름과 다른 말(로봇카가 알려 준 일 등)만 적는다.
  *
- * @param speakerOn 로봇카 소리 안내가 켜져 있나. [onToggleSpeaker]가 있고 연결됐으면 오른쪽에 🔊/🔇 버튼
+ * @param speakerOn 로봇카 소리 안내가 켜져 있나. [onOpenSpeaker]가 있고 연결됐으면 오른쪽에 🔊/🔇 버튼 (누르면 소리 창, #254)
  */
 @Composable
 private fun LinkCard(
@@ -465,7 +478,8 @@ private fun LinkCard(
     onDisconnect: (() -> Unit)?,
     onRetry: () -> Unit,
     speakerOn: Boolean = true,
-    onToggleSpeaker: (() -> Unit)? = null,
+    speakerVolume: Int = CarProtocol.SPEAKER_VOLUME_DEFAULT,
+    onOpenSpeaker: (() -> Unit)? = null,
 ) {
     var help by remember { mutableStateOf(false) }
     if (help) ConnectHelpDialog(onDismiss = { help = false })
@@ -480,8 +494,10 @@ private fun LinkCard(
                     OutlinedButton(onClick = onRetry) { Text("다시 시도") }
                 }
             }
-            if (link.state == LinkState.CONNECTED && onToggleSpeaker != null) {
-                TextButton(onClick = onToggleSpeaker) { Text(if (speakerOn) "🔊 소리" else "🔇 꺼짐") }
+            if (link.state == LinkState.CONNECTED && onOpenSpeaker != null) {
+                TextButton(onClick = onOpenSpeaker) {
+                    Text(if (speakerOn) "🔊 ${CarProtocol.speakerVolumeLabel(speakerVolume)}" else "🔇 꺼짐")
+                }
             }
             if (link.state != LinkState.OFF && onDisconnect != null) TextButton(onClick = onDisconnect) { Text("끊기") }
             // 연결이 안 됐을 때 맨 오른쪽 ? → 어디서 연결하는지 안내 (#139)
@@ -495,6 +511,41 @@ private fun LinkCard(
             }
         }
     }
+}
+
+/**
+ * 🔊 로봇카 소리 창 (#254): 켜기·끄기 스위치 + 크기 4단계([CarProtocol.SPEAKER_VOLUMES]).
+ * 누르는 즉시 로봇카에 보낸다(retained). 가장 큰 단계도 차가 스피커 보호 상한(0.8배)을 넘지 않게 자른다.
+ * 꺼 둔 채 크기를 누르면 켠다.
+ */
+@Composable
+private fun SpeakerDialog(on: Boolean, volume: Int, onSetOn: (Boolean) -> Unit, onSetVolume: (Int) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("🔊 로봇카 소리") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("펫 소리 내기", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Switch(checked = on, onCheckedChange = onSetOn)
+                }
+                Text("크기", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    CarProtocol.SPEAKER_VOLUMES.forEach { v ->
+                        val label = CarProtocol.speakerVolumeLabel(v)
+                        val pad = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        if (on && v == volume) {
+                            Button(onClick = { onSetVolume(v) }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { onSetVolume(v) }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(label) }
+                        }
+                    }
+                }
+                Text("다음 소리부터 바뀌어요", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
 }
 
 /** 연결 상자의 글자 (안드로이드 없이 JUnit으로 시험한다) */

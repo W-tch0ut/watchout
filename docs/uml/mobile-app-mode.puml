@@ -87,7 +87,8 @@ package "com.watchout.mobile.ui" {
     }
     class CarScreen <<Composable>> {
         + CarScreen(vm: CarViewModel, manage: Boolean): Unit
-        - LinkCard(link: CarLinkState, onDisconnect: (() -> Unit)?, onRetry: () -> Unit, speakerOn: Boolean, onToggleSpeaker: (() -> Unit)?): Unit
+        - LinkCard(link: CarLinkState, onDisconnect: (() -> Unit)?, onRetry: () -> Unit, speakerOn: Boolean, speakerVolume: Int, onOpenSpeaker: (() -> Unit)?): Unit
+        - SpeakerDialog(on: Boolean, volume: Int, onSetOn: (Boolean) -> Unit, onSetVolume: (Int) -> Unit, onDismiss: () -> Unit): Unit
         - RecentEvents(events: List<String>, dev: Boolean, onDevTools: () -> Unit, modifier: Modifier): Unit
         - DevToolsDialog(state: CarUiState, vm: CarViewModel, onDismiss: () -> Unit): Unit
     }

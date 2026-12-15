@@ -177,7 +177,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         setState(LinkState.CONNECTED, "연결됨")
         CarHub.log("🔗 ${car?.name} 연결")
         // 앱의 🔊/🔇 설정을 다시 붙인다 (차·브로커를 다시 켜서 지난 값이 없어졌을 수 있다)
-        car?.let { c -> link?.sendRetained(CarProtocol.speakerTopic(c.id), CarProtocol.speaker(SpeakerPrefs.isOn(this, c.id))) }
+        car?.let { c -> link?.sendRetained(CarProtocol.speakerTopic(c.id), speakerJson(this, c.id)) }
     }
 
     override fun onDisconnected(reason: String) {
@@ -399,14 +399,22 @@ class CarConnectionService : Service(), CarLink.Listener {
             return service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
         }
 
-        /** 앱 🔊/🔇: 로봇카 소리 안내를 켜고 끈다 (설정은 차마다 저장, 연결될 때마다 다시 붙임). 보냈으면 true */
-        fun setSpeaker(context: Context, on: Boolean): Boolean {
+        /**
+         * 앱 🔊/🔇: 로봇카 소리 안내를 켜고 끄고 크기를 바꾼다 (#254, 설정은 차마다 저장, 연결될 때마다 다시 붙임).
+         * 보냈으면 true
+         */
+        fun setSpeaker(context: Context, on: Boolean, volume: Int): Boolean {
             val service = instance ?: return false
             val c = service.car ?: return false
             SpeakerPrefs.set(context, c.id, on)
+            SpeakerPrefs.setVolume(context, c.id, volume)
             if (CarHub.link.value.state != LinkState.CONNECTED) return false
-            return service.link?.sendRetained(CarProtocol.speakerTopic(c.id), CarProtocol.speaker(on)) ?: false
+            return service.link?.sendRetained(CarProtocol.speakerTopic(c.id), speakerJson(context, c.id)) ?: false
         }
+
+        /** 저장한 켜기·끄기 + 크기로 만든 speaker 메시지 */
+        private fun speakerJson(context: Context, carId: String): String =
+            CarProtocol.speaker(SpeakerPrefs.isOn(context, carId), SpeakerPrefs.volume(context, carId))
 
         /**
          * 🛑 강제 정지: 명령 줄을 건너뛰어 바로 보내고(stop이라 [CarLink.send]가 급한 길로 보낸다),

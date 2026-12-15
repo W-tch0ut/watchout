@@ -237,6 +237,12 @@ class CarProtocolTest {
         assertEquals("watchout/cars/wo-pi/speaker", CarProtocol.speakerTopic("wo-pi"))
         assertEquals("""{"on":false}""", CarProtocol.speaker(false))
         assertEquals("""{"on":true}""", CarProtocol.speaker(true))
+        // 소리 크기 (#254): Python protocol.speaker(on, volume)와 같은 모양, 0~100으로 자름
+        assertEquals("""{"on":true,"volume":75}""", CarProtocol.speaker(true, 75))
+        assertEquals("""{"on":false,"volume":100}""", CarProtocol.speaker(false, 250))
+        assertEquals("""{"on":true,"volume":0}""", CarProtocol.speaker(true, -5))
+        assertEquals(CarProtocol.SPEAKER_VOLUME_DEFAULT, CarProtocol.SPEAKER_VOLUMES[2])
+        assertEquals(listOf("작게", "보통", "크게", "최대"), CarProtocol.SPEAKER_VOLUMES.map(CarProtocol::speakerVolumeLabel))
     }
 
     @Test

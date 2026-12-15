@@ -437,8 +437,17 @@ def parse_online(payload: bytes | str) -> bool | None:
     return data["online"]
 
 
-def speaker(on: bool) -> str:
-    return json.dumps({"on": on})
+# 앱 🔊 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리(voice/audio.py MAX_VOLUME 0.8)의
+# 몇 %인지 0~100.
+# 앱 기본 75% = 0.6배로, 예전 소리 안내 --volume 기본값과 같다.
+SPEAKER_VOLUME_DEFAULT = 75
+
+
+def speaker(on: bool, volume: int | None = None) -> str:
+    data: dict[str, object] = {"on": on}
+    if volume is not None:
+        data["volume"] = volume
+    return json.dumps(data)
 
 
 def parse_speaker(payload: bytes | str) -> bool | None:
@@ -447,6 +456,18 @@ def parse_speaker(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("on"), bool):
         return None
     return data["on"]
+
+
+def parse_speaker_volume(payload: bytes | str) -> int | None:
+    """{"volume": 0~100} → 정수 %. 없거나 숫자가 아니면 None (그러면 소리 크기를 바꾸지 않는다).
+
+    범위 밖 값은 0~100으로 자른다: 차는 어떤 값을 받아도 MAX_VOLUME을 넘지 않는다.
+    """
+    data = _load(payload)
+    value = None if data is None else data.get("volume")
+    if isinstance(value, bool) or not isinstance(value, int | float) or value != value:  # NaN
+        return None
+    return int(round(max(0.0, min(100.0, float(value)))))
 
 
 # ── 브로커 아이디·비밀번호 (#135) ─────────────────────

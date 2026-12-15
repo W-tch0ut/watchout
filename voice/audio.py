@@ -121,6 +121,18 @@ class ClipSpeaker:
         self._playing = threading.Event()
         threading.Thread(target=self._worker, daemon=True).start()
 
+    def set_volume_percent(self, percent: float) -> None:
+        """앱 소리 크기 (#254): MAX_VOLUME의 percent% (0~100). 다음에 트는 소리부터 바뀐다.
+
+        float 하나를 바꾸는 것이라 소리 트는 스레드와 따로 잠그지 않는다.
+        """
+        self._volume = clamp_volume(MAX_VOLUME * max(0.0, min(100.0, percent)) / 100.0)
+
+    @property
+    def volume(self) -> float:
+        """지금 소리 크기 (0~MAX_VOLUME배)"""
+        return self._volume
+
     @property
     def busy(self) -> bool:
         return self._playing.is_set() or not self._queue.empty()

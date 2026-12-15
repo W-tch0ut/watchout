@@ -30,6 +30,7 @@ package "로직 (기기 없이 pytest)" {
         - _last_time: float | None
         - _joystick_at: float | None
         + muted: bool
+        + set_volume_percent(percent: int): None
         - _joystick_quiet(): bool
         + on_command(command: Mapping[str, object]): Phrase | None
         + on_state(state: str): Phrase | None
@@ -52,6 +53,9 @@ package "로직 (기기 없이 pytest)" {
 class "demo.protocol" as protocol <<module>> {
     + cmd_topic(car_id: str): str
     + status_topic(car_id: str): str
+    + speaker(on: bool, volume: int | None): str
+    + parse_speaker(payload: bytes | str): bool | None
+    + parse_speaker_volume(payload: bytes | str): int | None
 }
 
 package "기기 (스피커)" {
@@ -61,6 +65,8 @@ package "기기 (스피커)" {
         - _device: str | int | None
         - _queue: Queue[Phrase]
         + busy: bool
+        + volume: float
+        + set_volume_percent(percent: float): None
         + say(phrase: Phrase): None
         - _load(phrase: Phrase): bytes | None
         - _play(phrase: Phrase): None

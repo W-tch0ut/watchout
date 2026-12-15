@@ -120,3 +120,19 @@ def test_existing_clip_is_loaded(tmp_path):
     (tmp_path / "cmd_stop.wav").write_bytes(make_wav())
     speaker = make_speaker(tmp_path, [])
     assert speaker._load(Phrase("cmd_stop", "멈출게요", urgent=True)) == make_wav()
+
+
+def test_app_volume_percent_maps_to_max_volume(tmp_path):
+    # 앱 소리 크기 (#254): 100% = MAX_VOLUME(스피커 보호 상한), 75% = 0.6배(예전 기본값)
+    speaker = make_speaker(tmp_path, [])
+    speaker.set_volume_percent(100)
+    assert speaker.volume == MAX_VOLUME
+    speaker.set_volume_percent(75)
+    assert abs(speaker.volume - 0.6) < 1e-9
+    speaker.set_volume_percent(0)
+    assert speaker.volume == 0.0
+    # 범위 밖도 상한을 넘지 않는다
+    speaker.set_volume_percent(500)
+    assert speaker.volume == MAX_VOLUME
+    speaker.set_volume_percent(-20)
+    assert speaker.volume == 0.0

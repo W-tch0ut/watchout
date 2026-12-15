@@ -129,10 +129,27 @@ object CarProtocol {
     /** 쓰러짐 확정 뒤 환자 폰이 차에 영상 올리기 토큰을 넘기는 토픽 (#200, docs/guardian-video.md). retained 아님 */
     fun videoAuthTopic(carId: String) = "watchout/cars/$carId/video/auth"
 
-    /** 로봇카 소리 안내 켜기·끄기 (앱 🔊/🔇). 폰이 retained로 붙여 둔다: `{"on":true}` */
+    /**
+     * 로봇카 소리 안내 켜기·끄기 + 소리 크기 (앱 🔊/🔇). 폰이 retained로 붙여 둔다: `{"on":true,"volume":75}`.
+     * `volume`은 차가 낼 수 있는 가장 큰 소리(스피커 보호 상한 `MAX_VOLUME` 0.8배)의 몇 %인지 0~100이다 (#254).
+     * 크기가 없으면(옛 폰 앱) 차는 지금 크기를 그대로 둔다 (`demo/protocol.py` `parse_speaker_volume`).
+     */
     fun speakerTopic(carId: String) = "watchout/cars/$carId/speaker"
 
-    fun speaker(on: Boolean): String = """{"on":$on}"""
+    fun speaker(on: Boolean, volume: Int? = null): String =
+        if (volume == null) """{"on":$on}""" else """{"on":$on,"volume":${volume.coerceIn(0, 100)}}"""
+
+    /** 앱 소리 크기 단계 (%, #254). 75% = 0.6배로 예전 차 기본값과 같아 처음 값으로 쓴다 */
+    val SPEAKER_VOLUMES = listOf(25, 50, 75, 100)
+    const val SPEAKER_VOLUME_DEFAULT = 75
+
+    /** 소리 크기 단계 이름 (버튼 글자) */
+    fun speakerVolumeLabel(volume: Int): String = when {
+        volume <= 25 -> "작게"
+        volume <= 50 -> "보통"
+        volume <= 75 -> "크게"
+        else -> "최대"
+    }
 
     /** 차 → 팔 명령 토픽. 폰은 🛑 강제 정지 때만 팔에 직접 멈춤을 보낸다 (차 노드가 멈춰 있어도 팔은 서게) */
     fun armCmdTopic(carId: String) = "watchout/cars/$carId/arm/cmd"

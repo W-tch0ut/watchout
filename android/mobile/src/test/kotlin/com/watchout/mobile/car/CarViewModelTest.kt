@@ -52,10 +52,18 @@ private class FakeSession : CarSession {
     /** 🔊/🔇 설정 (차 id → 켜짐)과 보낸 값들 */
     val speakers = mutableMapOf<String, Boolean>()
     val speakerSent = mutableListOf<Boolean>()
+    /** 소리 크기 (차 id → %)와 보낸 크기들 (#254) */
+    val volumes = mutableMapOf<String, Int>()
+    val volumeSent = mutableListOf<Int>()
     override fun speakerOn(car: CarInfo): Boolean = speakers[car.id] ?: true
-    override fun setSpeaker(on: Boolean): Boolean {
+    override fun speakerVolume(car: CarInfo): Int = volumes[car.id] ?: CarProtocol.SPEAKER_VOLUME_DEFAULT
+    override fun setSpeaker(on: Boolean, volume: Int): Boolean {
         speakerSent += on
-        link.value.car?.let { speakers[it.id] = on }
+        volumeSent += volume
+        link.value.car?.let {
+            speakers[it.id] = on
+            volumes[it.id] = volume
+        }
         return true
     }
 
@@ -468,6 +476,38 @@ class CarViewModelTest {
 
         assertTrue(vm.state.value.speakerOn)
         assertEquals(listOf(false, true), session.speakerSent)
+    }
+
+    @Test
+    fun `소리 크기를 고르면 그 크기로 켜서 보내고 켜기·끄기는 크기를 그대로 둔다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        assertEquals(CarProtocol.SPEAKER_VOLUME_DEFAULT, vm.state.value.speakerVolume)
+
+        vm.setSpeakerOn(false)
+        vm.setSpeakerVolume(50) // 꺼 둔 채 크기를 고르면 켠다
+        assertTrue(vm.state.value.speakerOn)
+        assertEquals(50, vm.state.value.speakerVolume)
+        vm.toggleSpeaker() // 끄기: 크기는 50 그대로 보낸다
+
+        assertEquals(listOf(false, true, false), session.speakerSent)
+        assertEquals(listOf(75, 50, 50), session.volumeSent)
+    }
+
+    @Test
+    fun `단계 밖 소리 크기는 가까운 단계로 맞춘다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        vm.setSpeakerVolume(90)
+        assertEquals(100, vm.state.value.speakerVolume)
+        vm.setSpeakerVolume(-10)
+        assertEquals(25, vm.state.value.speakerVolume)
+    }
+
+    @Test
+    fun `연결하면 저장해 둔 소리 크기를 보여 준다`() {
+        session.volumes[car.id] = 25
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+
+        assertEquals(25, vm.state.value.speakerVolume)
     }
 
     @Test
