@@ -306,7 +306,9 @@ def test_setup_commands_fix_orientation_and_offset():
     assert 0x40 in cmds and cmds[-1] == 0xAF  # 시작 줄 0, 화면 켜기
 
 
-def test_same_frame_redrawn_every_few_seconds():
+def test_same_frame_redrawn_every_few_seconds(monkeypatch):
+    # CI에는 Pillow가 없으니 글꼴 읽기를 가짜로 바꾼다
+    monkeypatch.setattr(display, "load_font", lambda path: (None, False))
     now = [0.0]
     opened = []
 

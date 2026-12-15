@@ -182,17 +182,12 @@ draw --> Frame
 
 @startuml
 title OLED 얼굴 흐름 (차 노드는 그대로, 본체에서 따로 듣는다)
-participant "차 노드
-(도커 안, car/)" as CAR
-participant "MQTT 방송국
-(mosquitto, 차 본체)" as MQ
-participant "mqtt_face
-(차 본체, 도커 밖)" as L
+participant "차 노드\n(도커 안, car/)" as CAR
+participant "MQTT 방송국\n(mosquitto, 차 본체)" as MQ
+participant "mqtt_face\n(차 본체, 도커 밖)" as L
 participant FaceModel as M
-participant "화면 루프
-run_screen (10번/초)" as R
-participant "OledScreen
-(OLED, bitbang)" as S
+participant "화면 루프\nrun_screen (10번/초)" as R
+participant "OledScreen\n(OLED, bitbang)" as S
 
 L -> MQ : 접속 (~/shared/mqtt.env 아이디·비밀번호)
 alt 거절 (Not authorized)
@@ -208,8 +203,7 @@ loop 0.1초마다
     R -> M : frame(t)
     M --> R : Frame(동그란 눈, "가는 중")
     R -> S : show(frame)
-    note right of S : 지난 그림과 같으면 보내지 않는다.
-깜빡임·둘러보기로 바뀔 때만 다시 그림
+    note right of S : 지난 그림과 같으면 보내지 않는다.\n깜빡임·둘러보기로 바뀔 때만 다시 그림
 end
 CAR -> MQ : status {"state":"arrived"}
 MQ -> L : 상태
@@ -221,8 +215,7 @@ CAR -> MQ : battery {"mv":7820,"percent":64}
 MQ -> L : 배터리
 L -> M : on_battery(64)
 R -> S : show(... + 오른쪽 위 배터리 그림)
-note right of M : 60초 넘게 안 오거나 MQTT가 끊기면
-배터리 그림을 지운다
+note right of M : 60초 넘게 안 오거나 MQTT가 끊기면\n배터리 그림을 지운다
 
 == 차 노드가 죽음 ==
 MQ -> L : online {"online": false} (유언)
@@ -232,6 +225,5 @@ R -> S : show(감은 눈, "차 꺼짐")
 == 방송국과 끊김 ==
 L -> M : on_connected(False)
 R -> S : show(감은 눈, "연결 끊김")
-note over L, S : 화면 쪽이 멈추거나 고장 나도
-주행에는 영향이 없다
+note over L, S : 화면 쪽이 멈추거나 고장 나도\n주행에는 영향이 없다
 @enduml
