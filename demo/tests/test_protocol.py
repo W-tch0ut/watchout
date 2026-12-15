@@ -550,3 +550,26 @@ def test_show_names_match_car_show_runner():
 
     assert set(SHOWS) == set(protocol.SHOW_NAMES)
     assert all(SHOWS[n][0] == label for n, label in protocol.SHOW_NAMES.items())  # 화면 이름도 같다
+
+
+def test_battery_round_trip():
+    assert protocol.battery_topic("wo-pi") == "watchout/cars/wo-pi/battery"
+    assert json.loads(protocol.battery(7820, 64)) == {"mv": 7820, "percent": 64}
+    assert protocol.parse_battery(protocol.battery(7820, 64)) == 64
+
+
+@pytest.mark.parametrize(
+    "payload, expected",
+    [
+        ('{"percent": 150}', 100),
+        ('{"percent": -3}', 0),
+        ('{"percent": 63.6}', 64),
+        ('{"percent": true}', None),
+        ('{"percent": null}', None),
+        ('{"mv": 7800}', None),
+        ("not json", None),
+        ('{"percent": 1' + "0" * 400 + "}", None),
+    ],
+)
+def test_parse_battery_odd_values(payload, expected):
+    assert protocol.parse_battery(payload) == expected

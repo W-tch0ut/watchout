@@ -137,6 +137,12 @@ object CarProtocol {
      */
     fun speakerTopic(carId: String) = "watchout/cars/$carId/speaker"
 
+    /**
+     * 차 배터리 `{"mv":7820,"percent":64}` (차 → OLED, 10초마다, QoS 0).
+     * 폰은 아직 쓰지 않는다 (`demo/protocol.py` `battery_topic`과 같아야 함).
+     */
+    fun batteryTopic(carId: String) = "watchout/cars/$carId/battery"
+
     fun speaker(on: Boolean, volume: Int? = null): String =
         if (volume == null) """{"on":$on}""" else """{"on":$on,"volume":${volume.coerceIn(0, 100)}}"""
 

@@ -128,6 +128,7 @@ flowchart LR
 | 📡 폰 ↔ 로봇카 | Wi-Fi + MQTT (차 본체의 mosquitto), UDP 47474 방송으로 차 자동 찾기 |
 | 👁️ 비전 | 장애물: 뎁스 카메라 거리(#80). 사람 찾기: Hailo YOLOv8s(#84). 쓰러짐 판단: YOLOv8-pose 관절·상자로 판단하는 `car/fall_judge.py`(#46)를 만들었지만 차 노드에는 아직 연결 전. 집 찾기: ArUco 마커(OpenCV) |
 | 🔊 로봇카 소리 | 미리 만든 펫 소리 파일 + MAX98357A 앰프·스피커 (#68, [docs/car-voice.md](docs/car-voice.md)) |
+| 🙂 로봇카 얼굴 | OLED 128×64(SSD1306/SH1106/SSD1309) + luma.oled, 상태별 펫 눈 표정 ([docs/car-oled.md](docs/car-oled.md)) |
 | ☁️ 서버 | Firebase Authentication, Firestore(보호자·응급 알림·사진), Cloud Messaging(푸시, #77), Cloud Functions(푸시·초대 코드·펫 채팅·받아쓰기·영상 토큰), Storage(출동 영상, 7일 뒤 삭제)·Realtime Database(실시간 영상·보호자 조이스틱) (#200). 펫 채팅·받아쓰기는 OpenAI(#113 #118) |
 | 💬 문자 | 환자 폰이 `SmsManager`로 직접 보낸다 (팀 결정). 119는 항상 시뮬레이션 |
 | ✅ 검사 | GitHub Actions: Python(ruff, pytest, 차 컨테이너와 같은 3.10), Android(JUnit, Lint), 서버 함수(npm test), PlantUML 문법 |
@@ -202,6 +203,7 @@ pytest
 | `android/gesture`, `android/command` | 워치·폰이 같이 쓰는 제스처 인식·낙상 판단·메시지 규약, 음성 명령 해석 |
 | `car/` | 실제 로봇카 노드 (명령·낙상 확인·장애물 멈춤), Python + ROS2 |
 | `voice/` | 로봇카 소리 안내 (명령·상태 → 펫 소리, 스피커 보호) |
+| `oled/` | 로봇카 OLED 얼굴 (상태 → 펫 눈 표정·상태 글자, SPI OLED) |
 | `demo/` | PC 데모 로봇카와 메시지 규약(`protocol.py`) |
 | `firebase/` | Firestore 보안 규칙, 푸시 함수(`functions/`) |
 | `arm/` | 로봇팔 서비스(`arm_service.py`, MQTT `arm/cmd`), 팔 동작·손목 카메라 빛 찾기 |
