@@ -30,12 +30,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +62,7 @@ import com.watchout.mobile.car.PhoneBeacon
 import com.watchout.mobile.car.StopNotice
 import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.safety.SafetyPhrase
+import kotlin.math.roundToInt
 
 // ── 화면 ──
 
@@ -496,7 +499,7 @@ private fun LinkCard(
             }
             if (link.state == LinkState.CONNECTED && onOpenSpeaker != null) {
                 TextButton(onClick = onOpenSpeaker) {
-                    Text(if (speakerOn) "🔊 ${CarProtocol.speakerVolumeLabel(speakerVolume)}" else "🔇 꺼짐")
+                    Text(if (speakerOn) "🔊 $speakerVolume%" else "🔇 꺼짐")
                 }
             }
             if (link.state != LinkState.OFF && onDisconnect != null) TextButton(onClick = onDisconnect) { Text("끊기") }
@@ -514,12 +517,18 @@ private fun LinkCard(
 }
 
 /**
- * 🔊 로봇카 소리 창 (#254): 켜기·끄기 스위치 + 크기 4단계([CarProtocol.SPEAKER_VOLUMES]).
- * 누르는 즉시 로봇카에 보낸다(retained). 가장 큰 단계도 차가 스피커 보호 상한(0.8배)을 넘지 않게 자른다.
- * 꺼 둔 채 크기를 누르면 켠다.
+ * 🔊 로봇카 소리 창 (#254): 켜기·끄기 스위치 + 크기 막대(5~100%, 5%씩) + −/＋ 버튼.
+ * 막대는 끄는 동안 글자만 바꾸고 **손을 뗄 때 한 번** 로봇카에 보낸다(retained, 끄는 동안 메시지를 쏟지 않게).
+ * 100%도 차가 스피커 보호 상한(0.8배)을 넘지 않게 자른다. 꺼 둔 채 크기를 바꾸면 켠다.
  */
 @Composable
 private fun SpeakerDialog(on: Boolean, volume: Int, onSetOn: (Boolean) -> Unit, onSetVolume: (Int) -> Unit, onDismiss: () -> Unit) {
+    // 끄는 동안의 값. 로봇카에 보낸 값(volume)이 바뀌면 그 값으로 맞춘다
+    var dragging by remember(volume) { mutableFloatStateOf(volume.toFloat()) }
+    val shown = CarProtocol.speakerVolumeStep(dragging.roundToInt())
+    val min = CarProtocol.SPEAKER_VOLUME_MIN
+    val max = CarProtocol.SPEAKER_VOLUME_MAX
+    val step = CarProtocol.SPEAKER_VOLUME_STEP
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("🔊 로봇카 소리") },
@@ -529,17 +538,21 @@ private fun SpeakerDialog(on: Boolean, volume: Int, onSetOn: (Boolean) -> Unit, 
                     Text("펫 소리 내기", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = on, onCheckedChange = onSetOn)
                 }
-                Text("크기", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    CarProtocol.SPEAKER_VOLUMES.forEach { v ->
-                        val label = CarProtocol.speakerVolumeLabel(v)
-                        val pad = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                        if (on && v == volume) {
-                            Button(onClick = { onSetVolume(v) }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { onSetVolume(v) }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(label) }
-                        }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("크기", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(if (on) "$shown%" else "$shown% (꺼짐)", style = MaterialTheme.typography.titleMedium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { onSetVolume(shown - step) }, enabled = shown > min) { Text("−") }
+                    Slider(
+                        value = dragging,
+                        onValueChange = { dragging = it },
+                        onValueChangeFinished = { onSetVolume(shown) },
+                        valueRange = min.toFloat()..max.toFloat(),
+                        steps = (max - min) / step - 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onSetVolume(shown + step) }, enabled = shown < max) { Text("＋") }
                 }
                 Text("다음 소리부터 바뀌어요", style = MaterialTheme.typography.bodySmall)
             }

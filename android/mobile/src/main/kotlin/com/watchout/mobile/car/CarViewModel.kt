@@ -146,7 +146,7 @@ class ServiceCarSession(context: Context) : CarSession {
 
     override fun setSpeaker(on: Boolean, volume: Int): Boolean {
         val sent = CarConnectionService.setSpeaker(app, on, volume)
-        val what = if (on) "🔊 로봇카 소리 켬 · ${CarProtocol.speakerVolumeLabel(volume)}" else "🔇 로봇카 소리 끔"
+        val what = if (on) "🔊 로봇카 소리 켬 · $volume%" else "🔇 로봇카 소리 끔"
         CarHub.log(what + if (sent) "" else " (연결되면 보내요)")
         return sent
     }
@@ -205,7 +205,7 @@ data class CarUiState(
     val drive: DriveUiState = DriveUiState(),
     /** 로봇카 소리 안내가 켜져 있나 (🔊/🔇) */
     val speakerOn: Boolean = true,
-    /** 로봇카 소리 크기 (%, [CarProtocol.SPEAKER_VOLUMES], #254) */
+    /** 로봇카 소리 크기 (%, 5~100, #254) */
     val speakerVolume: Int = CarProtocol.SPEAKER_VOLUME_DEFAULT,
     /** 로봇카가 하던 일을 멈춘 까닭 + 🔁 다시 하기 카드 (#269). 없으면 null */
     val stopNotice: StopNotice? = null,
@@ -410,11 +410,12 @@ class CarViewModel(
     }
 
     /**
-     * 소리 창의 크기 단계 (#254). 꺼 둔 채 크기를 고르면 켠다: 크기를 고른 사람은 소리를 듣고 싶은 것이다.
-     * 단계 밖 값은 가장 가까운 단계로 맞춘다.
+     * 소리 창의 크기 막대 (#254). 막대에서 손을 뗄 때 한 번 부른다(끄는 동안 메시지를 쏟아 내지 않게).
+     * 꺼 둔 채 크기를 고르면 켠다: 크기를 고른 사람은 소리를 듣고 싶은 것이다.
+     * 5% 단위, 5~100으로 맞춘다 ([CarProtocol.speakerVolumeStep]).
      */
     fun setSpeakerVolume(volume: Int) {
-        val v = CarProtocol.SPEAKER_VOLUMES.minBy { kotlin.math.abs(it - volume) }
+        val v = CarProtocol.speakerVolumeStep(volume)
         session.setSpeaker(true, v)
         _state.update { it.copy(speakerOn = true, speakerVolume = v) }
     }

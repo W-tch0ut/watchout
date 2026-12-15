@@ -139,16 +139,20 @@ object CarProtocol {
     fun speaker(on: Boolean, volume: Int? = null): String =
         if (volume == null) """{"on":$on}""" else """{"on":$on,"volume":${volume.coerceIn(0, 100)}}"""
 
-    /** 앱 소리 크기 단계 (%, #254). 75% = 0.6배로 예전 차 기본값과 같아 처음 값으로 쓴다 */
-    val SPEAKER_VOLUMES = listOf(25, 50, 75, 100)
+    /**
+     * 앱 소리 크기 (%, #254): 폰 소리 창 막대로 [SPEAKER_VOLUME_MIN]~[SPEAKER_VOLUME_MAX]를 [SPEAKER_VOLUME_STEP]씩.
+     * 75% = 0.6배로 예전 차 기본값과 같아 처음 값으로 쓴다. 0%는 "켜져 있는데 안 들림"이 돼 헷갈리므로
+     * 앱에서는 고르지 않는다(끄려면 스위치). 차는 0~100 어느 값이든 받는다.
+     */
     const val SPEAKER_VOLUME_DEFAULT = 75
+    const val SPEAKER_VOLUME_MIN = 5
+    const val SPEAKER_VOLUME_MAX = 100
+    const val SPEAKER_VOLUME_STEP = 5
 
-    /** 소리 크기 단계 이름 (버튼 글자) */
-    fun speakerVolumeLabel(volume: Int): String = when {
-        volume <= 25 -> "작게"
-        volume <= 50 -> "보통"
-        volume <= 75 -> "크게"
-        else -> "최대"
+    /** 아무 값 → 앱이 쓰는 칸(5% 단위, 5~100)으로 맞춘다 */
+    fun speakerVolumeStep(volume: Int): Int {
+        val stepped = Math.round(volume / SPEAKER_VOLUME_STEP.toDouble()).toInt() * SPEAKER_VOLUME_STEP
+        return stepped.coerceIn(SPEAKER_VOLUME_MIN, SPEAKER_VOLUME_MAX)
     }
 
     /** 차 → 팔 명령 토픽. 폰은 🛑 강제 정지 때만 팔에 직접 멈춤을 보낸다 (차 노드가 멈춰 있어도 팔은 서게) */

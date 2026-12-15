@@ -241,8 +241,12 @@ class CarProtocolTest {
         assertEquals("""{"on":true,"volume":75}""", CarProtocol.speaker(true, 75))
         assertEquals("""{"on":false,"volume":100}""", CarProtocol.speaker(false, 250))
         assertEquals("""{"on":true,"volume":0}""", CarProtocol.speaker(true, -5))
-        assertEquals(CarProtocol.SPEAKER_VOLUME_DEFAULT, CarProtocol.SPEAKER_VOLUMES[2])
-        assertEquals(listOf("작게", "보통", "크게", "최대"), CarProtocol.SPEAKER_VOLUMES.map(CarProtocol::speakerVolumeLabel))
+        // 앱 막대 칸: 5% 단위, 5~100 (0%는 고르지 않음, 끄기는 스위치)
+        assertEquals(75, CarProtocol.speakerVolumeStep(CarProtocol.SPEAKER_VOLUME_DEFAULT))
+        assertEquals(65, CarProtocol.speakerVolumeStep(63))
+        assertEquals(60, CarProtocol.speakerVolumeStep(62))
+        assertEquals(5, CarProtocol.speakerVolumeStep(0))
+        assertEquals(100, CarProtocol.speakerVolumeStep(250))
     }
 
     @Test

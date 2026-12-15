@@ -494,12 +494,15 @@ class CarViewModelTest {
     }
 
     @Test
-    fun `단계 밖 소리 크기는 가까운 단계로 맞춘다`() {
+    fun `소리 크기는 5퍼센트 단위로 5에서 100까지 맞춘다`() {
         session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
-        vm.setSpeakerVolume(90)
+        vm.setSpeakerVolume(63)
+        assertEquals(65, vm.state.value.speakerVolume)
+        vm.setSpeakerVolume(140)
         assertEquals(100, vm.state.value.speakerVolume)
         vm.setSpeakerVolume(-10)
-        assertEquals(25, vm.state.value.speakerVolume)
+        assertEquals(5, vm.state.value.speakerVolume)
+        assertEquals(listOf(65, 100, 5), session.volumeSent)
     }
 
     @Test

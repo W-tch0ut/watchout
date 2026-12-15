@@ -15,7 +15,7 @@ object SpeakerPrefs {
         prefs(context).edit().putBoolean(carId, on).apply()
     }
 
-    /** 소리 크기 (%, [CarProtocol.SPEAKER_VOLUMES]). 켜기·끄기와 다른 칸에 둔다: 차 id 뒤에 붙인 키 */
+    /** 소리 크기 (%, 5~100). 켜기·끄기와 다른 칸에 둔다: 차 id 뒤에 붙인 키 */
     fun volume(context: Context, carId: String): Int =
         prefs(context).getInt(volumeKey(carId), CarProtocol.SPEAKER_VOLUME_DEFAULT).coerceIn(0, 100)
 
