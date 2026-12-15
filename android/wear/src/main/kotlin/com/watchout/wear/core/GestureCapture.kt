@@ -4,6 +4,7 @@ package com.watchout.wear.core
 
 import android.content.Context
 import com.watchout.gesture.DtwMatcher
+import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.RecentSamples
 import com.watchout.gesture.SensorSample
 import com.watchout.wear.HandPref
@@ -21,8 +22,8 @@ class GestureCapture(private val context: Context) {
 
     /** 녹화 한 번의 결과 */
     sealed interface Result {
-        /** 동작을 찾아 모양으로 만들었다 */
-        class Shape(val shape: FloatArray) : Result
+        /** 동작을 찾아 모양으로 만들었다. [meta]는 시작 자세·길이 (#291, 중력을 모르면 null) */
+        class Shape(val shape: FloatArray, val meta: MotionMeta?) : Result
 
         /** 동작이 안 잡혔다. [why]는 측정/기준 숫자 (예: "회전 0.9/1.5 · 가속 1.2/3.0 · 광 900/2400") */
         class NoSegment(val why: String) : Result
@@ -55,7 +56,7 @@ class GestureCapture(private val context: Context) {
         val segment = withContext(Dispatchers.Default) {
             DtwMatcher.extractSegment(samples.toList(), HandPref.get(context), warmup)
         }
-        if (segment != null) return Result.Shape(DtwMatcher.shape(segment))
+        if (segment != null) return Result.Shape(DtwMatcher.shape(segment), MotionMeta.of(segment))
         val why = withContext(Dispatchers.Default) { DtwMatcher.whyNoSegment(samples.toList(), HandPref.get(context), warmup) }
         return Result.NoSegment(why)
     }

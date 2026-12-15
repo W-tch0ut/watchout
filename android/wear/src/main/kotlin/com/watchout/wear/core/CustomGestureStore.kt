@@ -5,6 +5,7 @@ package com.watchout.wear.core
 import android.content.Context
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CustomGesture
+import com.watchout.gesture.MotionMeta
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -65,9 +66,21 @@ class CustomGestureStore(context: Context) {
                         FloatArray(a.length()) { a.getDouble(it).toFloat() }
                     },
                     threshold = o.getDouble("threshold").toFloat(),
+                    metas = parseMetas(o.optJSONArray("metas")),
                 )
             }
         }.getOrNull()
+    }
+
+    /** 시연마다 시작 자세·길이 (#291). 없거나 모양이 이상하면 빈 목록(확인을 건너뜀) */
+    private fun parseMetas(a: JSONArray?): List<MotionMeta> {
+        if (a == null) return emptyList()
+        return runCatching {
+            (0 until a.length()).map { k ->
+                val m = a.getJSONArray(k)
+                MotionMeta(m.getDouble(0).toFloat(), m.getDouble(1).toFloat(), m.getDouble(2).toFloat(), m.getLong(3))
+            }
+        }.getOrDefault(emptyList())
     }
 
     /** @param digits 소수점 자리수 (null이면 그대로) */
@@ -85,7 +98,20 @@ class CustomGestureStore(context: Context) {
                     .put(
                         "templates",
                         JSONArray().apply { g.templates.forEach { t -> put(JSONArray().apply { t.forEach { put(num(it)) } }) } },
-                    ),
+                    )
+                    .apply {
+                        // 시연마다 [아래 x, y, z, 길이 ms] (#291). 예전 제스처는 없음
+                        if (g.hasMeta) {
+                            put(
+                                "metas",
+                                JSONArray().apply {
+                                    g.metas.forEach { m ->
+                                        put(JSONArray().put(num(m.downX)).put(num(m.downY)).put(num(m.downZ)).put(m.durationMs))
+                                    }
+                                },
+                            )
+                        }
+                    },
             )
         }
         return arr.toString()

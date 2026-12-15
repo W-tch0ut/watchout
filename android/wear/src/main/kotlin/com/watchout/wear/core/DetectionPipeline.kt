@@ -16,6 +16,7 @@ import android.util.Log
 import android.view.Display
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
+import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.FallDetector
 import com.watchout.gesture.FallModelDetector
 import com.watchout.gesture.GestureGate
@@ -336,6 +337,7 @@ class DetectionPipeline(
             Log.i("WatchOutGate", "문지기 %.2f %s".format(r.score, if (r.pass) "통과" else "막을 것"))
         }
         val shape = DtwMatcher.shape(frames)
+        val meta = MotionMeta.of(frames) // 시작 자세·길이 (#291)
         // 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서 기준을 넓힌다 (#141)
         val slack = if (settings.gestureScreenOnly) DtwMatcher.SCREEN_ON_SLACK else 1f
         // 개발자 모드: 동작마다 가장 가까운 제스처와 거리/기준을 기록해서 기준을 맞출 수 있게 한다
@@ -343,12 +345,12 @@ class DetectionPipeline(
         if (settings.devMode) {
             // 맥박: 가만히 있을 때 0.2초 사이 광센서가 바뀌는 평균 크기(원시 값). 워치마다 광센서 배율을 맞추려고 같이 남긴다
             val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f 맥박 %.0f".format(DtwMatcher.peakPpg(shape), segmenter.ppgPulse)
-            DtwMatcher.explain(shape, gestures, slack)?.let {
+            DtwMatcher.explain(shape, gestures, slack, meta)?.let {
                 Log.i("WatchOutGesture", "$it $ppg")
                 postMain { WatchState.log("· $it $ppg") }
             }
         }
-        val hit = DtwMatcher.match(shape, gestures, slack) ?: return
+        val hit = DtwMatcher.match(shape, gestures, slack, meta) ?: return
         lastHitMs = s.timestampMs
         postMain { listener.onGesture(hit.gesture) }
     }
