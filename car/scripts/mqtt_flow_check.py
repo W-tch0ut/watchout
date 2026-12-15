@@ -61,6 +61,8 @@ class _Msg:  # 쓰지 않는 메시지 자리 채우기
 
 class _Pub:
     def publish(self, msg: Twist) -> None:
+        if not hasattr(msg, "linear"):  # 바퀴 속도가 아닌 메시지(집에 있는지 Bool 등)는 건너뜀
+            return
         with WHEELS_LOCK:
             WHEELS.append((time.monotonic(), (msg.linear.x, msg.linear.y, msg.angular.z)))
 
@@ -110,7 +112,14 @@ def install_fake_ros() -> None:
 
     mod("rclpy", init=lambda **_: None, shutdown=lambda: None, ok=lambda: True)
     mod("rclpy.node", Node=Node)
-    mod("rclpy.qos", qos_profile_sensor_data=None)
+    mod(
+        "rclpy.qos",
+        qos_profile_sensor_data=None,
+        QoSProfile=lambda **_: None,
+        DurabilityPolicy=types.SimpleNamespace(TRANSIENT_LOCAL=1),
+    )
+    mod("std_msgs")
+    mod("std_msgs.msg", Bool=lambda **k: types.SimpleNamespace(**k))
     mod("rclpy.signals", SignalHandlerOptions=types.SimpleNamespace(NO=0))
     mod("geometry_msgs")
     mod("geometry_msgs.msg", Twist=Twist)
@@ -650,6 +659,7 @@ def main() -> int:
             "--imu-yaw-sign", "0",
             "--home-start", "docked",
             "--approach-s", str(APPROACH_S),
+            "--no-owner-call",  # 이리 와 빛 찾기(#208)는 팔·손목 카메라가 필요해 이 시험 범위 밖
         ]
     )  # fmt: skip
     node = carnode.WatchOutCarNode(args)

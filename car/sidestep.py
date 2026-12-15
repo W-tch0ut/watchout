@@ -6,7 +6,8 @@ ROS 규칙대로 옆 속도 +는 왼쪽이다.
 흐름
 1. begin(): 왼쪽·오른쪽 중 더 비어 보이는 쪽을 고른다. 양쪽 다 막혔으면 시작하지 않는다.
 2. update(): 그쪽으로 일정한 속도로 간다. 간 거리는 속도 x 시간으로 어림한다.
-   - 가는 쪽이 가까이 막히면 → 포기 (blocked)
+   - 가는 쪽이 가까이 막히면 → 앞도 막혔으면 포기 (blocked), 앞이 뚫렸으면 거기서 끝
+     (2026-12-09 실물: 물건을 비켜 앞이 뚫렸는데 옆에 다른 것이 보여 포기하고 섰다)
    - 앞이 뚫리면 → 차 폭 여유만큼 조금 더 간 뒤 끝
    - 최대 거리를 가도 앞이 안 뚫리면 → 포기 (blocked)
 
@@ -24,8 +25,9 @@ from car.obstacle_sensor import ObstacleReading
 MAX_ALLOWED_SIDE_SPEED_MPS = 0.15
 # 2026-11-30 바닥 시험(#97)에서 0.15m/s로 성공
 DEFAULT_SIDE_SPEED_MPS = 0.15
-# 차 바로 옆은 카메라가 못 보므로 한 번에 이만큼만 비킨다.
-DEFAULT_MAX_SHIFT_M = 0.30
+# 차 바로 옆은 카메라가 못 보므로 한 번에 이만큼만 비킨다. 폭 약 45cm 물건이 길 가운데 있으면
+# 물건 반 폭 + 길 반 폭(0.20m) + 여유는 가야 한다. 0.30m에서 포기해 물건 앞에 섰음 (2026-12-09 실물)
+DEFAULT_MAX_SHIFT_M = 0.50
 # 앞이 뚫린 뒤 더 비키는 거리.
 # 카메라 "가운데 길"(폭 30cm) 밖으로 나간 직후는 차 모서리가 걸릴 수 있다.
 DEFAULT_EXTRA_SHIFT_M = 0.10
@@ -109,6 +111,7 @@ class Sidestep:
         self._started_at = 0.0
         self._cleared_at_m: float | None = None
         self._blocked = False
+        self._paused_at: float | None = None
 
     @property
     def active(self) -> bool:
@@ -139,19 +142,29 @@ class Sidestep:
         self._side = side
         self._started_at = now
         self._cleared_at_m = None
+        self._paused_at = None
         return side is not None
 
     def cancel(self) -> None:
         self._side = None
+
+    def pause(self, now: float) -> None:
+        """차가 서 있다 (거리 정보가 끊김 등). 다음 update()까지의 시간은 간 거리에 넣지 않는다."""
+        if self._side is not None and self._paused_at is None:
+            self._paused_at = now
 
     def update(self, reading: ObstacleReading, now: float) -> float | None:
         """옆 속도(m/s)를 준다. 끝났거나 포기했으면 None (포기는 blocked로 구분)."""
         if self._side is None:
             return None
         cfg = self._cfg
+        if self._paused_at is not None:
+            self._started_at += now - self._paused_at
+            self._paused_at = None
         shifted = cfg.side_speed_mps * (now - self._started_at)
         if not is_side_clear(reading, self._side, cfg.side_clear_m):
-            return self._finish(blocked=True)
+            # 더 못 비킨다. 앞이 이미 뚫렸으면 여유를 덜 가졌어도 비키기는 끝난 것이다
+            return self._finish(blocked=self.is_path_blocked(reading))
         if self.is_path_blocked(reading):
             self._cleared_at_m = None
             if shifted >= cfg.max_shift_m - DISTANCE_EPS_M:

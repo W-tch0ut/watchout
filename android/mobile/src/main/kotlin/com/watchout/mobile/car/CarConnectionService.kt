@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
@@ -31,7 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
 /**
@@ -47,6 +48,11 @@ import kotlinx.coroutines.launch
  *   로그아웃해도 끄지 않는다: 로봇카 연결은 계정이 아니라 폰에 딸린 것이고, 로그인하지 않아도 로봇카는 확인하러 간다.
  * - 연결 문제는 따로 알리지 않는다 (#164). 예전(#138) "연결하지 못했어요" 알림은 앱을 꺼 둬도 자꾸 떠서 없앴다.
  *   연결 상태는 앱의 로봇카 탭에서 보고, 끊기면 [CarLink]가 스스로 다시 붙는다.
+ * - **로봇카가 일하는 동안만 폰을 깨워 둔다 (#260, [BusyWakeHold]).** 화면이 꺼진 폰이 잠들면 1초 확인 편지가 멈추고,
+ *   차는 3초 뒤 "폰과 끊김"으로 하던 일을 멈춘다. 차가 움직이는 동안(status가 한가하지 않음)과 명령을 보낸 직후만
+ *   부분 wakelock을 쥐고, 한가해지거나 끊기면 놓는다. 쥐는 시간에 상한이 있다.
+ * - 워치에는 연결 상태가 **정말 바뀌었을 때만** 알린다 (#260, [CarLinkState.changedForWatch]). 차가 꺼진 밤에
+ *   다시 연결을 시도할 때마다 급한 Data Layer 동기화로 폰·워치를 깨우지 않게.
  * - 상시 알림은 안드로이드 규칙(포그라운드 서비스)이라 없앨 수 없다. 대신 글자를 고정하고 조용히 둔다 (#164).
  *   앱을 꺼도 이 서비스가 도는 이유: 워치의 낙상 의심을 폰이 받아 로봇카로 넘겨야 하기 때문이다.
  *
@@ -75,6 +81,14 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     /** 낙상 의심·결과의 길잡이 (보러 오기 기다림 포함, #141·#216). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
     private val router: FallRouter get() = container.fallRouter
+
+    /** 로봇카가 일하는 동안 CPU를 깨워 둔다 (#260). 확인 편지가 멈춰 차가 스스로 서지 않게 */
+    private val busyHold: BusyWakeHold by lazy {
+        val lock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchOut:carBusy")
+            .apply { setReferenceCounted(false) }
+        BusyWakeHold(acquire = { ms -> lock.acquire(ms) }, release = { if (lock.isHeld) lock.release() })
+    }
 
     // ── 서비스 시작·끝 ──
 
@@ -116,7 +130,8 @@ class CarConnectionService : Service(), CarLink.Listener {
             car = info
             CarHub.resetCarStatus()
             setState(LinkState.CONNECTING, "연결 중…")
-            link = CarLink(info, this, loginStore.get(info.id)).also { it.connect() }
+            // 오래 못 붙으면 같은 차를 방송으로 다시 찾는다 (공유기를 다시 켜 IP가 바뀐 때, #260)
+            link = CarLink(info, this, loginStore.get(info.id), finder = WifiCarFinder(this)).also { it.connect() }
         }
         // 안드로이드가 메모리 때문에 죽여도 다시 살린다 (intent는 null로 온다 → 마지막 차)
         return START_STICKY
@@ -144,6 +159,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         link?.close()
         link = null
         car = null
+        busyHold.drop()
         router.onCarGone()
         CarHub.link.value = CarLinkState()
         WatchBridge.publishStatus(this, CarHub.link.value)
@@ -156,6 +172,8 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onConnected() {
         carOnline = null // 차가 붙여 둔 online(retained)이 곧 다시 온다
+        // 끊긴 동안의 로봇카 상태는 모른다 → 지난 "moving"으로 보러 오기를 2분 기다리다 버리지 않게 (#260)
+        router.onCarGone()
         setState(LinkState.CONNECTED, "연결됨")
         CarHub.log("🔗 ${car?.name} 연결")
         // 앱의 🔊/🔇 설정을 다시 붙인다 (차·브로커를 다시 켜서 지난 값이 없어졌을 수 있다)
@@ -165,6 +183,8 @@ class CarConnectionService : Service(), CarLink.Listener {
     override fun onDisconnected(reason: String) {
         // 잘 되다가 끊겼을 때만 기록에 남긴다 (다시 연결 시도마다 쌓이지 않게)
         if (CarHub.link.value.state == LinkState.CONNECTED) CarHub.log("⚠ ${car?.name} $reason")
+        router.onCarGone() // 다시 붙어 status가 올 때까지 상태를 모른다 (#260)
+        busyHold.drop() // 확인 편지가 어차피 안 가니 깨워 둘 까닭이 없다. 차는 스스로 선다
         setState(LinkState.ERROR, reason)
     }
 
@@ -192,6 +212,13 @@ class CarConnectionService : Service(), CarLink.Listener {
         setState(LinkState.ERROR, message, loginPrompt = prompt)
     }
 
+    override fun onCarMoved(car: CarInfo) {
+        // 공유기를 다시 켜 차 IP가 바뀌었다: 다음에 서비스가 다시 살아나도 새 주소로 붙게 기억을 바꾼다 (#260)
+        this.car = car
+        container.lastCarStore.save(car)
+        CarHub.log("🔎 ${car.name} 주소가 바뀌어 새 주소로 다시 붙어요")
+    }
+
     override fun onSendFailed(reason: String) {
         CarHub.log("⚠ 로봇카로 보내지 못했어요 ($reason)")
     }
@@ -201,6 +228,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
+        busyHold.onCarState(status.state) // 일하는 동안만 폰을 깨워 둔다 (#260)
         // 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141)
         router.onCarState(status.state) { send(CarProtocol::fallTopic, it) }?.let(CarHub::log)
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
@@ -210,15 +238,17 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
-        scope.launch {
+        val app = applicationContext
+        // 서비스 범위가 아니라 앱 범위에서 돌린다 (#257): 문자를 보내는 도중 서비스가 꺼져도 취소되지 않게
+        replyScope.launch {
             // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다). 문구는 FallRouter가 정한다 (#216)
             val route = router.onResult(result)
             CarHub.log(route.log)
             // 확정 + 알림 저장이면 차가 출동 영상을 올릴 토큰을 넘긴다 (#200). 실패해도 알림 흐름은 그대로
             route.outcome?.let { o -> launch { container.carVideoAuth.onFallOutcome(o, result.ts) { send(CarProtocol::videoAuthTopic, it) } } }
-            route.alert?.let { FallNotifier.show(this@CarConnectionService, it) }
+            route.alert?.let { FallNotifier.show(app, it) }
             // 사진은 워치로 보내지 않는다
-            route.watchReply?.let { WatchBridge.send(this@CarConnectionService, WatchLink.MSG_FALL_RESULT, it) }
+            route.watchReply?.let { WatchBridge.send(app, WatchLink.MSG_FALL_RESULT, it) }
         }
     }
 
@@ -227,11 +257,23 @@ class CarConnectionService : Service(), CarLink.Listener {
     /**
      * 워치·채팅에서 온 메시지를 로봇카로 보낸다. 연결돼 있지 않으면 false.
      * 화면 상태만 보지 않고 MQTT 연결도 확인한다 → 조용히 버리면서 "보냈어요"라고 하지 않는다 (#126)
+     *
+     * **멈춤은 예외 (#260).** "로봇카 응답 없음"·"프로그램 꺼짐"이어도 MQTT가 실제로 붙어 있으면 `stop`은 보내 본다
+     * (응답 없음은 15초 동안 못 들었다는 뜻이지 꼭 끊겼다는 뜻이 아니다). 닿았는지 모르므로 결과는 그대로 false로 알린다.
      */
     private fun send(topicOf: (String) -> String, json: String): Boolean {
         val c = car ?: return false
-        if (CarHub.link.value.state != LinkState.CONNECTED) return false
-        return link?.send(topicOf(c.id), json) ?: false
+        val topic = topicOf(c.id)
+        if (CarHub.link.value.state != LinkState.CONNECTED) {
+            if (topic == CarProtocol.cmdTopic(c.id) && CarLink.isStop(json) && link?.send(topic, json) == true) {
+                CarHub.log("✋ 로봇카 응답이 없어도 멈춤은 보내 봤어요")
+            }
+            return false
+        }
+        val sent = link?.send(topic, json) ?: false
+        // 명령을 보낸 직후 차의 "moving"이 오기 전까지도 깨워 둔다 (#260). 멈춤은 차가 곧 서니 쥐지 않는다
+        if (sent && !CarLink.isStop(json)) busyHold.onCommandSent()
+        return sent
     }
 
     // ── "보러 오기" 기다리기 (#141) ──
@@ -253,8 +295,10 @@ class CarConnectionService : Service(), CarLink.Listener {
         carState: String? = null,
         loginPrompt: LoginPrompt? = null,
     ) {
-        CarHub.link.update { CarLinkState(state, car, message, carState, loginPrompt) }
-        WatchBridge.publishStatus(this, CarHub.link.value)
+        val after = CarLinkState(state, car, message, carState, loginPrompt)
+        val before = CarHub.link.getAndUpdate { after }
+        // 워치에는 정말 바뀌었을 때만 (#260): 다시 연결 시도마다 같은 "끊김"을 급하게 보내 폰·워치를 깨우지 않게
+        if (after.changedForWatch(before)) WatchBridge.publishStatus(this, after)
         // 상시 알림은 고쳐 쓰지 않는다 (#164): 다시 연결을 시도할 때마다 바뀌어 시끄러웠다. 상태는 앱 화면에서 본다
     }
 
@@ -316,7 +360,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         }
 
         /**
-         * 기억해 둔 마지막 로봇카에 다시 붙는다 (#216: 부팅, 서비스 없이 온 워치 낙상).
+         * 기억해 둔 마지막 로봇카에 다시 붙는다 (#216: 부팅, 서비스 없이 온 워치 낙상, #260: 앱을 열 때 MainActivity.onStart).
          * 기억한 차가 없거나 안드로이드가 뒤에서 켜기를 막으면 false (앱을 열면 다시 된다).
          */
         fun resume(context: Context): Boolean {

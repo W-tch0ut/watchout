@@ -23,8 +23,20 @@ def test_arm_topics_and_stop():
 
 
 def test_arm_camera_turns_the_wrist_camera_on_and_off():
-    assert json.loads(protocol.arm_camera(True)) == {"cmd": "camera", "on": True, "source": "car"}
-    assert json.loads(protocol.arm_camera(False))["on"] is False
+    assert json.loads(protocol.arm_camera(True)) == {
+        "cmd": "camera",
+        "on": True,
+        "source": "car",
+        "exposure": "auto",
+    }
+    assert json.loads(protocol.arm_camera(False)) == {"cmd": "camera", "on": False, "source": "car"}
+
+
+def test_arm_camera_can_fix_exposure_for_beacon_search():
+    msg = json.loads(protocol.arm_camera(True, protocol.ARM_BEACON_EXPOSURE))
+    assert msg == {"cmd": "camera", "on": True, "source": "car", "exposure": 50}
+    # 없으면 자동 밝기를 적어 보낸다 (팔 서비스는 노출 없는 켜기에 지금 노출을 유지하므로)
+    assert json.loads(protocol.arm_camera(True))["exposure"] == "auto"
 
 
 # ── 명령 읽기·설명 ──────────────────────────────────────
@@ -85,6 +97,18 @@ def test_object_approach_is_described_as_going_to_the_object():
     args = {"target": "object", "x_cm": 100, "y_cm": -11}
     assert protocol.describe("approach", args) == "물건 앞으로 갑니다"
     assert protocol.describe("approach", {"target": "user"}) == "사용자 쪽으로 다가갑니다"
+
+
+def test_null_or_non_text_tags_are_read_as_empty_not_none_text():
+    # str(None)이면 "None"이 되어 진짜 출처처럼 보인다 → 글자가 아니면 기본값 ""
+    cmd = protocol.parse_command('{"cmd":"stop","source":null,"ts":null}')
+    assert cmd.cmd == "stop"
+    assert cmd.source == ""
+    assert protocol.parse_command('{"cmd":"stop","source":5}').source == ""
+    fall = protocol.parse_fall('{"event":"fall_suspected","source":null}')
+    assert fall.source == ""
+    status = protocol.parse_arm_status('{"state":"done","result":null}')
+    assert status.result == ""
 
 
 def test_bad_messages_are_ignored():
@@ -416,3 +440,64 @@ def test_ping_interval():
     assert protocol.parse_ping_every_s('{"ts":1,"every_ms":1000}') == 1.0
     for old in ('{"ts":1}', '{"every_ms":0}', '{"every_ms":"x"}', '{"every_ms":true}', "nope"):
         assert protocol.parse_ping_every_s(old) is None
+
+
+def test_unjudged_fall_result_says_checked_false_and_is_never_confirmed():
+    """카메라로 판단하지 못함(#257): checked:false, 확정일 수 없고 사진·움직임도 넣지 않는다"""
+    event = protocol.FallEvent(ts=1796000000000, impact_g=3.1, source="sensor")
+    data = json.loads(
+        protocol.fall_result(
+            True, "모름", event=event, moving=False, photo_jpeg=b"\x01", checked=False
+        )
+    )
+    assert data["checked"] is False
+    assert data["confirmed"] is False
+    assert "moving" not in data and "photo_b64" not in data
+    assert data["ts"] == 1796000000000
+    # 판단했으면 checked를 넣지 않는다 (옛 폰과 같은 모양)
+    assert "checked" not in json.loads(protocol.fall_result(False, "아님", event=event))
+
+
+def test_status_with_stop_reason_and_retry():
+    """#269: 멈춘 까닭·다시 할 수 있나. 넣지 않으면 옛 모양 그대로."""
+    assert json.loads(protocol.status("idle", "대기 중")) == {"state": "idle", "msg": "대기 중"}
+    data = json.loads(protocol.status("stopped", "막힘", reason="obstacle", retry=True))
+    assert data == {"state": "stopped", "msg": "막힘", "reason": "obstacle", "retry": True}
+    assert "obstacle" in protocol.STOP_REASONS
+    # 팔 답 reason과 같은 이름, 팔이 못 잡음 (팔 담당 의견)
+    assert {"stop_unconfirmed", "grab_failed"} <= set(protocol.STOP_REASONS)
+    assert "arm_unconfirmed" not in protocol.STOP_REASONS
+    assert protocol.NO_RETRY_REASONS <= set(protocol.STOP_REASONS)
+
+
+def test_retry_command_round_trip():
+    cmd = protocol.parse_command(protocol.retry(source="button", ts=5))
+    assert cmd is not None and cmd.cmd == protocol.RETRY_CMD and cmd.ts == 5
+    assert cmd.description == "멈춘 일을 다시 합니다"
+
+
+def test_finite_float_rejects_huge_and_non_numbers():
+    """JSON 정수는 자릿수 제한이 없다: float()·isfinite()가 OverflowError를 냈다 (#262)"""
+    huge = 10**400
+    assert protocol.finite_float(huge) is None
+    assert protocol.finite_float(-huge) is None
+    assert protocol.finite_float(float("nan")) is None
+    assert protocol.finite_float(True) is None
+    assert protocol.finite_float("1") is None
+    assert protocol.finite_float(3) == 3.0
+    assert protocol.finite_float(-0.5) == -0.5
+
+
+def test_huge_numbers_in_messages_do_not_raise():
+    big = "1" + "0" * 400
+    event = protocol.parse_fall('{"event":"fall_suspected","ts":1,"impact_g":' + big + "}")
+    assert event is not None and event.impact_g == 0.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":' + big + "}") is None
+
+
+def test_too_long_ping_interval_is_treated_like_an_old_phone():
+    """간격을 아주 길게 믿으면 차의 연결 끊김 멈춤이 사실상 꺼진다 (#262)"""
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":5000}') == 5.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10000}') == 10.0
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10001}') is None
+    assert protocol.parse_ping_every_s('{"ts":1,"every_ms":3600000}') is None

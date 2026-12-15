@@ -57,6 +57,10 @@ DEFAULT_POSITION_TOLERANCE_M = 0.05
 DEFAULT_LATERAL_TOLERANCE_M = 0.04
 DEFAULT_MAX_ALIGN_ROUNDS = 3
 DEFAULT_FORWARD_TOLERANCE_M = 0.01
+# 주차 자리에서 이만큼 안으로만 움직였으면 아직 집에 있다고 본다. 바퀴 확인처럼 살짝 돌았다 돌아와도
+# 몇 도씩 남는데, 조금만 움직여도 집이 아니라고 보면 이리 와가 뒤(벽)까지 둘러봤다 (2026-12-09 실물)
+DOCKED_POSITION_TOLERANCE_M = 0.05
+DOCKED_HEADING_TOLERANCE_RAD = math.radians(15)  # 바퀴 확인은 10° 남짓 돎
 DEFAULT_SETTLE_S = 0.5
 # 흔들림이 멎은 뒤 이만큼 서서 마커 값을 모아 평균 낸 위치로 판단한다
 # (한 장만 보면 각도가 몇 도씩 흔들려 좌우가 몇 cm씩 틀린다)
@@ -301,7 +305,6 @@ class HomeTracker:
             return
         turn = angular_radps if yaw_rate is None else yaw_rate
         if linear_mps or side_mps or angular_radps:
-            self._docked = False
             self._still_fixes = 0
         mid = self._pose.theta + turn * dt / 2
         c, s = math.cos(mid), math.sin(mid)
@@ -309,6 +312,16 @@ class HomeTracker:
             x=self._pose.x + (linear_mps * c - side_mps * s) * dt,
             y=self._pose.y + (linear_mps * s + side_mps * c) * dt,
             theta=wrap_angle(self._pose.theta + turn * dt),
+        )
+        # 한 번 벗어나면 돌아와도 집으로 보지 않는다 (쌓인 오차를 모름).
+        # 다시 집은 주차(set_docked)로만
+        if self._docked and not self._near_dock():
+            self._docked = False
+
+    def _near_dock(self) -> bool:
+        return (
+            math.hypot(self._pose.x, self._pose.y) <= DOCKED_POSITION_TOLERANCE_M
+            and abs(self._pose.theta) <= DOCKED_HEADING_TOLERANCE_RAD
         )
 
     def set_docked(self) -> None:

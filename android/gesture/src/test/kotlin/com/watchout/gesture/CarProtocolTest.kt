@@ -4,6 +4,7 @@ package com.watchout.gesture
 import com.watchout.command.GrabTarget
 import com.watchout.command.RobotCommand
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -148,6 +149,12 @@ class CarProtocolTest {
         assertEquals(CarStatus("moving", "가는 중"), CarProtocol.parseStatus("""{"state":"moving","msg":"가는 중"}"""))
         assertEquals(FallResult(true, "알림 보냄"), CarProtocol.parseFallResult("""{"confirmed":true,"msg":"알림 보냄"}"""))
         assertNull(CarProtocol.parseFallResult("""{"msg":"확인 결과 없음"}"""))
+        // 판단하지 못함 (#257): 없으면 판단한 것, false면 confirmed가 true로 와도 확정이 아니다
+        assertEquals(true, CarProtocol.parseFallResult("""{"confirmed":false,"msg":"아님"}""")!!.checked)
+        val unjudged = CarProtocol.parseFallResult("""{"confirmed":true,"checked":false,"msg":"모름"}""")!!
+        assertEquals(false, unjudged.checked)
+        assertEquals(false, unjudged.confirmed)
+        assertEquals(true, CarProtocol.parseFallResult("""{"confirmed":false,"checked":null,"msg":"x"}""")!!.checked)
     }
 
     @Test
@@ -266,4 +273,44 @@ class CarProtocolTest {
         assertEquals("p1", m["patient"])
         assertEquals(1_796_000_000_000L, m["ts"])
     }
+
+    // ── 멈춘 까닭·다시 하기 (#269) ──
+
+    @Test
+    fun `status의 까닭과 retry를 읽고 없거나 이상하면 없는 것으로 본다`() {
+        assertEquals(
+            CarStatus("stopped", "막힘", reason = "obstacle", retry = true),
+            CarProtocol.parseStatus("""{"state":"stopped","msg":"막힘","reason":"obstacle","retry":true}"""),
+        )
+        assertEquals(CarStatus("idle", "대기 중"), CarProtocol.parseStatus("""{"state":"idle","msg":"대기 중"}"""))
+        val odd = CarProtocol.parseStatus("""{"state":"stopped","msg":"","reason":"","retry":"yes"}""")!!
+        assertEquals(null, odd.reason)
+        assertEquals(null, odd.retry)
+    }
+
+    @Test
+    fun `다시 하기 명령은 파이썬과 같은 모양이다`() {
+        assertEquals("""{"cmd":"retry","source":"button","ts":5}""", CarProtocol.retry("button", 5))
+    }
+
+    @Test
+    fun `아는 까닭만 짧은 글자가 있다`() {
+        assertEquals("장애물", CarProtocol.stopReasonLabel("obstacle"))
+        assertEquals("연결 끊김", CarProtocol.stopReasonLabel("link_lost"))
+        assertEquals(null, CarProtocol.stopReasonLabel("battery_low"))
+        assertEquals(null, CarProtocol.stopReasonLabel(null))
+    }
+
+    @Test
+    fun `demo protocol STOP_REASONS 이름마다 글자가 있다 (#269)`() {
+        // demo/protocol.py STOP_REASONS와 같은 목록. 한쪽을 바꾸면 같이 바꾼다
+        val names = listOf(
+            "obstacle", "link_lost", "timeout", "lost_person", "beacon_not_found", "lost_object", "out_of_reach",
+            "marker_not_found", "sensor_unavailable", "arm_no_reply", "grab_failed", "stop_unconfirmed", "estop",
+            "fall_check", "wheel_stuck",
+        )
+        names.forEach { assertNotNull(CarProtocol.stopReasonLabel(it), it) }
+        assertEquals(null, CarProtocol.stopReasonLabel("arm_unconfirmed")) // 팔 답 이름 stop_unconfirmed로 바꿈
+    }
 }
+

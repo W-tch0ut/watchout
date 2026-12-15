@@ -54,11 +54,33 @@ class "person_target" as person_target <<module>> {
 
 interface TargetSelector {
     + select(targets: list[PersonTarget]): PersonTarget | None
+    + reset(): None
 }
 
 class NearestPersonSelector {
     + select(targets: list[PersonTarget]): PersonTarget | None
 }
+
+class OwnerLockSelector {
+    - _cone: float
+    - _gate: float
+    - _gate_m: float
+    - _widen: float
+    - _gate_max: float
+    - _owner: PersonTarget | None
+    - _misses: int
+    + select(targets: list[PersonTarget]): PersonTarget | None
+    + reset(): None
+    - _first(targets: list[PersonTarget]): PersonTarget | None
+    - _same(targets: list[PersonTarget]): PersonTarget | None
+}
+note right of OwnerLockSelector
+  차 노드가 쓴다 (2026-12-09).
+  처음: 정면 ±15° 안에서 가장 가운데 사람.
+  그다음: 지난번과 방향 12° · 거리 0.8m 안인 사람만
+  (놓칠 때마다 4°씩 넓힘, 최대 30°).
+  더 가까운 다른 사람으로 바꾸지 않는다.
+end note
 
 class "WatchOwnerSelector\n(5단계, 나중에)" as WatchSelector #EEEEEE
 
@@ -135,14 +157,21 @@ class Sidestep {
     - _started_at: float
     - _cleared_at_m: float | None
     - _blocked: bool
+    - _paused_at: float | None
     + active: bool
     + blocked: bool
     + side: Side | None
     + is_path_blocked(reading: ObstacleReading): bool
     + begin(reading: ObstacleReading, prefer: Side, now: float, blocked: frozenset[Side]): bool
     + cancel(): None
+    + pause(now: float): None
     + update(reading: ObstacleReading, now: float): float | None
 }
+note right of Sidestep
+  한 번에 최대 0.50m (물건 폭, 2026-12-09).
+  거리 정보가 끊겨 서 있던 시간(pause)은
+  비킨 거리에 넣지 않는다.
+end note
 
 class Pose <<data>> {
     + x: float
@@ -220,6 +249,7 @@ person_detector --> Letterbox
 person_target --> PersonTarget
 PersonTarget *-- PersonBox
 TargetSelector <|.. NearestPersonSelector
+TargetSelector <|.. OwnerLockSelector
 TargetSelector <|.. WatchSelector
 PersonApproach *-- ApproachConfig
 PersonApproach o-- TargetSelector
@@ -277,7 +307,15 @@ if (장애물 거리 값 없음?) then (예)
   stop
 endif
 if (옆걸음 중?) then (예)
-  if (가는 쪽이 막힘 또는 30cm 가도 앞이 막힘?) then (예)
+  if (가는 쪽이 막힘?) then (예)
+    if (앞도 막힘?) then (예)
+      :멈춤 (blocked);
+      stop
+    else (아니오)
+      :옆걸음 끝, 아래로 계속
+앞이 뚫렸으니 더 안 비킴 (2026-12-09 실물);
+    endif
+  elseif (50cm 가도 앞이 막힘?) then (예)
     :멈춤 (blocked);
     stop
   elseif (앞이 뚫리고 10cm 더 감?) then (예)

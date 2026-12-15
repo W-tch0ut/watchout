@@ -74,7 +74,7 @@ docker exec h1-car pgrep -af cmd_vel_watchdog               # python3 -m car.cmd
 차를 켜면 폰 앱에서 바로 쓸 수 있게, 아래 "폰 앱에 실제 차 연결하기"의 탭 1~3(카메라·바퀴·차 노드)을 저절로 켠다.
 
 - 순서: 컨테이너 → Wi-Fi 주소 → mosquitto가 준비될 때까지 기다림(각각 최대 5분) → 카메라·바퀴 런치(다른 스크립트가 1분 안에 켜면 그대로 씀, 아니면 켬) → 차 노드. 차 노드가 이미 켜져 있으면 또 켜지 않는다.
-- 켤 때 설정: `--vision deny`(낙상 확인에 y/n을 칠 사람이 없어 비전 AI #46 전까지 항상 "쓰러지지 않음"), `--home-after-s 0`(자동 집 복귀 끔, 폰의 집 가기 버튼은 됨), `--home-start docked`(차는 주차 자리에서 켠다고 보고 처음 위치를 기억. 켠 뒤 옮겨도 집 가기 때 먼저 둘러보고 마커로 다시 잡음), `--host <Wi-Fi 주소>`.
+- 켤 때 설정: `--vision none`(낙상 확인에 y/n을 칠 사람이 없어 비전 AI #46 전까지 항상 "판단 못 함" `checked:false`, 폰이 보호자에게 "확인 못 한 낙상 의심"으로 알림, #262), `--home-after-s 0`(자동 집 복귀 끔, 폰의 집 가기 버튼은 됨), `--home-start docked`(차는 주차 자리에서 켠다고 보고 처음 위치를 기억. 켠 뒤 옮겨도 집 가기 때 먼저 둘러보고 마커로 다시 잡음), `--host <Wi-Fi 주소>`.
 - 켜진 뒤 명령이 오기 전에는 차가 움직이지 않는다.
 
 처음 한 번 설치 (차 본체, `sudo` 필요 없음). 위 "감시 노드 자동 실행"도 함께 설치해 둔다.
@@ -255,7 +255,7 @@ sudo systemctl restart mosquitto
 
 - 낙상 시험: 폰 로봇카 화면의 🆘 낙상 테스트(debug 빌드) → 탭 3에서 y/n. 결과 줄 `fall result sent: confirmed=True, moving=False, photo=8KB`에서
   `photo=none`이면 컬러 영상을 못 받은 것이다 (위에 `no color frame` 경고가 함께 나온다). 확정(y)이면 폰이 보호자에게 **진짜 문자**를 보내니 보호자 번호를 팀원 번호로 둔다.
-- `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님). 실제 비전 AI는 #46.
+- `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님, 기본 `none` 판단 못 함 `checked:false`. `ask`인데 입력 창이 없으면 판단 못 함으로 보낸다). 실제 비전 AI는 #46.
 - `--speed 0.2`(m/s, 최대 0.3), `--turn-speed 1.0`(rad/s), `--approach-s 5`(이리 와 최대 초). 바퀴가 안 돌면 배터리(`http://차주소:8081`, 7.4V 근처면 충전)와 속도를 확인한다.
 
 ### 차가 하는 일
@@ -351,7 +351,8 @@ sudo systemctl restart mosquitto
 
 ### 폰의 "연결됨"이 진짜인지 확인 (#126)
 
-폰은 5초마다 자기한테 확인 편지(`ping`)를 보내고, 15초 동안 아무것도 못 들으면 "로봇카 응답 없음"을 띄우고 연결을 새로 만든다.
+폰은 1초마다 자기한테 확인 편지(`ping`, `{"ts":…,"every_ms":1000}`)를 보내고, 15초 동안 아무것도 못 들으면 "로봇카 응답 없음"을 띄우고 연결을 새로 만든다.
+차 노드도 이 편지를 듣고, 받은 적이 있는데 3초 동안 안 오면(예전 폰 앱처럼 `every_ms`가 없으면 12초) 하던 동작을 스스로 멈춘다 (`car/link_guard.py`).
 노드는 접속하면 `online {"online":true}`를 붙여 두고(retained), 꺼지거나 죽으면 `{"online":false}`가 붙는다(유언).
 그림: `docs/uml/phone-watch-link.puml`의 `phone-watch-link-liveness`.
 
@@ -359,7 +360,7 @@ sudo systemctl restart mosquitto
 
 | 시험 | 하는 법 | 기대 |
 |---|---|---|
-| 평소 | 폰 연결 후 30초 둔다 | 창에 `watchout/cars/wo-pi/ping/phone-…`이 5초마다 나온다. `ss -tn \| grep 1883`에 폰 주소가 `ESTAB` |
+| 평소 | 폰 연결 후 30초 둔다 | 창에 `watchout/cars/wo-pi/ping/phone-…`이 1초마다 나온다. `ss -tn \| grep 1883`에 폰 주소가 `ESTAB` |
 | 출생 신고 | 노드를 켠다 | 창에 `online {"online": true}`. 폰 연결 직후에도 바로 받는다 |
 | 노드 정상 종료 | 탭 3에서 `Ctrl+C` | 창에 `online {"online": false}`, 폰은 바로 "로봇카 프로그램이 꺼져 있어요" |
 | 노드 갑자기 죽음 | 탭 0에서 `pkill -9 -f watchout_car_node` | 약 22초 안에(keepalive 15초 × 1.5) mosquitto가 `{"online": false}`를 붙이고, 폰도 같은 안내 |

@@ -122,21 +122,28 @@ package "com.watchout.mobile.video" {
         - input: DriveInput
         - seq: Long
         - moving: Boolean
+        - stamp: () -> Long
         + failed: StateFlow<Boolean>
         + setInput(next: DriveInput): Unit
         + release(): Unit
         + SEND_EVERY_MS: Long
     }
-    note right of GuardianDrive : 손가락이 닿아 있는 동안 0.2초마다 {vx, vy, wz, seq}\n떼면·화면을 떠나면 0 속도 한 번 (#205)
+    note right of GuardianDrive : 손가락이 닿아 있는 동안 0.2초마다 {vx, vy, wz, seq, ts}\nts = 서버 시계로 맞춘 쓴 때 (#258, 늦게 간 값은 차가 버림)\n떼면·화면을 떠나면 0 속도 한 번 (#205)
+    class ServerClock <<object>> {
+        - offsetMs: Long
+        + now(): Long
+    }
     class DispatchVideo <<object>> {
         + storagePath(patientUid: String, alertId: String): String
         + fileName(createdAt: Long?, now: Long, zone: ZoneId): String
     }
     class DispatchDownload <<object>> {
         + start(context: Context, patientUid: String, alertId: String, createdAt: Long?): DownloadResult
+        - saveToDownloads(context: Context, temp: File, name: String): Unit
     }
+    note right of DispatchDownload : getFile로 받아 Storage 규칙을 거친다\n(downloadUrl 토큰 주소는 쓰지 않음, #258)
     enum DownloadResult {
-        STARTED
+        SAVED
         NOT_READY
         DENIED
         FAILED
@@ -195,4 +202,6 @@ LiveViewScreen --> DriveOverlay : 영상 위 반투명 조종 층
 GuardianDrive --> GuardianDriveApi
 GuardianDriveApi <|.. FirebaseGuardianDriveApi
 FirebaseGuardianDriveApi --> VideoFirebase : live/{환자}/drive
+LiveViewScreen ..> ServerClock : GuardianDrive.stamp
+ServerClock --> VideoFirebase : .info/serverTimeOffset
 @enduml

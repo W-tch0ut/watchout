@@ -5,9 +5,11 @@
 
 1. "사용자에게 가는 중" → 다가가기 (끝날 때까지 기다림)
 2. "카메라로 확인 중" → 사진 한 장 → 잠깐 뒤 한 장 더 (움직임 비교용)
-3. 쓰러짐 판단 (지금은 데모 auto/ask/deny. 실제 비전 AI는 #46이 FallJudge 자리에 들어온다)
+3. 쓰러짐 판단 (지금은 데모 auto/ask/deny/none. 실제 비전 AI는 #46이 FallJudge 자리에 들어온다)
 4. 결과를 폰에 보낸다. 받은 ts·impact_g는 그대로 돌려준다.
    **쓰러짐이 확정일 때만** 움직임 여부와 작은 사진(320×240 JPEG)을 넣는다.
+   판단하지 못했거나(비전 없음) 확인하다 오류가 나면 "checked": false를 보낸다 (#262).
+   폰은 그것을 "아님"이 아니라 "확인 못 한 낙상 의심"으로 보호자에게 알린다 (#257).
 
 지키는 것
 - 영상은 차 안에서만 본다. 사진은 디스크에 저장하지 않고, 확정일 때만 폰에 보낸다.
@@ -37,18 +39,27 @@ _SMALL = (80, 60)
 
 MSG_CONFIRMED = "로봇카 카메라로 쓰러짐 확인"
 MSG_NOT_FALLEN = "쓰러진 모습이 보이지 않았어요"
+MSG_UNCHECKED = "로봇카가 카메라로 판단하지 못했어요"
+MSG_FAILED = "로봇카가 확인하다 문제가 생겼어요"
 
 
 class FallJudge(Protocol):
-    """쓰러짐 판단을 끼우는 자리. 사진이 없으면 frame은 None."""
+    """쓰러짐 판단을 끼우는 자리. 사진이 없으면 frame은 None.
 
-    def judge(self, frame: np.ndarray | None) -> bool: ...
+    쓰러짐이면 True, 아니면 False, 판단하지 못했으면 None.
+    """
+
+    def judge(self, frame: np.ndarray | None) -> bool | None: ...
 
 
 class DemoJudge:
-    """비전 AI(#46) 전의 데모 판단. auto: 항상 쓰러짐, deny: 항상 아님, ask: 콘솔에서 y/n."""
+    """비전 AI(#46) 전의 데모 판단.
 
-    MODES = ("auto", "ask", "deny")
+    auto: 항상 쓰러짐, deny: 항상 아님, none: 항상 판단 못 함, ask: 콘솔에서 y/n
+    (입력 창 없이 켜면 판단 못 함).
+    """
+
+    MODES = ("auto", "ask", "deny", "none")
 
     def __init__(self, mode: str, ask: Callable[[str], str] = input) -> None:
         if mode not in self.MODES:
@@ -56,12 +67,17 @@ class DemoJudge:
         self.mode = mode
         self._ask = ask
 
-    def judge(self, frame: np.ndarray | None) -> bool:
+    def judge(self, frame: np.ndarray | None) -> bool | None:
         if self.mode == "auto":
             return True
         if self.mode == "deny":
             return False
-        answer = self._ask("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ")
+        if self.mode == "none":
+            return None
+        try:
+            answer = self._ask("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ")
+        except EOFError:  # 입력 창 없이 켬 (자동 실행): 멈추지 않고 판단 못 함 (#262)
+            return None
         return answer.strip().lower().startswith("y")
 
 
@@ -82,27 +98,44 @@ class FallCheckSteps:
 
 
 def run_fall_check(event: protocol.FallEvent, judge: FallJudge, steps: FallCheckSteps) -> str:
-    """낙상 확인을 끝까지 하고, 보낸 결과 메시지를 돌려준다."""
+    """낙상 확인을 끝까지 하고, 보낸 결과 메시지를 돌려준다.
+
+    도중에 예외가 나도 결과는 꼭 보낸다(checked:false, #262). 안 보내면 폰은 5분 기다리다 잊고
+    보호자는 아무것도 모른다. 예외는 그 뒤 그대로 올려 보낸다(부른 쪽이 차를 멈추고 기록).
+    """
+    sent = False
     try:
-        steps.status("moving", "사용자에게 가는 중")
-        steps.approach()
-        steps.status("checking", "카메라로 확인 중")
-        first = steps.capture()
-        if not judge.judge(first):
-            payload = protocol.fall_result(False, MSG_NOT_FALLEN, event=event)
-        else:
-            steps.sleep(MOVE_CHECK_GAP_S)
-            second = steps.capture()
-            moving = is_moving(first, second) if first is not None and second is not None else None
-            photo = second if second is not None else first
-            jpeg = steps.encode_photo(photo) if photo is not None else None
-            payload = protocol.fall_result(
-                True, MSG_CONFIRMED, event=event, moving=moving, photo_jpeg=jpeg
-            )
+        payload = _check(event, judge, steps)
         steps.publish_result(payload)
+        sent = True
         return payload
+    except Exception:
+        if not sent:
+            steps.publish_result(
+                protocol.fall_result(False, MSG_FAILED, event=event, checked=False)
+            )
+        raise
     finally:
         steps.status("idle", "대기 중")
+
+
+def _check(event: protocol.FallEvent, judge: FallJudge, steps: FallCheckSteps) -> str:
+    """다가가서 보고 판단한 결과 메시지 (아직 보내지 않음)."""
+    steps.status("moving", "사용자에게 가는 중")
+    steps.approach()
+    steps.status("checking", "카메라로 확인 중")
+    first = steps.capture()
+    verdict = judge.judge(first)
+    if verdict is None:
+        return protocol.fall_result(False, MSG_UNCHECKED, event=event, checked=False)
+    if not verdict:
+        return protocol.fall_result(False, MSG_NOT_FALLEN, event=event)
+    steps.sleep(MOVE_CHECK_GAP_S)
+    second = steps.capture()
+    moving = is_moving(first, second) if first is not None and second is not None else None
+    photo = second if second is not None else first
+    jpeg = steps.encode_photo(photo) if photo is not None else None
+    return protocol.fall_result(True, MSG_CONFIRMED, event=event, moving=moving, photo_jpeg=jpeg)
 
 
 def describe_result(payload: str) -> str:

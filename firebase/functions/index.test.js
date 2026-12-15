@@ -18,6 +18,7 @@ test("index.js를 불러오면 서버 함수가 모두 있다", () => {
     "carVideoToken",
     "startLiveView",
     "stopLiveView",
+    "cleanupLiveView",
   ]) {
     assert.ok(fns[name], `${name} 없음`);
   }

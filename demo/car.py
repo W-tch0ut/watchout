@@ -13,6 +13,7 @@
     demo\\.venv\\Scripts\\python -m demo.car
     demo\\.venv\\Scripts\\python -m demo.car --vision ask   # 쓰러짐 확인을 직접 y/n
     demo\\.venv\\Scripts\\python -m demo.car --vision deny  # 늘 '쓰러지지 않음'
+    demo\\.venv\\Scripts\\python -m demo.car --vision none  # 늘 '판단 못 함' (checked:false, #257)
 
 처음 실행하면 Windows 방화벽이 Python의 네트워크 허용을 물어본다. '허용'해야 폰이 접속할 수 있다.
 """
@@ -40,6 +41,24 @@ from demo.outbox import save_to_outbox
 HERE = Path(__file__).parent
 OUTBOX = HERE / "outbox"
 MOVE_DEMO_S = 4.0  # 데모: 명령을 받고 이만큼 뒤 '대기 중'으로 돌아간다
+# --stop-reason 으로 멈춘 척할 때의 말 (#269, 실제 차 말의 흉내)
+STOP_REASON_MSG = {
+    "obstacle": "🚧 앞에 장애물이 있어 멈췄어요",
+    "link_lost": "폰과 연결이 끊겨 멈췄어요",
+    "timeout": "시간이 지나 멈췄어요",
+    "lost_person": "주인을 놓쳐 멈췄어요",
+    "beacon_not_found": "빛을 못 찾았어요. 워치나 폰 빛 신호를 켜고 다시 불러 주세요",
+    "lost_object": "물건 위치를 놓쳐 멈췄어요",
+    "out_of_reach": "물건이 팔이 닿는 자리에서 너무 벗어나 멈췄어요",
+    "marker_not_found": "집 마커를 놓쳐서 멈췄어요",
+    "sensor_unavailable": "사람 찾기 칩을 열지 못해 주인을 못 찾아요",
+    "arm_no_reply": "팔 응답이 없어 멈췄어요",
+    "grab_failed": "물건을 잡지 못했어요",
+    "stop_unconfirmed": "팔이 멈췄는지 확인하지 못했어요",
+    "estop": "강제 정지로 멈췄어요",
+    "fall_check": "낙상 확인 중이라 멈춤만 받아요",
+    "wheel_stuck": "바퀴가 막혀 멈췄어요",
+}
 DRIVE_HOLD_S = 0.5  # 조이스틱(drive, #205): 이만큼 안에 다음 drive가 없으면 조종이 끝난 것으로 본다
 DRIVE_REPORT_GAP_S = 2.0  # 같은 답(장애물)은 이만큼에 한 번만
 
@@ -120,6 +139,11 @@ class DemoCar:
         self.busy = threading.Lock()
         self._drive_until = 0.0  # 조이스틱 조종이 이어지는 동안 (#205)
         self._blocked_said = 0.0
+        # 🔁 다시 하기 (#269): 지금 하는 일, 멈춘 일과 멈춘 때·다시 할 수 있나
+        self._task: protocol.Command | None = None
+        self._stopped_task: protocol.Command | None = None
+        self._stopped_at = 0.0
+        self._stopped_retry = False
         # 보호자 응급 영상 (#200): --video면 웹캠으로 출동 영상·실시간 영상을 흉내 낸다
         self.video = None
         if getattr(args, "video", False):
@@ -158,8 +182,11 @@ class DemoCar:
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained)
         self._status("idle", "대기 중")
 
-    def _status(self, state: str, msg: str) -> None:
-        self.client.publish(protocol.status_topic(self.car_id), protocol.status(state, msg), qos=1)
+    def _status(
+        self, state: str, msg: str, reason: str | None = None, retry: bool | None = None
+    ) -> None:
+        payload = protocol.status(state, msg, reason=reason, retry=retry)
+        self.client.publish(protocol.status_topic(self.car_id), payload, qos=1)
 
     def _on_message(self, client, userdata, message) -> None:
         if message.topic == protocol.cmd_topic(self.car_id):
@@ -187,6 +214,14 @@ class DemoCar:
             self._handle_drive(cmd)
             return
         self._drive_until = 0.0
+        if cmd.cmd == protocol.RETRY_CMD:
+            task = self._retry_task()
+            if task is None:
+                return
+            cmd = task
+        # 새로 시킨 일(멈춤 포함)이 오면 멈췄던 일은 잊는다: 다시 하기는 마지막 멈춤에만
+        self._stopped_task = None
+        self._task = None if cmd.cmd == "stop" else cmd
         who = f"제스처 '{cmd.gesture}'" if cmd.gesture else "버튼"
         icon = "🦾" if cmd.cmd == "grab" else "🚗"
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
@@ -227,9 +262,52 @@ class DemoCar:
             threading.Timer(MOVE_DEMO_S, self._done_moving).start()
         self._drive_until = now + DRIVE_HOLD_S
 
+    def _retry_task(self) -> protocol.Command | None:
+        """🔁 다시 하기 (#269): 다시 할 일. 못 하면 까닭을 답하고 None.
+
+        일하는 중(명령·낙상 확인)이면 지금 상태를 덮어쓰지 않게 그 상태로 답하고,
+        멈춘 일이 없거나 retry:false로 멈췄거나 RETRY_VALID_S가 지났으면 받지 않는다.
+        """
+        if self.busy.locked():
+            log("🔁 다시 하기 → 낙상 확인 중이라 받지 않아요")
+            self._status("checking", "낙상 확인 중이라 다시 할 수 없어요", retry=False)
+            return None
+        if self._task is not None:
+            log("🔁 다시 하기 → 지금 하는 일이 있어 받지 않아요")
+            self._status("moving", "지금 하는 일이 있어 다시 할 수 없어요", retry=False)
+            return None
+        task = self._stopped_task
+        if task is None or not self._stopped_retry:
+            msg = "다시 할 일이 없어요" if task is None else "이 일은 다시 할 수 없어요"
+        elif time.monotonic() - self._stopped_at > protocol.RETRY_VALID_S:
+            msg = "멈춘 지 오래돼 다시 할 수 없어요. 새로 시켜 주세요"
+        else:
+            log(f"🔁 다시 하기 → {task.cmd}")
+            return task
+        log(f"🔁 다시 하기 → {msg}")
+        self._stopped_task = None
+        self._status("idle", msg, retry=False)
+        return None
+
     def _done_moving(self) -> None:
-        if not self.busy.locked():
-            self._status("idle", "대기 중")
+        if self.busy.locked():
+            return
+        task, self._task = self._task, None
+        reason = getattr(self.args, "stop_reason", None)
+        if reason and task is not None:
+            # --stop-reason: 일을 끝내지 못하고 멈춘 척 (폰 🔁 다시 하기 시험, #269)
+            retry = reason not in protocol.NO_RETRY_REASONS
+            log(f"⏸ 멈춤 ({reason}, 다시 하기 {'됨' if retry else '안 됨'})")
+            self._stopped_task, self._stopped_at, self._stopped_retry = (
+                task,
+                time.monotonic(),
+                retry,
+            )
+            # 낙상 확인으로 멈춘 일은 실제 차처럼 checking 상태로 알린다
+            state = "checking" if reason == "fall_check" else "stopped"
+            self._status(state, STOP_REASON_MSG.get(reason, reason), reason=reason, retry=retry)
+            return
+        self._status("idle", "대기 중")
 
     # ---------- 낙상 ----------
 
@@ -245,7 +323,12 @@ class DemoCar:
             self.busy.release()
 
     def _check_fall(self, event: protocol.FallEvent) -> None:
-        """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다"""
+        """낙상 의심 하나를 확인하고 결과를 보낸다. busy를 잡은 쪽만 부른다.
+
+        확인하다 오류가 나도 결과는 꼭 보낸다(#257): 안 보내면 폰은 5분 기다리다 잊고
+        보호자는 아무것도 모른다.
+        """
+        sent = False
         try:
             log(f"🆘 낙상 의심 수신 (충격 {event.impact_g:.1f}g, {event.source})")
             if self.video is not None:
@@ -257,23 +340,37 @@ class DemoCar:
             photo = capture_photo(OUTBOX / f"fall__{datetime.now():%Y%m%d-%H%M%S}.jpg")
             log(f"📷 사진: {photo if photo else '카메라 없음'}")
             confirmed = self._vision_check()
+            if confirmed is None:
+                log("❓ 카메라로 판단하지 못함 → 폰이 보호자에게 '확인 못 한 낙상 의심'으로 알림")
+                if self.video is not None:
+                    self.video.on_result(False)
+                self._result(False, "로봇카가 카메라로 판단하지 못했어요", event, checked=False)
+                sent = True
+                return
             if not confirmed:
                 log("👀 쓰러진 모습이 아님 → 알리지 않음 (사진도 보내지 않음)")
                 if self.video is not None:
                     self.video.on_result(False)
                 self._result(False, "쓰러진 모습이 보이지 않았어요", event)
+                sent = True
                 return
             moving = False  # 데모: 움직임 판단은 비전 AI(#46)가 맡는다
             log("✅ 쓰러짐 확인 → 폰에 결과·사진 전달 (보호자 알림·문자는 폰이 보냄)")
             self._simulate_119(event, photo, moving)
             self._result(True, "로봇카 카메라로 쓰러짐 확인", event, moving, small_jpeg(photo))
+            sent = True
             if self.video is not None:
                 self.video.on_result(True)
                 log("📹 출동 영상 녹화 중 (낙상 신호부터 5분) — 폰이 토큰을 주면 서버에 올립니다")
+        except Exception as e:  # 어떤 오류든 결과는 보낸다
+            log(f"⚠ 낙상 확인 중 오류: {type(e).__name__}")
+            if not sent:
+                self._result(False, "로봇카가 확인하다 문제가 생겼어요", event, checked=False)
         finally:
             self._status("idle", "대기 중")
 
-    def _vision_check(self) -> bool:
+    def _vision_check(self) -> bool | None:
+        """쓰러짐이면 True, 아니면 False, 판단하지 못했으면 None (#257)."""
         mode = self.args.vision
         if mode == "auto":
             log("🧠 쓰러짐 판단: (데모) 자동으로 '쓰러짐'")
@@ -281,7 +378,13 @@ class DemoCar:
         if mode == "deny":
             log("🧠 쓰러짐 판단: (데모) 자동으로 '아님'")
             return False
-        answer = input("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ").strip().lower()
+        if mode == "none":
+            log("🧠 쓰러짐 판단: (데모) 판단하지 못함")
+            return None
+        try:
+            answer = input("🧠 카메라에 쓰러진 사람이 보이나요? [y/n] ").strip().lower()
+        except EOFError:  # 입력 창 없이 켬: 멈추지 않고 '판단 못 함'
+            return None
         return answer.startswith("y")
 
     def _simulate_119(self, event: protocol.FallEvent, photo: Path | None, moving: bool) -> None:
@@ -308,9 +411,10 @@ class DemoCar:
         event: protocol.FallEvent,
         moving: bool | None = None,
         photo_jpeg: bytes | None = None,
+        checked: bool = True,
     ) -> None:
         payload = protocol.fall_result(
-            confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg
+            confirmed, msg, event=event, moving=moving, photo_jpeg=photo_jpeg, checked=checked
         )
         self.client.publish(protocol.fall_result_topic(self.car_id), payload, qos=1)
 
@@ -351,7 +455,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=1883)
     parser.add_argument(
         "--vision",
-        choices=["auto", "ask", "deny"],
+        choices=["auto", "ask", "deny", "none"],
         default="auto",
         help="쓰러짐 확인 방식 (데모. 실제 비전 AI는 S2 담당 #46)",
     )
@@ -359,6 +463,11 @@ def main() -> None:
         "--blocked-ahead",
         action="store_true",
         help="조이스틱으로 앞으로 가려 하면 장애물 때문에 못 간다고 답한다 (폰 알림 시험, #205)",
+    )
+    parser.add_argument(
+        "--stop-reason",
+        choices=list(protocol.STOP_REASONS),
+        help="명령을 받으면 끝내지 못하고 이 까닭으로 멈춘 척한다 (폰 🔁 다시 하기 시험, #269)",
     )
     parser.add_argument(
         "--video",

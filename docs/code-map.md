@@ -1,7 +1,7 @@
 # 코드 지도 (SW 쪽)
 
 어떤 파일이 어떤 일을 하는지 한 줄씩 정리했다. 2026-12-07 코드 정리 기준이고, 파일마다 맨 위 주석에 더 자세한 설명이 있다.
-로봇카(`car/`)·로봇팔(`arm/`)·음성 안내(`voice/`)·비전(`vision/`)은 HW팀 코드라 여기에는 없다.
+로봇카(`car/`, 카메라 쓰러짐 판단 포함)·로봇팔(`arm/`)·음성 안내(`voice/`)는 HW팀 코드라 여기에는 없다.
 
 ```
 워치 (android/wear) ──Data Layer──▶ 폰 (android/mobile) ──MQTT──▶ 로봇카 (car/ · PC 데모는 demo/)
@@ -16,7 +16,7 @@
 | 파일 | 하는 일 |
 |---|---|
 | `FallDetector.kt` | 자유낙하 → 충격 → 정지로 낙상 의심 판단 |
-| `FallCoordinator.kt` | 워치 낙상 흐름의 판단 한 곳(#215): 묻기·취소·보러 오기 겹침·폰에 못 보냄·로봇카에 전달 안 됨 → 화면 상태와 할 일 |
+| `FallCoordinator.kt` | 워치 낙상 흐름의 판단 한 곳(#215): 묻기·취소·보러 오기 겹침·폰에 못 보냄·로봇카에 전달 안 됨 → 화면 상태와 할 일 (진행 중일 때만 `busy`, 카운트다운 진동은 초가 바뀔 때 한 번, 낙상 감지만 끄기 `onDetectionOff`, #259) |
 | `FallAlertTimer.kt` | "괜찮으세요?" 10초 카운트다운과 취소 판정 (FallCoordinator가 씀) |
 | `JoltDetector.kt` | "보러 오기" 신호 (충격 + 15초 가만히/크게 내려감 + 손목 방향 25°) |
 | `FallModel.kt` · `FallModelDetector.kt` | 학습한 낙상 모델(#163): 충격 앞뒤 4초 창 → 낙상다움 점수, 0.97 이상이면 보러 오기 |
@@ -58,16 +58,16 @@
 |---|---|
 | `MainActivity.kt` | 화면 이동, 위에 덮는 오버레이(빛·낙상·폰 등록), 잠금 화면 위 띄우기 |
 | `SensorStreamer.kt` | 가속도·자이로 50Hz, 기압·착용·심박 센서 읽기 |
-| `core/WatchOutService.kt` | 백그라운드 감지 서비스 (켜 둘지 판단 `sync`: 로봇카 연결과 상관없이 낙상 감지, 다시 켜짐, wakelock, 요청 처리 순서 `ServiceStartPlan`) |
-| `core/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 (데이터 모으는 중이면 모두 건너뜀) |
+| `core/WatchOutService.kt` | 백그라운드 감지 서비스 (켜 둘지 판단 `sync`: 로봇카 연결과 상관없이 낙상 감지, 다시 켜짐, wakelock은 낙상 감지가 켜져 있을 때만 #259, 요청 처리 순서 `ServiceStartPlan`) |
+| `core/DetectionPipeline.kt` | 센서 값마다 낙상 → 보러 오기(규칙·학습 모델) → 손목 돌리기 → 내 제스처 판단 (데이터 모으는 중이면 모두 건너뜀. 제스처를 볼 일이 없으면 동작 자르기·심박 광센서 쉼, #259) |
 | `core/CollectPauseStore.kt` · `CollectPauseReceiver.kt` | 도구 앱이 데이터 모으는 동안 감지 쉬기 저장·받기 (서명 권한 `COLLECT_PAUSE`, #236) |
-| `core/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만) |
+| `core/DetectionSettings.kt` | 감지 설정(낙상, 개발자 모드, 화면 볼 때만). 낙상 감지가 바뀌면 서비스에 알림(묻던 것 정리·wakelock, #259) |
 | `core/FallFlow.kt` | FallCoordinator가 정한 일 실행: 진동, 낙상 알림, 화면 켜기, 폰에 보내기(다시 보내기) |
 | `demo/SamsungFallListener.kt` · `core/SamsungFallSim.kt` | 삼성 낙상 알림 엿보기(알림 접근 허용이 이름에 붙어 옛 패키지 그대로), 개발자 모드 흉내(5초) |
 | `core/PhoneLink.kt` | 워치 ↔ 폰 주고받기(낙상은 다시 보내기), 폰 상태 반영, 제스처 목록·백업 |
 | `core/PhoneCommands.kt` · `Beacon.kt` | 명령 보내기 한 길, 빛 신호 켜고 끄기 (연결 안 됐으면 안 켬, 화면 끄면 끔, #242) |
 | `core/WatchState.kt` · `WatchViewModel.kt` | 화면·서비스가 같이 보는 상태, 내 제스처·설정 화면 두뇌 |
-| `core/GestureCapture.kt` · `RemoteRegistrar.kt` · `CustomGestureStore.kt` | 제스처 녹화·폰에서 시작한 등록·저장 |
+| `core/GestureCapture.kt` · `RemoteRegistrar.kt` · `CustomGestureStore.kt` | 제스처 녹화·폰에서 시작한 등록(폰 요청이 2분 없으면 취소, #259)·저장 |
 | `core/ServiceNotifications.kt` · `Notifications.kt` · `Haptics.kt` · `MainThread.kt` · `ScreenEvents.kt` | 알림, 진동, 메인 스레드 도우미, 화면 켜짐 방송 받기 |
 | `voice/*` | 누른 채 말하기(기기 안 인식) → 명령, 채팅 🎤 녹음(앱 전용 캐시 임시 파일, 보낸 뒤 바로 지움) |
 | `HandPref.kt` | 찬 손 설정 (실제 앱과 도구 앱이 따로 저장) |
@@ -75,7 +75,7 @@
 | `ui/HomeScreens.kt` | 로봇카 상태, 내 제스처 목록·등록 |
 | `ui/FallScreens.kt` | 낙상 설정·시험 화면, 낙상 오버레이 |
 | `ui/ChatScreens.kt` · `VoiceScreen.kt` | 펫 채팅, 누른 채 말하기 |
-| `ui/BeaconOverlay.kt` · `Screens.kt` · `PaperPlane.kt` | 빛 신호 화면, 공용 조각·색, 아이콘 |
+| `ui/BeaconOverlay.kt` · `Screens.kt` · `PaperPlane.kt` | 빛 신호 화면(꺼질 때 "괜찮으세요?" 묻는 중이면 잠금 화면 위 표시를 남김, #259), 공용 조각·색, 아이콘 |
 
 **WatchOut 도구 앱 (`src/tools`, com.watchout.mobile.tools, 폰 없이 쓰는 개발 도구)**
 | 파일 | 하는 일 |
@@ -99,10 +99,12 @@
 |---|---|
 | `CarConnectionService.kt` | 로봇카 MQTT 연결을 지키는 서비스(시스템이 죽이면 마지막 차로 다시 켜짐), 메시지 나눠 주기, 명령·낙상 보내기 |
 | `LastCarStore.kt` · `CarBootReceiver.kt` | 마지막으로 붙은 차 기억(끊기만 지움), 폰을 켜거나 앱을 업데이트하면 서비스 다시 켜기 (#216) |
-| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(다시 연결, 5초 ping, `stop`은 앞 명령을 기다리지 않고 먼저), 살아 있는지 판단 |
+| `CarLink.kt` · `LinkWatchdog.kt` | MQTT 연결 하나(직접 다시 연결: 1초부터 늘려 20초마다, 오래 못 붙으면 같은 차 다시 찾기 #260, 1초 ping, `stop`은 앞 명령을 기다리지 않고 먼저), 살아 있는지 판단 |
+| `BusyWakeHold.kt` | 로봇카가 일하는 동안만 폰 CPU를 깨워 두기(부분 wakelock, 시간 상한, #260) |
 | `CarLogin.kt` · `ui/CarLoginDialog.kt` | 차 MQTT 아이디·비밀번호(차마다 저장, 입력 검사)와 거절됐을 때 뜨는 입력 팝업 (#189) |
 | `CarFinder.kt` · `CarHub.kt` · `CarViewModel.kt` | 로봇카 찾기, 앱 전체 로봇카 상태, 🚗 화면 두뇌 |
 | `CheckInQueue.kt` | 로봇카가 바쁠 때 "보러 오기"를 2분까지 들고 있기 |
+| `StopNotice.kt` | 로봇카가 멈춘 까닭 카드와 🔁 다시 하기를 띄우고 닫는 규칙 (#269) |
 | `PhoneCarCommands.kt` · `PhoneBeacon.kt` | 폰에서 명령 보내기 한 길, 폰 빛 신호 |
 | `WatchBridge.kt` · `WatchMessageListener.kt` · `WatchRepository.kt` | 폰 → 워치 보내기, 워치 메시지 받기, 워치 연결 확인 |
 
@@ -110,7 +112,7 @@
 | 파일 | 하는 일 |
 |---|---|
 | `emergency/FallRouter.kt` · `FallNotifier.kt` | 낙상 의심을 로봇카로 보낼지·기다릴지, 보낸 결과에 맞는 폰 알림·워치 답 글자 정하기(못 보내면 "확인하러 못 가요"), 폰 알림 띄우기 (#216). 워치 낙상·갤럭시 낙상을 못 보내면 보호자에게 "확인 못 한 낙상 의심"으로 알림 (#224) |
-| `emergency/RobotFallHandler.kt` | 로봇카 낙상 결과 → 확정이면 보호자 앱 알림·문자 (보호자 목록은 한 번 더 읽어 봄) |
+| `emergency/RobotFallHandler.kt` | 로봇카 낙상 결과 → 확정이면 보호자 문자·앱 알림 (문자 먼저, 저장·목록 읽기는 시간 제한, #257), 판단 못 함(`checked:false`)이면 "확인 못 한 낙상 의심"(5분에 한 번), 시험 낙상은 [테스트] |
 | `alert/*` | 응급 알림 한 건 모양, Firestore 저장·읽기, 시험 사진 |
 | `sms/*` | 보호자 문자 문구·설정·발송 (폰 유심, 119 금지). 긴 문자는 `SmsParts`가 직접 나누기도 함 (#194) |
 | `push/*` | 보호자 폰 푸시 받기·띄우기, 토큰 등록 |

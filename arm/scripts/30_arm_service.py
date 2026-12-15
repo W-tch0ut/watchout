@@ -23,14 +23,24 @@ from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
 from arm_service import (  # noqa: E402
     HEARTBEAT_S,
+    POSE_FAIL_DEG,
     ArmService,
     GrabResult,
     PlaceResult,
+    PoseNotReached,
     Stopped,
+    pose_shortfall,
     synced_speeds,
     twist_goal,
 )
-from arm_skills import ARRIVE_DEG, ArmSkills, fold_goals  # noqa: E402
+from arm_skills import (  # noqa: E402
+    ARRIVE_DEG,
+    READ_LOST_MSG,
+    READ_LOST_S,
+    ArmSkills,
+    fold_goals,
+    known_error_deg,
+)
 from arm_skills import OPEN as OPEN_PCT  # noqa: E402
 from arm_skills import Stopped as SkillStopped  # noqa: E402
 from config import camera_names  # noqa: E402  (옛 grab_service.py 에 기대지 않음, #219)
@@ -98,6 +108,7 @@ class WristStream:
         self._running = False
         self._thread = None
         self._upright = True
+        self._exposure = None  # None = 자동 밝기, 숫자 = 고정 노출 (0.1ms 단위)
 
     def set_upright(self, rotate_image):
         """화면을 소프트웨어로 돌릴지 (True: 평소 세로 화면, False: high_wide 가로 화면)"""
@@ -110,7 +121,14 @@ class WristStream:
 
         return Camera._ROT.get(config.CAMERA_ROTATE if self._upright else WIDE_IMAGE_ROTATE)
 
-    def set(self, on):
+    def set(self, on, exposure=None):
+        """exposure: 숫자 = 노출 고정, "auto" = 자동, None = 지금 그대로 (처음 켤 때는 자동)."""
+        if not on:
+            self._exposure = None
+        elif exposure is not None:
+            self._exposure = None if exposure == "auto" else exposure
+            if self._running:
+                self._cam.set_exposure(self._exposure)  # 켜 있으면 노출만 바꾼다
         if on and not self._running:
             self._start()
         elif not on and self._running:
@@ -125,6 +143,8 @@ class WristStream:
 
         self._cam = Camera(config.CAMERA, config.CAMERA_SIZE).start()
         self._cam.rotate = self._rotate_code()
+        # 자동이어도 꼭 보낸다: 카메라 장치는 지난번 고정 노출을 기억하고 있을 수 있다
+        self._cam.set_exposure(self._exposure)
         self._node, self._stop_ros = ros_node("arm_wrist_cam")
         self._pub = self._node.create_publisher(CompressedImage, WRIST_TOPIC, 1)
         self._running = True
@@ -157,6 +177,7 @@ class WristStream:
         if self._thread.is_alive():
             self.log("⚠ wrist camera loop still running (2s) → closing anyway")
         self._thread = None
+        self._cam.set_exposure(None)  # 다음에 여는 프로그램을 위해 자동 밝기로 되돌린다
         self._cam.stop()
         self._stop_ros()
         self._cam = self._node = self._pub = self._stop_ros = None
@@ -187,17 +208,34 @@ class RealActions:
     def pose(self, name):
         if name == "fold" and self._is_raised():
             self._act(self._move_synced, fold_goals(self.bot), "접기", FOLD_SPEED)
+            target = dict(self.bot._goals)  # _move_synced가 범위 안으로 자른 목표
         elif name == "fold":
             self._act(self.skills.fold, FOLD_SPEED)
+            # fold는 관절을 몇 번에 나눠 움직여 마지막 목표엔 일부 관절만 있다 → 전체 목표로 본다
+            target = {sid: self.bot._clamp(sid, g) for sid, g in fold_goals(self.bot).items()}
         elif name in ("high", "high_wide"):
             # 손목 비틀기: 화면이 수평이 되는 값 (가르친 look 값 + 자세별 보정)
             offset = WIDE_ROLL_DEG if name == "high_wide" else HIGH_ROLL_OFFSET_DEG
             roll = self._taught_roll("look") + round(offset * TICKS_PER_DEG)
             goals = {**HIGH_LOOK, 5: roll}
             self._act(self._move_synced, goals, name, HIGH_SPEED)
+            target = dict(self.bot._goals)
         else:
             self._act(self.skills.pose, name)
+            target = dict(self.bot._goals)  # 관절 1~5 (그리퍼는 그대로라 없음)
+        self._check_reached(name, target)  # 못 갔으면 화면 방향은 바꾸지 않는다
         self.stream.set_upright(name != "high_wide")
+
+    def _check_reached(self, name, target):
+        """막히거나 시간이 넘어 끝났으면 ArmSkills는 그냥 돌아온다. 목표와 POSE_FAIL_DEG보다
+        멀면 pose_ok 대신 not_reached로 답하게 한다 (#263). 그리퍼(6)는 보지 않는다
+        (물건을 쥐면 덜 닫힌 게 정상). 잡기의 내려가기는 일부러 막혀 서므로 여기서만 본다."""
+        target = {sid: g for sid, g in target.items() if sid != 6}
+        sid, diff = pose_shortfall(target, self.bot.positions())
+        if diff > 2.0:  # 도착 판정보다 멀면 기록해 둔다 (실패 기준을 실물로 맞추려고)
+            self.log(f"  {name}: 남은 차이 관절 {sid} {diff:.1f}°")
+        if diff > POSE_FAIL_DEG:
+            raise PoseNotReached(f"{name} 관절 {sid} {diff:.1f}° 모자람")
 
     def _is_raised(self):
         """어깨·팔꿈치가 high 자세 근처인가. 기억하지 않고 지금 값으로 본다
@@ -218,12 +256,21 @@ class RealActions:
         self.bot.driver.set_all_positions(goals)
         far = max(abs(goals[sid] - start[sid]) for sid in goals)
         deadline = time.time() + 8.0 + far / speed * 1.5
-        prev, still_since = None, None
+        prev, still_since, lost_since = None, None, None
         while True:
             self.skills._check_quit()  # stop이 오면 그 자리에 멈추고 Stopped
             pos = self.bot.positions()
-            err = max(abs(pos[sid] - g) for sid, g in goals.items() if pos.get(sid) is not None)
-            if err / TICKS_PER_DEG <= ARRIVE_DEG:
+            err_deg = known_error_deg(goals, pos)
+            if err_deg is None:  # 하나도 못 읽음 (ArmSkills._move와 같은 규칙, #263)
+                lost_since = lost_since or time.time()
+                if time.time() - lost_since > READ_LOST_S:
+                    self.bot.stop()
+                    raise RobotError(READ_LOST_MSG)
+                time.sleep(0.05)
+                continue
+            lost_since = None
+            err = err_deg * TICKS_PER_DEG
+            if err_deg <= ARRIVE_DEG:
                 break
             if prev is not None and all(
                 pos.get(sid) is not None
@@ -392,8 +439,8 @@ class RealActions:
         self.bot.stop()
         return True
 
-    def camera(self, on):
-        self.stream.set(on)
+    def camera(self, on, exposure=None):
+        self.stream.set(on, exposure)
 
 
 def main():
@@ -430,8 +477,16 @@ def main():
         c.subscribe(config.ARM_CMD_TOPIC, qos=1)
         print(f"MQTT connected ({reason_code}), listening {config.ARM_CMD_TOPIC}", flush=True)
 
+    def safe_handle(data):
+        """콜백 안에서 난 오류가 paho 스레드를 끝내지 않게 막는다. 스레드가 끝나면
+        그 뒤 stop을 받지 못한다 (#263)."""
+        try:
+            service.handle(data)
+        except Exception as err:
+            print(f"⚠ 명령 처리 오류 {data.get('cmd')!r}: {err!r}", flush=True)
+
     def on_disconnect(c, userdata, flags, reason_code, properties):
-        service.handle({"cmd": "stop"})  # 통신이 끊기면 스스로 멈춘다
+        safe_handle({"cmd": "stop"})  # 통신이 끊기면 스스로 멈춘다
         print(f"MQTT disconnected ({reason_code}) → stopped", flush=True)
 
     def on_message(c, userdata, msg):
@@ -441,7 +496,7 @@ def main():
             return
         if isinstance(data, dict):
             print(f"← {json.dumps(data, ensure_ascii=False)}", flush=True)
-            service.handle(data)
+            safe_handle(data)
 
     client.on_connect, client.on_disconnect, client.on_message = (
         on_connect,
@@ -450,7 +505,9 @@ def main():
     )
     if use_mqtt_login(client):  # 환경변수에서만 읽는다 (#135)
         print("MQTT login: 환경변수 아이디 사용 (비밀번호 숨김)", flush=True)
-    client.connect(args.mqtt_host, args.mqtt_port, keepalive=15)
+    # 부팅 때 mosquitto가 늦게 켜져도 죽지 않게: 접속은 뒤에서 하고, 안 되면 다시 시도한다 (#263)
+    client.reconnect_delay_set(min_delay=1, max_delay=10)
+    client.connect_async(args.mqtt_host, args.mqtt_port, keepalive=15)
     client.loop_start()
     print(f"arm service ready ({'fake' if args.fake else bot.port})", flush=True)
     try:

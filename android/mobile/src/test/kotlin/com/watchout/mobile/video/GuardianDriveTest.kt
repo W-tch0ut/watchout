@@ -27,12 +27,28 @@ class GuardianDriveTest {
         }
     }
 
-    private fun drive(api: FakeApi) = GuardianDrive(
+    private fun drive(api: FakeApi, stamp: () -> Long = { scheduler.currentTime }) = GuardianDrive(
         "p1", api,
         scope = CoroutineScope(dispatcher),
         background = CoroutineScope(dispatcher),
         now = { scheduler.currentTime },
+        stamp = stamp,
     )
+
+    @Test
+    fun `값마다 쓴 때(서버 시계로 맞춘 ms)를 ts로 넣는다 (#258)`() {
+        val api = FakeApi()
+        val offset = 1_796_000_000_000L
+        val d = drive(api, stamp = { offset + scheduler.currentTime })
+
+        d.setInput(DriveInput(y = 1f))
+        scheduler.advanceTimeBy(GuardianDrive.SEND_EVERY_MS * 3 - 1)
+        scheduler.runCurrent()
+
+        val every = GuardianDrive.SEND_EVERY_MS
+        assertEquals(listOf(offset, offset + every, offset + every * 2), api.writes.map { it.second["ts"] })
+        assertEquals(setOf("vx", "vy", "wz", "seq", "ts"), api.writes.last().second.keys)
+    }
 
     @Test
     fun `밀고 있는 동안 0_2초마다 seq를 올려 새로 쓴다`() {

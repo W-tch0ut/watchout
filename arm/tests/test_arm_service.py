@@ -13,7 +13,9 @@ from arm_service import (  # noqa: E402
     ArmService,
     GrabResult,
     PlaceResult,
+    PoseNotReached,
     Stopped,
+    pose_shortfall,
     synced_speeds,
     twist_goal,
 )
@@ -77,10 +79,10 @@ class FakeActions:
         self.calls.append(("stop",))
         self.stopped.set()
 
-    def camera(self, on):
+    def camera(self, on, exposure=None):
         if on == "broken":
             raise RuntimeError("no camera")
-        self.calls.append(("camera", on))
+        self.calls.append(("camera", on) if exposure is None else ("camera", on, exposure))
 
 
 def make(actions=None, **kwargs):
@@ -261,7 +263,7 @@ class SlowCamera(FakeActions):
         self.release_camera = threading.Event()
         self.camera_started = threading.Event()
 
-    def camera(self, on):
+    def camera(self, on, exposure=None):
         self.camera_started.set()
         self.release_camera.wait(WAIT)
         self.calls.append(("camera", on))
@@ -302,7 +304,7 @@ def test_camera_jobs_keep_their_order_and_report_errors():
 
 def test_camera_error_is_reported_from_the_camera_worker():
     class Broken(FakeActions):
-        def camera(self, on):
+        def camera(self, on, exposure=None):
             raise RuntimeError("no camera")
 
     service, _, sent = make(Broken())
@@ -310,6 +312,46 @@ def test_camera_error_is_reported_from_the_camera_worker():
     assert service.wait_camera(WAIT)
 
     assert done(sent, "c1")[0]["reason"] == "camera_error"
+
+
+def test_camera_passes_fixed_exposure_for_beacon_search():
+    """빛 찾기는 노출을 5ms(50)로 고정하고 auto로 되돌린다 (#208).
+
+    노출이 없는 켜기(상황판이 몇 초마다 보냄)는 None으로 넘겨 지금 노출을 그대로 둔다.
+    """
+    actions = FakeActions()
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "camera", "on": True, "exposure": 50, "id": "c1"})
+    service.handle({"cmd": "camera", "on": True, "id": "dashboard"})
+    service.handle({"cmd": "camera", "on": True, "exposure": "auto", "id": "c3"})
+    assert service.wait_camera(WAIT)
+
+    assert actions.calls == [("camera", True, 50), ("camera", True), ("camera", True, "auto")]
+    assert done(sent, "c1")[0]["result"] == "camera_on"
+    assert done(sent, "c3")[0]["result"] == "camera_on"
+
+
+@pytest.mark.parametrize("bad", [0, 5001, 2.5, "50", "AUTO", True])
+def test_camera_rejects_strange_exposure(bad):
+    actions = FakeActions()
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "camera", "on": True, "exposure": bad, "id": "c1"})
+    assert service.wait_camera(WAIT)
+
+    assert done(sent, "c1")[0]["reason"] == "bad_command"
+    assert actions.calls == []
+
+
+def test_camera_off_ignores_exposure():
+    actions = FakeActions()
+    service, _, _ = make(actions)
+
+    service.handle({"cmd": "camera", "on": False, "exposure": 50, "id": "c1"})
+    assert service.wait_camera(WAIT)
+
+    assert actions.calls == [("camera", False)]
 
 
 def test_heartbeat_says_ready_when_idle_and_working_while_busy():
@@ -769,5 +811,82 @@ def test_stop_during_place_answers_stopped():
 def test_place_has_its_own_time_limit():
     service, _, _ = make()
 
-    assert DEFAULT_TIME_LIMITS_S["place"] == 25.0
-    assert service.time_limit("place") == 25.0
+    assert DEFAULT_TIME_LIMITS_S["place"] == 20.0  # 실물 가장 느린 16.2초 + 여유
+    assert service.time_limit("place") == 20.0
+
+
+def test_person_stop_that_cannot_confirm_answers_failed_and_retries_the_board():
+    # 사람이 보낸 stop도 멈춤을 확인 못 하면 stopped가 아니라 failed(stop_unconfirmed)이고,
+    # 그 상태에서 다시 온 stop은 동작이 아직 살아 있어도 팔 보드에 멈춤을 다시 보낸다 (#263)
+    class StuckActions(FakeActions):
+        def stop(self):
+            self.calls.append(("stop",))
+            if self.calls.count(("stop",)) == 1:
+                return False  # 작업이 그만두지 않음
+            self.stopped.set()
+            return True
+
+    actions = StuckActions(hold=True)
+    service, _, sent = make(actions)
+    service.handle({"cmd": "grab", "target": "cup", "id": "g1"})
+    assert actions.started.wait(WAIT)
+
+    service.handle({"cmd": "stop", "id": "s1"})
+    first = done(sent, "s1")[0]
+    assert (first["result"], first["reason"]) == ("failed", "stop_unconfirmed")
+
+    service.handle({"cmd": "pose", "name": "look", "id": "blocked"})
+    assert done(sent, "blocked")[0]["reason"] == "stop_unconfirmed"
+
+    service.handle({"cmd": "stop", "id": "s2"})
+    assert actions.calls.count(("stop",)) == 2  # 다시 보냄
+    assert done(sent, "s2")[0]["result"] == "stopped"
+    assert service.wait_idle(WAIT)
+
+
+def test_pose_that_cannot_reach_answers_not_reached():
+    class BlockedActions(FakeActions):
+        def pose(self, name):
+            super().pose(name)
+            raise PoseNotReached(f"{name} 관절 2 15.0° 모자람")
+
+    service, _, sent = make(BlockedActions())
+    service.handle({"cmd": "pose", "name": "fold", "id": "p1"})
+    assert service.wait_idle(WAIT)
+
+    answer = done(sent, "p1")[0]
+    assert (answer["result"], answer["reason"]) == ("failed", "not_reached")
+
+
+def test_pose_shortfall_finds_the_worst_joint_in_degrees():
+    goals = {1: 2048, 2: 1000, 3: 3000}
+    positions = {1: 2048, 2: 1000 + round(12 * 4096 / 360), 3: 2990}
+    sid, diff = pose_shortfall(goals, positions)
+    assert sid == 2
+    assert diff == pytest.approx(12, abs=0.1)
+
+
+def test_pose_shortfall_treats_unread_joint_as_not_reached():
+    sid, diff = pose_shortfall({1: 2048, 4: 2000}, {1: 2048, 4: None})
+    assert sid == 4
+    assert diff == float("inf")
+
+
+def test_camera_worker_survives_a_publish_error():
+    # 답 보내기가 한 번 오류를 내도 카메라 일꾼은 살아서 다음 요청을 한다 (#263)
+    calls = {"n": 0}
+    sent = []
+
+    def flaky_publish(msg):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("publish failed")
+        sent.append(msg)
+
+    actions = FakeActions()
+    service = ArmService(actions, flaky_publish, log=lambda _msg: None)
+    service.handle({"cmd": "camera", "on": True, "id": "c1"})
+    service.handle({"cmd": "camera", "on": False, "id": "c2"})
+
+    assert service.wait_camera(WAIT)
+    assert done(sent, "c2")[0]["result"] == "camera_off"

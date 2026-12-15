@@ -135,14 +135,19 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
     private fun startDetection() {
         PhoneLink.cancelNotification(this, Notifications.ID_PENDING)
         if (!::pipeline.isInitialized) {
-            settings = DetectionSettings(this).also { it.register() }
             fallFlow = FallFlow(this, notifications)
+            // 낙상 감지만 끄면(서비스는 제스처 때문에 계속) 묻던 "괜찮으세요?"를 정리하고 보내지 않고,
+            // CPU 깨워 두기도 놓는다. 다시 켜면 다시 쥔다 (#259)
+            settings = DetectionSettings(this, onFallChanged = { on ->
+                if (!on) fallFlow.detectionOff()
+                if (running) updateCpuHold()
+            }).also { it.register() }
             pipeline = DetectionPipeline(this, settings, fallFlow, this)
         }
         if (pipeline.running) return
-        holdCpu()
         pipeline.start()
         running = true
+        updateCpuHold()
         WatchState.detecting = true
         WatchState.log("👂 낙상·제스처 감지 시작")
         // 앱 프로세스가 새로 떴으면 로봇카 연결 상태를 모른다. 폰이 마지막으로 알려 준 것을 읽는다 (빛 신호, #242)
@@ -150,7 +155,21 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
     }
 
     /**
-     * 화면이 꺼져도 센서가 멈추지 않게 CPU를 깨워 둔다 (배터리를 많이 쓴다). **감지하는 동안 계속** 잡는다 (#215).
+     * 낙상 감지가 켜져 있으면 CPU를 깨워 두고, 꺼져 있으면(로봇카 연결 때문에 제스처만 보는 중) 놓는다 (#259).
+     * 제스처는 손목을 들어 화면을 볼 때 쓰는 것이라 화면이 꺼진 동안 CPU를 붙잡을 만큼 급하지 않다.
+     * 낙상 감지는 전과 똑같이 감지하는 동안 계속 쥔다.
+     */
+    private fun updateCpuHold() {
+        if (settings.fallOn) {
+            holdCpu()
+        } else {
+            main.removeCallbacks(renewCpu)
+            wakeLock?.let { if (it.isHeld) it.release() }
+        }
+    }
+
+    /**
+     * 화면이 꺼져도 센서가 멈추지 않게 CPU를 깨워 둔다 (배터리를 많이 쓴다). **낙상 감지하는 동안 계속** 잡는다 (#215).
      * 전에는 4시간 뒤 저절로 풀려서 그 뒤로는 화면이 꺼지면 낙상 감지가 멈출 수 있었다.
      * 시간 없이 쥐면 실수로 안 놓았을 때 배터리가 다 닳으니, [WAKE_LOCK_MS]만큼씩 쥐고 [WAKE_RENEW_MS]마다 이어 붙인다.
      * 서비스가 끝나면([onDestroy]) 놓고 이어 붙이기도 멈춘다.
@@ -165,7 +184,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         main.postDelayed(renewCpu, WAKE_RENEW_MS)
     }
 
-    private val renewCpu = Runnable { if (running) holdCpu() }
+    private val renewCpu = Runnable { if (running) updateCpuHold() }
 
     // ── 감지 결과 (메인 스레드) ──
 
@@ -246,8 +265,9 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
             context.stopService(Intent(context, WatchOutService::class.java))
         }
 
+        /** 로봇카 상태가 올 때마다 sync가 다시 부를 수 있어서, 떠 있는 동안은 다시 울리지 않는다 (#259) */
         private fun notifyPending(context: Context) =
-            PhoneLink.notify(context, Notifications.ID_PENDING, "낙상 감지가 꺼져 있어요", "눌러서 낙상·제스처 감지를 켜 주세요")
+            PhoneLink.notify(context, Notifications.ID_PENDING, "낙상 감지가 꺼져 있어요", "눌러서 낙상·제스처 감지를 켜 주세요", alertOnce = true)
 
         /** 낙상 알림의 "괜찮아요" 버튼이 보내는 Intent ([ServiceNotifications]) */
         internal fun cancelFallIntent(context: Context): Intent =

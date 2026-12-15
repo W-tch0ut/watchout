@@ -85,3 +85,10 @@ def test_parse_object_goal_reads_centimeters():
 )
 def test_parse_object_goal_rejects_bad_values(args):
     assert parse_object_goal(args) is None
+
+
+def test_huge_goal_numbers_are_ignored_without_exception():
+    """실수 범위 밖 정수는 float()가 OverflowError를 냈다 (#262)."""
+    huge = 10**400
+    assert parse_object_goal({"x_cm": huge, "y_cm": 0}) is None
+    assert parse_object_goal({"x_cm": 50, "y_cm": -huge}) is None

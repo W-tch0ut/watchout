@@ -4,8 +4,10 @@
 //
 // 원칙
 // - 기본은 전부 거부한다. 출동 영상 칸만 연다.
+// - 7일 뒤 삭제는 규칙이 아니라 버킷 수명 규칙 storage-lifecycle.json (docs/guardian-video.md "배포").
 // - 쓰기: 차 토큰(서버 함수 carVideoToken이 만든 것)의 car_patient·car_alert와 같은 칸에만, 새로 만들기만.
-//   덮어쓰기·지우기는 안 된다 (토큰을 훔쳐도 이미 올린 영상을 바꿀 수 없다). 7일 뒤 삭제는 버킷 수명 규칙.
+//   차가 그 토큰으로 로그인(auth_time)한 뒤 24시간까지만 (#258: 새로 고침 토큰은 기한이 없어서 규칙으로 끊는다).
+//   덮어쓰기·지우기는 안 된다 (토큰을 훔쳐도 이미 올린 영상을 바꿀 수 없다).
 // - 읽기: users/{환자}/links/{나}가 있는 보호자만 (Firestore를 보는 규칙). 차 토큰으로는 볼 수 없다.
 rules_version = '2';
 
@@ -20,6 +22,7 @@ service firebase.storage {
         && resource == null
         && request.auth.token.car_patient == patient
         && request.auth.token.car_alert + '.mp4' == file
+        && request.auth.token.auth_time * 1000 > request.time.toMillis() - 86400000
         && request.resource.contentType == 'video/mp4'
         && request.resource.size <= 30 * 1024 * 1024;
       allow get: if request.auth != null

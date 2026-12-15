@@ -68,7 +68,7 @@
 | `watchout/cars/{id}/fall` | 폰 → 차 | `{"event":"fall_suspected","ts":…,"impact_g":3.0,"source":"sensor"}` |
 | `watchout/cars/{id}/fall/result` | 차 → 폰 | `{"confirmed":true,"msg":"…","ts":…,"impact_g":3.0,"moving":false,"photo_b64":"…"}` — `ts`·`impact_g`는 받은 낙상 의심 그대로, `moving`·`photo_b64`(320×240 JPEG)는 확정일 때만 (#78) |
 | `watchout/cars/{id}/online` | 차 → 폰 | `{"online":true}` (retained) / 꺼지거나 죽으면 `{"online":false}` (유언) — 폰은 "로봇카 프로그램이 꺼져 있어요" (#126) |
-| `watchout/cars/{id}/ping/{폰 id}` | 폰 → 폰 | 5초마다 확인 편지. 15초 안 돌아오면 폰이 "로봇카 응답 없음"을 띄우고 다시 연결 (#126) |
+| `watchout/cars/{id}/ping/{폰 id}` | 폰 → 폰 | 1초마다 확인 편지 `{"ts":…,"every_ms":1000}`. 15초 안 돌아오면 폰이 "로봇카 응답 없음"을 띄우고 다시 연결 (#126) |
 | UDP 방송 47474 | 차 → 모두 | `{"type":"watchout_car","id":"demo-car","name":"…","host":"192.168.0.34","port":1883}` |
 
 명령은 **워치 음성 명령(#71 `RobotCommand`)·CLAUDE.md 예시와 같은 형식**이다. 제스처든 음성이든 로봇카는 같은 메시지를 받는다.

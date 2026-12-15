@@ -222,6 +222,23 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         return host in ("127.0.0.1", "localhost")
 
+    def _same_origin_json(self) -> bool:
+        """POST는 이 화면에서 보낸 JSON만 받는다 (CSRF 막기).
+
+        다른 웹 페이지가 녹화 시작·멈춤, 배터리 허용 등을 몰래 시키지 못하게 한다.
+        Host만 보면 다른 사이트 페이지가 127.0.0.1로 보내는 요청은 막지 못한다.
+
+        - Origin이 있으면 이 서버 주소(http://{Host})와 같아야 한다. 브라우저는 다른 사이트에서
+          보낸 POST에 늘 Origin을 붙인다. 없으면(브라우저가 아닌 도구) Host 검사만 믿는다.
+        - Content-Type이 application/json이어야 한다. 다른 사이트가 JSON으로 보내려면 브라우저가
+          먼저 OPTIONS로 물어보는데, 이 서버는 OPTIONS에 답하지 않아 본 요청이 나가지 않는다.
+        """
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != f"http://{self.headers.get('Host') or ''}":
+            return False
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        return ctype == "application/json"
+
     def _send(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -256,6 +273,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)  # 먼저 다 읽어야 거절해도 연결이 깨지지 않는다
         if not self._host_ok():
             return self._json(403, {"ok": False, "error": "이 PC에서만 열 수 있어요"})
+        if not self._same_origin_json():
+            return self._json(403, {"ok": False, "error": "이 화면에서 보낸 요청만 받아요"})
         try:
             body = json.loads(raw or b"{}")
             if not isinstance(body, dict):

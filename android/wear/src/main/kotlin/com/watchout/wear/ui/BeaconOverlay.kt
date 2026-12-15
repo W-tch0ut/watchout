@@ -18,7 +18,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
+import com.watchout.gesture.FallCoordinator
 import com.watchout.wear.core.BeaconUi
+import com.watchout.wear.core.WatchState
 
 /**
  * 빛 신호 화면 (#102). 화면 전체를 흰색 ↔ 검은색으로 깜빡여서 로봇카 팔 카메라가 찾게 한다.
@@ -70,8 +72,11 @@ private fun KeepScreenBright() {
         activity.setTurnScreenOn(true)
         activity.setShowWhenLocked(true)
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.attributes = window.attributes.apply { screenBrightness = oldBrightness }
+            // 낙상 "괜찮으세요?"를 묻는 중이면 그 화면이 켠 잠금 화면 위 표시·화면 켜기·켜짐 유지를 지우지 않는다 (#259).
+            // 지우면 묻는 화면이 잠금 화면 뒤로 숨거나 꺼질 수 있다. 묻기가 끝나면 MainActivity가 정리한다
+            if (WatchState.fall?.phase == FallCoordinator.Phase.ASKING) return@onDispose
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity.setTurnScreenOn(false)
             activity.setShowWhenLocked(false)
         }

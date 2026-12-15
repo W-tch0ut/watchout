@@ -1,6 +1,8 @@
-// CarHub 시험: 로봇카 status 문구를 기록에 남기는 규칙 (#142).
+// CarHub 시험: 로봇카 status 문구를 기록에 남기는 규칙 (#142), 워치에 연결 상태를 다시 알릴지 (#260).
 package com.watchout.mobile.car
 
+import com.watchout.gesture.CarInfo
+import com.watchout.gesture.LinkState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -45,4 +47,25 @@ class CarHubTest {
         assertEquals(20, CarHub.events.value.size)
         assertTrue(CarHub.events.value.first().endsWith("단계 24"))
     }
+
+    // ── 워치에 알릴지 (#260) ──
+
+    @Test
+    fun `끊긴 동안 이유 문구만 바뀌면 워치에 다시 알리지 않는다`() {
+        val before = CarLinkState(LinkState.ERROR, car, "연결 실패: 시간 초과")
+        assertFalse(CarLinkState(LinkState.ERROR, car, "연결 실패: 거절됨").changedForWatch(before))
+        assertFalse(before.copy().changedForWatch(before)) // 같은 상태를 또 (예전엔 ts 때문에 매번 급한 동기화)
+    }
+
+    @Test
+    fun `연결 상태·로봇카 state·연결된 동안의 문구·비밀번호 팝업이 바뀌면 알린다`() {
+        val connected = CarLinkState(LinkState.CONNECTED, car, "사용자에게 가는 중", carState = "moving")
+        assertTrue(CarLinkState(LinkState.ERROR, car, "끊김").changedForWatch(connected))
+        assertTrue(connected.copy(carState = "arrived").changedForWatch(connected))
+        assertTrue(connected.copy(message = "집 앞으로 가는 중").changedForWatch(connected))
+        val error = CarLinkState(LinkState.ERROR, car, "연결 실패")
+        assertTrue(error.copy(loginPrompt = LoginPrompt.REQUIRED).changedForWatch(error))
+    }
+
+    private val car = CarInfo("wo-pi", "WatchOut 로봇카", "192.168.0.10", 1883)
 }

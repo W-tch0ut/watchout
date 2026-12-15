@@ -20,11 +20,12 @@ class EmergencyAlertTest {
     }
 
     @Test
-    fun `알림 출처 값을 읽고, 모르는 값은 로봇카로 본다`() {
+    fun `알림 출처 값을 읽고, 없으면 로봇카로, 모르는 값은 확인 못 한 의심으로 본다 (#257)`() {
         assertEquals(AlertSource.TEST, AlertSource.fromFirestore("test"))
         assertEquals(AlertSource.ROBOT, AlertSource.fromFirestore("robot"))
         assertEquals(AlertSource.ROBOT, AlertSource.fromFirestore(null))
         assertEquals(AlertSource.UNCHECKED, AlertSource.fromFirestore("unchecked"))
+        assertEquals(AlertSource.UNCHECKED, AlertSource.fromFirestore("someday_new"))
     }
 
     @Test

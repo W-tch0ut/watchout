@@ -28,13 +28,17 @@
      "moving": false, "photo_b64": "..."}
     ts·impact_g는 받은 낙상 의심 값을 그대로 돌려준다 (폰은 자기가 보낸 것과 맞는 결과만 받는다).
     moving·photo_b64(작은 JPEG, Base64)는 쓰러짐이 확정됐을 때만 넣는다 (#78).
+    카메라로 판단하지 못했으면(비전 없음·확인하다 오류) "checked": false를 넣는다 (#257).
+    "아님"이 아니라 "모름"이라서, 폰은 로봇카가 못 간 낙상 의심(#224)처럼 보호자에게 알린다.
+    없으면 판단한 것으로 본다.
     보호자 알림·문자는 폰이 보낸다 (CLAUDE.md 팀 결정). 로봇카는 문자를 보내지 않는다.
 - watchout/cars/{id}/online (차 → 폰, retained, #126)
     {"online": true}  차 프로그램이 브로커에 접속하면 붙여 둔다 (출생 신고).
     {"online": false} 차 프로그램이 끝날 때 붙인다. 갑자기 죽으면 브로커가 유언(Last Will)으로
     대신 붙인다. retained라서 폰이 나중에 접속해도 지금 차가 살아 있는지 바로 안다.
 - watchout/cars/{id}/ping/{폰 client id} (폰 → 폰, #126)
-    폰이 5초마다 자기한테 보내는 확인 편지. 차는 듣지 않는다 (브로커 길이 살아 있는지 폰이 확인).
+    {"ts": ..., "every_ms": 1000}  폰이 1초마다 자기한테 보내는 확인 편지 (브로커 길이 살아 있는지
+    폰이 확인). 차 노드도 같이 듣고, 끊기면 스스로 멈춘다 (car/link_guard.py, parse_ping_every_s).
 
 로봇카 찾기: 차가 UDP 방송(포트 47474)으로 1초마다 자기를 알린다.
 """
@@ -114,11 +118,16 @@ def ping_prefix(car_id: str) -> str:
     return f"watchout/cars/{car_id}/ping/"
 
 
+# 확인 편지 간격으로 믿는 가장 긴 값. 폰은 1초(예전 5초)마다 보낸다 (#126)
+MAX_PING_EVERY_MS = 10_000
+
+
 def parse_ping_every_s(payload: bytes | str) -> float | None:
     """확인 편지 {"ts":…,"every_ms":1000} → 간격(초). 없거나 이상하면 None (예전 폰 앱)."""
     data = _load(payload)
-    value = None if data is None else data.get("every_ms")
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    value = finite_float(None if data is None else data.get("every_ms"))
+    # 너무 큰 간격을 믿으면 차의 연결 끊김 멈춤이 사실상 꺼진다 (#262) → 예전 폰 앱처럼 본다
+    if value is None or value <= 0 or value > MAX_PING_EVERY_MS:
         return None
     return value / 1000.0
 
@@ -166,7 +175,7 @@ def parse_command(payload: bytes | str) -> Command | None:
         return None
     return Command(
         cmd=data["cmd"],
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
         gesture=data["gesture"] if isinstance(data.get("gesture"), str) else None,
         ts=_as_int(data.get("ts")),
         args={k: v for k, v in data.items() if k not in _META_FIELDS},
@@ -213,6 +222,8 @@ def describe(cmd: str, args: dict) -> str:
         return "제자리로 돌아갑니다"
     if cmd == DRIVE_CMD:
         return "🎮 조종 중"
+    if cmd == RETRY_CMD:
+        return "멈춘 일을 다시 합니다"
     if cmd == "grab":
         target = args.get("target")
         name = GRAB_TARGETS.get(str(target), str(target))
@@ -240,11 +251,63 @@ def _object_particle(word: str) -> str:
 # ── 상태 (차 → 폰) ────────────────────────────────────
 
 
-def status(state: str, msg: str, cmd_id: str | None = None) -> str:
-    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122)."""
+# 멈춘 까닭 (#269, 초안: 차 쪽과 이름을 맞춘다). 폰은 아는 이름이면 짧은 글자를 붙이고,
+# 모르는 이름이면 msg만 보여 준다 (이름을 늘려도 폰이 깨지지 않음).
+# 사람이 누른 ✋ 멈춰는 까닭을 보내지 않는다 (카드를 띄우지 않음, PR #270 차 쪽 검토)
+STOP_REASONS = (
+    "obstacle",  # 장애물 (비켜 가도 막힘 포함)
+    "link_lost",  # 폰과 연결 끊김, 차 와이파이 끊김
+    "timeout",  # 시간 초과, 보낸 거리 상한
+    "lost_person",  # 사람(주인)을 놓침
+    "beacon_not_found",  # 이리 와: 워치·폰 빛을 못 찾음
+    "lost_object",  # 물건을 못 찾음·놓침
+    "out_of_reach",  # 물건이 팔이 닿는 자리에서 벗어남
+    "marker_not_found",  # 집 마커를 놓침·집 앞에 똑바로 못 섬
+    "sensor_unavailable",  # 사람 찾기 칩·/odom 같은 차 센서를 못 씀 (대개 잠깐)
+    "arm_no_reply",  # 팔 응답 없음 (팔 전원 빠짐 등)
+    "grab_failed",  # 팔이 물건을 못 잡음
+    "stop_unconfirmed",  # 팔이 멈췄는지 확인 안 됨 (팔 답 reason과 같은 이름)
+    "estop",  # 🛑 강제 정지
+    "fall_check",  # 낙상 확인 중·응급 (state는 checking)
+    "wheel_stuck",  # 바퀴가 막힘 (이름만 정해 둠: 지금 차는 알지 못해 보내지 않음)
+)
+
+# 차가 늘 retry:false로 보내는 까닭: 사람이 확인해야 하거나 응급이라
+# 버튼 한 번으로 다시 하면 안 된다
+NO_RETRY_REASONS = frozenset({"estop", "stop_unconfirmed", "fall_check", "wheel_stuck"})
+
+# 폰 [🔁 다시 하기] (#269): 멈춘 일을 처음부터 다시.
+# 차가 다시 할 수 없으면 status(retry=False)로 답한다
+RETRY_CMD = "retry"
+# 다시 하기는 멈춘 뒤 이만큼만 받는다 (폰 카드도 이만큼 뒤 닫힘, CarProtocol.RETRY_VALID_MS).
+# 오래 지나면 사람·물건 자리가 바뀌어 "처음부터"가 엉뚱한 일이 될 수 있다
+RETRY_VALID_S = 60.0
+
+
+def retry(source: str = "button", ts: int = 0) -> str:
+    """다시 하기 명령. 폰 CarProtocol.retry와 같은 모양."""
+    return json.dumps({"cmd": RETRY_CMD, "source": source, "ts": ts}, ensure_ascii=False)
+
+
+def status(
+    state: str,
+    msg: str,
+    cmd_id: str | None = None,
+    reason: str | None = None,
+    retry: bool | None = None,
+) -> str:
+    """차 상태. 어떤 명령에 대한 답이면 그 명령의 id를 넣는다 (#122).
+
+    하던 일을 멈췄으면 까닭(`reason`, STOP_REASONS)과 다시 할 수 있는지(`retry`)를 넣는다 (#269).
+    둘 다 없으면 예전과 같은 모양이다.
+    """
     data: dict = {"state": state, "msg": msg}
     if cmd_id is not None:
         data["id"] = cmd_id
+    if reason is not None:
+        data["reason"] = reason
+    if retry is not None:
+        data["retry"] = retry
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -265,9 +328,23 @@ def arm_stop() -> str:
     return json.dumps({"cmd": "stop", "source": "car"}, ensure_ascii=False)
 
 
-def arm_camera(on: bool) -> str:
-    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다."""
-    return json.dumps({"cmd": "camera", "on": on, "source": "car"}, ensure_ascii=False)
+# 빛 찾기 동안 손목 카메라 노출 (0.1ms 단위 = 5ms, #208). 자동 밝기는 어두운 방에서 노출이 길어
+# 워치 빛이 계속 하얗게 번져 깜빡임이 안 찍혔다 (2026-12-10 실측: 자동 0/22 · 5ms 19/22)
+ARM_BEACON_EXPOSURE = 50
+ARM_EXPOSURE_AUTO = "auto"
+
+
+def arm_camera(on: bool, exposure: int | None = None) -> str:
+    """차 → 팔 손목 카메라 켜기·끄기 (출동 영상 녹화, #199). 켜 있는 동안 ROS2로 화면을 보낸다.
+
+    exposure: 노출 고정 (0.1ms 단위, 빛 찾기). None이면 자동 밝기("auto").
+    켤 때는 늘 노출을 적어 보낸다: 팔 서비스는 노출이 없는 켜기(상황판)를 받으면 지금 노출을
+    그대로 두므로, 녹화가 빛 찾기의 어두운 노출을 물려받지 않게 한다.
+    """
+    msg: dict[str, object] = {"cmd": "camera", "on": on, "source": "car"}
+    if on:
+        msg["exposure"] = ARM_EXPOSURE_AUTO if exposure is None else exposure
+    return json.dumps(msg, ensure_ascii=False)
 
 
 def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
@@ -278,7 +355,7 @@ def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
     cmd_id = data.get("id")
     return ArmStatus(
         state=data["state"],
-        result=str(data.get("result", "")),
+        result=_as_str(data.get("result")),
         cmd_id=cmd_id if isinstance(cmd_id, str) else None,
     )
 
@@ -304,7 +381,7 @@ def parse_fall(payload: bytes | str) -> FallEvent | None:
     return FallEvent(
         ts=_as_int(data.get("ts")),
         impact_g=_as_float(data.get("impact_g")),
-        source=str(data.get("source", "")),
+        source=_as_str(data.get("source")),
     )
 
 
@@ -315,9 +392,17 @@ def fall_result(
     event: FallEvent | None = None,
     moving: bool | None = None,
     photo_jpeg: bytes | None = None,
+    checked: bool = True,
 ) -> str:
-    """낙상 확인 결과. 사진·움직임은 쓰러짐이 확정됐을 때만 넣는다."""
+    """낙상 확인 결과. 사진·움직임은 쓰러짐이 확정됐을 때만 넣는다.
+
+    checked=False는 카메라로 판단하지 못했다는 뜻이다(#257). 그때는 확정일 수 없다.
+    """
+    if not checked:
+        confirmed = False
     data: dict = {"confirmed": confirmed, "msg": msg}
+    if not checked:
+        data["checked"] = False
     if event is not None:
         data["ts"] = event.ts
         data["impact_g"] = event.impact_g
@@ -484,6 +569,29 @@ def guard_callback(
     return guarded
 
 
+def finite_float(value: object) -> float | None:
+    """JSON 숫자 → 실수. 숫자가 아니거나(bool·글자 포함) 무한·NaN·실수 범위 밖이면 None.
+
+    JSON 정수는 자릿수 제한이 없어 `1`뒤에 0이 400개 같은 값이 온다. 그런 정수는 float()·
+    math.isfinite()가 OverflowError를 내서, MQTT 받는 스레드가 끝날 수 있다 (#262).
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _as_str(value: object, default: str = "") -> str:
+    """JSON 값 → 글자. 글자가 아니면(null·숫자 등) default.
+
+    `str(None)`은 "None"이 되어 진짜 값처럼 보이므로 쓰지 않는다.
+    """
+    return value if isinstance(value, str) else default
+
+
 def _as_int(value: object, default: int = 0) -> int:
     """JSON 값 → 정수. 숫자(또는 숫자 글자)가 아니거나 무한·NaN이면 default. 예외를 내지 않는다."""
     if isinstance(value, bool):
@@ -492,7 +600,7 @@ def _as_int(value: object, default: int = 0) -> int:
         return value
     try:
         number = float(value)  # type: ignore[arg-type]  # "123", 1.5 등
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 아주 긴 숫자 글자 (#262)
         return default
     return int(number) if math.isfinite(number) else default
 
@@ -503,7 +611,7 @@ def _as_float(value: object, default: float = 0.0) -> float:
         return default
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 실수 범위 밖 정수 (#262)
         return default
     return number if math.isfinite(number) else default
 

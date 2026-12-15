@@ -13,6 +13,8 @@ from car.gyro_yaw import GyroYaw
 from car.home_marker import MarkerSighting
 from car.home_return import (
     DEFAULT_DOCK_GAP_M,
+    DOCKED_HEADING_TOLERANCE_RAD,
+    DOCKED_POSITION_TOLERANCE_M,
     HEADING_ANCHOR_FIXES,
     HomeConfig,
     HomeReturn,
@@ -112,6 +114,29 @@ def test_advance_moves_and_leaves_dock():
     tracker.advance(0.0, 0.0, math.pi / 2, 1.0)
     tracker.advance(0.1, 0.0, 0.0, 1.0)
     assert tracker.pose.y == pytest.approx(0.1)
+
+
+def test_small_wiggle_stays_docked():
+    # 2026-12-09 실물: 바퀴 확인이 왼쪽 10° → 오른쪽 7°만 돌아 3° 틀어진 채 남았는데
+    # 집이 아니라고 봐서 이리 와가 앞만 보지 않고 세 방향을 다 둘러봤다
+    tracker = HomeTracker()
+    tracker.advance(0.0, 0.0, 1.0, math.radians(10.3), yaw_rate=1.0)
+    tracker.advance(0.0, 0.0, -1.0, math.radians(6.9), yaw_rate=-1.0)
+    assert tracker.docked
+
+
+def test_turning_past_tolerance_leaves_dock():
+    tracker = HomeTracker()
+    tracker.advance(0.0, 0.0, 1.0, DOCKED_HEADING_TOLERANCE_RAD + 0.01, yaw_rate=1.0)
+    assert not tracker.docked
+
+
+def test_moving_past_tolerance_leaves_dock_even_after_coming_back():
+    # 한 번 벗어나면 돌아와도 집으로 보지 않는다 (쌓인 오차를 모름, 집 가기·마커로만 다시 집)
+    tracker = HomeTracker()
+    tracker.advance(0.1, 0.0, 0.0, DOCKED_POSITION_TOLERANCE_M / 0.1 + 0.1)
+    tracker.advance(-0.1, 0.0, 0.0, DOCKED_POSITION_TOLERANCE_M / 0.1 + 0.1)
+    assert not tracker.docked
 
 
 def test_advance_uses_gyro_for_turning():

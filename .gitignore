@@ -10,6 +10,9 @@ venv/
 
 # 비밀 정보 (절대 커밋 금지)
 .env
+*.env
+# 차 MQTT 비밀번호 (#135, 차 본체 ~/shared/mqtt.env)
+mqtt.env
 google-services.json
 
 # 센서 원본 데이터 (공유 드라이브에서 관리)
@@ -31,6 +34,8 @@ captures/
 # 로봇카 안내 음성 파일 (공유 드라이브에서 관리)
 voice/clips/
 voice/scripts/*.log
+# 차 자동 실행 스크립트 로그 (car/scripts/autostart_*.sh)
+car/scripts/*.log
 
 # 데모 로봇카: 개인정보가 든 설정, 보낸 문자·사진
 demo/config.json

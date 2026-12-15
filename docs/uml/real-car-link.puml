@@ -93,11 +93,13 @@ package "car (하드웨어 없이 테스트)" {
     }
     note bottom of DriveGuard : 멈춤보다 늦게 도착한 옛 drive는 버리고,\n"장애물 때문에 못 가요" 같은 답은 2초에 한 번만
     interface FallJudge {
-        + judge(frame: ndarray | None): bool
+        + judge(frame: ndarray | None): bool | None
     }
+    note right of FallJudge : None = 판단 못 함 → checked:false (#262)
     class DemoJudge {
+        + MODES: tuple = (auto, ask, deny, none)
         + mode: str
-        + judge(frame: ndarray | None): bool
+        + judge(frame: ndarray | None): bool | None
     }
     class FallCheckSteps {
         + status(state: str, msg: str)
@@ -109,6 +111,7 @@ package "car (하드웨어 없이 테스트)" {
     }
     class "fall_check" as fall_mod <<module>> {
         + run_fall_check(event: FallEvent, judge: FallJudge, steps: FallCheckSteps): str
+        - _check(event: FallEvent, judge: FallJudge, steps: FallCheckSteps): str
         + is_moving(first: ndarray, second: ndarray): bool
         + bgr_from_buffer(data: bytes, width: int, height: int, step: int, encoding: str): ndarray
         + encode_small_jpeg(frame: ndarray): bytes | None
@@ -175,6 +178,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _on_imu(msg: Imu): None
         - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
+        - _on_callback_error(err: BaseException): None
         - _start_dispatch_video(): None
         - _on_wrist(msg: CompressedImage): None
         - _record_loop(): None
@@ -250,7 +254,8 @@ Phone -> Broker : 연결, status·fall/result 구독
 Node -> Broker : status {"state":"idle"}
 Broker -> Phone
 
-== 명령 (예: 이리 와) ==
+== 명령 (예: 앞으로 가기) ==
+note over Node : 이리 와(approach user)는 먼저 팔로 빛을 찾는다 (owner-call.puml, #208)
 Phone -> Broker : cmd {"cmd":"approach",...}
 Broker -> Node
 Node -> Driver : plan_motion → start(FORWARD, 5초)
@@ -278,13 +283,16 @@ Fall -> Phone : status moving "사용자에게 가는 중"
 Fall -> Driver : 다가가기 (위 루프와 같음, 끝날 때까지 기다림)
 Fall -> Phone : status checking "카메라로 확인 중"
 Fall -> Cam : 컬러 사진 (메모리에만)
-Fall -> Fall : 쓰러짐 판단 (데모 auto/ask/deny → #46 AI)
+Fall -> Fall : 쓰러짐 판단 (데모 auto/ask/deny/none, 차 기본 none → #46 AI)
 alt 쓰러짐 확정
     Fall -> Cam : 1초 뒤 한 장 더 → 움직임 비교
     Fall -> Phone : fall/result {"confirmed":true,"ts":T,"impact_g":G,"moving":..,"photo_b64":..}
     note right of Phone : 보호자 알림·문자·119 시뮬레이션은 폰이 한다
 else 아님
     Fall -> Phone : fall/result {"confirmed":false,"ts":T,"impact_g":G} (사진 없음)
+else 판단 못 함 (none, ask인데 입력 창 없음) 또는 도중 오류
+    Fall -> Phone : fall/result {"confirmed":false,"checked":false,"ts":T,"impact_g":G}
+    note right of Phone : 폰은 "확인 못 한 낙상 의심"으로 보호자에게 알린다 (#257)
 end
 Fall -> Phone : status idle
 

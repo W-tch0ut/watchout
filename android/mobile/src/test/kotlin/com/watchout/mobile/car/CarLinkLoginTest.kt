@@ -56,7 +56,7 @@ class CarLinkLoginTest {
         assertEquals(false, events.rejected) // 비밀번호 없이 갔다 → "필요해요"
         assertFalse(events.connected.await(0, TimeUnit.SECONDS)) // 붙지 않았다
         // Paho는 3.1.1로 거절되면 그 자리에서 3.1로 한 번 더 해 본다 (그래서 접속이 1~2번).
-        // CarLink는 처음 연결이 실패하면 5초마다 다시 해 보는데, 비밀번호로 거절된 뒤에는 하지 않는다
+        // CarLink는 연결이 실패하면 1초부터 점점 길게 기다리며 다시 해 보는데, 비밀번호로 거절된 뒤에는 하지 않는다
         val tries = broker.seen.size
         Thread.sleep(RETRY_WAIT_MS)
         assertEquals(tries, broker.seen.size)
@@ -80,7 +80,7 @@ class CarLinkLoginTest {
     private fun connect(broker: FakeMqttBroker, login: CarLogin?): Events {
         val events = Events()
         val car = CarInfo("test-car", "시험 차", "127.0.0.1", broker.port)
-        links += CarLink(car, events, login, clock = System::nanoTime).also { it.connect() }
+        links += CarLink(car, events, login, clock = { System.nanoTime() / 1_000_000 }).also { it.connect() }
         return events
     }
 
@@ -106,7 +106,7 @@ class CarLinkLoginTest {
     private companion object {
         const val WAIT_S = 10L
 
-        /** CarLink가 처음 연결 실패 뒤 다시 해 보는 간격(5초)보다 조금 길게 */
+        /** CarLink가 연결 실패 뒤 다시 해 보는 처음 몇 번(1·2초)보다 길게 */
         const val RETRY_WAIT_MS = 6_000L
     }
 }

@@ -139,3 +139,41 @@ def test_guardian_joystick_status_is_silent():
         body = msg({"state": state, "msg": text})
         dispatch(announcer, parse_message(protocol.status_topic(CAR), body, CAR))
     assert speaker.said == []
+
+
+class BrokenSpeaker(FakeSpeaker):
+    """처음 한 번은 스피커 오류를 낸다 (장치 빠짐 등)."""
+
+    def __init__(self):
+        super().__init__()
+        self.fail_next = True
+
+    def say(self, phrase):
+        if self.fail_next:
+            self.fail_next = False
+            raise OSError("speaker gone")
+        super().say(phrase)
+
+
+class FakeMessage:
+    def __init__(self, topic, payload):
+        self.topic = topic
+        self.payload = payload
+
+
+def test_callback_error_does_not_end_the_listener():
+    # 콜백에서 예외가 나가면 paho가 loop_forever를 끝내 그 뒤 안내가 모두 끊긴다 (#214)
+    from voice.mqtt_listener import message_handler
+
+    speaker = BrokenSpeaker()
+    now = [0.0]
+    announcer = Announcer(speaker, lambda: now[0])
+    errors = []
+    handler = message_handler(announcer, CAR, on_error=errors.append)
+
+    handler(None, None, FakeMessage(protocol.cmd_topic(CAR), msg({"cmd": "approach"})))
+    now[0] += 5.0
+    handler(None, None, FakeMessage(protocol.cmd_topic(CAR), msg({"cmd": "stop"})))
+
+    assert [type(e) for e in errors] == [OSError]
+    assert speaker.said == [("cmd_stop", True)]
