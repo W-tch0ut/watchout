@@ -26,6 +26,8 @@
     <!-- 데모: 앱이 백그라운드에 있어도 센서를 읽고 로봇카와 연결을 유지한다 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+    <!-- 워치가 켜지면 낙상·제스처 감지 서비스를 다시 켠다 (BootReceiver) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 낙상 의심 때 화면이 꺼져 있어도 "괜찮으세요?" 팝업을 바로 띄우기 -->
@@ -68,6 +70,16 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- 워치 켜짐·앱 업데이트 뒤 감지 서비스를 다시 켠다 (전에는 앱을 열 때까지 꺼져 있었음) -->
+        <receiver
+            android:name=".core.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 데이터 모으기(#236): 도구 앱이 기록하는 동안 제스처·낙상 감지를 쉬고, 끝나면 다시 켠다.
              COLLECT_PAUSE 권한(signature)을 가진 앱(같은 키로 서명한 도구 앱)만 보낼 수 있다 -->
