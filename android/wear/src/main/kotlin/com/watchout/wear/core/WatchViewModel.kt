@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.watchout.gesture.CarButton
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
@@ -35,6 +37,11 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     // ── 로봇카 (연결은 폰 앱이 한다. 개발자 모드 버튼 명령만 폰을 거쳐 보낸다) ──
 
     fun send(cmd: CarCommand) = WatchOutService.send(getApplication(), cmd)
+
+    /** 워치 🚗 화면 버튼 하나. 🐶 물어와는 grab remote에 빛 신호까지 켜는 따로 길 */
+    fun press(button: CarButton) {
+        if (button === CarButtons.FETCH_GAME) WatchOutService.fetchGame(getApplication()) else send(button.command)
+    }
 
     // ── 낙상 ──
 

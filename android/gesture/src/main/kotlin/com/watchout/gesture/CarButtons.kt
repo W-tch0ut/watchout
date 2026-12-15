@@ -23,7 +23,7 @@ data class CarButtonGroup(val title: String, val buttons: List<CarButton>)
  *
  * 어떤 명령을 어떤 그림·글자로, 어떤 묶음에 보여 줄지를 한 곳에 둔다. 그래서
  * - 폰 🚗 로봇카 탭은 [CALL]·[STOP]을 크게, [GROUPS]를 "다른 명령"으로 그린다.
- * - 워치는 작은 화면이라 [WATCH_QUICK]만 그린다. 나중에 워치에서도 다 시키려면 [GROUPS]를 그리기만 하면 된다
+ * - 워치 🚗 화면은 [CALL]·[STOP] 아래에 [WATCH_GROUPS](모든 버튼 + 🐶 물어와)를 그린다 (2026-12-15 사용자 결정)
  *   (워치 → 폰 → 로봇카 길은 이미 있다: `WatchOutService.send(cmd)` → [WatchLink.MSG_CMD]).
  * - 새 [CarCommand]를 만들면 여기에도 넣어야 한다. 빠뜨리면 테스트(`CarButtonsTest`)가 실패한다.
  *
@@ -91,6 +91,14 @@ object CarButtons {
         ),
     )
 
+    /**
+     * 🐶 물어와 (2026-12-15 사용자 결정): 누르면 바로 `{"cmd":"grab","target":"remote"}`를 보낸다.
+     * 차 쪽 물어와 시험 도구(`fetch_run.py --wait-signal`, 차에서 손으로 켬)가 `grab` 명령을 "물어와" 신호로 기다리고,
+     * 인형은 팀 물건 이름에 없어 그 도구도 `remote`로 넘긴다. 차 노드만 켜져 있으면 "로봇팔은 아직…"으로 답만 한다.
+     * [ALL]에는 넣지 않는다 (리모컨 가져오기와 같은 명령이라 [of]가 헷갈리지 않게)
+     */
+    val FETCH_GAME = CarButton(CarCommand.GRAB_REMOTE, "🐶", "물어와")
+
     /** 폰 "🎮 다른 명령"에서 [FETCH] 묶음 대신 보이는 버튼 한 칸의 글자 */
     const val FETCH_TITLE = "🦾 가져오기"
 
@@ -106,6 +114,17 @@ object CarButtons {
 
     /** 워치 화면에 바로 보이는 버튼 (작은 화면이라 자주 쓰는 것만) */
     val WATCH_QUICK: List<CarButton> = listOf(CALL, STOP, of(CarCommand.SHOW_DANCE))
+
+    /**
+     * 워치 🚗 화면의 묶음 (2026-12-15 사용자 결정: 워치에서도 모든 버튼). [CALL]·[STOP]은 맨 위에 따로 크게.
+     * 함께하기에 🐶 물어와([FETCH_GAME])를 넣는다.
+     */
+    val WATCH_GROUPS: List<CarButtonGroup> = listOf(
+        CarButtonGroup(TOGETHER.title, TOGETHER.buttons + FETCH_GAME),
+        SHOW,
+        FETCH,
+        MOVE,
+    )
 
     /** 이 명령의 버튼 */
     fun of(cmd: CarCommand): CarButton = ALL.first { it.command == cmd }

@@ -21,6 +21,37 @@ def test_status_message_uses_state_only():
     assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", "moving")
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["주인을 찾는 중이에요", "주인을 찾는 중이라 멈춤만 받아요", "집 마커를 찾으며 도는 중"],
+)
+def test_moving_while_searching_shows_searching(text):
+    body = msg({"state": "moving", "msg": text})
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", "searching")
+
+
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"state": "moving", "msg": "사용자에게 가는 중"},
+        {"state": "moving", "msg": None},
+        {"state": "moving"},
+        {"state": "idle", "msg": "빛을 못 찾았어요"},  # 서 있으면 찾는 중이 아니다
+    ],
+)
+def test_other_messages_keep_state(obj):
+    body = msg(obj)
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", obj["state"])
+
+
+def test_home_arrival_becomes_docked():
+    body = msg({"state": "arrived", "msg": "집에 도착했어요"})
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", "docked")
+    # 주인 앞 도착은 그대로 arrived
+    body = msg({"state": "arrived", "msg": "주인 앞에 왔어요"})
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", "arrived")
+
+
 def test_same_format_as_car_node():
     payload = protocol.status("checking", "낙상 확인 중").encode("utf-8")
     assert parse_message(protocol.status_topic(CAR), payload, CAR) == ("state", "checking")

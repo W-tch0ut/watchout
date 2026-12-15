@@ -218,6 +218,8 @@ BEACON_CFG = BeaconConfig(ring_allow=10_000, max_cells=300)
 WRIST_BUFFER_FRAMES = 80  # 손목 사진 약 9장/초 → 8초 남짓 (한 곳에서 최대 3.6초 본다)
 OWNER_POLL_S = 0.05
 OWNER_SOURCE = "owner"  # 빛 찾기 중 차 노드가 스스로 하는 회전
+# 보호자 상황 종료(#275): 팔을 접은 뒤 집으로. 접기는 높은 자세에서도 약 3초(서보 700)라 넉넉히
+FOLD_BEFORE_HOME_S = 20.0
 OWNER_ARM_OK = "pose_ok"  # 팔 pose·pan·tilt 성공 답 (arm/arm_service.py)
 # 빛 찾기 화면 (car/owner_view.py): 상황판 "주인 찾기" 칸이 보는 토픽. 보는 사람이 있을 때만 그린다
 OWNER_VIEW_TOPIC = "/watchout/owner_view/image"
@@ -900,7 +902,10 @@ class WatchOutCarNode(Node):
         with self._lock:
             self._auto_home.on_user_command(time.monotonic())
         if cmd.cmd == "go_home":
-            self._start_home(cmd)
+            if protocol.wants_fold_arm(cmd):
+                self._start_fold_then_home(cmd)
+            else:
+                self._start_home(cmd)
             return
         if cmd.cmd == protocol.SHOW_CMD:
             self._start_show(cmd)
@@ -1202,6 +1207,51 @@ class WatchOutCarNode(Node):
         threading.Thread(
             target=self._run_owner_call, args=(cmd, docked), daemon=True, name="owner-call"
         ).start()
+
+    # ---------- 팔 접고 집으로 (#275 보호자 상황 종료·직접 신고) ----------
+
+    def _start_fold_then_home(self, cmd: protocol.Command) -> None:
+        """MQTT 스레드에서 부른다. 팔 접기를 따로 스레드에서 기다린다 (그동안에도 멈춤을 받게).
+
+        팔을 든 채 달리면 차가 넘어질 수 있어, 팔이 접혔다는 답(pose_ok)을 받은 뒤에만 집으로 간다.
+        빛 찾기와 같은 잠금(_owner_busy)·그만두기(_owner_cancel)를 쓴다:
+        그동안 다른 명령은 멈춤만 받고,
+        멈춤이 오면 팔도 그 자리에서 멈추고 집에 가지 않는다.
+        """
+        cmd_id = _cmd_id(cmd)
+        if not self._owner_busy.acquire(blocking=False):
+            self._status("moving", "다른 일을 하는 중이에요", cmd_id)
+            return
+        self._owner_cancel.clear()
+        with self._lock:
+            self._driver.stop()
+            self._active_cmd = None
+            self._home.stop()
+            self._home_cmd = None
+            self._object.stop()
+            self._object_cmd = None
+            self._person.stop()
+            self._person_cmd = None
+        log(self, f"go_home ({cmd.source or 'app'}) → fold the arm first")
+        self._status("moving", "팔을 접고 집으로 가요", cmd_id)
+        threading.Thread(
+            target=self._run_fold_then_home, args=(cmd,), daemon=True, name="fold-home"
+        ).start()
+
+    def _run_fold_then_home(self, cmd: protocol.Command) -> None:
+        """_owner_busy를 쥔 채로 들어오고, 접기가 끝나면 놓은 뒤 집으로 간다."""
+        try:
+            folded = self._owner_arm({"cmd": "pose", "name": "fold"}, FOLD_BEFORE_HOME_S)
+            cancelled = self._owner_cancel.is_set()
+        finally:
+            self._owner_busy.release()
+        if cancelled:
+            return  # 멈춤이 왔다: 멈춤 쪽이 이미 답했다
+        if not folded:
+            self.get_logger().warn("arm not folded → go_home skipped")
+            self._status("idle", "팔을 접지 못해 집에 가지 않았어요", _cmd_id(cmd))
+            return
+        self._start_home(cmd)
 
     def _run_owner_call(self, cmd: protocol.Command, docked: bool) -> None:
         """빛 찾기 → 돌기 → 다가가기. _owner_busy를 쥔 채로 들어오고, 끝나면 놓는다."""

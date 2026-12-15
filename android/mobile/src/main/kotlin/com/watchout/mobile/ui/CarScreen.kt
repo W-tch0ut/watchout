@@ -349,6 +349,8 @@ private fun MoreCommands(enabled: Boolean, onPress: (CarButton) -> Unit) {
             CarButtons.TOGETHER.buttons.forEach { b ->
                 SmallCommandButton(b.title, enabled, Modifier.weight(1f)) { onPress(b) }
             }
+            // 🐶 물어와: 바로 보낸다 (차 쪽 물어와 도구가 이 grab을 신호로 기다림, 2026-12-15 사용자 결정)
+            SmallCommandButton(CarButtons.FETCH_GAME.title, enabled, Modifier.weight(1f)) { onPress(CarButtons.FETCH_GAME) }
             SmallCommandButton(CarButtons.FETCH_TITLE, enabled, Modifier.weight(1f)) { picking = true }
         }
         // 재롱잔치 (#252): 🎉 재롱 1 · 🎊 재롱 2

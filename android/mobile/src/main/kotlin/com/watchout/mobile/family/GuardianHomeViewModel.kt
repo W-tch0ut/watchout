@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.watchout.mobile.alert.AlertError
 import com.watchout.mobile.alert.AlertRepository
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
 import com.watchout.mobile.link.InviteCode
 import com.watchout.mobile.link.LinkError
@@ -57,6 +58,8 @@ data class GuardianHomeUiState(
     val alerts: List<FamilyAlert> = emptyList(),
     /** [확인했어요]를 누르고 서버 응답을 기다리는 알림 id */
     val acking: Set<String> = emptySet(),
+    /** [상황 종료]·[직접 신고]를 누르고 서버 응답을 기다리는 알림 id (#275) */
+    val closing: Set<String> = emptySet(),
     // ── 코드 입력 창 ──
     val showCodeDialog: Boolean = false,
     val codeInput: String = "",
@@ -172,6 +175,30 @@ class GuardianHomeViewModel(
                 throw ce
             } catch (e: Exception) {
                 _state.update { it.copy(acking = it.acking - alert.id, errorMessage = AlertError.ACK_FAILED.message) }
+            }
+        }
+    }
+
+    /**
+     * [상황 종료]·[직접 신고] (#275). 알림에 한 번만 기록하고, 로봇카에 "팔 접고 집으로"는 그 기록을 본 환자 폰이 보낸다.
+     * 직접 신고도 **실제 119에는 연락하지 않는다** (기록·화면만, CLAUDE.md).
+     */
+    fun closeSituation(item: FamilyAlert, reason: CloseReason) {
+        val alert = item.alert
+        if (alert.isClosed || alert.id in _state.value.closing) return
+        _state.update { it.copy(closing = it.closing + alert.id) }
+        viewModelScope.launch {
+            try {
+                alertRepo.close(alert.patientUid, alert.id, uid, guardianName(), reason)
+                val done = when (reason) {
+                    CloseReason.ENDED -> "상황을 종료했어요. 로봇카가 팔을 접고 집으로 가요."
+                    CloseReason.REPORTED -> "119 신고를 기록했어요 (시뮬레이션, 실제로 연락하지 않았어요). 로봇카가 팔을 접고 집으로 가요."
+                }
+                _state.update { it.copy(closing = it.closing - alert.id, message = done) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _state.update { it.copy(closing = it.closing - alert.id, errorMessage = AlertError.CLOSE_FAILED.message) }
             }
         }
     }

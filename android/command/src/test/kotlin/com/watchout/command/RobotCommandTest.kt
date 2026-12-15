@@ -19,6 +19,13 @@ class RobotCommandTest {
     }
 
     @Test
+    fun `팔 접고 집으로는 go_home에 fold_arm을 붙이고, 서버 값으로는 만들지 않는다 (#275)`() {
+        assertEquals("""{"cmd":"go_home","fold_arm":true}""", RobotCommand.GoHomeFoldArm.toJson())
+        // 채팅 AI가 fold_arm을 붙여도 보통 집 가기 (보호자만 보낸다)
+        assertEquals(RobotCommand.GoHome, RobotCommand.fromWire(mapOf("cmd" to "go_home", "fold_arm" to true)))
+    }
+
+    @Test
     fun `서버 값 검사는 옆걸음·집 가기도 받고 범위를 자른다`() {
         assertEquals(RobotCommand.Strafe(15), RobotCommand.fromWire(mapOf("cmd" to "strafe", "dist_cm" to 40L)))
         assertEquals(RobotCommand.Strafe(-15), RobotCommand.fromWire(mapOf("cmd" to "strafe", "dist_cm" to -99.0)))

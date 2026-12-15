@@ -180,8 +180,13 @@ class BeaconBlinker(
 
         // ── 어떤 명령이 빛을 켜고 끄나 ──
 
-        /** 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"만 켠다 */
-        fun startsFor(wireCmd: String?): Boolean = wireCmd == "approach"
+        /**
+         * 이 명령을 보낼 때 빛 신호를 켜나? 로봇카가 사용자를 찾아와야 하는 "이리 와"(`approach`)와
+         * 물건을 가져다줄 주인을 찾아야 하는 가져오기·물어와(`grab`, 2026-12-15 사용자 결정. 전에는 2026-12-08 팀 합의로 안 켬)
+         */
+        fun startsFor(wireCmd: String?): Boolean = wireCmd in STARTS
+
+        private val STARTS = setOf("approach", "grab")
 
         /**
          * 깜빡이는 중에 이 명령을 보내면 빛을 끄나? "이리 와"가 아닌 다른 명령(멈춰, 돌기 등)을 보냈다는 건

@@ -16,4 +16,10 @@ interface AlertRepository {
 
     /** 보호자가 [확인했어요]를 누른다. 실패하면 예외. */
     suspend fun acknowledge(patientUid: String, alertId: String, guardianUid: String, guardianName: String)
+
+    /**
+     * 보호자가 [상황 종료]·[직접 신고]를 누른다 (#275). 한 알림에 한 번만 된다(보안 규칙). 실패하면 예외.
+     * 로봇카에 집 가기를 보내는 것은 이 기록을 본 환자 폰이 한다 ([com.watchout.mobile.emergency.SituationCloseWatch]).
+     */
+    suspend fun close(patientUid: String, alertId: String, guardianUid: String, guardianName: String, reason: CloseReason)
 }

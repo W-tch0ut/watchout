@@ -573,3 +573,17 @@ def test_battery_round_trip():
 )
 def test_parse_battery_odd_values(payload, expected):
     assert protocol.parse_battery(payload) == expected
+
+
+def test_fold_arm_go_home_only_when_true():
+    """보호자 상황 종료(#275): go_home + fold_arm true일 때만 팔을 접고 집으로."""
+    folded = protocol.parse_command('{"cmd":"go_home","fold_arm":true,"source":"guardian","ts":1}')
+    assert protocol.wants_fold_arm(folded)
+    assert folded.source == "guardian"
+    for raw in (
+        '{"cmd":"go_home"}',
+        '{"cmd":"go_home","fold_arm":"yes"}',
+        '{"cmd":"go_home","fold_arm":1}',
+        '{"cmd":"stop","fold_arm":true}',
+    ):
+        assert not protocol.wants_fold_arm(protocol.parse_command(raw))

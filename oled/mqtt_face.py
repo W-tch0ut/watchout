@@ -21,11 +21,18 @@ import threading
 import time
 
 from demo import protocol
-from oled.face import FaceModel
+from oled.face import DOCKED, FaceModel
 
 FPS = 10  # 화면을 확인하는 횟수(초당). 바뀐 때만 실제로 그린다.
 
 Event = tuple[str, object]  # ("state", "moving"), ("online", True), ("battery", 64)
+
+# 차 노드는 이리 와·물어와의 주인 찾기, 집 마커 찾기 동안에도 state를 "moving"으로 보내고
+# msg("주인을 찾는 중이에요" 등)로만 알린다. 이 글자가 있으면 "찾는 중" 표정을 보인다
+# (2026-12-15 사용자: 사람 찾을 때 "가는 중"이 떴음). 차 노드·폰은 바꾸지 않는다.
+SEARCH_WORD = "찾"
+# 집 가기가 끝나 집에 들어가 서면 차 노드가 보내는 말 (car/home_return.py finish_message("docked"))
+DOCKED_WORDS = "집에 도착"
 
 
 def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
@@ -42,9 +49,15 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
         message = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if isinstance(message, dict) and isinstance(message.get("state"), str):
-        return ("state", message["state"])
-    return None
+    if not isinstance(message, dict) or not isinstance(message.get("state"), str):
+        return None
+    state = message["state"]
+    text = message.get("msg")
+    if state == "moving" and isinstance(text, str) and SEARCH_WORD in text:
+        return ("state", "searching")
+    if state == "arrived" and isinstance(text, str) and DOCKED_WORDS in text:
+        return ("state", DOCKED)  # 잠깐 "도착!" 뒤 쉬는 중 (FaceModel.look)
+    return ("state", state)
 
 
 def apply(model: FaceModel, event: Event | None) -> None:
