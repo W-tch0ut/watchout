@@ -37,12 +37,6 @@ private class FakeSession : CarSession {
         logins[car.id] = login
     }
 
-    var testFalls = 0
-    override fun testFall(): Boolean {
-        testFalls++
-        return true
-    }
-
     var emergencyStops = 0
     override fun emergencyStop(): Boolean {
         emergencyStops++
@@ -106,14 +100,6 @@ private class FakeSession : CarSession {
     override fun sendRetry(): Boolean {
         retries++
         return sendOk
-    }
-
-    /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
-    val samsungSims = mutableListOf<Boolean>()
-    var watchOk = true
-    override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
-        samsungSims += answerOk
-        return watchOk
     }
 }
 
@@ -187,19 +173,6 @@ class CarViewModelTest {
     fun `최근 일을 보여준다`() {
         session.events.value = listOf("✋ 부르기 → 이리 와")
         assertEquals(listOf("✋ 부르기 → 이리 와"), vm.state.value.events)
-    }
-
-    @Test
-    fun `개발용 낙상 테스트는 로봇카에 연결됐을 때만 보낸다 (#78)`() {
-        vm.testFall()
-        assertEquals(0, session.testFalls)
-        assertEquals("로봇카에 연결된 뒤에 눌러 주세요", vm.state.value.testFallMessage)
-
-        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
-        vm.testFall()
-
-        assertEquals(1, session.testFalls)
-        assertTrue(vm.state.value.testFallMessage!!.startsWith("🆘 낙상 의심을 보냈어요"))
     }
 
     // ---------- 📣 이리 와 · ✋ 멈춰 버튼 (#124) ----------
@@ -333,18 +306,6 @@ class CarViewModelTest {
         vm.press(CarButtons.of(CarCommand.BACKWARD))
 
         assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
-    }
-
-    @Test
-    fun `갤럭시 낙상 알림 흉내를 워치에 보내고 결과를 알려 준다`() {
-        vm.simulateSamsungFall(answerOk = false)
-        assertEquals(listOf(false), session.samsungSims)
-        assertTrue(vm.state.value.samsungSimMessage!!.contains("5초"))
-
-        session.watchOk = false
-        vm.simulateSamsungFall(answerOk = true)
-        assertEquals(listOf(false, true), session.samsungSims)
-        assertTrue(vm.state.value.samsungSimMessage!!.contains("워치가 연결돼 있지 않아요"))
     }
 
     // ── 로봇카 비밀번호 (#189) ──

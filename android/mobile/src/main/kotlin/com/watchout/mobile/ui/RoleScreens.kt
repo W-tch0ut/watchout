@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.profile.ProfileError
 import com.watchout.mobile.profile.UserRole
 
@@ -92,25 +91,9 @@ fun RoleSelectScreen(
 
 /**
  * 탭 화면 맨 위 줄: 앱 이름 (#113). 계정·[모드 바꾸기]·[로그아웃]은 두 모드 모두 ⚙️ 설정 탭에만 있다.
- * 개발자용 빌드(#254)에서 이름을 [DevMode.TAPS]번 연달아 누르면 개발자 모드 ↔ 일반 모드를 바꾼다 (#139).
- * 개발자 모드면 옆에 "🛠 개발자 모드"가 보인다. 사용자용 빌드에서는 눌러도 아무 일이 없다.
+ * 폰 앱 개발자 모드(이름 7번 누르기)는 없앴다 (#293).
  */
 @Composable
 fun AppTitle() {
-    val context = LocalContext.current
-    val dev by DevMode.on.collectAsStateWithLifecycle()
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 개발자용 빌드에서 7번 누르면 개발자 모드 ↔ 일반 모드 (#139·#254). 눌린 표시(물결)는 없앤다 — 숨은 기능이라
-        Text(
-            "Watch-out",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                DevMode.onTitleTap(context, System.currentTimeMillis())?.let {
-                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                }
-            },
-        )
-        if (dev) Text("🛠 개발자 모드", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-    }
+    Text("Watch-out", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
 }

@@ -41,7 +41,6 @@ import com.watchout.mobile.chat.FirestoreGuardianChats
 import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.StatusReport
 import com.watchout.mobile.chat.VoiceRecorder
-import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.emergency.FallAlarm
 import com.watchout.mobile.emergency.FallAlarmActions
 import com.watchout.mobile.emergency.GoHomeAfterCheck
@@ -244,7 +243,6 @@ class WatchOutApp : Application() {
         // 로그인해 있던 계정의 펫 채팅 대화·로봇카 이름과 사진을 열고, 모드에 따라 보호자 질문 받기 등을 켠다 (#113, #216).
         // 로그인·로그아웃·모드 바꾸기도 이 세션이 계속 따라간다
         container.accountSession.start()
-        DevMode.load(this) // 개발자 모드 켜짐 여부 (#139)
         VoiceRecorder.deleteLeftovers(this) // 지난번에 지우지 못한 녹음 임시 파일 (#216)
     }
 }

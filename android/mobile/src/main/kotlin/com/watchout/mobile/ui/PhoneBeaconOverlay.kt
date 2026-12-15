@@ -62,9 +62,7 @@ fun PhoneBeaconOverlay(beacon: PhoneBeacon = PhoneBeacon.shared) {
 
     KeepScreenBright()
     BeaconFlash(frame) {
-        val test = frame?.test == true
         beacon.stop()
-        if (test) return@BeaconFlash
         val stop = CarProtocol.command(CarCommand.STOP, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         PhoneCarCommands.send(context, stop)
     }
@@ -85,11 +83,7 @@ private fun BeaconFlash(frame: PhoneBeaconFrame?, onTap: () -> Unit) {
     ) {
         if (!bright && frame != null) {
             Text(
-                if (frame.test) {
-                    "💡 빛 신호 테스트\n로봇카에는 아무것도 보내지 않아요\n\n눌러서 끄기 · 로봇카가 오면 저절로 꺼져요"
-                } else {
-                    "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n눌러서 멈추기 · 로봇카가 오면 저절로 꺼져요"
-                },
+                "💡 로봇카가 찾는 중이에요\n화면을 로봇카 쪽으로 보여 주세요\n\n눌러서 멈추기 · 로봇카가 오면 저절로 꺼져요",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color(0xFF777777),
                 textAlign = TextAlign.Center,

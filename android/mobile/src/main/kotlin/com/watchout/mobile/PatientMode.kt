@@ -38,7 +38,6 @@ import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarViewModel
 import com.watchout.mobile.chat.ChatHub
 import com.watchout.mobile.chat.PetProfile
-import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.gesture.GestureViewModel
 import com.watchout.mobile.guardian.GuardianViewModel
 import com.watchout.mobile.onboarding.OnboardingFacts
@@ -144,7 +143,6 @@ fun PatientMode(
             else -> Unit
         }
     }
-    val devMode by DevMode.on.collectAsStateWithLifecycle()
     var watchConnected by remember { mutableStateOf<Boolean?>(null) }
     // 늘리면 바로 다시 확인한다 (워치 연결하기 화면의 [연결 다시 확인], #139)
     var watchCheck by remember { mutableIntStateOf(0) }
@@ -247,8 +245,8 @@ fun PatientMode(
                 onFinish = { setOnboarded(true) },
                 content = tabContent,
             )
-        } else if (CarGate.blocks(carLink.state, carEverConnected, devMode)) {
-            // 로봇카가 연결되기 전에는 탭 없이 이 화면만 (#139). 닫을 수 없다. 개발자 모드면 건너뛴다 (데모카).
+        } else if (CarGate.blocks(carLink.state, carEverConnected)) {
+            // 로봇카가 연결되기 전에는 탭 없이 이 화면만 (#139). 닫을 수 없다.
             // 단, ⚙️ 설정만은 원래 자리(아래 탭 맨 오른쪽)에서 들어갈 수 있다 (보호자 연락처·응급 문자·로그아웃 등).
             // 🚗·💬·✋ 탭은 연결해야 보인다
             PatientHome(tabs = listOf(PatientTab.CAR, PatientTab.SETTINGS)) { tab ->

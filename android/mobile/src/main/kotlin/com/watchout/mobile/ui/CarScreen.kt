@@ -58,9 +58,7 @@ import com.watchout.gesture.LinkState
 import com.watchout.mobile.car.CarLinkState
 import com.watchout.mobile.car.CarUiState
 import com.watchout.mobile.car.CarViewModel
-import com.watchout.mobile.car.PhoneBeacon
 import com.watchout.mobile.car.StopNotice
-import com.watchout.mobile.dev.DevMode
 import com.watchout.mobile.safety.SafetyPhrase
 import kotlin.math.roundToInt
 
@@ -79,7 +77,6 @@ import kotlin.math.roundToInt
 fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
     val state by vm.state.collectAsStateWithLifecycle()
     val connected = state.link.state != LinkState.OFF
-    val dev by DevMode.on.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -92,14 +89,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         // 끊기는 실수로 누르지 않게 문장을 따라 써야 한다 (#113, 보호자 삭제와 같은 안전장치)
         var confirmDisconnect by remember { mutableStateOf(false) }
         var speakerDialog by remember { mutableStateOf(false) }
-        // 개발자 모드에서는 문장 따라 쓰기 없이 바로 끊는다 (#155): 시험하면서 차를 자주 바꿔 연결하기 때문
-        val onDisconnect: () -> Unit = {
-            if (dev) {
-                vm.disconnect()
-            } else {
-                confirmDisconnect = true
-            }
-        }
+        val onDisconnect: () -> Unit = { confirmDisconnect = true }
         // 연결됐으면 오른쪽에 🔊/🔇 (로봇카 소리 안내 켜기·끄기, 끄면 펫 소리를 전혀 내지 않는다)
         LinkCard(
             state.link,
@@ -134,7 +124,6 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             )
         }
         if (connected) {
-            var devTools by rememberSaveable { mutableStateOf(false) }
             // 연결 카드 바로 밑에 "최근 일"이 남은 칸을 채우고 **그 칸 안에서만** 스크롤한다 (2026-12-11 사용자 결정, #254).
             // 그 아래(엄지가 닿는 쪽)에 다른 명령 2줄 → 이리 와·멈춰 → 조종 시작. 기록이 쌓여도 버튼 자리는 그대로다.
             // 조종 중에는 버튼 자리만 조종 층(DriveOverlay: 조이스틱·돌기·조종 끝)으로 바뀌고 기록은 크기 그대로 보인다.
@@ -146,14 +135,13 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                         // 기록 칸 맨 위에 둔다: 버튼 칸 자리는 그대로라 엄지 위치가 바뀌지 않는다
                         StopNoticeCard(notice, onRetry = vm::retryStopped, onDismiss = vm::dismissStopNotice)
                     }
-                    RecentEvents(events = state.events, dev = dev, onDevTools = { devTools = true }, modifier = Modifier.weight(1f).fillMaxWidth())
+                    RecentEvents(events = state.events, modifier = Modifier.weight(1f).fillMaxWidth())
                 }
                 // 조종 중 앞이 막히면 빨간 알림을 기록 칸 아래쪽에 겹쳐 띄운다 (조종 칸을 가리지 않게)
                 if (state.drive.unlocked && state.drive.blocked) {
                     BlockedBanner(Modifier.align(Alignment.BottomCenter).padding(8.dp))
                 }
             }
-            if (devTools) DevToolsDialog(state, vm, onDismiss = { devTools = false })
             // 버튼 칸. 조종 중에는 같은 높이 그대로 조종 층이 덮는다: 밑의 버튼은 자리만 지키고(투명) 눌리지 않는다.
             // 그래서 기록 칸 크기가 바뀌지 않고, 🎮 조종 시작과 🔒 조종 끝이 같은 자리에 온다
             val driving = state.drive.unlocked
@@ -189,10 +177,6 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                 modifier = Modifier.fillMaxWidth().height(64.dp),
             ) { Text("🛑 강제 정지", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
         } else {
-            if (dev) {
-                // 연결 안 돼 있어도 빛 신호 테스트는 쓸 수 있게 (#153, 로봇카에 명령을 보내지 않음)
-                BeaconTestButton()
-            }
             Text("로봇카를 켜고 찾아서 연결해 주세요.", style = MaterialTheme.typography.bodyMedium)
             CarFinder(state, vm)
         }
@@ -202,7 +186,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
 /**
  * **로봇카 연결하기** (#139). 로봇카가 연결되기 전에는 탭도 없이 이 화면만 보인다. 닫는 버튼이 없다.
  * WatchOut은 로봇카와 함께 쓰는 앱이라, 로봇카 없이는 부르기·채팅·손짓·넘어짐 확인이 모두 소용없어서다.
- * 언제 보이는지는 [CarGate]가 정한다. 개발자 모드(개발자용 빌드, #254)면 보이지 않는다 — 데모카로 시험할 때.
+ * 언제 보이는지는 [CarGate]가 정한다.
  *
  * 로봇카를 눌러 연결을 시작하면 "연결 중…"을 보여 주고, 처음 연결이 안 되면 [다시 시도]와 함께 이 화면에 남는다.
  * 아래 탭에는 이 화면(🚗)과 ⚙️ 설정만 있다. 설정은 원래 자리(맨 오른쪽)에서 들어갈 수 있다 (PatientMode, #139).
@@ -411,15 +395,11 @@ private fun FetchPicker(onPick: (CarButton) -> Unit, onDismiss: () -> Unit) {
 
 /**
  * 최근 일 (기록). 남은 칸을 채우고 **이 칸 안에서만** 스크롤한다 (#254). 새 기록이 맨 위에 온다.
- * 개발자 모드면 제목 줄 오른쪽에 🛠 개발용 (누르면 [DevToolsDialog]).
  */
 @Composable
-private fun RecentEvents(events: List<String>, dev: Boolean, onDevTools: () -> Unit, modifier: Modifier = Modifier) {
+private fun RecentEvents(events: List<String>, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("최근 일", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (dev) TextButton(onClick = onDevTools) { Text("🛠 개발용") }
-        }
+        Text("최근 일", style = MaterialTheme.typography.titleSmall, modifier = Modifier.fillMaxWidth())
         Card(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -430,53 +410,6 @@ private fun RecentEvents(events: List<String>, dev: Boolean, onDevTools: () -> U
                 items(events) { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
-    }
-}
-
-/**
- * 🛠 개발용 창 (개발자 모드에서만, #139·#254). 화면 칸을 차지하지 않게 창으로 띄운다.
- * 💡 빛 신호 테스트(#153), 🆘 낙상 테스트(워치 없이 #78 흐름), ⌚ 갤럭시 낙상 알림 흉내(#141: 30초 대신 5초, 삼성 SOS 안 나감).
- * 결과 글은 창 안에 바로 보인다. 빛 신호 테스트는 화면 전체가 깜빡여야 해서 누르면 창을 닫는다.
- */
-@Composable
-private fun DevToolsDialog(state: CarUiState, vm: CarViewModel, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("🛠 개발용") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BeaconTestButton(onStarted = onDismiss)
-                OutlinedButton(onClick = vm::testFall, modifier = Modifier.fillMaxWidth()) {
-                    Text("🆘 낙상 테스트 (워치 없이)")
-                }
-                state.testFallMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = false) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("⌚ 갤럭시 낙상 흉내 (응답 없음)")
-                }
-                OutlinedButton(onClick = { vm.simulateSamsungFall(answerOk = true) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("⌚ 갤럭시 낙상 흉내 (괜찮아요)")
-                }
-                state.samsungSimMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
-    )
-}
-
-/**
- * 💡 빛 신호 테스트 (개발자 모드, #153): 로봇카에 명령 없이 폰 화면만 깜빡인다. 로봇카 빛 찾기 시험용.
- * 시간으로 꺼지지 않고, 누르거나 로봇카가 다가오면 꺼진다 (#157). 워치 도구 앱의 "빛 신호 테스트"와 같다
- */
-@Composable
-private fun BeaconTestButton(onStarted: () -> Unit = {}) {
-    OutlinedButton(
-        onClick = {
-            PhoneBeacon.shared.startTest()
-            onStarted()
-        },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text("💡 빛 신호 테스트 (명령 안 보냄)")
     }
 }
 
