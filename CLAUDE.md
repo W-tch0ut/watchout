@@ -171,7 +171,7 @@
 - 재롱잔치(`show`)는 글자 없이 하트 눈 ↔ 웃는 눈 + 음표를 **1.6초**(재롱 음악 150BPM 4박 = 1마디)마다 번갈아 보인다(2026-12-15 사용자 결정).
 - bitbang 신호가 튀면 칩 설정이 바뀌어 위아래가 뒤집히고 절반쯤 밀려 보였다(2026-12-15 실물). 그래서 그림마다 방향·줄 설정(`oled/display.py` `SETUP_COMMANDS`)을 다시 보내고, 그림이 그대로여도 **5초**마다 다시 그린다.
 - 오른쪽 위 구석에 배터리 그림(남은 %만큼 채움, **20%** 이하면 깜빡임, 위 `battery` 토픽). 도커 안 `car.battery_mqtt_node`가 있어야 나오고, OLED 자동 켜기(`oled/scripts/autostart_oled.sh`)가 `car/scripts/autostart_battery.sh`로 같이 켠다(차만 켜면 나옴, 2026-12-15 사용자).
-- 상태별 표정·글자는 `oled/face.py`의 `STATE_LOOKS`가 기준이다(상태 이름은 `voice/announcer.py`와 같다). 연결 끊김·차 꺼짐이 상태보다 먼저 보인다. 화면 글자에 119를 쓰지 않는다.
+- 상태별 표정·글자는 `oled/face.py`의 `STATE_LOOKS`가 기준이다(상태 이름은 `voice/announcer.py`와 같다). 차 노드는 주인·집 마커를 찾는 동안에도 `moving`으로 보내서, `moving`의 `msg`에 "찾"이 있으면 찾는 중 표정을 보인다(`oled/mqtt_face.py` `SEARCH_WORD`). 집에 들어가 선 `arrived`("집에 도착했어요")는 "도착!"을 **3초** 보인 뒤 쉬는 중으로 바꾼다(차가 그 뒤 상태를 안 보냄, `DOCKED_HAPPY_S`). 연결 끊김·차 꺼짐이 상태보다 먼저 보인다. 화면 글자에 119를 쓰지 않는다.
 
 ### 팔 서비스 (#123, `arm/arm_service.py` · `arm/scripts/30_arm_service.py`)
 가져오기는 단계별로 나눈다: 1 물건 찾기 · 2 물건 앞에 가기 · 4 주인한테 가기는 최소리, 3 잡기 · 5 건네기는 성완님. 팔 보드·손목 카메라는 한 프로그램만 열 수 있어서 **팔 서비스 하나가 열어 두고** `watchout/cars/{id}/arm/cmd`로 명령을 받는다(답은 `arm/status`, 명령마다 `id`, 답에 같은 `id`).
