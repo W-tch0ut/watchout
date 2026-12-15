@@ -1,4 +1,5 @@
-"""재롱잔치 음악(#252)을 코드로 만든다: music_show.wav (재롱 동안 반복해서 까는 음악).
+"""재롱잔치 음악(#252)을 코드로 만든다: music_show.wav (재롱 동안 반복해서 까는 음악)와
+music_show_end.wav (재롱이 끝날 때 다음 마디 첫 박에 붙는 "빠-밤!" 마무리).
 
     python -m voice.make_show_clips --out voice/clips
 
@@ -112,6 +113,34 @@ def show_music() -> list[float]:
     return _louder(buf)
 
 
+END_HOLD_S = 1.4  # 마무리 마지막 화음이 울리다 사라지는 시간
+
+
+def show_music_end() -> list[float]:
+    """재롱 끝 마무리 "빠-밤!" (약 1.8초): 첫 박에 짧은 도미솔, 한 박 뒤 길게 도미솔 + 북·심벌.
+
+    음악이 끝날 때 다음 마디 첫 박에 이어 튼다(voice/audio.py). 곡의 마디가 모두 다 장조 안이라
+    어느 마디 뒤에 붙어도 "끝"으로 들린다. 음 모양·북은 show_music과 같다.
+    """
+    beat = int(RATE * 60 / MUSIC_BPM)
+    buf = [0.0] * (beat + int(RATE * END_HOLD_S))
+    rng = random.Random(253)
+    chord = (72, 76, 79, 84)  # 도미솔도
+    for at, dur, gain in ((0, EIGHTH_S * 0.9, 0.3), (beat, END_HOLD_S, 0.35)):
+        for note in chord:
+            _add_once(buf, at, tone(midi_hz(note), midi_hz(note), dur), gain)
+        _add_once(buf, at, tone(midi_hz(48), midi_hz(48), dur), 0.45)  # 베이스 도
+        _add_once(buf, at, _kick(), 0.8)
+    _add_once(buf, beat, _noise(0.6, rng), 0.25)  # 심벌처럼 치익
+    return _louder(buf)
+
+
+def _add_once(buf: list[float], start: int, sound: list[float], gain: float) -> None:
+    """buf의 start부터 sound를 더한다 (반복하지 않는 소리라 넘치는 끝은 버린다)."""
+    for k, v in enumerate(sound[: max(0, len(buf) - start)]):
+        buf[start + k] += gain * v
+
+
 def _louder(samples: list[float]) -> list[float]:
     """크게 들리게: 가장 큰 값을 1로 맞춘 뒤 tanh로 부드럽게 눌러 작은 소리(멜로디·베이스)를 키운다.
 
@@ -136,11 +165,14 @@ def to_wav(samples: list[float]) -> bytes:
 
 
 def build(out_dir: Path) -> list[Path]:
-    """재롱 음악 파일을 만든다. 만든 파일 경로를 돌려준다."""
+    """재롱 음악·마무리 파일을 만든다. 만든 파일 경로를 돌려준다."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / "music_show.wav"
-    path.write_bytes(to_wav(show_music()))
-    return [path]
+    paths = []
+    for name, samples in (("music_show", show_music()), ("music_show_end", show_music_end())):
+        path = out_dir / f"{name}.wav"
+        path.write_bytes(to_wav(samples))
+        paths.append(path)
+    return paths
 
 
 def main(argv: list[str] | None = None) -> int:

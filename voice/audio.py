@@ -46,6 +46,11 @@ MUSIC_VOLUME = MAX_VOLUME
 # 앱 소리 크기(#254)가 이 %(앱 기본값, demo/protocol.py SPEAKER_VOLUME_DEFAULT) 이상이면 음악은
 # MUSIC_VOLUME 그대로, 그보다 작으면 같은 비율로 줄인다. 기본값에서는 위 결정(음악은 크게) 그대로다
 MUSIC_FULL_AT_PERCENT = 50
+# 재롱이 끝나면 음악을 뚝 끊지 않고 다음 마디 첫 박까지 튼 뒤 마무리("빠-밤!")를 붙인다
+# (2026-12-15 사용자). 한 마디는 4박 = 1.6초 (150BPM, voice/make_show_clips.py와 같음).
+# 멈춤 명령·🔇은 지금처럼 바로 끈다
+MUSIC_END_ID = "music_show_end"
+MUSIC_BAR_S = 4 * 60 / 150
 MUSIC_MAX_S = 40.0
 BLOCK_FRAMES = 1024  # 한 번에 장치로 보내는 양 (약 21ms)
 IDLE_CLOSE_S = 0.5  # 소리가 없으면 이만큼 뒤 장치를 닫는다
@@ -163,6 +168,8 @@ class ClipSpeaker:
         self._music_cache: dict[
             tuple[Path, float], bytes
         ] = {}  # 바꾼 음악 (차에서 바꾸기에 몇 초 걸림)
+        self._music_end: bytes | None = None  # 마무리 소리 (음악을 켤 때 불러 둠)
+        self._music_ending = False  # 음악이 마무리 중인가 (마디 끝까지 + 마무리 소리)
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._output, daemon=True).start()
 
@@ -215,12 +222,24 @@ class ClipSpeaker:
                 if self._queue.empty():
                     self._playing.clear()
 
-    def music(self, on: bool) -> None:
-        """재롱 음악 켜기·끄기. 켜기는 다른 스레드에서 불러와 MQTT 받는 쪽을 막지 않는다."""
+    def music(self, on: bool, *, ending: bool = False) -> None:
+        """재롱 음악 켜기·끄기. 켜기는 다른 스레드에서 불러와 MQTT 받는 쪽을 막지 않는다.
+
+        ending=True로 끄면 다음 마디 첫 박까지 틀고 마무리 소리로 끝낸다(재롱이 끝났을 때).
+        False면 바로 끈다(멈춤 명령·🔇).
+        """
         self._music_on = on
         if not on:
-            self._mixer.stop("music")
-        elif not self._mixer.playing("music"):
+            if ending:
+                # 마무리 소리는 음악을 켤 때 미리 불러 둔다 (여기는 MQTT 받는 쪽이라 막지 않게)
+                bar = round(MUSIC_BAR_S * OUTPUT_RATE)
+                self._mixer.finish("music", bar, self._music_end or b"")
+                self._music_ending = True
+            else:
+                self._mixer.stop("music")
+                self._music_ending = False
+        elif self._music_ending or not self._mixer.playing("music"):
+            # 마무리 중에 새 재롱이 시작되면 마무리를 버리고 음악을 처음부터
             threading.Thread(target=self._start_music, daemon=True).start()
 
     def _start_music(self) -> None:
@@ -232,13 +251,24 @@ class ClipSpeaker:
         if data is None:
             self._log(f"[안내] 재롱 음악 (소리 파일 없음: {MUSIC_ID}.wav)")
             return
-        if self._music_on and not self._mixer.playing("music"):
+        # 마무리 소리도 지금 소리 크기로 (크기별로 캐시돼 있어 다시 바꾸지 않으면 빠름)
+        self._music_end = self._music_end_data()
+        if self._music_on and (self._music_ending or not self._mixer.playing("music")):
+            self._music_ending = False
             until = int(MUSIC_MAX_S * OUTPUT_RATE)
             self._mixer.play("music", data, loop=True, until_frames=until)
             self._wake.set()
 
-    def _music_data(self) -> bytes | None:
-        choices = clip_choices(self._clips_dir, MUSIC_ID)
+    def _music_end_data(self) -> bytes | None:
+        """마무리 소리 (없거나 깨졌으면 None: 그러면 마디 첫 박에서 조용히 끝난다)."""
+        try:
+            return self._music_data(MUSIC_END_ID)
+        except Exception as e:
+            self._log(f"[스피커 오류] 음악 마무리: {e}")
+            return None
+
+    def _music_data(self, clip_id: str = MUSIC_ID) -> bytes | None:
+        choices = clip_choices(self._clips_dir, clip_id)
         if not choices:
             return None
         path = self._rng.choice(choices)

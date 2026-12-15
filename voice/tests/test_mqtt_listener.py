@@ -76,7 +76,7 @@ class FakeSpeaker:
     def __init__(self):
         self.said = []
 
-    def music(self, on):
+    def music(self, on, *, ending=False):
         self.music_calls = [*getattr(self, "music_calls", []), on]
 
     def say(self, phrase):

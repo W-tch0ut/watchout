@@ -320,3 +320,36 @@ def test_music_is_rebuilt_when_app_volume_changes(tmp_path):
     quiet = max(_array.array("h", speaker._music_data()))
     assert quiet == pytest.approx(loud / 2, abs=2)
     assert len(speaker._music_cache) == 1  # 지난 크기 음악은 버린다
+
+
+def test_show_end_finishes_the_bar_and_plays_the_ending(tmp_path):
+    # 2026-12-15 사용자: 재롱이 끝나면 음악이 뚝 끊김 → 마디 끝까지 + 마무리 "빠-밤!"
+    import threading
+
+    from voice import audio
+
+    bar = round(audio.MUSIC_BAR_S * audio.OUTPUT_RATE)
+    music = b"\x00\x10" * (2 * bar)
+    (tmp_path / "music_show.wav").write_bytes(make_wav(rate=48000, frames=music))
+    (tmp_path / "music_show_end.wav").write_bytes(make_wav(rate=48000, frames=b"\x00\x20" * 480))
+    speaker = ClipSpeaker(tmp_path, log=[].append)
+    speaker._wake = threading.Event()  # 장치 스레드를 깨우지 않는다: 여기서 직접 read()로 잰다
+    speaker._music_on = True
+    speaker._start_music()  # 음악과 마무리 소리를 불러 튼다
+    mixer = speaker._mixer
+    mixer.read(bar // 2)  # 마디 한가운데
+    speaker.music(False, ending=True)
+    assert mixer.playing("music")  # 바로 끊지 않는다
+    tail = audio.convert_pcm16(audio.scale_pcm16(b"\x00\x20" * 480, audio.MUSIC_VOLUME), 48000, 1)
+    out = mixer.read(bar - bar // 2 + 480)  # 마디 끝까지 + 마무리
+    assert out[-len(tail) :] == tail  # 마디 끝 바로 뒤에 마무리 소리
+    assert not mixer.playing("music")
+
+
+def test_stop_command_cuts_the_music_right_away(tmp_path):
+    (tmp_path / "music_show.wav").write_bytes(make_wav(rate=48000, frames=b"\x00\x10" * 4800))
+    speaker = speaker_with_fake_output(tmp_path, [])
+    speaker.music(True)
+    assert wait_until(lambda: speaker._mixer.playing("music"))
+    speaker.music(False)  # 멈춤·🔇: ending 없이
+    assert not speaker._mixer.playing("music")
