@@ -82,6 +82,12 @@ private class FakeSession : CarSession {
         drives += speed
         return sendOk
     }
+    /** 조종 시작·끝 기록 (#281): (켜짐, 기록 줄) */
+    val driveModes = mutableListOf<Pair<Boolean, String?>>()
+    override fun setDriveMode(on: Boolean, line: String?) {
+        driveModes += on to line
+    }
+
     override fun sendDriveStop(): Boolean {
         driveStops++
         return true
@@ -418,6 +424,34 @@ class CarViewModelTest {
         driveVm.setDriveInput(DriveInput())
         assertEquals(1, session.driveStops)
         assertTrue(session.commands.isEmpty()) // 버튼 명령 길(기록·빛 신호)은 쓰지 않는다
+    }
+
+    @Test
+    fun `조종은 시작과 끝만 기록한다 - 밀고 떼는 것은 기록하지 않는다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.startDriving() // 열려 있을 때 또 눌러도 한 번만
+        repeat(3) {
+            driveVm.setDriveInput(DriveInput(y = 1f))
+            driveVm.setDriveInput(DriveInput())
+        }
+        driveVm.endDriving()
+        driveVm.endDriving() // 이미 잠겼으면 또 남기지 않는다
+
+        assertEquals(
+            listOf(true to CarViewModel.DRIVE_STARTED_LOG, false to CarViewModel.DRIVE_ENDED_LOG),
+            session.driveModes,
+        )
+    }
+
+    @Test
+    fun `연결이 끊겨 잠기면 조종 끝에 까닭을 붙인다`() {
+        connect()
+        driveVm.startDriving()
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+
+        assertEquals(false to "🔒 조종 끝 (연결 끊김)", session.driveModes.last())
+        assertEquals("🔒 조종 끝 (1분 동안 안 만짐)", CarViewModel.driveEndedLog(CarViewModel.AUTO_LOCKED))
     }
 
     @Test

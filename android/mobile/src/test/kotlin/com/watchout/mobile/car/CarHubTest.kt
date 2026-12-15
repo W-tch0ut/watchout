@@ -15,6 +15,23 @@ class CarHubTest {
     fun clear() {
         CarHub.events.value = emptyList()
         CarHub.resetCarStatus()
+        CarHub.driving = false
+    }
+
+    @Test
+    fun `조종 중에는 움직임과 멈춤 답을 빼고 장애물만 남긴다 (#281)`() {
+        CarHub.driving = true
+        assertFalse(CarHub.logCarStatus("🎮 조종 중", "moving"))
+        assertFalse(CarHub.logCarStatus("멈췄어요", "idle"))
+        assertTrue(CarHub.logCarStatus("🚧 앞에 장애물이 있어 앞으로 못 가요", "stopped"))
+        assertFalse(CarHub.logCarStatus("🎮 조종 중", "moving"))
+        // 사이에 뺀 답이 있어도 같은 장애물 알림은 한 번만
+        assertFalse(CarHub.logCarStatus("🚧 앞에 장애물이 있어 앞으로 못 가요", "stopped"))
+        assertTrue(CarHub.logCarStatus("🆘 넘어짐 확인 중", "checking")) // 낙상 확인은 늘 남긴다
+        assertEquals(2, CarHub.events.value.size)
+
+        CarHub.driving = false // 조종이 끝나면 다시 다 남긴다
+        assertTrue(CarHub.logCarStatus("대기 중", "idle"))
     }
 
     @Test

@@ -133,7 +133,9 @@ package "com.watchout.mobile (폰)" {
         + reg: MutableStateFlow<RegState?>
         + gestureExport: MutableStateFlow<String?>
         + log(message: String): Unit
-        + logCarStatus(message: String): Boolean
+        + driving: Boolean
+        + quietWhileDriving(state: String?): Boolean
+        + logCarStatus(message: String, state: String?): Boolean
         + resetCarStatus(): Unit
         + carStatus: MutableSharedFlow<CarStatus>
     }
@@ -406,6 +408,7 @@ package "com.watchout.mobile (폰)" {
         + saveLogin(car: CarInfo, login: CarLogin): Unit
         + sendDrive(speed: DriveSpeed): Boolean
         + sendDriveStop(): Boolean
+        + setDriveMode(on: Boolean, line: String?): Unit
         + carStatus: Flow<CarStatus>
         + sendRetry(): Boolean
     }
