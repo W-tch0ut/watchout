@@ -13,8 +13,9 @@ const MAX_HISTORY = 6; // 앞 대화는 이만큼만 보낸다 (비용·개인�
 const MAX_REPLY = 80;
 const MAX_HISTORY_PET = 120; // 앞 대화의 펫 한 줄 (답장 80자 + 앱이 붙이는 안내)
 
+// 따라와(follow)는 앱에서 뺐다(2026-12-15 사용자 결정): 차에서 이리 와와 똑같이 움직여서 approach로 보낸다
 // dance·dance2(재롱 1·2)는 AI에게만 쓰는 이름이고, 앱에는 재롱잔치 명령 {"cmd":"show","name":...}으로 보낸다 (#252)
-const COMMANDS = ["none", "stop", "approach", "follow", "turn", "move", "grab", "dance", "dance2"];
+const COMMANDS = ["none", "stop", "approach", "turn", "move", "grab", "dance", "dance2"];
 const GRAB_TARGETS = ["phone", "medicine", "remote", "glasses", "cup"];
 const MAX_ANGLE = 180;
 const MAX_DIST_CM = 100;
@@ -26,8 +27,7 @@ const SYSTEM_PROMPT = `너는 환자 곁을 지키는 반려 로봇카 "멍멍�
 
 명령 (cmd) — 하나만 고른다:
 - "stop": 멈춰, 그만, 가만히 있어. 위험하거나 그만하라는 말이면 항상 stop.
-- "approach": 이리 와, 나한테 와, 도와줘, 넘어졌어 등 사용자에게 다가와야 할 때. target은 null.
-- "follow": 따라와.
+- "approach": 이리 와, 나한테 와, 따라와, 도와줘, 넘어졌어 등 사용자에게 다가와야 할 때. target은 null.
 - "turn": 돌기. angle_deg: 왼쪽은 양수(90), 오른쪽은 음수(-90), 뒤돌기는 180.
 - "move": 앞뒤 이동. dist_cm: 앞은 양수, 뒤는 음수. 말이 없으면 30.
 - "grab": 물건 가져오기. target은 phone(휴대폰), medicine(약), remote(리모컨), glasses(안경), cup(컵) 중 하나.
@@ -138,8 +138,8 @@ function parseReply(outputText) {
       out.command = { cmd: "stop" };
       break;
     case "approach":
-    case "follow":
-      out.command = { cmd: o.cmd, target: "user" };
+    case "follow": // 예전 값이 와도 이리 와로
+      out.command = { cmd: "approach", target: "user" };
       break;
     case "turn":
       if (Number.isFinite(o.angle_deg) && o.angle_deg !== 0) out.command = { cmd: "turn", angle_deg: clamp(o.angle_deg, MAX_ANGLE) };

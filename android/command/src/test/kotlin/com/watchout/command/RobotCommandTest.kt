@@ -11,7 +11,6 @@ class RobotCommandTest {
     fun `명령별 JSON 형식`() {
         assertEquals("""{"cmd":"stop"}""", RobotCommand.Stop.toJson())
         assertEquals("""{"cmd":"approach","target":"user"}""", RobotCommand.Approach.toJson())
-        assertEquals("""{"cmd":"follow","target":"user"}""", RobotCommand.Follow.toJson())
         assertEquals("""{"cmd":"grab","target":"remote"}""", RobotCommand.Grab(GrabTarget.REMOTE).toJson())
         assertEquals("""{"cmd":"turn","angle_deg":-90}""", RobotCommand.Turn(-90).toJson())
         assertEquals("""{"cmd":"move","dist_cm":30}""", RobotCommand.Move(30).toJson())

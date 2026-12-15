@@ -6,6 +6,7 @@ import com.watchout.command.RobotCommand
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -27,7 +28,6 @@ class CarProtocolTest {
         val expected = mapOf(
             CarCommand.STOP to """{"cmd":"stop"""",
             CarCommand.APPROACH to """{"cmd":"approach","target":"user"""",
-            CarCommand.FOLLOW to """{"cmd":"follow","target":"user"""",
             CarCommand.GRAB_PHONE to """{"cmd":"grab","target":"phone"""",
             CarCommand.TURN_LEFT to """{"cmd":"turn","angle_deg":90""",
             CarCommand.TURN_RIGHT to """{"cmd":"turn","angle_deg":-90""",
@@ -202,6 +202,13 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `예전 따라와 제스처는 지우지 않고 이리 와로 읽는다 (2026-12-15 따라와 없앰)`() {
+        assertEquals(CarCommand.APPROACH, CarCommand.fromId("follow"))
+        assertTrue(CarCommand.entries.none { it.wireCmd == "follow" })
+        assertTrue(GesturePresets.ALL.none { it.second.wireCmd == "follow" })
+    }
+
+    @Test
     fun `모르는 배열·객체 필드가 있어도 나머지는 읽는다`() {
         val status = CarProtocol.parseStatus("""{"state":"moving","box":[1,{"a":"]"}],"extra":{"k":[2]},"msg":"가는 중"}""")
         assertEquals(CarStatus("moving", "가는 중"), status)
@@ -232,6 +239,16 @@ class CarProtocolTest {
         assertEquals("watchout/cars/wo-pi/speaker", CarProtocol.speakerTopic("wo-pi"))
         assertEquals("""{"on":false}""", CarProtocol.speaker(false))
         assertEquals("""{"on":true}""", CarProtocol.speaker(true))
+        // 소리 크기 (#254): Python protocol.speaker(on, volume)와 같은 모양, 0~100으로 자름
+        assertEquals("""{"on":true,"volume":75}""", CarProtocol.speaker(true, 75))
+        assertEquals("""{"on":false,"volume":100}""", CarProtocol.speaker(false, 250))
+        assertEquals("""{"on":true,"volume":0}""", CarProtocol.speaker(true, -5))
+        // 앱 막대 칸: 5% 단위, 5~100 (0%는 고르지 않음, 끄기는 스위치)
+        assertEquals(50, CarProtocol.speakerVolumeStep(CarProtocol.SPEAKER_VOLUME_DEFAULT))
+        assertEquals(65, CarProtocol.speakerVolumeStep(63))
+        assertEquals(60, CarProtocol.speakerVolumeStep(62))
+        assertEquals(5, CarProtocol.speakerVolumeStep(0))
+        assertEquals(100, CarProtocol.speakerVolumeStep(250))
     }
 
     @Test

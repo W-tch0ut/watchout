@@ -45,8 +45,8 @@ cd android
 
 ```powershell
 cd android
-.\gradlew :mobile:testDebugUnitTest   # 단위 테스트 (폰 없이 PC에서)
-.\gradlew :mobile:installDebug        # 연결된 폰에 설치
+.\gradlew :mobile:testUserDebugUnitTest   # 단위 테스트 (폰 없이 PC에서)
+.\gradlew :mobile:installUserDebug        # 연결된 폰에 설치
 ```
 
 - `google-services.json`이 없어도 빌드와 테스트는 된다. 앱을 실행하면 로그인할 때 "설정 파일이 없어요"라고 나온다.

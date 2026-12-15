@@ -43,6 +43,9 @@ OUTPUT_CHANNELS = 2
 # 0.4로는 노래가 작아 잘 안 들렸다 (2026-12-15 실물 본 사용자). 삐요요 안내 소리는 그대로
 MUSIC_ID = "music_show"
 MUSIC_VOLUME = MAX_VOLUME
+# 앱 소리 크기(#254)가 이 %(앱 기본값, demo/protocol.py SPEAKER_VOLUME_DEFAULT) 이상이면 음악은
+# MUSIC_VOLUME 그대로, 그보다 작으면 같은 비율로 줄인다. 기본값에서는 위 결정(음악은 크게) 그대로다
+MUSIC_FULL_AT_PERCENT = 50
 MUSIC_MAX_S = 40.0
 BLOCK_FRAMES = 1024  # 한 번에 장치로 보내는 양 (약 21ms)
 IDLE_CLOSE_S = 0.5  # 소리가 없으면 이만큼 뒤 장치를 닫는다
@@ -148,6 +151,7 @@ class ClipSpeaker:
         self._clips_dir = clips_dir
         self._rng = rng or random.Random()
         self._volume = clamp_volume(volume)
+        self._music_volume = MUSIC_VOLUME  # 앱 소리 크기로 바뀜 (#254)
         self._device = device
         self._log = log
         self._queue: queue.Queue[Phrase] = queue.Queue()
@@ -156,9 +160,34 @@ class ClipSpeaker:
         self._mixer = Mixer(OUTPUT_CHANNELS, limit=int(MAX_VOLUME * _INT16_MAX))
         self._wake = threading.Event()
         self._music_on = False  # 음악을 원하는가 (불러오는 사이 꺼 달라고 하면 틀지 않는다)
-        self._music_cache: dict[Path, bytes] = {}  # 바꾼 음악 (차에서 바꾸기에 몇 초 걸림)
+        self._music_cache: dict[
+            tuple[Path, float], bytes
+        ] = {}  # 바꾼 음악 (차에서 바꾸기에 몇 초 걸림)
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._output, daemon=True).start()
+
+    def set_volume_percent(self, percent: float) -> None:
+        """앱 소리 크기 (#254). 다음에 트는 소리부터 바뀐다 (지금 나오는 음악은 다음 재롱부터).
+
+        - 안내 소리: MAX_VOLUME의 percent% (0~100). 50% = 0.4배로 지금 차 --volume과 같다
+        - 재롱 음악: percent가 MUSIC_FULL_AT_PERCENT 이상이면 MUSIC_VOLUME,
+          그보다 작으면 같은 비율로 줄인다
+
+        float 하나씩 바꾸는 것이라 소리 트는 스레드와 따로 잠그지 않는다.
+        """
+        p = max(0.0, min(100.0, percent))
+        self._volume = clamp_volume(MAX_VOLUME * p / 100.0)
+        self._music_volume = clamp_volume(MUSIC_VOLUME * min(1.0, p / MUSIC_FULL_AT_PERCENT))
+
+    @property
+    def volume(self) -> float:
+        """지금 안내 소리 크기 (0~MAX_VOLUME배)"""
+        return self._volume
+
+    @property
+    def music_volume(self) -> float:
+        """지금 재롱 음악 크기 (0~MAX_VOLUME배)"""
+        return self._music_volume
 
     @property
     def busy(self) -> bool:
@@ -213,11 +242,14 @@ class ClipSpeaker:
         if not choices:
             return None
         path = self._rng.choice(choices)
-        if path not in self._music_cache:
+        volume = self._music_volume
+        key = (path, volume)  # 크기가 바뀌면 다시 만든다 (앱 막대, #254)
+        if key not in self._music_cache:
             pcm, rate, channels = read_wav(path.read_bytes())
-            music = scale_pcm16(pcm, MUSIC_VOLUME)
-            self._music_cache[path] = convert_pcm16(music, rate, channels)
-        return self._music_cache[path]
+            music = scale_pcm16(pcm, volume)
+            self._music_cache = {k: v for k, v in self._music_cache.items() if k[0] != path}
+            self._music_cache[key] = convert_pcm16(music, rate, channels)
+        return self._music_cache[key]
 
     def _load(self, phrase: Phrase) -> bytes | None:
         """펫 소리 파일 내용. 없으면 None (문장을 기계 목소리로 대신 읽지 않는다)."""

@@ -349,7 +349,6 @@ object GesturePresets {
     val ALL: List<Pair<String, CarCommand>> = listOf(
         "부르기 (이리 와 손짓)" to CarCommand.APPROACH,
         "멈춰" to CarCommand.STOP,
-        "따라와" to CarCommand.FOLLOW,
         "왼쪽으로" to CarCommand.TURN_LEFT,
         "오른쪽으로" to CarCommand.TURN_RIGHT,
         "휴대폰 가져와" to CarCommand.GRAB_PHONE,

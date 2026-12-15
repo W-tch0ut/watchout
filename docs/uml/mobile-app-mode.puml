@@ -87,17 +87,27 @@ package "com.watchout.mobile.ui" {
     }
     class CarScreen <<Composable>> {
         + CarScreen(vm: CarViewModel, manage: Boolean): Unit
+        - LinkCard(link: CarLinkState, onDisconnect: (() -> Unit)?, onRetry: () -> Unit, speakerOn: Boolean, speakerVolume: Int, onOpenSpeaker: (() -> Unit)?): Unit
+        - SpeakerDialog(on: Boolean, volume: Int, onSetOn: (Boolean) -> Unit, onSetVolume: (Int) -> Unit, onDismiss: () -> Unit): Unit
+        - RecentEvents(events: List<String>, dev: Boolean, onDevTools: () -> Unit, modifier: Modifier): Unit
+        - DevToolsDialog(state: CarUiState, vm: CarViewModel, onDismiss: () -> Unit): Unit
+    }
+    class LinkCardText <<object>> {
+        ~ title(link: CarLinkState): String
+        ~ detail(link: CarLinkState): String?
     }
 }
 
 package "com.watchout.mobile.dev" {
     class DevMode <<object>> {
         + {static} TAPS: Int = 7
+        + available: Boolean = BuildConfig.DEV_BUILD
         + on: StateFlow<Boolean>
         - taps: TapCounter
         + load(context: Context): Unit
         + set(context: Context, on: Boolean): Unit
         + onTitleTap(context: Context, nowMs: Long): String?
+        + startsOn(available: Boolean, saved: Boolean?): Boolean
         + tapMessage(left: Int, onNow: Boolean): String?
     }
 }
@@ -172,13 +182,15 @@ SIA --> GM : 보호자
 PM --> PatientHome
 GM --> GuardianModeHome
 TypedConfirmDialog --> SafetyPhrase
-RoleScreens --> DevMode : AppTitle 7번 누르기
-CarScreen --> DevMode : 낙상 테스트(개발용)는 켜졌을 때만
+note right of DevMode : user 빌드: 개발자 모드 없음 (눌러도 안 켜짐)\ndev 빌드: 켜진 채 시작, 제목 7번 → 일반 모드 ↔ 개발자 모드 (#254)\n앱 id는 둘 다 com.watchout.mobile (한 폰에 하나만)
+RoleScreens --> DevMode : AppTitle 7번 누르기 (dev 빌드만)
+CarScreen --> LinkCardText : 연결 상자 한 줄 (제목과 같은 말은 다시 안 적음)
+CarScreen --> DevMode : 🛠 개발용 창(빛 신호·낙상 테스트·갤럭시 흉내)은 켜졌을 때만
 PM --> CarGate
 PM --> CarRequiredScreen : 막으면 탭 없이 이 화면만
 PM --> TabGate
 PM --> WatchConnectScreen : CONNECT_WATCH (✋)
-note bottom of CarGate : 로봇카가 연결되기 전(OFF, 또는 한 번도 안 붙은 채 연결 중·실패)에는\n앱 전체를 로봇카 연결하기로 막는다. 닫을 수 없다. 개발자 모드면 막지 않는다 (데모카, #139)
+note bottom of CarGate : 로봇카가 연결되기 전(OFF, 또는 한 번도 안 붙은 채 연결 중·실패)에는\n앱 전체를 로봇카 연결하기로 막는다. 닫을 수 없다. 개발자 모드면 막지 않는다 (데모카, #139·#254)
 note bottom of TabGate : ✋ 탭인데 워치가 없으면 워치 연결하기 (#139). 튜토리얼 안에서는 막지 않는다
 note bottom of WatchConnectScreen : [제스처 탭 숨기기] → usesWatch=false\n⚙️ 설정 → ⌚ 워치 · ✋ 제스처 탭에서 다시 켠다
 note bottom of SIA : 로그아웃: 푸시 주소를 지운 뒤 로그아웃. 보호자 질문 받기·채팅 상대는\nAccountSession이 멈추고 비운다 (#216, 같은 계정으로 다시 로그인해도 새로 시작)

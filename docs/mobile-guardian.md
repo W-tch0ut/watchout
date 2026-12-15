@@ -85,7 +85,7 @@
 순서를 바꾸면 그동안 초대·연결이 안 된다.
 
 1. **서버 함수 먼저**: `firebase deploy --only functions --project watchout-fa6fa` (`createInvite`·`redeemInvite`가 새로 생기고, `petChat`·`transcribe`에 하루 횟수가 붙는다). 이때 옛 규칙은 그대로라 옛 앱도 계속 된다.
-2. **새 폰 앱**을 환자·보호자 폰 모두에 설치한다 (`android/`에서 `.\gradlew :mobile:installDebug`). 새 앱은 서버 함수로 초대한다.
+2. **새 폰 앱**을 환자·보호자 폰 모두에 설치한다 (`android/`에서 `.\gradlew :mobile:installUserDebug`). 새 앱은 서버 함수로 초대한다.
 3. **규칙 게시**: `firebase deploy --only firestore:rules --project watchout-fa6fa` (또는 콘솔에 붙여넣기).
    - 이때부터 **옛 앱은 초대 코드 만들기·넣기가 "권한 없음"으로 실패한다**(폰이 직접 읽고 쓰던 길을 닫았기 때문). 이미 연결된 보호자·알림·푸시는 그대로 된다.
 

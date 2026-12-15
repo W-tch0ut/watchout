@@ -34,6 +34,25 @@ android {
         }
     }
 
+    // 사용자용(user)과 개발자용(dev) 빌드 (#254). 앱 id는 둘 다 com.watchout.mobile이라 워치 연결(Data Layer)과
+    // Firebase 설정(google-services.json)이 그대로 맞고, 한 폰에는 둘 중 하나만 설치된다(다른 쪽을 깔면 덮어씀).
+    // - user: 개발자 모드가 없다. 개발용 버튼(낙상 테스트·빛 신호 테스트 등)이 아예 안 보인다
+    // - dev : 개발자 모드가 켜진 채로 시작한다. 제목 "Watch-out"을 7번 누르면 일반 모드(사용자 화면)로 바꿔 시험하고,
+    //         다시 7번 누르면 돌아온다 (dev/DevMode.kt)
+    // 빌드·설치: :mobile:installUserDebug / :mobile:installDevDebug
+    flavorDimensions += "edition"
+    productFlavors {
+        create("user") {
+            dimension = "edition"
+            buildConfigField("boolean", "DEV_BUILD", "false")
+        }
+        create("dev") {
+            dimension = "edition"
+            buildConfigField("boolean", "DEV_BUILD", "true")
+            versionNameSuffix = "-dev" // 설정 > 앱 정보에서 어느 쪽인지 보이게
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -48,6 +67,7 @@ android {
     buildFeatures {
         compose = true
         resValues = true
+        buildConfig = true // BuildConfig.DEV_BUILD (#254)
     }
 
     testOptions {

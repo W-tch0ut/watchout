@@ -87,6 +87,8 @@ class PetChatTest {
         assertEquals(RobotCommand.Grab(GrabTarget.CUP), RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "cup")))
         assertNull(RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "knife")))
         assertNull(RobotCommand.fromWire(mapOf("cmd" to "call_119")))
+        // 따라와는 앱에서 뺐다(2026-12-15). 예전 서버가 보내도 이리 와로 읽는다
+        assertEquals(RobotCommand.Approach, RobotCommand.fromWire(mapOf("cmd" to "follow", "target" to "user")))
         assertEquals(RobotCommand.Move(100), RobotCommand.fromWire(mapOf("cmd" to "move", "dist_cm" to 5000)))
         assertEquals(RobotCommand.Turn(-90), RobotCommand.fromWire(mapOf("cmd" to "turn", "angle_deg" to -90.0)))
         assertNull(RobotCommand.fromWire(mapOf("cmd" to "turn", "angle_deg" to "왼쪽")))

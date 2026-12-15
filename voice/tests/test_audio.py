@@ -123,6 +123,22 @@ def test_existing_clip_is_loaded(tmp_path):
     assert speaker._load(Phrase("cmd_stop", "멈출게요", urgent=True)) == make_wav()
 
 
+def test_app_volume_percent_maps_to_max_volume(tmp_path):
+    # 앱 소리 크기 (#254): 100% = MAX_VOLUME(스피커 보호 상한), 50% = 0.4배(지금 차 --volume)
+    speaker = make_speaker(tmp_path, [])
+    speaker.set_volume_percent(100)
+    assert speaker.volume == MAX_VOLUME
+    speaker.set_volume_percent(50)
+    assert abs(speaker.volume - 0.4) < 1e-9
+    speaker.set_volume_percent(0)
+    assert speaker.volume == 0.0
+    # 범위 밖도 상한을 넘지 않는다
+    speaker.set_volume_percent(500)
+    assert speaker.volume == MAX_VOLUME
+    speaker.set_volume_percent(-20)
+    assert speaker.volume == 0.0
+
+
 def test_clip_choices_finds_numbered_variants_only(tmp_path):
     # 재롱잔치 (#252): state_show_1·_2·_3 중 랜덤. 다른 안내 이름이 앞부분만 같으면 섞지 않는다
     for name in (
@@ -273,3 +289,34 @@ def test_music_plays_at_the_speaker_limit_but_effects_keep_the_volume(tmp_path):
     top_effect = max(_array.array("h", b"".join(sink)))
     assert top_music == pytest.approx(audio.MAX_VOLUME * 32767, abs=2)  # 보호 한계까지 (넘지 않음)
     assert top_effect == pytest.approx(0.4 * 32767, abs=2)  # 안내 소리는 그대로
+
+
+def test_app_volume_turns_music_down_only_below_the_default(tmp_path):
+    # 앱 기본(50%) 이상이면 재롱 음악은 크게 그대로(2026-12-15 결정), 그 밑은 같은 비율로 작게
+    from demo import protocol
+    from voice import audio
+
+    assert audio.MUSIC_FULL_AT_PERCENT == protocol.SPEAKER_VOLUME_DEFAULT
+    speaker = make_speaker(tmp_path, [])
+    assert speaker.music_volume == audio.MUSIC_VOLUME  # 앱이 크기를 보내기 전
+    speaker.set_volume_percent(100)
+    assert speaker.music_volume == audio.MUSIC_VOLUME
+    speaker.set_volume_percent(50)
+    assert speaker.music_volume == audio.MUSIC_VOLUME
+    speaker.set_volume_percent(25)
+    assert speaker.music_volume == pytest.approx(audio.MUSIC_VOLUME / 2)
+    speaker.set_volume_percent(0)
+    assert speaker.music_volume == 0.0
+
+
+def test_music_is_rebuilt_when_app_volume_changes(tmp_path):
+    full = (32767).to_bytes(2, "little", signed=True) * 4800
+    (tmp_path / "music_show.wav").write_bytes(make_wav(rate=48000, frames=full))
+    speaker = ClipSpeaker(tmp_path, volume=0.4, log=[].append)
+    import array as _array
+
+    loud = max(_array.array("h", speaker._music_data()))
+    speaker.set_volume_percent(25)
+    quiet = max(_array.array("h", speaker._music_data()))
+    assert quiet == pytest.approx(loud / 2, abs=2)
+    assert len(speaker._music_cache) == 1  # 지난 크기 음악은 버린다

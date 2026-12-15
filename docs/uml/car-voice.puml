@@ -33,6 +33,7 @@ package "로직 (기기 없이 pytest)" {
         + muted: bool
         - _music: bool
         - _set_music(on: bool): None
+        + set_volume_percent(percent: int): None
         - _joystick_quiet(): bool
         + on_command(command: Mapping[str, object]): Phrase | None
         + on_state(state: str): Phrase | None
@@ -55,19 +56,26 @@ package "로직 (기기 없이 pytest)" {
 class "demo.protocol" as protocol <<module>> {
     + cmd_topic(car_id: str): str
     + status_topic(car_id: str): str
+    + speaker(on: bool, volume: int | None): str
+    + parse_speaker(payload: bytes | str): bool | None
+    + parse_speaker_volume(payload: bytes | str): int | None
 }
 
 package "기기 (스피커)" {
     class ClipSpeaker {
         - _clips_dir: Path
         - _volume: float
+        - _music_volume: float
         - _device: str | int | None
         - _queue: Queue[Phrase]
         - _rng: Random
         - _mixer: Mixer
         - _music_on: bool
-        - _music_cache: dict[Path, bytes]
+        - _music_cache: dict[tuple[Path, float], bytes]
         + busy: bool
+        + volume: float
+        + music_volume: float
+        + set_volume_percent(percent: float): None
         + say(phrase: Phrase): None
         + music(on: bool): None
         - _start_music(): None
@@ -98,6 +106,7 @@ package "기기 (스피커)" {
         + OUTPUT_CHANNELS: int
         + MUSIC_ID: str = "music_show"
         + MUSIC_VOLUME: float = MAX_VOLUME (0.8, --volume과 상관없음)
+        + MUSIC_FULL_AT_PERCENT: int = 50 (앱 소리 이 % 밑이면 음악도 줄임, #254)
         + MUSIC_MAX_S: float = 40.0
         + clamp_volume(volume: float): float
         + scale_pcm16(data: bytes, volume: float): bytes

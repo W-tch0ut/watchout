@@ -1,5 +1,5 @@
 // 🕹 로봇카 조종 (#205): 목록 안의 작은 칸(DrivePad: 조종 시작 버튼·안내)과,
-// 조종 중에만 화면 위에 겹쳐 뜨는 반투명 조종 층(DriveOverlay: 떠 있는 조이스틱 + 돌기 버튼 2개 + 조종 끝 + 장애물 알림).
+// 조종 중에만 다른 버튼 대신 나오는 조종 층(DriveOverlay: 고정 조이스틱 + 돌기 버튼 2개 + 아래 조종 끝 + 장애물 알림).
 // 모바일 게임처럼 화면 내용은 그대로 보이고, 그 위 왼쪽 아래에 반투명 조이스틱이 고정돼 있다.
 // 규칙(잠금·속도·막힘)은 CarViewModel/DriveControl이 정하고, 여기는 손가락 위치를 알려 주고 그리기만 한다.
 package com.watchout.mobile.ui
@@ -62,44 +62,36 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.watchout.mobile.car.DriveInput
 import com.watchout.mobile.car.DriveUiState
-import com.watchout.mobile.car.DriveUnlock
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * 🕹 목록 안의 조종 칸 (#205). 잠겨 있을 때는 [🎮 조종 시작] 버튼과 안내만 있다.
- * 열리면(조종 시작) 화면 위에 [DriveOverlay]가 겹쳐 뜨고, 여기는 "조종 중" 한 줄만 남는다.
+ * 🕹 [🎮 조종 시작] 버튼 하나 (#205). 안내 글은 두지 않는다 (2026-12-11 사용자 결정, #254).
+ * 누르면 이 버튼 자리에 [DriveOverlay]가 들어서고, 그 맨 아래 🔒 조종 끝이 **이 버튼과 같은 자리**에 온다.
  *
- * @param connected 로봇카에 연결됐나 (아니면 시작 버튼도 흐리게)
+ * @param connected 로봇카에 연결됐나 (아니면 흐리게)
  */
 @Composable
-fun DrivePad(drive: DriveUiState, connected: Boolean, onStart: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("🕹 조종", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (!drive.unlocked) {
-                Button(onClick = onStart, enabled = connected) { Text("🎮 조종 시작") }
-            }
-        }
-        val hint = when {
-            !connected -> "로봇카에 연결되면 조종할 수 있어요"
-            drive.unlocked -> "🎮 조종 중이에요. 왼쪽 아래 조이스틱을 눌러서 끌어요"
-            drive.message != null -> drive.message
-            drive.unlock == DriveUnlock.LOCKED -> "🔒 실수로 움직이지 않게 잠겨 있어요. 🎮 조종 시작을 누르면 화면에 조이스틱이 나와요"
-            else -> null
-        }
-        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
+fun DrivePad(connected: Boolean, onStart: () -> Unit) {
+    Button(
+        onClick = onStart,
+        enabled = connected,
+        colors = ButtonDefaults.buttonColors(containerColor = CarColors.DRIVE, contentColor = Color.White),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("🎮 조종 시작") }
 }
 
 /**
- * 🕹 조종 중에만 화면 위에 겹쳐 뜨는 반투명 조종 층 (#205, 모바일 게임처럼).
+ * 🕹 조종 중에만 나오는 조종 층 (#205, 모바일 게임처럼).
  *
- * - 밑의 화면(버튼·기록)은 그대로 비쳐 보이지만, 조종하는 동안은 눌리지 않는다(실수로 다른 명령이 가지 않게).
- *   아래의 큰 ✋ 멈춰 버튼은 이 층 밖에 있어 늘 누를 수 있다.
+ * - 조종하는 동안은 다른 버튼 자리에 이 층이 들어선다(#254, 2026-12-11 사용자 결정: 실수로 다른 명령이 가지 않게,
+ *   조종 시작·끝 버튼이 같은 아래쪽에 오게). 위의 "최근 일"은 그대로 보인다. 아래의 🛑 강제 정지 버튼은 이 층 밖에 있어 늘 누를 수 있다.
+ * - 맨 아래 가로로 꽉 찬 🔒 조종 끝: [DrivePad]의 🎮 조종 시작과 크기·자리가 같다 (누른 자리에서 바로 끈다).
+ * - 이 층은 평소 버튼 칸과 **같은 높이**에 들어선다(부르는 쪽이 정함). 그래서 위 "최근 일" 칸 크기가 그대로다 (#254).
+ *   조이스틱은 칸 높이에 맞춰 줄어든다([stickRadius]). 막힘 알림([BlockedBanner])은 부르는 쪽이 기록 칸 위에 띄운다.
  * - 왼쪽 아래에 **고정된** 반투명 조이스틱(위아래 앞뒤, 좌우 옆걸음). 움직일 영역이 넓지 않아 떠 있는 대신 한 자리에 둔다.
- * - 오른쪽 아래에 나란히(왼쪽·오른쪽) 더 투명하고 작은 돌기 버튼 2개(누르는 동안 제자리 돌기), 오른쪽 위 🔒 조종 끝.
+ * - 오른쪽 아래에 나란히(왼쪽·오른쪽) 더 투명하고 작은 돌기 버튼 2개(누르는 동안 제자리 돌기).
  * - 장애물에 막히면 위쪽에 빨간 알림 + 짧은 진동, 조이스틱 위쪽 둘레가 빨개진다. 앞으로는 안 가고 뒤·옆·돌기는 된다.
  * - 나타날 때 조이스틱과 돌기 버튼이 작게 시작해 통통 튀며 커진다("띠용").
  * - 손가락이 닿아 있는 동안만 움직이고, 떼면 멈춘다 ([onInput]에 0을 알린다 → 로봇카에 멈춤).
@@ -130,63 +122,56 @@ fun DriveOverlay(drive: DriveUiState, onEnd: () -> Unit, onInput: (DriveInput) -
         appear.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
     }
 
-    // 형제끼리는 위에 그린 것(나중 것)이 손가락을 먼저 받는다:
-    // 조이스틱 판(화면 전체를 덮어 밑의 버튼이 안 눌리게)이 맨 아래, 그 위에 돌기 버튼·조종 끝
-    Box(modifier) {
-        FixedJoystick(
-            forwardBlocked = drive.blocked,
-            knob = stick,
-            appear = appear.value,
-            onMove = {
-                stick = it
-                send()
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-        ) {
-            Button(
-                onClick = onEnd,
-                colors = ButtonDefaults.buttonColors(
-                    // 밑의 버튼과 겹쳐도 글자가 읽히게 다른 반투명보다 진하게
-                    containerColor = MaterialTheme.colorScheme.inverseSurface.copy(alpha = END_BUTTON_ALPHA),
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                ),
-            ) { Text("🔒 조종 끝") }
-        }
-        if (drive.blocked) {
-            BlockedBanner(Modifier.align(Alignment.TopCenter).padding(top = 64.dp, start = 8.dp, end = 8.dp))
-        }
-        // 돌기 버튼은 오른쪽 아래에 나란히: 왼쪽 돌기는 왼쪽, 오른쪽 돌기는 오른쪽 (손가락 방향과 같게)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Bottom,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 16.dp)
-                .graphicsLayer {
-                    scaleX = appear.value
-                    scaleY = appear.value
+    // 위: 조이스틱 판 + 돌기 버튼 + 막힘 알림. 아래: 가로로 꽉 찬 🔒 조종 끝 (🎮 조종 시작이 있던 쪽, 그 밑은 🛑 강제 정지)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 형제끼리는 위에 그린 것(나중 것)이 손가락을 먼저 받는다: 조이스틱 판이 맨 아래, 그 위에 돌기 버튼
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            FixedJoystick(
+                forwardBlocked = drive.blocked,
+                knob = stick,
+                appear = appear.value,
+                onMove = {
+                    stick = it
+                    send()
                 },
-        ) {
-            RotateButton(left = true, pressed = rotate == 1) { down ->
-                rotate = if (down) 1 else if (rotate == 1) 0 else rotate
-                send()
-            }
-            RotateButton(left = false, pressed = rotate == -1) { down ->
-                rotate = if (down) -1 else if (rotate == -1) 0 else rotate
-                send()
+                modifier = Modifier.fillMaxSize(),
+            )
+            // 돌기 버튼은 오른쪽 아래에 나란히: 왼쪽 돌기는 왼쪽, 오른쪽 돌기는 오른쪽 (손가락 방향과 같게)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .graphicsLayer {
+                        scaleX = appear.value
+                        scaleY = appear.value
+                    },
+            ) {
+                RotateButton(left = true, pressed = rotate == 1) { down ->
+                    rotate = if (down) 1 else if (rotate == 1) 0 else rotate
+                    send()
+                }
+                RotateButton(left = false, pressed = rotate == -1) { down ->
+                    rotate = if (down) -1 else if (rotate == -1) 0 else rotate
+                    send()
+                }
             }
         }
+        Button(
+            onClick = onEnd,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.inverseSurface.copy(alpha = END_BUTTON_ALPHA),
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("🔒 조종 끝") }
     }
 }
 
-/** 장애물에 막혔다는 빨간 알림 */
+/** 장애물에 막혔다는 빨간 알림. 조종 칸을 가리지 않게 화면이 "최근 일" 칸 아래쪽에 띄운다 (#254) */
 @Composable
-private fun BlockedBanner(modifier: Modifier = Modifier) {
+fun BlockedBanner(modifier: Modifier = Modifier) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer, // 막힘은 잘 보여야 해서 투명하지 않게
@@ -236,7 +221,7 @@ private fun FixedJoystick(
         modifier = modifier
             .semantics { contentDescription = "조이스틱: 왼쪽 아래 동그라미를 누르고 끌어요. 위로 밀면 앞으로, 아래로 뒤로, 옆으로 밀면 옆걸음" }
             .pointerInput(Unit) {
-                val radius = STICK_RADIUS.toPx()
+                val radius = stickRadius(size.height.toFloat())
                 fun toStick(p: Offset, o: Offset): Offset {
                     val r = radius * KNOB_TRAVEL
                     var dx = (p.x - o.x) / r
@@ -275,7 +260,7 @@ private fun FixedJoystick(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val c = stickCenter(size.width, size.height)
-            val r = STICK_RADIUS.toPx() * appear * (if (touching) pop.value else 1f)
+            val r = stickRadius(size.height) * appear * (if (touching) pop.value else 1f)
             val alpha = if (touching) TOUCH_ALPHA else RESTING_ALPHA
             drawCircle(base, r, c, alpha = alpha)
             drawCircle(ring, r, c, alpha = alpha, style = Stroke(2.dp.toPx()))
@@ -303,13 +288,16 @@ private fun FixedJoystick(
     }
 }
 
-/** 고정 조이스틱의 가운데: 왼쪽 아래 (오른쪽 아래는 돌기 버튼). 누르는 판정과 그림이 같은 자리를 쓴다 */
+/**
+ * 조이스틱 반지름: 보통 [STICK_RADIUS]. 조종 칸이 그보다 낮으면 칸 안에 들어가게 줄인다 (#254: 조종 칸은
+ * 평소 버튼 칸과 높이가 같아서, 기록 칸 크기가 조종할 때도 그대로다)
+ */
+private fun Density.stickRadius(height: Float): Float = maxOf(STICK_MIN_RADIUS.toPx(), minOf(STICK_RADIUS.toPx(), height / 2f - 2.dp.toPx()))
+
+/** 고정 조이스틱의 가운데: 왼쪽, 칸 높이 가운데 (오른쪽은 돌기 버튼). 누르는 판정과 그림이 같은 자리를 쓴다 */
 private fun Density.stickCenter(width: Float, height: Float): Offset {
-    val radius = STICK_RADIUS.toPx()
-    return Offset(
-        max(radius + 24.dp.toPx(), width * 0.25f),
-        max(radius, height - radius - 24.dp.toPx()),
-    )
+    val radius = stickRadius(height)
+    return Offset(max(radius + 24.dp.toPx(), width * 0.25f), height / 2f)
 }
 
 private fun DrawScope.drawTriangle(tip: Offset, dir: Offset, half: Float, color: Color) {
@@ -417,6 +405,9 @@ private fun ReleaseWhenHidden(onRelease: () -> Unit) {
 
 /** 조이스틱 바탕 반지름 (지름 120dp) */
 private val STICK_RADIUS = 60.dp
+
+/** 조종 칸이 낮아도 이보다 작게는 줄이지 않는다 (손가락으로 잡을 수 있게) */
+private val STICK_MIN_RADIUS = 40.dp
 private val ROTATE_SIZE = 56.dp
 
 /** 손잡이가 가운데에서 움직일 수 있는 거리 (바탕 반지름 비율) */

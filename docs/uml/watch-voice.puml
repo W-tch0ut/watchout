@@ -13,7 +13,6 @@ package "com.watchout.command (:command, 순수 Kotlin)" {
     note right of RobotCommand : 폰·워치에서 로봇카로 가는 명령은 모두 이 모양 (#215).\n제스처·버튼 이름표 CarCommand(:gesture)가 이 값을 든다
     class Stop <<object>>
     class Approach <<object>>
-    class Follow <<object>>
     class Grab <<data>> {
         + target: GrabTarget
     }
@@ -117,7 +116,6 @@ package "com.watchout.wear (:wear)" {
 
 RobotCommand <|.. Stop
 RobotCommand <|.. Approach
-RobotCommand <|.. Follow
 RobotCommand <|.. Grab
 RobotCommand <|.. Turn
 RobotCommand <|.. Move

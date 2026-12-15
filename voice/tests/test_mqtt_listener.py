@@ -182,6 +182,41 @@ def test_callback_error_does_not_end_the_listener():
     assert speaker.said == [("cmd_stop", True)]
 
 
+class VolumeSpeaker(FakeSpeaker):
+    def __init__(self):
+        super().__init__()
+        self.percents = []
+
+    def set_volume_percent(self, percent):
+        self.percents.append(percent)
+
+
+def test_app_speaker_volume_is_applied():
+    """앱 소리 크기 (#254): {"on":true,"volume":50} → 스피커 크기 50%. 크기가 없으면 그대로 둔다."""
+    speaker = VolumeSpeaker()
+    announcer = Announcer(speaker, lambda: 0.0)
+    topic = protocol.speaker_topic(CAR)
+    dispatch(announcer, parse_message(topic, protocol.speaker(True, 50).encode(), CAR))
+    assert speaker.percents == [50]
+    assert announcer.muted is False
+    # 옛 폰 앱(크기 없음)은 크기를 바꾸지 않는다
+    dispatch(announcer, parse_message(topic, b'{"on":false}', CAR))
+    assert speaker.percents == [50]
+    assert announcer.muted is True
+    # 꺼 둔 채로 크기만 바꿔도 꺼진 채로 크기를 기억한다
+    dispatch(announcer, parse_message(topic, b'{"on":false,"volume":100}', CAR))
+    assert speaker.percents == [50, 100]
+    assert announcer.muted is True
+
+
+def test_volume_on_speaker_without_volume_control_is_ignored():
+    # 크기를 못 바꾸는 스피커(옛 가짜)에도 예외가 나지 않는다
+    speaker = FakeSpeaker()
+    announcer = Announcer(speaker, lambda: 0.0)
+    dispatch(announcer, parse_message(protocol.speaker_topic(CAR), b'{"on":true,"volume":30}', CAR))
+    assert announcer.muted is False
+
+
 def test_show_busy_reply_is_silent_but_show_cues_beep():
     # 재롱잔치 (#252): 신호는 소리, 재롱 중 다른 명령을 거절한 답은 소리 없음
     from voice.mqtt_listener import SHOW_BUSY_STATUS_MSG

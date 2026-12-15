@@ -1,5 +1,5 @@
 // 받아쓴 글자 → 로봇카 명령 (#69 워치 음성 명령). 상태 없는 순수 함수 모음.
-// 멈춤 → 재롱 → 가져오기 → 회전 → 따라오기 → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
+// 멈춤 → 재롱 → 가져오기 → 회전 → 따라오라는 말(다가오기) → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
 // VoiceResult(알아들음·물건 묻기·모름), VoiceCommandParser(해석, 멈춤 검사, 물건·짧은 대답 찾기).
 package com.watchout.command
 
@@ -27,7 +27,7 @@ sealed interface VoiceResult {
  * 1-1. 재롱   — "재롱 2·두 번째·묘기·개인기·재주" → 재롱 2, "재롱·춤춰·댄스" → 재롱 1 (#252). "춤"만은 보지 않는다("멈춤"에 들어 있다)
  * 2. 가져오기 — "가져다·갖다·…" + 물건. 물건이 없으면 [VoiceResult.AskTarget]
  * 3. 회전     — "돌아·회전·돌려" + 방향. "뒤로 돌아"가 5번(뒤로 이동)보다 먼저 걸리도록 앞에 둔다.
- * 4. 따라오기
+ * 4. "따라와"     — 따라오기 명령은 앱에서 뺐다(2026-12-15). 같은 뜻이라 다가오기로 보낸다. "따라와"의 "와"가 5번에 걸리지 않게 여기 둔다
  * 5. 이동     — "앞으로/뒤로" + "가·와·이동"
  * 6. 다가오기 — "이리 와" 같은 말. "와"만 있는 짧은 말은 5번 뒤에 둬야 "앞으로 와"가 이동이 된다.
  */
@@ -126,8 +126,8 @@ object VoiceCommandParser {
             turnAngle(t)?.let { return understood(RobotCommand.Turn(it)) }
         }
 
-        // 4. 따라오기
-        if (t.containsAny(FOLLOW_WORDS)) return understood(RobotCommand.Follow)
+        // 4. "따라와" → 다가오기 (따라오기 명령은 없앰, 2026-12-15)
+        if (t.containsAny(FOLLOW_WORDS)) return understood(RobotCommand.Approach)
 
         // 5. 이동
         if (t.containsAny(MOVE_VERBS)) {

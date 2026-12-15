@@ -51,8 +51,9 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
             return None  # 재롱잔치 중 거절 답: 소리 없음
         return ("state", message["state"])
     if topic == protocol.speaker_topic(car_id):
+        # 켜기·끄기 + 소리 크기(%, 없으면 None = 그대로). 옛 폰 앱은 크기를 보내지 않는다
         on = protocol.parse_speaker(payload)
-        return None if on is None else ("speaker", on)
+        return None if on is None else ("speaker", (on, protocol.parse_speaker_volume(payload)))
     return None
 
 

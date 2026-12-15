@@ -63,6 +63,21 @@ class CarButtonsTest {
     }
 
     @Test
+    fun `가져오기 묶음에는 물건 가져오기 명령이 모두 있다 - 폰은 버튼 하나로 묶는다`() {
+        val grabs = CarCommand.entries.filter { it.wireCmd == "grab" }.toSet()
+        assertEquals(grabs, CarButtons.FETCH.buttons.map { it.command }.toSet())
+        assertTrue(CarButtons.FETCH in CarButtons.PHONE_GROUPS)
+    }
+
+    @Test
+    fun `따라오기 버튼은 없다 - 이리 와는 큰 버튼 하나뿐 (2026-12-15)`() {
+        assertTrue(CarButtons.ALL.none { it.command.wireCmd == "follow" })
+        assertEquals(1, CarButtons.ALL.count { it.text == "이리 와" })
+        assertEquals(listOf(CarButtons.CALL, CarButtons.STOP, CarButtons.of(CarCommand.SHOW_DANCE)), CarButtons.WATCH_QUICK)
+        assertEquals(listOf(CarCommand.GO_HOME), CarButtons.TOGETHER.buttons.map { it.command })
+    }
+
+    @Test
     fun `재롱잔치 버튼은 폰 다른 명령과 워치에 있다 (#252)`() {
         assertEquals(
             """{"cmd":"show","name":"dance","source":"button","gesture":null,"ts":1}""",

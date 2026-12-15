@@ -112,6 +112,15 @@ class Announcer:
             self._music = on
             self._speaker.music(on)
 
+    def set_volume_percent(self, percent: int) -> None:
+        """앱 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리의 percent%.
+
+        스피커가 크기를 못 바꾸면(테스트 가짜 등) 무시한다.
+        """
+        setter = getattr(self._speaker, "set_volume_percent", None)
+        if setter is not None:
+            setter(percent)
+
     def _joystick_quiet(self) -> bool:
         if self._joystick_at is None:
             return False
