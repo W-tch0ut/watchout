@@ -88,6 +88,13 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
             ACTION_SEND -> CarCommand.fromId(intent.getStringExtra(EXTRA_CMD) ?: "")?.let {
                 PhoneCommands.send(this, it, CarButtons.SOURCE, null)
             }
+            // 🐶 물어와: grab remote + 이리 와처럼 빛 신호(로봇카 연결돼 있을 때) → 차가 빛으로 주인을 찾고 인형을 가져온다
+            ACTION_FETCH_GAME -> PhoneCommands.send(
+                this,
+                json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis()),
+                wireCmd = CarCommand.APPROACH.wireCmd,
+                logLine = "▶ ${CarButtons.FETCH_GAME.title}",
+            )
             ACTION_TEST_FALL -> fallFlow.trigger(3.0f, CarProtocol.SOURCE_TEST_BUTTON)
             ACTION_CANCEL_FALL -> fallFlow.cancel()
             ACTION_FALL_RESULT -> intent.getStringExtra(EXTRA_JSON)?.let(fallFlow::showResult)
@@ -220,6 +227,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         private const val ACTION_START = "watchout.START"
         private const val ACTION_SEND = "watchout.SEND"
         private const val ACTION_TEST_FALL = "watchout.TEST_FALL"
+        private const val ACTION_FETCH_GAME = "watchout.FETCH_GAME"
         private const val ACTION_CANCEL_FALL = "watchout.CANCEL_FALL"
         private const val ACTION_FALL_RESULT = "watchout.FALL_RESULT"
         private const val ACTION_SAMSUNG_FALL = "watchout.SAMSUNG_FALL"
@@ -276,6 +284,7 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
         // ── 다른 곳에서 부르는 입구 ──
 
         fun send(context: Context, cmd: CarCommand) = request(context, ACTION_SEND, EXTRA_CMD to cmd.id)
+        fun fetchGame(context: Context) = request(context, ACTION_FETCH_GAME)
         fun testFall(context: Context) = request(context, ACTION_TEST_FALL)
         fun cancelFall(context: Context) = request(context, ACTION_CANCEL_FALL)
         fun fallResult(context: Context, json: String) = request(context, ACTION_FALL_RESULT, EXTRA_JSON to json)

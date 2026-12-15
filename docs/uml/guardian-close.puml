@@ -1,0 +1,115 @@
+@startuml guardian-close
+' 보호자 [✅ 상황 종료]·[🚑 직접 신고] (#275). 흐름은 docs/guardian-video.md "상황 종료·직접 신고"
+' 직접 신고도 실제 119에는 연락하지 않는다 (기록·화면만, 시뮬레이션)
+title 보호자 상황 종료·직접 신고 — 클래스 구조
+skinparam classAttributeIconSize 0
+
+package "com.watchout.command" {
+    interface RobotCommand {
+        + wireCmd: String
+        + args: Map<String, Any>
+        + toJson(): String
+    }
+    class "RobotCommand.GoHomeFoldArm" as GoHomeFoldArm <<object>> {
+        + wireCmd = "go_home"
+        + args = {fold_arm: true}
+    }
+    RobotCommand <|.. GoHomeFoldArm
+}
+
+package "com.watchout.mobile.alert" {
+    enum CloseReason {
+        ENDED
+        REPORTED
+        + firestoreValue: String
+        + {static} fromFirestore(value: String?): CloseReason?
+    }
+    class EmergencyAlert <<data>> {
+        + closedByName: String?
+        + closedReason: CloseReason?
+        + closedAtMillis: Long?
+        + isClosed: Boolean
+        + canClose(nowMillis: Long): Boolean
+    }
+    interface AlertRepository {
+        + close(patientUid: String, alertId: String, guardianUid: String, guardianName: String, reason: CloseReason): Unit
+    }
+    class FirestoreAlertRepository
+    class AlertFormat <<object>> {
+        + closed(alert: EmergencyAlert): String?
+    }
+    AlertRepository <|.. FirestoreAlertRepository
+    EmergencyAlert --> CloseReason
+}
+
+package "com.watchout.mobile.family" {
+    class GuardianHomeViewModel {
+        + closeSituation(item: FamilyAlert, reason: CloseReason): Unit
+    }
+    GuardianHomeViewModel --> AlertRepository
+}
+
+package "com.watchout.mobile.ui" {
+    class SituationButtons <<composable>> {
+        + SituationButtons(name: String, busy: Boolean, onConfirm: (CloseReason) -> Unit, dark: Boolean)
+    }
+    class AlertCard <<composable>>
+    class LiveViewScreen <<composable>>
+    AlertCard --> SituationButtons
+    LiveViewScreen --> SituationButtons
+    SituationButtons ..> GuardianHomeViewModel : onConfirm
+}
+
+package "com.watchout.mobile.emergency" {
+    class SituationCloseWatch {
+        - handled: MutableSet<String>
+        - freshMs: Long
+        + take(alerts: List<EmergencyAlert>, nowMillis: Long): List<EmergencyAlert>
+        + {static} FRESH_MS: Long
+        + {static} log(alert: EmergencyAlert, sent: Boolean): String
+        + {static} notice(alert: EmergencyAlert): PhoneAlert?
+    }
+}
+
+package "com.watchout.mobile.car" {
+    class CarConnectionService {
+        - watchSituationClose(): Unit
+        - onSituationClosed(alert: EmergencyAlert): Unit
+    }
+    CarConnectionService --> AlertRepository : observe(내 uid)
+    CarConnectionService --> SituationCloseWatch
+    CarConnectionService ..> GoHomeFoldArm : MQTT cmd (source guardian)
+}
+
+package "car (Python)" {
+    class WatchoutCarNode {
+        - _start_fold_then_home(cmd: Command): None
+        - _run_fold_then_home(cmd: Command): None
+        - _owner_arm(cmd: dict, timeout_s: float): bool
+        - _start_home(cmd: Command): None
+    }
+    note right of WatchoutCarNode : fold_arm이면 팔 pose fold → pose_ok를 받은 뒤에만 집으로.\n못 접으면 가지 않는다. 멈춤이 오면 그만둔다
+}
+@enduml
+
+@startuml guardian-close-sequence
+title 보호자 상황 종료 → 로봇카 팔 접고 집으로 (#275)
+actor 보호자
+participant "보호자 앱" as G
+database "Firestore\nusers/{환자}/alerts/{id}" as FS
+participant "환자 폰\nCarConnectionService" as P
+participant "차 노드" as C
+participant "팔 서비스" as A
+
+보호자 -> G : [✅ 상황 종료] → 한 번 더 확인
+G -> FS : update closedBy·closedByName·closedAt·closedReason\n(보안 규칙: 연결된 보호자, 한 번만)
+FS --> G : 카드에 "○○님이 상황을 종료했어요", 영상 화면이면 영상·조종 끄기
+FS --> P : 알림 목록 바뀜 (스냅샷)
+P -> P : SituationCloseWatch.take()\n방금(2분 안) 마무리 + 아직 안 보낸 알림만
+P -> C : MQTT cmd {"cmd":"go_home","fold_arm":true,"source":"guardian"}
+P -> P : 최근 일 기록 + 폰 알림(상황 종료만)
+C -> A : arm/cmd {"cmd":"pose","name":"fold"}
+A --> C : arm/status done pose_ok
+C -> C : _start_home (하우스로, 후면주차)
+note over C : 🛑 강제 정지 뒤에는 source guardian을 따르지 않는다.\n팔을 못 접으면 "팔을 접지 못해 집에 가지 않았어요"
+@enduml

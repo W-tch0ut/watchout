@@ -20,13 +20,14 @@ package com.watchout.command
  * {"cmd":"strafe","dist_cm":10}     옆걸음, 왼쪽 +
  * {"cmd":"go_home"}
  * {"cmd":"show","name":"dance"}   재롱잔치 (#252). name: dance(재롱 1) · dance2(재롱 2)
+ * {"cmd":"go_home","fold_arm":true}   팔을 접은 뒤 집으로 (보호자 상황 종료, #275)
  * ```
  */
 sealed interface RobotCommand {
     /** 로봇카로 보내는 `cmd` 값 */
     val wireCmd: String
 
-    /** `cmd`와 함께 보내는 값 (넣은 순서대로 JSON에 들어간다). 값은 정해진 영문 글자나 정수뿐이다 */
+    /** `cmd`와 함께 보내는 값 (넣은 순서대로 JSON에 들어간다). 값은 정해진 영문 글자·정수·참거짓뿐이다 */
     val args: Map<String, Any> get() = emptyMap()
 
     /** 화면·채팅에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등) */
@@ -93,6 +94,17 @@ sealed interface RobotCommand {
         override val wireCmd = "show"
         override val args: Map<String, Any> get() = mapOf("name" to kind.id)
         override val label get() = kind.label
+    }
+
+    /**
+     * 팔을 접은 뒤 집으로 (#275, 보호자 [상황 종료]·[직접 신고]). 차는 팔이 접혔다는 답을 받은 뒤에만 출발하고,
+     * 못 접으면 가지 않는다. `fold_arm`을 모르는 옛 차는 그냥 집으로 간다(모르는 필드는 무시).
+     * 버튼·채팅 명령이 아니라서 [fromWire]로는 만들지 않는다
+     */
+    data object GoHomeFoldArm : RobotCommand {
+        override val wireCmd = "go_home"
+        override val args: Map<String, Any> = mapOf("fold_arm" to true)
+        override val label = "팔 접고 제자리로"
     }
 
     companion object {

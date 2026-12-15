@@ -111,16 +111,25 @@ fun CarScreen(vm: WatchViewModel) {
                 }
             }
         }
-        if (vm.devMode) {
-            // ----- 개발자 모드: 버튼으로 명령 보내기 (폰을 거쳐 로봇카로) -----
-            // 버튼 목록은 폰과 같은 [CarButtons]. 모든 명령을 보이려면 WATCH_QUICK 대신 GROUPS를 그리면 된다
-            CarButtons.WATCH_QUICK.forEach { b ->
+        // ----- 버튼으로 명령 보내기 (폰을 거쳐 로봇카로, 2026-12-15 사용자 결정: 모든 버튼, 늘 보임) -----
+        // 버튼 목록은 폰과 같은 [CarButtons]. 📣 이리 와 · ✋ 멈춰는 맨 위에 크게, 나머지는 묶음별로
+        val canSend = WatchState.connection == WatchState.Connection.CONNECTED
+        listOf(CarButtons.CALL, CarButtons.STOP).forEach { b ->
+            item {
+                Chip(
+                    onClick = { vm.press(b) },
+                    label = { Text(b.title, fontWeight = FontWeight.Bold) },
+                    colors = ChipDefaults.primaryChipColors(backgroundColor = if (b === CarButtons.STOP) Orange else Blue),
+                    enabled = canSend,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        CarButtons.WATCH_GROUPS.forEach { group ->
+            item { Text(group.title, style = MaterialTheme.typography.caption2, color = Color.Gray) }
+            group.buttons.forEach { b ->
                 item {
-                    CompactChip(
-                        onClick = { vm.send(b.command) },
-                        label = { Text(b.title) },
-                        enabled = WatchState.connection == WatchState.Connection.CONNECTED,
-                    )
+                    CompactChip(onClick = { vm.press(b) }, label = { Text(b.title) }, enabled = canSend)
                 }
             }
         }

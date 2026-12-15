@@ -55,6 +55,12 @@ object CarProtocol {
     /** 명령: 로봇팔이 부탁한 이동 (#122, 차 쪽에서만 씀) */
     const val SOURCE_ARM = "arm"
 
+    /**
+     * 명령: 보호자 (#205 조이스틱, #275 상황 종료·직접 신고). 🛑 강제 정지 뒤에는 차가 따르지 않는다.
+     * 조이스틱은 차가 Firebase에서 직접 받고, 상황 종료는 환자 폰이 보호자 대신 보낸다
+     */
+    const val SOURCE_GUARDIAN = "guardian"
+
     /** 낙상 의심: 워치 낙상 감지 ([FallDetector]) → "괜찮으세요?" 10초 뒤 */
     const val SOURCE_SENSOR = "sensor"
 
@@ -193,6 +199,29 @@ object CarProtocol {
                 put("ts", ts)
             },
         )
+
+    /**
+     * 🐶 물어와 (2026-12-15 사용자 결정): `{"cmd":"grab","target":"remote",...,"game":"fetch"}`.
+     * 차 쪽 물어와 도구(`fetch_run.py --wait-signal`)는 `grab`이면 무엇이든 신호로 받는다. `game`은 폰·워치 기록에서
+     * "리모컨 가져와"와 가르는 꼬리표이고, 모르는 필드라 차는 무시한다(#34 규칙).
+     */
+    fun fetchGame(source: String, ts: Long): String =
+        Json.obj(
+            linkedMapOf<String, Any?>("cmd" to CarCommand.GRAB_REMOTE.robot.wireCmd).apply {
+                putAll(CarCommand.GRAB_REMOTE.robot.args)
+                put("source", source)
+                put("gesture", null)
+                put("ts", ts)
+                put(GAME_KEY, GAME_FETCH)
+            },
+        )
+
+    /** [fetchGame]으로 만든 명령인가 */
+    fun isFetchGame(commandJson: String): Boolean =
+        runCatching { Json.parseFlat(commandJson)[GAME_KEY] == GAME_FETCH }.getOrDefault(false)
+
+    private const val GAME_KEY = "game"
+    private const val GAME_FETCH = "fetch"
 
     /** 이름표 붙은 명령(제스처·버튼)도 같은 모양으로 보낸다 */
     fun command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String = command(cmd.robot, source, gesture, ts)

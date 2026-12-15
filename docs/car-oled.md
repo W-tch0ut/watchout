@@ -7,9 +7,9 @@
 ## 무엇을 보여 주나
 | 차 상태 (`watchout/cars/{id}/status`의 `state`) | 표정 | 글자 |
 |---|---|---|
-| `searching` / `grabbing` | 윗부분이 평평한 집중한 눈, 1.5초마다 왼쪽·가운데·오른쪽으로 두리번 | 찾는 중 / 집는 중 |
+| `searching` / `grabbing` | 윗부분이 평평한 집중한 눈, 1.5초마다 왼쪽·가운데·오른쪽으로 두리번 | 찾는 중 / 집는 중. 차 노드는 주인·집 마커를 찾는 동안에도 `moving`으로 보내므로, `moving`의 `msg`에 "찾"이 있으면 찾는 중으로 본다 |
 | `idle` / `moving` / `approaching` / `following` / `delivering` / `hello_watchout` | 동그란 눈 (4초마다 깜빡) | 쉬는 중 / 가는 중 / 다가가는 중 / 따라가는 중 / 가져가는 중 / hello WatchOut |
-| `arrived` | 웃는 눈 ^ ^ | 도착! |
+| `arrived` (집 도착 "집에 도착했어요"는 3초 뒤 쉬는 중으로) | 웃는 눈 ^ ^ | 도착! |
 | `show` (재롱 1·2) | 하트 눈 ♥ ♥ ↔ 웃는 눈 ^ ^ + 음표 ♪, 1.6초(재롱 음악 150BPM 4박 = 1마디)마다 번갈아 | (글자 없음) |
 | `stopped` | 크게 뜬 눈 | 멈춤 |
 | `checking` / `alert_sent` | 걱정하는 눈썹 | 괜찮으세요? / 가족에게 알림 |

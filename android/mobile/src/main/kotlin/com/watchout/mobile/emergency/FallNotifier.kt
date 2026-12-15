@@ -23,7 +23,11 @@ object FallNotifier {
             .createNotificationChannel(NotificationChannel(CHANNEL, "낙상 알림", NotificationManager.IMPORTANCE_HIGH))
     }
 
-    fun show(context: Context, alert: PhoneAlert) {
+    /**
+     * @param urgent 낙상 의심이 막 왔다 (#275): 잠금 화면·다른 앱 위에서도 앱의 🆘 낙상 화면을 바로 연다(전체 화면 알림).
+     *   안드로이드가 허락하지 않으면 보통 알림으로 뜨고, 누르면 같은 화면이 열린다
+     */
+    fun show(context: Context, alert: PhoneAlert, urgent: Boolean = false) {
         val app = context.applicationContext
         createChannel(app)
         val open = PendingIntent.getActivity(
@@ -39,6 +43,7 @@ object FallNotifier {
                 .setStyle(Notification.BigTextStyle().bigText(alert.text)) // 긴 안내도 펼쳐서 보이게
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(open)
+                .apply { if (urgent) setFullScreenIntent(open, true) }
                 .setAutoCancel(true)
                 .build(),
         )
