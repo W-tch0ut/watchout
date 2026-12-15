@@ -246,6 +246,10 @@ fun RegisterGestureScreen(vm: WatchViewModel, name: String, command: CarCommand,
             }
             Text(msg, style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
         }
+        // 등록 품질 (#291): 예상 인식·비슷한 제스처·광센서 흔들림
+        if (vm.regNote.isNotEmpty() && phase !is LocalRegPhase.Countdown && phase != LocalRegPhase.Recording) {
+            item { Text(vm.regNote, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center) }
+        }
         if (count >= WatchLink.MIN_SAMPLES && phase != LocalRegPhase.Saved) {
             item {
                 Chip(
@@ -295,6 +299,10 @@ fun RemoteRegOverlay(reg: RegState) {
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
+            // 등록 품질 (#291). 자세한 것은 폰 화면에
+            if (reg.note.isNotEmpty() && !reg.busy) {
+                Text(reg.note, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center)
+            }
         }
     }
 }

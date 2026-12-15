@@ -162,6 +162,15 @@ private fun RegistrationDialog(reg: Registration, onRecord: () -> Unit, onSave: 
                     },
                     textAlign = TextAlign.Center,
                 )
+                // 등록 품질 (#291): 예상 인식(시연을 하나씩 빼고 맞히기)·비슷한 제스처·광센서 흔들림
+                if (w != null && w.note.isNotEmpty() && !w.busy) {
+                    Text(
+                        w.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         },
         confirmButton = {

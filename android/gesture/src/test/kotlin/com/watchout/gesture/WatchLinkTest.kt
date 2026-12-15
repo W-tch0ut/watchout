@@ -124,7 +124,7 @@ class WatchLinkTest {
 
     @Test
     fun `등록 진행 상황을 주고받고 저장 가능 여부를 안다`() {
-        val s = RegState(RegPhase.ADDED, "부르기", count = 3, message = "3번째 ✓")
+        val s = RegState(RegPhase.ADDED, "부르기", count = 3, message = "3번째 ✓", note = "예상 인식 3/3\n⚠ 비슷한 제스처: 재롱 1")
 
         assertEquals(s, WatchLink.parseRegState(WatchLink.regState(s)))
         assertTrue(s.canSave)
@@ -132,6 +132,8 @@ class WatchLinkTest {
         assertFalse(s.copy(phase = RegPhase.SAVED).canSave)
         assertTrue(RegState(RegPhase.COUNTDOWN, secondsLeft = 2).busy)
         assertNull(WatchLink.parseRegState("""{"phase":"sleeping"}"""))
+        // 옛 워치 앱은 등록 품질(note)을 안 보낸다 (#291)
+        assertEquals("", WatchLink.parseRegState("""{"phase":"added","count":3}""")!!.note)
     }
 
     @Test

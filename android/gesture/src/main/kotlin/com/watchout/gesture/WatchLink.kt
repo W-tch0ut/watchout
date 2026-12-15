@@ -251,6 +251,7 @@ object WatchLink {
             "count" to state.count,
             "seconds" to state.secondsLeft,
             "msg" to state.message,
+            "note" to state.note,
         ),
     )
 
@@ -263,6 +264,7 @@ object WatchLink {
             count = (m["count"] as? Number)?.toInt() ?: 0,
             secondsLeft = (m["seconds"] as? Number)?.toInt() ?: 0,
             message = m["msg"] as? String ?: "",
+            note = m["note"] as? String ?: "",
         )
     }
 }
@@ -337,6 +339,8 @@ data class RegState(
     /** COUNTDOWN일 때 남은 초 */
     val secondsLeft: Int = 0,
     val message: String = "",
+    /** 등록 품질 몇 줄 ([RegQuality.summary], #291). 시연을 더했을 때·저장했을 때. 옛 워치 앱은 안 보냄 */
+    val note: String = "",
 ) {
     val canSave: Boolean get() = count >= WatchLink.MIN_SAMPLES && phase != RegPhase.SAVED && phase != RegPhase.CANCELLED
     val busy: Boolean get() = phase == RegPhase.COUNTDOWN || phase == RegPhase.RECORDING

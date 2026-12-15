@@ -6,6 +6,8 @@ import android.content.Context
 import android.util.Log
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.DtwMatcher
+import com.watchout.gesture.GestureQuality
+import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.RegAction
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegRequest
@@ -17,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 폰에서 시작한 제스처 등록을 워치에서 진행한다.
@@ -47,6 +50,7 @@ object RemoteRegistrar {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var capture: GestureCapture? = null
     private val shapes = mutableListOf<FloatArray>()
+    private val metas = mutableListOf<MotionMeta?>()
     private var name = ""
     private var command = CarCommand.APPROACH
     private var job: Job? = null
@@ -82,6 +86,7 @@ object RemoteRegistrar {
         this.name = name
         this.command = command
         shapes.clear()
+        metas.clear()
         WatchState.setRegistering(this, true) // 등록하는 동안 백그라운드 제스처 인식은 쉰다
         capture = GestureCapture(app).also { it.start() }
         report(app, RegState(RegPhase.READY, name, 0, message = "폰에서 '시연'을 누르세요"))
@@ -127,21 +132,39 @@ object RemoteRegistrar {
                     Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
                 } else {
                     shapes += r.shape
-                    report(app, RegState(RegPhase.ADDED, name, shapes.size, message = "${shapes.size}번째 저장 ✓"))
+                    metas += r.meta
+                    val note = qualityNote(app, shapes.toList(), metas.toList(), name)
+                    report(app, RegState(RegPhase.ADDED, name, shapes.size, message = "${shapes.size}번째 저장 ✓", note = note))
                 }
             }
         }
     }
 
-    private fun save(app: Context) {
+    private suspend fun save(app: Context) {
         if (shapes.size < WatchLink.MIN_SAMPLES || job?.isActive == true) return
-        val gesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, shapes.toList())
+        val note = qualityNote(app, shapes.toList(), metas.toList(), name)
+        val gesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, shapes.toList(), metas.toList())
         CustomGestureStore(app).add(gesture)
         WatchState.gesturesVersion++
-        WatchState.log("✋ '$name' 등록 (폰)")
+        WatchState.log("✋ '$name' 등록 (폰)" + if (note.isEmpty()) "" else " · ${note.replace("\n", " · ")}")
         PhoneLink.publishGestures(app)
-        finish(app, RegState(RegPhase.SAVED, name, shapes.size, message = "등록했어요!"))
+        finish(app, RegState(RegPhase.SAVED, name, shapes.size, message = "등록했어요!", note = note))
     }
+
+    /**
+     * 등록 품질 몇 줄 ([GestureQuality], #291). 워치 혼자 등록([WatchViewModel])도 쓴다.
+     * 같은 이름의 예전 제스처는 다시 등록하는 것일 수 있어 비교에서 뺀다. 계산은 메인 밖에서
+     */
+    suspend fun qualityNote(app: Context, shapes: List<FloatArray>, metas: List<MotionMeta?>, name: String): String =
+        withContext(Dispatchers.Default) {
+            val others = CustomGestureStore(app).load().filterNot { it.name == name }
+            val screenOnly = app.getSharedPreferences(WatchOutService.PREFS, Context.MODE_PRIVATE)
+                .getBoolean(WatchOutService.KEY_GESTURE_SCREEN_ONLY, true)
+            val slack = if (screenOnly) DtwMatcher.SCREEN_ON_SLACK else 1f
+            val q = GestureQuality.check(shapes, metas, others, slack)
+            Log.i("WatchOutGesture", "등록 품질: 예상 ${q.hits}/${q.total} 비슷 ${q.similar} 광흔들림 ${q.ppgNoisy}")
+            q.summary
+        }
 
     private fun finish(app: Context, last: RegState) {
         timeoutJob?.cancel()
