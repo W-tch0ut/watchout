@@ -97,19 +97,22 @@ class PersonDetector(ABC):
         """BGR 사진(높이, 너비, 3)에서 사람 상자를 찾는다."""
 
 
-class HailoPersonDetector(PersonDetector):
-    """헤일로(Hailo-8)로 YOLOv8 사람 찾기. with 문으로 열고 닫는다."""
+class HailoModel:
+    """헤일로(Hailo-8)에 모델 하나를 올려 두고 사진을 넣는다. with 문으로 열고 닫는다.
 
-    def __init__(self, model_path: str = DEFAULT_MODEL_PATH, min_score: float = DEFAULT_MIN_SCORE):
+    사람 찾기(HailoPersonDetector)와 자세 모델(car.pose_detector)이 같이 쓴다.
+    헤일로는 한 프로그램(프로세스)만 열 수 있다.
+    """
+
+    def __init__(self, model_path: str):
         self._model_path = model_path
-        self._min_score = min_score
         self._stack = None
         self._pipeline = None
         self._input_name = ""
         self._model_height = 0
         self._model_width = 0
 
-    def __enter__(self) -> HailoPersonDetector:
+    def __enter__(self):
         self.open()
         return self
 
@@ -154,7 +157,8 @@ class HailoPersonDetector(PersonDetector):
         self._stack = None
         self._pipeline = None
 
-    def detect(self, image_bgr: np.ndarray) -> list[PersonBox]:
+    def _infer(self, image_bgr: np.ndarray) -> tuple[dict, Letterbox]:
+        """사진을 비율 지켜 줄여 왼쪽 위에 붙여 넣고 돌린다. (출력 이름 → 배열, 맞춘 방법)."""
         if self._pipeline is None:
             raise RuntimeError("detector is not open")
         import cv2
@@ -166,6 +170,18 @@ class HailoPersonDetector(PersonDetector):
         canvas[:new_h, :new_w] = cv2.resize(
             cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB), (new_w, new_h)
         )
-        outputs = self._pipeline.infer({self._input_name: canvas[np.newaxis]})
+        return self._pipeline.infer({self._input_name: canvas[np.newaxis]}), letterbox
+
+
+class HailoPersonDetector(HailoModel, PersonDetector):
+    """헤일로로 YOLOv8 사람 찾기. with 문으로 열고 닫는다."""
+
+    def __init__(self, model_path: str = DEFAULT_MODEL_PATH, min_score: float = DEFAULT_MIN_SCORE):
+        super().__init__(model_path)
+        self._min_score = min_score
+
+    def detect(self, image_bgr: np.ndarray) -> list[PersonBox]:
+        height, width = image_bgr.shape[:2]
+        outputs, letterbox = self._infer(image_bgr)
         per_class = next(iter(outputs.values()))[0]
         return parse_person_boxes(per_class, letterbox, width, height, self._min_score)
