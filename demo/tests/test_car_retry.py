@@ -86,6 +86,15 @@ def test_finished_task_is_not_retried_and_old_status_shape_is_kept(monkeypatch):
     assert statuses(car)[-1]["retry"] is False
 
 
+def test_show_ends_with_the_same_message_as_the_real_car(monkeypatch):
+    # 재롱잔치 (#252): 하는 동안 state "show", 끝나면 실제 차처럼 "재롱잔치 끝!"
+    car = make_car(None, monkeypatch)
+    car._handle_command(command(protocol.show("dance2")))
+    assert statuses(car)[-1]["state"] == protocol.SHOW_STATE
+    car._done_moving()
+    assert statuses(car)[-1] == {"state": "idle", "msg": protocol.SHOW_DONE_MSG}
+
+
 def test_retry_false_stop_is_not_retried(monkeypatch):
     """retry:false로 멈춘 일(강제 정지 등)은 다시 하기를 받지 않는다 (팔 담당 의견)"""
     car = make_car("estop", monkeypatch)

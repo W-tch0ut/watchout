@@ -74,8 +74,8 @@ class Speaker(Protocol):
 
     def say(self, phrase: Phrase) -> None: ...
 
-    def music(self, on: bool) -> None:
-        """재롱 음악 켜기·끄기 (효과음과 같이 난다)."""
+    def music(self, on: bool, *, ending: bool = False) -> None:
+        """재롱 음악 켜기·끄기 (효과음과 같이 난다). ending=True면 박자에 맞춰 마무리하며 끈다."""
 
 
 class Announcer:
@@ -107,10 +107,13 @@ class Announcer:
         if value:
             self._set_music(False)
 
-    def _set_music(self, on: bool) -> None:
+    def _set_music(self, on: bool, *, ending: bool = False) -> None:
         if on != self._music:
             self._music = on
-            self._speaker.music(on)
+            if on:
+                self._speaker.music(True)
+            else:
+                self._speaker.music(False, ending=ending)
 
     def set_volume_percent(self, percent: int) -> None:
         """앱 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리의 percent%.
@@ -160,7 +163,8 @@ class Announcer:
 
     def on_state(self, state: str) -> Phrase | None:
         """로봇카 상태를 받는다. 말한 문장을, 말하지 않았으면 None을 돌려준다."""
-        self._set_music(state == "show" and not self.muted)
+        # 재롱이 끝난 상태(show가 아님)면 음악을 박자에 맞춰 마무리한다 (멈춤·🔇은 바로 끔)
+        self._set_music(state == "show" and not self.muted, ending=True)
         phrase = STATE_PHRASES.get(state)
         if phrase is None:
             # 안내할 필요 없는 상태 (예: idle). 소리는 내지 않지만 상태가 바뀐 것은 기억한다.

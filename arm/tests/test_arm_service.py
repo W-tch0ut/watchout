@@ -8,6 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from arm_service import (  # noqa: E402
+    BOW_COUNT,
+    BOW_DEG,
     DANCE_FRAMES_PER_BEAT,
     DANCE_LIMIT_DEG,
     DANCE_MAX_SPEED,
@@ -971,18 +973,20 @@ def test_hello_bows_facing_front():
     frames = dance_frames(["hello"], 8)
     assert all(f.pan == 0 and f.twist == 0 and f.elbow == 0 for f in frames)
     assert all(f.tilt <= 0 for f in frames)  # 숙이기만 (위로 들지 않음)
-    deepest = [f for f in frames if f.tilt == -DANCE_LIMIT_DEG["tilt"]]
-    assert len(deepest) >= 2 * DANCE_FRAMES_PER_BEAT  # 가장 깊이 숙인 채 2박 멈춤
+    assert min(f.tilt for f in frames) == -BOW_DEG
 
 
-def test_hello_bow_goes_down_faster_than_it_comes_up():
-    # 꾸벅: 숙이기 1박, 들기 2박
+def test_hello_bows_twice_quickly_like_the_first_show():
+    # 2026-12-15 실물 본 사용자: 1박 숙이고 2박 멈추고 2박 드는 인사는 느려서 인사처럼 안 보임
+    # → 처음 판처럼 꾸벅꾸벅 두 번. 한 번은 2박 (반 박 숙임, 반 박 멈춤, 1박 듦), 그 뒤 가만히
     tilts = [f.tilt for f in dance_frames(["hello"], 8)]
-    bottom = tilts.index(-DANCE_LIMIT_DEG["tilt"])
-    leave = len(tilts) - 1 - tilts[::-1].index(-DANCE_LIMIT_DEG["tilt"])
-    down = bottom - next(i for i, t in enumerate(tilts) if t < 0)
-    up = next(i for i in range(leave, len(tilts)) if tilts[i] == 0) - leave
-    assert down < up
+    bottoms = [i for i, t in enumerate(tilts) if t == -BOW_DEG]
+    groups = [i for i in bottoms if i - 1 not in bottoms]  # 가장 깊이 숙인 덩어리마다 첫 칸
+    assert len(groups) == BOW_COUNT
+    beat = DANCE_FRAMES_PER_BEAT
+    assert groups[0] <= beat // 2  # 반 박 만에 다 숙임
+    assert groups[1] - groups[0] == 2 * beat  # 2박마다 한 번
+    assert all(t == 0 for t in tilts[BOW_COUNT * 2 * beat :])  # 끝나면 고개 든 채 가만히
 
 
 def test_dance_moves_are_big():
@@ -992,7 +996,7 @@ def test_dance_moves_are_big():
 
     assert reach("groove", "pan") > 30
     assert reach("wave", "tilt") > 30 and reach("wave", "twist") > 30
-    assert reach("hello", "tilt") >= 35
+    assert reach("hello", "tilt") >= 30
 
 
 def test_dance_speed_fits_the_servo_caps_at_150_bpm():
