@@ -501,3 +501,25 @@ def test_too_long_ping_interval_is_treated_like_an_old_phone():
     assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10000}') == 10.0
     assert protocol.parse_ping_every_s('{"ts":1,"every_ms":10001}') is None
     assert protocol.parse_ping_every_s('{"ts":1,"every_ms":3600000}') is None
+
+
+def test_show_command_round_trip_and_description():
+    # 재롱잔치 (#252): name 없으면 dance, 모르는 이름은 None
+    cmd = protocol.parse_command(protocol.show("dance2", source="chat", ts=5))
+    assert (cmd.cmd, cmd.source, cmd.ts) == ("show", "chat", 5)
+    assert protocol.show_name(cmd.args) == "dance2"
+    assert protocol.show_name({"name": "trick"}) == "dance2"  # 예전 묘기 → 재롱 2 (옛 앱)
+    assert protocol.show_name({}) == "dance"
+    assert protocol.show_name({"name": "moonwalk"}) is None
+    assert protocol.show_name({"name": 3}) is None
+    assert protocol.describe("show", {"name": "dance"}) == "🎉 재롱 1 보여 줘요"
+    assert protocol.describe("show", {"name": "dance2"}) == "🎉 재롱 2 보여 줘요"
+    assert protocol.describe("show", {"name": "x"}) == "모르는 재롱이에요"
+
+
+def test_show_names_match_car_show_runner():
+    # 차가 아는 이름(car/show.py)과 규약 이름이 같아야 한다
+    from car.show import SHOWS
+
+    assert set(SHOWS) == set(protocol.SHOW_NAMES)
+    assert all(SHOWS[n][0] == label for n, label in protocol.SHOW_NAMES.items())  # 화면 이름도 같다

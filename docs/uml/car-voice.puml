@@ -20,6 +20,7 @@ package "로직 (기기 없이 pytest)" {
 
     interface Speaker <<Protocol>> {
         + say(phrase: Phrase): None
+        + music(on: bool): None
     }
 
     class Announcer {
@@ -30,6 +31,8 @@ package "로직 (기기 없이 pytest)" {
         - _last_time: float | None
         - _joystick_at: float | None
         + muted: bool
+        - _music: bool
+        - _set_music(on: bool): None
         - _joystick_quiet(): bool
         + on_command(command: Mapping[str, object]): Phrase | None
         + on_state(state: str): Phrase | None
@@ -60,20 +63,47 @@ package "기기 (스피커)" {
         - _volume: float
         - _device: str | int | None
         - _queue: Queue[Phrase]
+        - _rng: Random
+        - _mixer: Mixer
+        - _music_on: bool
+        - _music_cache: dict[Path, bytes]
         + busy: bool
         + say(phrase: Phrase): None
+        + music(on: bool): None
+        - _start_music(): None
+        - _music_data(): bytes | None
         - _load(phrase: Phrase): bytes | None
         - _play(phrase: Phrase): None
+        - _open_output(): RawOutputStream
+        - _output(): None
+    }
+
+    class Mixer {
+        - _channels: int
+        - _limit: int
+        - _tracks: dict[str, _Track]
+        - _lock: Lock
+        + play(name: str, pcm: bytes, loop: bool = False, until_frames: int | None = None): None
+        + stop(name: str): None
+        + clear(): None
+        + playing(name: str): bool
+        + busy: bool
+        + read(frames: int): bytes
+        - _take(name: str, track: _Track, frames: int): array
     }
 
     class audio <<module>> {
         + MAX_VOLUME: float
         + OUTPUT_RATE: int
         + OUTPUT_CHANNELS: int
+        + MUSIC_ID: str = "music_show"
+        + MUSIC_VOLUME: float = MAX_VOLUME (0.8, --volume과 상관없음)
+        + MUSIC_MAX_S: float = 40.0
         + clamp_volume(volume: float): float
         + scale_pcm16(data: bytes, volume: float): bytes
         + convert_pcm16(data: bytes, rate: int, channels: int, out_rate: int, out_channels: int): bytes
         + read_wav(data: bytes): tuple[bytes, int, int]
+        + clip_choices(clips_dir: Path, clip_id: str): list[Path]
     }
 }
 
@@ -90,13 +120,17 @@ class make_clips <<module>> {
 note right of announcer
   차가 보내는 것만 둔다 (#220)
   상태: moving · arrived · stopped · checking (idle은 소리 없음)
+  show(재롱잔치, #252)는 효과음 없이 음악만 켬 (car-show.puml)
   명령: stop · approach · follow · turn · move · strafe · grab · go_home
   drive(조이스틱, 0.15초마다)는 일부러 뺀다
 end note
 
 note bottom of ClipSpeaker
   <id>.wav(펫 소리)가 없으면 소리 없이 로그만
+  <id>_1.wav, <id>_2.wav …가 있으면 하나를 랜덤으로 (#252)
   (문장을 기계 목소리로 읽지 않는다, #220)
+  재롱 음악(#252)은 효과음과 같이: 줄 "music"(반복)·"fx"를
+  Mixer가 더해 장치 하나로 보낸다 (장치는 한 소리만 열림)
 end note
 
 announcer --> Phrase
@@ -104,6 +138,7 @@ Announcer --> announcer
 Announcer o-- Speaker
 Speaker <|.. ClipSpeaker
 ClipSpeaker --> audio
+ClipSpeaker *-- Mixer
 run --> Announcer
 run --> ClipSpeaker
 make_clips --> announcer

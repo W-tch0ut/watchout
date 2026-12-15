@@ -17,6 +17,9 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
   {"cmd":"pan","pan_deg":60}         지금 자세 그대로 받침만 돌리기 (+ 왼쪽, 물건 찾기 #136) → done pose_ok
   {"cmd":"tilt","deg":15}           손목만 위(+)·아래(-)로 기울이기 (지금 자세 기준) → done pose_ok
   {"cmd":"twist","deg":5}            손목 비틀기만 돌리기 (화면 수평 맞추기, 지금 자세 기준) → done pose_ok
+  {"cmd":"dance","moves":["wave","hello"],"bpm":150,"beats":8}   (hello = 마지막 꾸벅 인사)
+                                     high 자세에서 받침·팔꿈치·손목을 멈추지 않고 흐르듯 (재롱잔치 #252)
+                                     → 끝나면 처음 자세로 돌아와 done dance_ok (high가 아니면 failed)
   {"cmd":"camera","on":true}         손목 카메라 화면 보내기·멈추기 → done camera_on / camera_off
   {"cmd":"camera","on":true,"exposure":50}   노출 고정 (0.1ms 단위, 50 = 5ms. 빛 찾기, #208).
                                      "exposure":"auto"는 자동 밝기. exposure가 없으면 지금 노출 그대로
@@ -41,6 +44,7 @@ camera 켜기·끄기는 따로 도는 카메라 일꾼이 하므로 MQTT 스레
 
 from __future__ import annotations
 
+import math
 import queue
 import threading
 import time
@@ -56,6 +60,24 @@ POSES = ("fold", "look", "carry", "high", "high_wide")  # high: 손목 카메라
 MAX_PAN_DEG = 60.0
 # 손목 기울이기 한 번의 한계 (도). 관절 범위는 팔 코드(SDK)가 다시 자른다.
 MAX_TILT_DEG = 45.0
+# 재롱잔치 팔 춤 (#252, car/show.py). 동작마다 멈추면 로봇처럼 보여서(2026-12-11 사용자),
+# 0.1초 남짓마다 다음 목표를 미리 보내 팔이 서지 않고 흐르게 한다. 값은 high 자세 기준 도.
+DANCE_MOVES = ("hello", "wave", "groove")
+DANCE_FRAMES_PER_BEAT = 4
+MIN_DANCE_BPM, MAX_DANCE_BPM = 60, 180
+MAX_DANCE_BEATS = 32  # 동작 하나의 박 수 (8의 배수: 모든 동작이 처음 자세로 돌아오는 길이)
+MAX_DANCE_MOVES = 6
+MAX_DANCE_TOTAL_BEATS = 64  # 동작 수 × 박 수 (가장 느린 60BPM에도 64초 → 시간 한계 안)
+# 관절마다 춤에서 가는 끝(도)과 서보 속도 상한(틱/초, 약 11틱 = 1°). 받침은 팔 전체를 돌려 차가
+# 흔들리지 않게 가장 낮게(그래서 크게 흔들 때는 느린 8박 주기로), 손목은 가벼워 빠르게.
+# 팔꿈치는 높이가 바뀌어 조금만. 2026-12-15 실물 본 사용자: "부드러움은 그대로, 동작은 더 크게"
+# → 끝을 키우고(받침 40→45·팔꿈치 6→10·손목 20→40·비틀기 25→40) 손목 속도 상한을 올림
+DANCE_LIMIT_DEG = {"pan": 45.0, "elbow": 10.0, "tilt": 40.0, "twist": 40.0}
+DANCE_MAX_SPEED = {"pan": 900, "elbow": 600, "tilt": 1800, "twist": 2000}
+# 꾸벅 인사(hello)를 다른 동작처럼 처음·끝 박에서 줄이지 않는다 (모양 자체가 0에서 시작해 0으로 끝남)
+DANCE_NO_FADE = ("hello",)
+# 다른 동작은 처음·끝 이만큼의 박 동안 부드럽게 커지고 작아진다 (1박이면 큰 받침이 너무 빨리 0으로 돎)
+DANCE_FADE_BEATS = 2
 # 건네기: 이 시간 동안 아무도 안 받으면 holding (성완님 제안)
 DEFAULT_RELEASE_WAIT_S = 10.0
 # camera exposure: 손목 카메라 노출 고정 범위 (0.1ms 단위, 리눅스 V4L2 exposure_time_absolute).
@@ -73,6 +95,7 @@ DEFAULT_TIME_LIMITS_S = {
     "pan": 30.0,
     "tilt": 20.0,
     "twist": 20.0,
+    "dance": 90.0,  # 가장 긴 춤 64박을 가장 느린 60BPM으로 해도 64초 (차가 보내는 것은 약 10초)
     "grab": 90.0,  # 손목 카메라로 맞추며 잡기 + carry 자세
     # 놓을 자리 위 → 천천히 내리기 → 놓기 → 손 빼기 → 접기. 2026-12-10~11 실물 12번
     # (side 7번 14.4~16.0초, back 5자리 16.0~16.2초) 가장 느린 것 16.2초 → 여유 약 4초 두고 20초
@@ -121,6 +144,9 @@ class ArmActions(Protocol):
 
     def twist(self, deg: float) -> None: ...
 
+    # 춤 (#252): frames를 frame_s마다 하나씩 목표로 보낸다 (도착을 기다리지 않음). high에서만
+    def dance(self, frames: list[DanceFrame], frame_s: float) -> None: ...
+
     def grab(self, target: str, car_xy_m: tuple[float, float] | None) -> GrabResult: ...
 
     def release(self, wait_s: float) -> bool: ...
@@ -133,6 +159,16 @@ class ArmActions(Protocol):
     def camera(self, on: bool, exposure: int | str | None = None) -> None:
         """exposure: 숫자 = 노출 고정, "auto" = 자동 밝기, None = 지금 노출 그대로."""
         ...
+
+
+@dataclass(frozen=True)
+class DanceFrame:
+    """춤 한 칸의 관절 목표 (도). pan은 받침 절대 각도(왼쪽 +), 나머지는 춤 시작 자세에서 더할 값."""
+
+    pan: float = 0.0
+    elbow: float = 0.0
+    tilt: float = 0.0
+    twist: float = 0.0
 
 
 class Stopped(Exception):
@@ -315,6 +351,9 @@ class ArmService:
             if deg is None or abs(deg) > MAX_TILT_DEG:
                 raise BadCommand(f"deg는 -{MAX_TILT_DEG:g}~{MAX_TILT_DEG:g} 사이 숫자예요")
             return lambda: self._do_wrist(str(cmd), deg)
+        if cmd == "dance":
+            frames, frame_s = _dance_plan(data)
+            return lambda: self._do_dance(frames, frame_s)
         if cmd == "grab":
             target = data.get("target")
             if not isinstance(target, str) or not target:
@@ -350,6 +389,10 @@ class ArmService:
             return "pose_ok", f"손목 {deg:+g}°", {}
         self._actions.twist(deg)
         return "pose_ok", f"손목 비틀기 {deg:+g}°", {}
+
+    def _do_dance(self, frames: list[DanceFrame], frame_s: float) -> tuple[str, str, dict]:
+        self._actions.dance(frames, frame_s)
+        return "dance_ok", "팔 춤 끝", {}
 
     def _do_grab(self, target: str, xy: tuple[float, float] | None) -> tuple[str, str, dict]:
         result = self._actions.grab(target, xy)
@@ -590,6 +633,100 @@ def twist_goal(now: int, delta: int, center: int, limit: int) -> int:
     if goal < lo:
         return min(lo, max(now, goal))  # 반대쪽도 같은 규칙
     return goal
+
+
+def _dance_move(name: str, beat: float) -> DanceFrame:
+    """동작 name의 beat 박 자리 자세 (늦게 따라오는 관절은 dance_frames의 부드러운 시작·끝이 0으로).
+
+    hello  꾸벅 인사: 받침은 앞(0°), 비틀기 없이 고개(손목)를 깊이 숙여(1박) 잠깐 멈췄다가(2박)
+           천천히 든다(2박). 좌우로 흔들면 도리도리처럼 보여서 바꿈 (2026-12-15 사용자)
+    wave   웨이브: 받침 → 손목 끄덕 → 손목 비틀기가 4박 주기로 차례차례 늦게 따라와 물결처럼,
+           팔꿈치도 4박 주기로 들썩
+    groove 그루브: 받침이 8박에 걸쳐 크게 좌우로, 박마다 고개를 콕 숙이고 팔꿈치가 콩
+    """
+    lim = DANCE_LIMIT_DEG
+    tau = 2 * math.pi
+    if name == "hello":
+        return DanceFrame(tilt=-lim["tilt"] * _bow(beat))
+    if name == "wave":
+        return DanceFrame(
+            pan=0.42 * lim["pan"] * math.sin(tau * beat / 4),
+            tilt=0.85 * lim["tilt"] * math.sin(tau * (beat - 1) / 4),  # 받침보다 1박 늦게
+            twist=lim["twist"] * math.sin(tau * (beat - 2) / 4),  # 2박 늦게
+            elbow=lim["elbow"] * math.sin(tau * (beat - 3) / 4),  # 3박 늦게
+        )
+    if name == "groove":
+        bounce = abs(math.sin(math.pi * beat))  # 박마다 0 → 1 → 0
+        return DanceFrame(
+            pan=0.8 * lim["pan"] * math.sin(tau * beat / 8),
+            tilt=-0.5 * lim["tilt"] * bounce,
+            twist=0.55 * lim["twist"] * math.sin(tau * beat / 2),
+            elbow=0.7 * lim["elbow"] * bounce,
+        )
+    raise BadCommand(f"모르는 춤 동작이에요 ({name}). {', '.join(DANCE_MOVES)} 중 하나")
+
+
+def _smooth(x: float) -> float:
+    """0→1 부드러운 계단 (처음과 끝 속도가 0이라 덜컥이지 않음)."""
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def _bow(beat: float) -> float:
+    """꾸벅 깊이 0~1: 0.5박 쉬고 → 1박 동안 숙임 → 2박 멈춤 → 2박 동안 듦 → 나머지 쉼."""
+    if beat < 3.5:
+        return _smooth(beat - 0.5)
+    return 1.0 - _smooth((beat - 3.5) / 2)
+
+
+def dance_frames(moves: list[str], beats: int) -> list[DanceFrame]:
+    """동작들을 이어 붙인 춤 칸 목록 (박마다 DANCE_FRAMES_PER_BEAT칸). 끝은 처음 자세(0).
+
+    동작마다 처음 DANCE_FADE_BEATS박은 0에서 점점 커지고 마지막 박들은 0으로 점점 작아진다(덜컥이지 않게,
+    동작과 동작 사이가 처음 자세로 이어진다).
+    """
+    frames = []
+    for name in moves:
+        for k in range(beats * DANCE_FRAMES_PER_BEAT):
+            beat = k / DANCE_FRAMES_PER_BEAT
+            edge = min(beat, beats - beat) / DANCE_FADE_BEATS
+            fade = 1.0 if name in DANCE_NO_FADE else _smooth(edge)
+            f = _dance_move(name, beat)
+            frames.append(DanceFrame(f.pan * fade, f.elbow * fade, f.tilt * fade, f.twist * fade))
+    frames.append(DanceFrame())
+    return [_clamp_frame(f) for f in frames]
+
+
+def _clamp_frame(f: DanceFrame) -> DanceFrame:
+    lim = DANCE_LIMIT_DEG
+
+    def cut(v: float, key: str) -> float:
+        return max(-lim[key], min(lim[key], round(v, 3)))
+
+    return DanceFrame(
+        cut(f.pan, "pan"), cut(f.elbow, "elbow"), cut(f.tilt, "tilt"), cut(f.twist, "twist")
+    )
+
+
+def _dance_plan(data: dict) -> tuple[list[DanceFrame], float]:
+    """dance 명령 값 검사 → (춤 칸 목록, 한 칸 시간)."""
+    moves = data.get("moves")
+    if (
+        not isinstance(moves, list)
+        or not 1 <= len(moves) <= MAX_DANCE_MOVES
+        or any(m not in DANCE_MOVES for m in moves)
+    ):
+        raise BadCommand(f"moves는 {', '.join(DANCE_MOVES)} 중 1~{MAX_DANCE_MOVES}개 목록이에요")
+    bpm = _number(data.get("bpm", 150))
+    if bpm is None or not MIN_DANCE_BPM <= bpm <= MAX_DANCE_BPM:
+        raise BadCommand(f"bpm은 {MIN_DANCE_BPM}~{MAX_DANCE_BPM} 사이 숫자예요")
+    beats = data.get("beats", 8)
+    bad = isinstance(beats, bool) or not isinstance(beats, int)
+    if bad or beats % 8 or not 8 <= beats <= MAX_DANCE_BEATS:
+        raise BadCommand(f"beats는 8~{MAX_DANCE_BEATS} 사이 8의 배수예요")
+    if beats * len(moves) > MAX_DANCE_TOTAL_BEATS:
+        raise BadCommand(f"춤이 너무 길어요 (동작 수 × beats ≤ {MAX_DANCE_TOTAL_BEATS})")
+    return dance_frames(moves, beats), 60.0 / bpm / DANCE_FRAMES_PER_BEAT
 
 
 def _number(value: object) -> float | None:

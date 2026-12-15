@@ -226,8 +226,10 @@ class DemoCar:
         icon = "🦾" if cmd.cmd == "grab" else "🚗"
         log(f"{icon} [{who}] {cmd.cmd} → {cmd.description}")
         state = "idle" if cmd.cmd == "stop" else "moving"
+        if cmd.cmd == protocol.SHOW_CMD:
+            state = protocol.SHOW_STATE  # 재롱잔치 (#252): 소리 안내가 재롱 소리를 낸다
         self._status(state, cmd.description)
-        if state == "moving":
+        if state != "idle":
             # 데모: 몇 초 뒤 일을 마쳤다고 알린다. 상태가 계속 moving이면
             # 폰이 로봇카를 늘 "바쁨"으로 보고 "쿵!" 보러 오기(#45)를 보내지 않는다.
             # 낙상 확인 중(busy)이면 그 상태를 덮어쓰지 않는다.

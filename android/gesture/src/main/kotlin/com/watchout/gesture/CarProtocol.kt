@@ -5,6 +5,7 @@ package com.watchout.gesture
 
 import com.watchout.command.GrabTarget
 import com.watchout.command.RobotCommand
+import com.watchout.command.ShowKind
 
 /**
  * 폰 ↔ 로봇카 메시지 규약 (#34, CLAUDE.md "명령 메시지 형식"). Python 쪽은 `demo/protocol.py`. **한쪽을 바꾸면 다른 쪽과 CLAUDE.md 표도 같이 바꾼다.**
@@ -381,6 +382,10 @@ enum class CarCommand(
     GRAB_REMOTE("grab_remote", "로봇팔: 리모컨 가져오기", RobotCommand.Grab(GrabTarget.REMOTE)),
     GRAB_GLASSES("grab_glasses", "로봇팔: 안경 가져오기", RobotCommand.Grab(GrabTarget.GLASSES)),
     GRAB_CUP("grab_cup", "로봇팔: 컵 가져오기", RobotCommand.Grab(GrabTarget.CUP)),
+
+    // ↓ 재롱잔치 (#252). 내 제스처에도 고를 수 있다
+    SHOW_DANCE("show_dance", "재롱 1", RobotCommand.Show(ShowKind.DANCE)),
+    SHOW_DANCE2("show_dance2", "재롱 2", RobotCommand.Show(ShowKind.DANCE2)),
     ;
 
     /** 로봇카로 보내는 `cmd` 값 */

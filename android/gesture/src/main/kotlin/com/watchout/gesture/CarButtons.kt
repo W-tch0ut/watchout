@@ -78,6 +78,13 @@ object CarButtons {
                 CarButton(CarCommand.GRAB_CUP, "🥤", "컵"),
             ),
         ),
+        CarButtonGroup(
+            "재롱잔치",
+            listOf(
+                CarButton(CarCommand.SHOW_DANCE, "🎉", "재롱 1"),
+                CarButton(CarCommand.SHOW_DANCE2, "🎊", "재롱 2"),
+            ),
+        ),
     )
 
     // ── 화면별 목록과 찾기 ──
@@ -89,7 +96,7 @@ object CarButtons {
     val ALL: List<CarButton> = listOf(CALL, STOP) + GROUPS.flatMap { it.buttons }
 
     /** 워치 화면에 바로 보이는 버튼 (작은 화면이라 자주 쓰는 것만) */
-    val WATCH_QUICK: List<CarButton> = listOf(CALL, STOP, of(CarCommand.FOLLOW))
+    val WATCH_QUICK: List<CarButton> = listOf(CALL, STOP, of(CarCommand.FOLLOW), of(CarCommand.SHOW_DANCE))
 
     /** 이 명령의 버튼 */
     fun of(cmd: CarCommand): CarButton = ALL.first { it.command == cmd }

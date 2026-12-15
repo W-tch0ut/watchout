@@ -40,6 +40,8 @@ class CarProtocolTest {
             CarCommand.GRAB_REMOTE to """{"cmd":"grab","target":"remote"""",
             CarCommand.GRAB_GLASSES to """{"cmd":"grab","target":"glasses"""",
             CarCommand.GRAB_CUP to """{"cmd":"grab","target":"cup"""",
+            CarCommand.SHOW_DANCE to """{"cmd":"show","name":"dance"""",
+            CarCommand.SHOW_DANCE2 to """{"cmd":"show","name":"dance2"""",
         )
         assertEquals(CarCommand.entries.toSet(), expected.keys, "이름표 명령마다 글자 그대로를 적어 둔다")
         for ((cmd, prefix) in expected) {
