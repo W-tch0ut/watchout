@@ -125,7 +125,7 @@
 | `chat/*` | 펫 채팅 대화방(`ChatRoom`, 화면은 `ChatHub`로 부름), 서버 함수 호출(`CloudCaller`), 보호자 질문 전달(`GuardianRelay` + 저장소 인터페이스), 기록 저장(`ChatCloudStore`), 🎤 녹음(앱 안 캐시 임시 파일, 끝나면 지움) |
 | `backup/*` | 비밀번호 백업 만들기·불러오기(AES-GCM), 계정 초기화 |
 | `video/*` | 보호자 응급 영상(#200): 차에 영상 토큰 넘기기(`CarVideoAuth`), 실시간 영상 세션·버튼 규칙, 출동 영상 다운로드, "보호자가 보고 있어요", 실시간 영상 위 보호자 조이스틱(`GuardianDrive`, #205) ([guardian-video.md](guardian-video.md)) |
-| `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드, 따라 쓰기 확인, ✋ 화면 두뇌 |
+| `onboarding/Onboarding.kt` · `dev/DevMode.kt` · `safety/SafetyPhrase.kt` · `gesture/GestureViewModel.kt` | 튜토리얼 단계, 개발자 모드(`user` 빌드엔 없음, `dev` 빌드는 켜진 채 시작·제목 7번으로 일반 모드, #254), 따라 쓰기 확인, ✋ 화면 두뇌 |
 
 **화면 (`ui/`)**: `CarScreen`(🚗), `GestureScreen`(✋), `ChatScreen`·`ChatParts`(💬), `GuardianScreen`(보호자 연락처), `SmsScreen`(문자 설정), `SettingsScreen`·`SettingsParts`·`BackupButtons`(⚙️), `GuardianHomeScreen`·`AlertPhotoScreen`·`PhotoZoom`(사진 크게 보기 #198)·`LiveViewScreen`(실시간 영상 #200)·`GuardianModeHome`·`GuardianOnboarding`(보호자 모드), `PatientHome`·`LiveWatchBanner`(보고 있어요 #200)·`OnboardingScreen`·`InviteStep`(본인 모드), `LoginScreen`·`NameScreens`·`RoleScreens`, `TabGate`(연결 전 막기), `PhoneBeaconOverlay`(폰 빛), `SamsungFallGuide`·`WatchConnectScreen`(안내), `TypedConfirmDialog`·`PaperPlane`(공용)
 

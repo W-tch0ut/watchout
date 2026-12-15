@@ -99,13 +99,13 @@ class VoiceCommandParserTest {
         assertEquals(VoiceResult.NotUnderstood, VoiceCommandParser.parse("돌아"))
     }
 
-    // ── 4. 따라오기 ──
+    // ── 4. 따라와 → 다가오기 (따라오기 명령은 2026-12-15에 없앰) ──
 
     @Test
-    fun `따라오기`() {
-        assertEquals("""{"cmd":"follow","target":"user"}""", json("나 따라와"))
-        assertEquals("""{"cmd":"follow","target":"user"}""", json("따라오세요"))
-        assertEquals("""{"cmd":"follow","target":"user"}""", json("따라다녀"))
+    fun `따라와는 이리 와로 보낸다`() {
+        assertEquals("""{"cmd":"approach","target":"user"}""", json("나 따라와"))
+        assertEquals("""{"cmd":"approach","target":"user"}""", json("따라오세요"))
+        assertEquals("""{"cmd":"approach","target":"user"}""", json("따라다녀"))
     }
 
     // ── 5. 이동 ──

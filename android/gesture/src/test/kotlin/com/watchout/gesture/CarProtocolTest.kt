@@ -5,6 +5,7 @@ import com.watchout.command.GrabTarget
 import com.watchout.command.RobotCommand
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -26,7 +27,6 @@ class CarProtocolTest {
         val expected = mapOf(
             CarCommand.STOP to """{"cmd":"stop"""",
             CarCommand.APPROACH to """{"cmd":"approach","target":"user"""",
-            CarCommand.FOLLOW to """{"cmd":"follow","target":"user"""",
             CarCommand.GRAB_PHONE to """{"cmd":"grab","target":"phone"""",
             CarCommand.TURN_LEFT to """{"cmd":"turn","angle_deg":90""",
             CarCommand.TURN_RIGHT to """{"cmd":"turn","angle_deg":-90""",
@@ -190,6 +190,13 @@ class CarProtocolTest {
     fun `명령 아이디로 명령을 찾는다`() {
         assertEquals(CarCommand.GRAB_PHONE, CarCommand.fromId("grab_phone"))
         assertNull(CarCommand.fromId("fly"))
+    }
+
+    @Test
+    fun `예전 따라와 제스처는 지우지 않고 이리 와로 읽는다 (2026-12-15 따라와 없앰)`() {
+        assertEquals(CarCommand.APPROACH, CarCommand.fromId("follow"))
+        assertTrue(CarCommand.entries.none { it.wireCmd == "follow" })
+        assertTrue(GesturePresets.ALL.none { it.second.wireCmd == "follow" })
     }
 
     @Test

@@ -14,7 +14,6 @@ package com.watchout.command
  * ```
  * {"cmd":"stop"}
  * {"cmd":"approach","target":"user"}
- * {"cmd":"follow","target":"user"}
  * {"cmd":"grab","target":"phone"}
  * {"cmd":"turn","angle_deg":90}     왼쪽 +, 오른쪽 -
  * {"cmd":"move","dist_cm":30}       앞 +, 뒤 -
@@ -48,13 +47,6 @@ sealed interface RobotCommand {
         override val wireCmd = "approach"
         override val args: Map<String, Any> = mapOf("target" to USER)
         override val label = "이리 와"
-    }
-
-    /** 사용자 따라오기 */
-    data object Follow : RobotCommand {
-        override val wireCmd = "follow"
-        override val args: Map<String, Any> = mapOf("target" to USER)
-        override val label = "따라와"
     }
 
     /** 물건 가져오기 ("휴대폰 가져다줘") */
@@ -149,7 +141,8 @@ fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
     return when (values["cmd"]) {
         "stop" -> RobotCommand.Stop
         "approach" -> RobotCommand.Approach
-        "follow" -> RobotCommand.Follow
+        // 따라와(follow)는 앱에서 뺐다(2026-12-15 사용자 결정). 차에서는 다가가기와 똑같이 움직여서 이리 와로 읽는다
+        "follow" -> RobotCommand.Approach
         "grab" -> GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
         "turn" -> int("angle_deg")?.takeIf { it != 0 }?.let { RobotCommand.Turn(it.coerceIn(-MAX_ANGLE, MAX_ANGLE)) }
         "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }

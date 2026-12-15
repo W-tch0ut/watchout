@@ -1,4 +1,4 @@
-// 공통 작은 화면: 불러오는 중, 모드 고르기 화면, 탭 맨 위 앱 이름 줄([AppTitle], 개발자 모드 숨은 버튼 #139).
+// 공통 작은 화면: 불러오는 중, 모드 고르기 화면, 탭 맨 위 앱 이름 줄([AppTitle], 개발자용 빌드의 모드 바꾸기 #139·#254).
 
 package com.watchout.mobile.ui
 
@@ -92,14 +92,15 @@ fun RoleSelectScreen(
 
 /**
  * 탭 화면 맨 위 줄: 앱 이름 (#113). 계정·[모드 바꾸기]·[로그아웃]은 두 모드 모두 ⚙️ 설정 탭에만 있다.
- * 이름을 [DevMode.TAPS]번 연달아 누르면 개발자 모드를 켜고 끈다 (#139). 켜져 있으면 옆에 "🛠 개발자 모드"가 보인다.
+ * 개발자용 빌드(#254)에서 이름을 [DevMode.TAPS]번 연달아 누르면 개발자 모드 ↔ 일반 모드를 바꾼다 (#139).
+ * 개발자 모드면 옆에 "🛠 개발자 모드"가 보인다. 사용자용 빌드에서는 눌러도 아무 일이 없다.
  */
 @Composable
 fun AppTitle() {
     val context = LocalContext.current
     val dev by DevMode.on.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 여러 번(7번) 누르면 개발자 모드 켜기·끄기 (#139). 눌린 표시(물결)는 없앤다 — 숨은 기능이라
+        // 개발자용 빌드에서 7번 누르면 개발자 모드 ↔ 일반 모드 (#139·#254). 눌린 표시(물결)는 없앤다 — 숨은 기능이라
         Text(
             "Watch-out",
             style = MaterialTheme.typography.titleLarge,

@@ -197,6 +197,19 @@ class CarViewModelTest {
     }
 
     @Test
+    fun `같은 안내가 다시 와도 번호가 바뀌고 못 보냄만 화면에 띄울 것으로 본다 (#254)`() {
+        vm.callCar()
+        val first = vm.state.value.commandSeq
+        vm.callCar()
+        assertEquals(first + 1, vm.state.value.commandSeq) // 같은 "연결 안 됨"도 또 띄운다
+        assertTrue(CarViewModel.isProblem(CarViewModel.NOT_CONNECTED))
+        assertTrue(CarViewModel.isProblem(CarViewModel.SEND_FAILED))
+        assertTrue(CarViewModel.isProblem(CarViewModel.ESTOP_FAILED))
+        assertFalse(CarViewModel.isProblem("✋ 멈추라고 했어요"))
+        assertFalse(CarViewModel.isProblem(null))
+    }
+
+    @Test
     fun `연결 중이거나 끊긴 동안에도 버튼은 쓸 수 없다`() {
         session.link.value = CarLinkState(LinkState.CONNECTING, car, "연결 중…")
         assertFalse(vm.state.value.canCommand)

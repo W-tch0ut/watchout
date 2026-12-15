@@ -309,7 +309,6 @@ enum class CarCommand(
 ) {
     APPROACH("approach", "이리 와 (다가오기)", RobotCommand.Approach),
     STOP("stop", "멈춰", RobotCommand.Stop),
-    FOLLOW("follow", "따라와", RobotCommand.Follow),
     TURN_LEFT("turn_left", "왼쪽으로 돌기", RobotCommand.Turn(90)),
     TURN_RIGHT("turn_right", "오른쪽으로 돌기", RobotCommand.Turn(-90)),
     FORWARD("forward", "앞으로", RobotCommand.Move(30)),
@@ -334,7 +333,15 @@ enum class CarCommand(
     val args: Map<String, Any> get() = robot.args
 
     companion object {
-        fun fromId(id: String): CarCommand? = entries.firstOrNull { it.id == id }
+        /**
+         * 저장된 id → 이름표. 따라와(`follow`)는 앱에서 뺐다(2026-12-15 사용자 결정). 예전에 "따라와"로 등록한 제스처는
+         * 지우지 않고 이리 와([APPROACH])로 읽는다 (차에서도 다가가기와 똑같이 움직였다)
+         */
+        fun fromId(id: String): CarCommand? =
+            if (id == LEGACY_FOLLOW_ID) APPROACH else entries.firstOrNull { it.id == id }
+
+        /** 없앤 따라와 명령의 예전 id */
+        const val LEGACY_FOLLOW_ID = "follow"
 
         /** 이 명령에 붙은 이름표. 이름표가 없는 값(뒤로 180° 등)이면 null */
         fun of(robot: RobotCommand): CarCommand? = entries.firstOrNull { it.robot == robot }

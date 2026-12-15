@@ -98,7 +98,7 @@ class BeaconBlinkerTest {
     @Test
     fun `이리 와만 빛을 켜고, 다른 명령은 빛을 끈다`() {
         assertTrue(BeaconBlinker.startsFor(CarCommand.APPROACH.wireCmd))
-        assertFalse(BeaconBlinker.startsFor(CarCommand.FOLLOW.wireCmd))
+        assertFalse(BeaconBlinker.startsFor(CarCommand.GO_HOME.wireCmd))
         assertFalse(BeaconBlinker.startsFor(null))
 
         assertTrue(BeaconBlinker.stopsFor(CarCommand.STOP.wireCmd))

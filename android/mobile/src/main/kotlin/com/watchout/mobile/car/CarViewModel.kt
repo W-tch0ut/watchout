@@ -179,6 +179,8 @@ data class CarUiState(
     val samsungSimMessage: String? = null,
     /** 로봇카 명령 버튼(📣 이리 와 · ✋ 멈춰 #124, 🎮 다른 명령)을 누른 결과 안내. 누르기 전에는 null */
     val commandMessage: String? = null,
+    /** [commandMessage]를 정할 때마다 1씩 는다. 같은 안내가 다시 와도 화면이 또 띄울 수 있게 (#254) */
+    val commandSeq: Long = 0,
     /** 로봇카 비밀번호 팝업에서 [연결]을 눌렀는데 입력이 잘못됐을 때 (#189) */
     val loginError: String? = null,
     /** 로봇카 비밀번호 팝업을 [나중에]로 닫았나. 차가 다시 거절하면 다시 뜬다 */
@@ -331,10 +333,15 @@ class CarViewModel(
 
     // ── 명령 버튼 ──
 
+    /** 명령 버튼 결과 안내를 정한다. 화면은 문제일 때만([isProblem]) 잠깐 띄운다 (#254) */
+    private fun tell(message: String) {
+        _state.update { it.copy(commandMessage = message, commandSeq = it.commandSeq + 1) }
+    }
+
     /** 📣 이리 와 (#124): 로봇카가 사용자에게 온다. 워치가 연결돼 있으면 워치도 깜빡인다 (#125) */
     fun callCar() {
         if (!_state.value.canCommand) {
-            _state.update { it.copy(commandMessage = NOT_CONNECTED) }
+            tell(NOT_CONNECTED)
             return
         }
         val message = if (session.sendCommand(CarCommand.APPROACH)) {
@@ -342,7 +349,7 @@ class CarViewModel(
         } else {
             SEND_FAILED
         }
-        _state.update { it.copy(commandMessage = message) }
+        tell(message)
     }
 
     /**
@@ -353,7 +360,7 @@ class CarViewModel(
         if (drive.unlock != DriveUnlock.LOCKED) endDriving()
         val sent = session.emergencyStop()
         val message = if (sent) "🛑 강제 정지했어요 · 다시 움직이려면 버튼으로 시켜 주세요" else ESTOP_FAILED
-        _state.update { it.copy(commandMessage = message) }
+        tell(message)
     }
 
     /** 🔊/🔇 로봇카 소리 안내 켜기·끄기 */
@@ -374,7 +381,7 @@ class CarViewModel(
             !_state.value.canCommand -> NOT_CONNECTED
             else -> SEND_FAILED
         }
-        _state.update { it.copy(commandMessage = message) }
+        tell(message)
     }
 
     /**
@@ -388,11 +395,11 @@ class CarViewModel(
             else -> Unit
         }
         if (!_state.value.canCommand) {
-            _state.update { it.copy(commandMessage = NOT_CONNECTED) }
+            tell(NOT_CONNECTED)
             return
         }
         val message = if (session.sendCommand(button.command)) "${button.title} 보냈어요" else SEND_FAILED
-        _state.update { it.copy(commandMessage = message) }
+        tell(message)
     }
 
     // ── 🕹 조이스틱 조종 (#205) ──
@@ -502,6 +509,12 @@ class CarViewModel(
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
         const val ESTOP_FAILED = "🛑 로봇카에 연결되지 않아 못 보냈어요 · 급하면 로봇카 전원 스위치를 꺼 주세요"
+
+        /**
+         * 화면에 띄워야 하는 명령 결과인가 (못 보냄·연결 안 됨·강제 정지 실패). "보냈어요" 같은 성공 안내는
+         * 버튼 밑에 적지 않는다 (2026-12-11 사용자 결정, #254)
+         */
+        fun isProblem(message: String?): Boolean = message == NOT_CONNECTED || message == SEND_FAILED || message == ESTOP_FAILED
 
         fun factory(finder: CarFinder, session: CarSession): ViewModelProvider.Factory =
             viewModelFactory { initializer { CarViewModel(finder, session) } }
