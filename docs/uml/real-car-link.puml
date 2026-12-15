@@ -148,6 +148,11 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _judge: DemoJudge
         - _lock: Lock
         - _fall_busy: Lock
+        - _fall_hold: Event
+        - _track_busy: Lock
+        - _track_end: Event
+        - _arm_up_hold: bool
+        - _pose_detector: HailoPoseDetector | None
         - _motion_done: Event
         - _tracker: HomeTracker
         - _gyro: GyroYaw | None
@@ -178,6 +183,12 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _on_imu(msg: Imu): None
         - _stop_arm(): None
         - _handle_fall(event: FallEvent): None
+        - _run_pose_fall(event: FallEvent): bool
+        - _fall_ports(): FallPorts
+        - _fall_config(): FallFlowConfig
+        - _start_track(): None
+        - _end_track(fold: bool): None
+        - _after_fold(cmd: Command, gen: int): None
         - _on_callback_error(err: BaseException): None
         - _start_dispatch_video(): None
         - _on_wrist(msg: CompressedImage): None
@@ -193,7 +204,9 @@ package "차에서만 실행 (ROS2·MQTT)" {
     class ObjectApproach
     class RememberedObject
     class DispatchRecorder
+    class "fall_runner" as fall_runner_mod <<module>>
 }
+note bottom of fall_runner_mod : --vision pose (#46): 손목 카메라 + 자세 모델로 찾고 확인\n자세한 구조는 fall-runner.puml
 
 Motion --> MotionKind
 motion_mod --> Motion
@@ -216,6 +229,7 @@ WatchOutCarNode *-- DepthObstacleSensor
 WatchOutCarNode *-- DemoJudge
 WatchOutCarNode --> motion_mod
 WatchOutCarNode --> fall_mod
+WatchOutCarNode --> fall_runner_mod : --vision pose
 WatchOutCarNode *-- HomeTracker
 WatchOutCarNode *-- GyroYaw
 WatchOutCarNode *-- HomeReturn
@@ -283,7 +297,7 @@ Fall -> Phone : status moving "사용자에게 가는 중"
 Fall -> Driver : 다가가기 (위 루프와 같음, 끝날 때까지 기다림)
 Fall -> Phone : status checking "카메라로 확인 중"
 Fall -> Cam : 컬러 사진 (메모리에만)
-Fall -> Fall : 쓰러짐 판단 (데모 auto/ask/deny/none, 차 기본 none → #46 AI)
+Fall -> Fall : 쓰러짐 판단 (데모 auto/ask/deny/none, 차 기본 none. pose는 fall-runner.puml)
 alt 쓰러짐 확정
     Fall -> Cam : 1초 뒤 한 장 더 → 움직임 비교
     Fall -> Phone : fall/result {"confirmed":true,"ts":T,"impact_g":G,"moving":..,"photo_b64":..}

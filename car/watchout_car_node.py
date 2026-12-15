@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 import logging
 import math
@@ -60,6 +61,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -105,6 +107,7 @@ from car.dispatch_recorder import FRAME_INTERVAL_S, ClipOutcome, DispatchRecorde
 from car.drive_guard import DriveGuard
 from car.fall_approach import ARM_UP_MAX_OBSTACLE_HEIGHT_M
 from car.fall_check import (
+    MSG_FAILED,
     DemoJudge,
     FallCheckSteps,
     bgr_from_buffer,
@@ -112,6 +115,15 @@ from car.fall_check import (
     encode_small_jpeg,
 )
 from car.fall_check import run_fall_check as run_check
+from car.fall_flow import DEFAULT_SCAN, FallFlowConfig
+from car.fall_runner import (
+    FallPorts,
+    FallRunResult,
+    fall_message,
+    run_fall_track,
+    run_pose_fall,
+)
+from car.fall_track import cap_arm_up_drive
 from car.front_solid import FrontSolid, front_solid
 from car.gyro_yaw import GyroYaw
 from car.home_marker import (
@@ -167,6 +179,7 @@ from car.owner_find import OwnerFind
 from car.owner_view import BeaconMark, draw_owner_view
 from car.person_detector import DEFAULT_MODEL_PATH, HailoPersonDetector
 from car.person_target import PersonTarget, make_targets
+from car.pose_detector import DEFAULT_POSE_MODEL_PATH, HailoPoseDetector
 from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
 from cloud.video_service import VideoService
@@ -190,7 +203,11 @@ CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
 LINK_CHECK_PERIOD_S = 1.0  # 폰 연결·와이파이 확인 간격
 # 강제 정지 뒤에는 이 출처의 명령을 사람이 새로 시킬 때까지 받지 않는다 (스스로 움직이는 것들)
-ESTOP_HELD_SOURCES = frozenset({ARM_SOURCE, "guardian"})
+GUARDIAN_SOURCE = "guardian"
+ESTOP_HELD_SOURCES = frozenset({ARM_SOURCE, GUARDIAN_SOURCE})
+POSE_VISION = "pose"  # --vision pose: 팔 손목 카메라 + 헤일로 자세 모델 (#46)
+FALL_STATUS_SCAN = "카메라로 둘러보며 찾는 중"
+TRACK_FOLD_WAIT_S = 40.0
 # 브로커 접속을 다시 시도하는 간격 (초)
 MQTT_RETRY_MIN_S = 1
 MQTT_RETRY_MAX_S = 5
@@ -302,8 +319,19 @@ class WatchOutCarNode(Node):
             turn_speed_rad_s=args.turn_speed,
             approach_s=args.approach_s,
         )
-        self._judge = DemoJudge(args.vision)
+        # pose: 팔 손목 카메라 + 헤일로 자세 모델로 찾고 확인 (#46, car/fall_runner.py)
+        self._judge = DemoJudge("none" if args.vision == POSE_VISION else args.vision)
         self._fall_busy = threading.Lock()
+        self._fall_hold = threading.Event()  # 낙상 확인 중 멈춤: 차는 더 안 움직이고 보기만
+        # 확정 뒤 팔 든 채 따라 보기 (#46): 명령이 오면 끝낸다
+        self._track_busy = threading.Lock()
+        self._track_end = threading.Event()
+        self._track_fold = False  # 끝낼 때 팔을 접나 (보호자 조종·멈춤이면 든 채)
+        self._arm_up_hold = False  # 낙상 확정 뒤 팔을 든 채로 두는 중 (보호자 조종을 느리게)
+        self._cmd_gen = 0  # 멈춤마다 늘린다: 따라 보기 끝을 기다리던 명령은 멈춤 뒤 버린다
+        self._pose_detector: HailoPoseDetector | None = None
+        self._fold_lock = threading.Lock()
+        self._pose_seen_at = 0.0
         # 폰 연결 끊김 감시: 끊기면 하던 동작을 스스로 멈춘다 (2026-12-10)
         self._link = LinkGuard()
         # 🛑 강제 정지 뒤: 사람이 새 명령을 줄 때까지 팔의 이동 부탁·보호자 조종을 받지 않는다
@@ -415,6 +443,7 @@ class WatchOutCarNode(Node):
         # 이리 와 빛 찾기 동안만 손목 사진을 모아 둔다 (메모리에서만, 저장하지 않음)
         self._wrist_frames: deque[tuple[float, bytes]] = deque(maxlen=WRIST_BUFFER_FRAMES)
         self._wrist_collect = False
+        self._fall_wrist = False  # 낙상 확인·따라 보기가 손목 사진을 모으는 중 (#46)
         self.create_subscription(CompressedImage, WRIST_TOPIC, self._on_wrist, QUEUE_DEPTH)
         if self._recorder is not None:
             threading.Thread(target=self._record_loop, daemon=True, name="dispatch-video").start()
@@ -462,8 +491,8 @@ class WatchOutCarNode(Node):
                 now = time.monotonic()
                 self._sensor.update(depth, now)
                 self._depth_mm = depth
-                if self._owner_vel is not None:
-                    self._arm_up_sensor.update(depth, now)
+                if self._owner_vel is not None or self._fall_busy.locked():
+                    self._arm_up_sensor.update(depth, now)  # 팔 든 채: 55cm까지
 
     def _on_imu(self, msg: Imu) -> None:
         with self._lock:
@@ -708,6 +737,9 @@ class WatchOutCarNode(Node):
 
     def stop_now(self) -> None:
         self._owner_cancel.set()  # 빛 찾기는 다음 할 일을 하지 않고 그만둔다
+        self._fall_hold.set()  # 낙상 확인 중이면 차는 더 안 움직이고 그 자리에서 보기만 한다
+        self._end_track(fold=False)  # 따라 보기는 끝내고 팔은 든 채 둔다
+        self._cmd_gen += 1
         if self._owner_busy.locked():
             self._stop_arm()  # 둘러보던 팔도 그 자리에서 멈춘다
         with self._lock:
@@ -836,6 +868,20 @@ class WatchOutCarNode(Node):
             log(self, f"{cmd.cmd} ({cmd.source}) refused: emergency stop")
             self._status("idle", "강제 정지 뒤라 받지 않아요 (앱에서 다시 시켜 주세요)", cmd_id)
             return
+        if self._track_busy.locked() or self._arm_up_hold:
+            if cmd.source == GUARDIAN_SOURCE and cmd.cmd == protocol.DRIVE_CMD:
+                # 보호자가 조종하면 따라 보기는 끝 (2026-12-15 팀 합의). 팔은 든 채, 느리게만
+                self._end_track(fold=False)
+                cmd = dataclasses.replace(cmd, args=cap_arm_up_drive(cmd.args))
+            else:
+                # 다른 명령: 팔을 접은 뒤 한다 (팔을 든 채 달리지 않게)
+                self._end_track(fold=True)
+                # 조이스틱은 0.15초마다 다시 오니 접는 중이면 버린다
+                if cmd.cmd != protocol.DRIVE_CMD or not self._fold_lock.locked():
+                    threading.Thread(
+                        target=self._after_fold, args=(cmd, self._cmd_gen), daemon=True
+                    ).start()
+                return
         if cmd.cmd == protocol.DRIVE_CMD:
             self._handle_drive(cmd)
             return
@@ -1026,6 +1072,7 @@ class WatchOutCarNode(Node):
         """_person_lock 안에서 부른다. 칩이 열려 있거나 새로 열었으면 True."""
         if self._person_detector is not None:
             return True
+        self._close_pose_detector()  # 헤일로는 모델 하나만 (따라 보기가 끝난 뒤)
         detector = HailoPersonDetector(self.args.person_model)
         try:
             detector.open()
@@ -1176,12 +1223,15 @@ class WatchOutCarNode(Node):
                 waiter["done"] = arm
             self._arm_reply.notify_all()
 
-    def _owner_arm(self, cmd: dict, timeout_s: float) -> bool:
+    def _owner_arm(
+        self, cmd: dict, timeout_s: float, cancelled: Callable[[], bool] | None = None
+    ) -> bool:
         """팔 명령 하나를 보내고 끝 답을 기다린다. 성공(pose_ok)이면 True.
 
         ARM_FIRST_REPLY_S 안에 한마디도 없으면 팔 서비스가 꺼진 것으로 본다.
-        멈춤이 들어오면 바로 False.
+        멈춤이 들어오면(cancelled, 기본은 빛 찾기 멈춤) 바로 False.
         """
+        cancelled = cancelled or self._owner_cancel.is_set
         cmd_id = f"owner-{uuid.uuid4().hex[:8]}"
         payload = json.dumps({**cmd, "id": cmd_id, "source": "car"}, ensure_ascii=False)
         start = time.monotonic()
@@ -1192,7 +1242,7 @@ class WatchOutCarNode(Node):
             with self._arm_reply:
                 while True:
                     waiter = self._arm_waiters[cmd_id]
-                    if waiter["done"] is not None or self._owner_cancel.is_set():
+                    if waiter["done"] is not None or cancelled():
                         break
                     waited = time.monotonic() - start
                     if waited > timeout_s or (not waiter["heard"] and waited > ARM_FIRST_REPLY_S):
@@ -1206,8 +1256,9 @@ class WatchOutCarNode(Node):
         log(self, f"owner call: arm {cmd} → {result}")
         return done is not None and done.result == OWNER_ARM_OK
 
-    def _owner_turn(self, angle_deg: float) -> bool:
+    def _owner_turn(self, angle_deg: float, cancelled: Callable[[], bool] | None = None) -> bool:
         """제자리 회전 (자이로로 잰 각도, #237). 다 돌았으면 True."""
+        cancelled = cancelled or self._owner_cancel.is_set
         turn = protocol.Command(
             cmd="turn", source=OWNER_SOURCE, gesture=None, ts=0, args={"angle_deg": angle_deg}
         )
@@ -1216,8 +1267,10 @@ class WatchOutCarNode(Node):
             return False
         self._motion_done.clear()
         self._start_motion(motion, None)
-        done = self._wait_unless_cancelled(self._motion_done, motion.duration_s * 2 + 2.0)
-        return done and not self._owner_cancel.is_set()
+        done = self._wait_unless_cancelled(
+            self._motion_done, motion.duration_s * 2 + 2.0, cancelled
+        )
+        return done and not cancelled()
 
     def _owner_approach(self, cmd: protocol.Command) -> bool:
         """팔을 든 채 손목 카메라로 빛을 확인한 사람만 보며 다가간다 (OwnerApproach).
@@ -1292,9 +1345,15 @@ class WatchOutCarNode(Node):
             max_height_m=ARM_UP_MAX_OBSTACLE_HEIGHT_M,
         )
 
-    def _wait_unless_cancelled(self, event: threading.Event, timeout_s: float) -> bool:
+    def _wait_unless_cancelled(
+        self,
+        event: threading.Event,
+        timeout_s: float,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> bool:
+        cancelled = cancelled or self._owner_cancel.is_set
         end = time.monotonic() + timeout_s
-        while not self._owner_cancel.is_set() and time.monotonic() < end:
+        while not cancelled() and time.monotonic() < end:
             if event.wait(OWNER_POLL_S * 2):
                 return True
         return event.is_set()
@@ -1518,8 +1577,11 @@ class WatchOutCarNode(Node):
         if not self._fall_busy.acquire(blocking=False):
             self.get_logger().warn("fall check already running, skipped")
             return
+        log(self, f"fall suspected ({event.impact_g:.1f}g, {event.source})")
+        if self.args.vision == POSE_VISION:
+            self._handle_pose_fall(event)
+            return
         try:
-            log(self, f"fall suspected ({event.impact_g:.1f}g, {event.source})")
             steps = FallCheckSteps(
                 status=self._status,
                 approach=self._approach_and_wait,
@@ -1544,6 +1606,240 @@ class WatchOutCarNode(Node):
                 self._recorder.on_result(False)  # 확정 못 한 영상은 남기지 않는다
         finally:
             self._fall_busy.release()
+
+    def _handle_pose_fall(self, event: protocol.FallEvent) -> None:
+        """_fall_busy를 쥔 채 부른다. 확정이면 낙상 확인을 끝낸 뒤 따라 보기를 시작한다."""
+        confirmed = False
+        try:
+            confirmed = self._run_pose_fall(event)
+        except Exception as err:  # 낙상 흐름이 죽어도 차는 멈춰 있어야 한다
+            self.stop_now()
+            self.get_logger().error(f"pose fall check failed: {err}")
+            if self._recorder is not None:
+                self._recorder.on_result(False)  # 확정 못 한 영상은 남기지 않는다
+            self._publish_result(
+                protocol.fall_result(False, MSG_FAILED, event=event, checked=False)
+            )
+            self._end_fall_eyes()
+            self._fold_after_failure()
+        finally:
+            self._fall_busy.release()
+        if confirmed:
+            self._start_track()
+
+    def _fold_after_failure(self) -> None:
+        """확인하다 죽으면 팔이 든 채일 수 있다. 접어 둔다 (차는 이미 멈춤)."""
+        with self._lock:
+            self._arm_up_hold = False
+        self._owner_arm({"cmd": "pose", "name": "fold"}, TRACK_FOLD_WAIT_S, cancelled=lambda: False)
+
+    # ---------- 낙상: 손목 카메라 자세 모델 (#46 --vision pose) ----------
+
+    def _run_pose_fall(self, event: protocol.FallEvent) -> bool:
+        """둘러보기 → 다가가기 → 확인 (→ 가까이·옆에서 다시 보기). 결과를 보낸다. 확정이면 True.
+
+        다른 동작은 모두 멈추고 시작한다. 확인 중 멈춤이 오면 차는 더 움직이지 않고 보기만 한다.
+        확정이면 팔을 든 채 두고 칩·손목 사진도 그대로 둔다 (따라 보기가 이어 쓴다).
+        """
+        self.stop_now()  # 이리 와·다가가기·명령 움직임은 그만 (낙상이 먼저)
+        self._fall_hold.clear()
+        self._wait_track_end()
+        self._status("checking", FALL_STATUS_SCAN)
+        self._start_dispatch_video()
+        self._start_fall_eyes()
+        with self._person_lock:
+            chip = self._open_pose_detector()
+        if chip:
+            result = run_pose_fall(self._fall_ports(), self._fall_config())
+        else:
+            result = FallRunResult(False, False, "no_pose_model")
+        log(self, f"pose fall finished: {result.reason} (confirmed {result.confirmed})")
+        payload = protocol.fall_result(
+            result.confirmed,
+            fall_message(result),
+            event=event,
+            moving=result.moving,
+            photo_jpeg=result.photo_jpeg,
+            checked=result.checked,
+        )
+        self._publish_result(payload)
+        log(self, f"fall result sent: {describe_result(payload)}")
+        if self._recorder is not None:
+            self._recorder.on_result(result.confirmed)
+        with self._lock:
+            self._arm_up_hold = result.confirmed  # 확정: 팔을 든 채 (명령이 오면 접음)
+            if result.confirmed:
+                self._auto_home.hold("emergency")  # 응급이면 집에 가지 않고 곁에 남는다
+        if not result.confirmed:
+            self._end_fall_eyes()
+        return result.confirmed
+
+    def _fall_config(self) -> FallFlowConfig:
+        """집에서는 차를 돌리지 않고 앞쪽만, 아니면 차를 돌려 한 바퀴 (2026-12-15 사용자 결정)."""
+        if self._tracker.docked:
+            return FallFlowConfig(scan=dataclasses.replace(DEFAULT_SCAN, car_turns=0))
+        return FallFlowConfig()
+
+    def _fall_ports(self) -> FallPorts:
+        return FallPorts(
+            arm=lambda cmd, timeout: self._owner_arm(cmd, timeout, cancelled=lambda: False),
+            turn=lambda deg: self._owner_turn(deg, cancelled=self._fall_hold.is_set),
+            velocity=self._fall_velocity,
+            halt=self._fall_halt,
+            reading=self._fall_reading,
+            people=self._fall_people,
+            photo=self._fall_photo,
+            held=self._fall_hold.is_set,
+            now=time.monotonic,
+            sleep=time.sleep,
+            log=lambda msg: log(self, msg),
+        )
+
+    def _fall_velocity(self, vx: float, vy: float, wz: float) -> bool:
+        """팔 든 채 속도. 타이머가 멈춤 문(#182)으로 보낸다. 멈춤이 끼어들었으면 False."""
+        with self._lock:
+            if self._fall_hold.is_set():
+                self._owner_vel = None
+                return False
+            self._owner_vel, self._owner_vel_at = (vx, vy, wz), time.monotonic()
+        return True
+
+    def _fall_halt(self) -> None:
+        with self._lock:
+            self._owner_vel = None
+
+    def _fall_reading(self):
+        with self._lock:
+            return self._arm_up_sensor.latest()
+
+    def _latest_wrist(self) -> tuple[float, np.ndarray] | None:
+        import cv2
+
+        with self._wrist_lock:
+            last = self._wrist_frames[-1] if self._wrist_frames else None
+        if last is None:
+            return None
+        bgr = cv2.imdecode(np.frombuffer(last[1], dtype=np.uint8), cv2.IMREAD_COLOR)
+        return None if bgr is None else (last[0], bgr)
+
+    def _fall_people(self):
+        """새로 온 손목 사진 속 사람들 (자세 모델). 새 사진이 없으면 None. 저장하지 않는다."""
+        with self._wrist_lock:
+            at = self._wrist_frames[-1][0] if self._wrist_frames else None
+        if at is None or at == self._pose_seen_at:
+            return None
+        self._pose_seen_at = at
+        frame = self._latest_wrist()
+        if frame is None:
+            return at, []
+        with self._person_lock:
+            detector = self._pose_detector
+            if detector is None:
+                return at, []
+            try:
+                return at, detector.detect(frame[1], at)
+            except Exception as err:  # 한 장 실패해도 다음 사진으로 계속한다
+                self.get_logger().error(f"pose frame skipped: {err}")
+                return at, []
+
+    def _fall_photo(self) -> bytes | None:
+        frame = self._latest_wrist()
+        return None if frame is None else encode_small_jpeg(frame[1])
+
+    def _open_pose_detector(self) -> bool:
+        """_person_lock 안에서 부른다. 헤일로는 모델 하나만이라 사람 찾기 칩을 먼저 닫는다."""
+        if self._pose_detector is not None:
+            return True
+        if self._person_detector is not None:
+            self._person_detector.close()
+            self._person_detector = None
+        detector = HailoPoseDetector(self.args.pose_model)
+        try:
+            detector.open()
+        except Exception as err:  # 칩이 없거나 다른 프로그램이 쓰는 중
+            self.get_logger().warn(f"pose detector unavailable ({err})")
+            return False
+        self._pose_detector = detector
+        return True
+
+    def _close_pose_detector(self) -> None:
+        """_person_lock 안에서 부른다."""
+        if self._pose_detector is not None:
+            self._pose_detector.close()
+            self._pose_detector = None
+
+    def _start_fall_eyes(self) -> None:
+        with self._wrist_lock:
+            self._wrist_frames.clear()
+            self._fall_wrist = True
+        self._camera.set_checking(True)
+        self._arm_camera(True)  # 자동 밝기 (빛 찾기의 어두운 노출을 물려받지 않게)
+
+    def _end_fall_eyes(self) -> None:
+        """손목 사진 모으기·자세 모델을 놓는다. 녹화·보호자 실시간이 쓰면 카메라는 켜 둔다."""
+        with self._wrist_lock:
+            self._fall_wrist = False
+            self._wrist_frames.clear()
+        if self._camera.set_checking(False) is False:
+            self._arm_camera(False)
+        with self._person_lock:
+            self._close_pose_detector()
+
+    # ---------- 확정 뒤 따라 보기 (#46) ----------
+
+    def _start_track(self) -> None:
+        """팔 든 채 받침·손목만 돌려 사람을 화면 가운데에 둔다 (차는 안 움직임).
+
+        끝: 보호자 조종(팔 든 채, 2026-12-15 팀 합의)·멈춤(팔 든 채)·다른 명령(팔 접고 그 명령)·
+        새 낙상 신호. 팔은 명령이 올 때까지 든 채 둔다 (2026-12-15 사용자 결정).
+        """
+        if not self._track_busy.acquire(blocking=False):
+            return
+        self._track_end.clear()
+        threading.Thread(target=self._track_loop, daemon=True).start()
+
+    def _track_loop(self) -> None:
+        try:
+            run_fall_track(self._fall_ports(), self._track_end.is_set)
+        except Exception as err:  # 따라 보기가 죽어도 차는 서 있다 (바퀴를 쓰지 않음)
+            self.get_logger().error(f"fall track failed: {err}")
+        finally:
+            self._end_fall_eyes()
+            self._track_busy.release()
+
+    def _end_track(self, fold: bool) -> None:
+        """따라 보기를 끝낸다. 팔 접기는 _after_fold가 한다."""
+        self._track_end.set()
+        if fold:
+            log(self, "fall track: command → fold arm first")
+
+    def _wait_track_end(self) -> None:
+        self._end_track(fold=False)
+        end = time.monotonic() + TRACK_FOLD_WAIT_S
+        while self._track_busy.locked() and time.monotonic() < end:
+            time.sleep(OWNER_POLL_S)
+
+    def _after_fold(self, cmd: protocol.Command, gen: int) -> None:
+        """팔을 든 채였으면 접은 뒤 명령을 한다. 그사이 멈춤이 왔으면 명령은 버린다."""
+        with self._fold_lock:
+            self._wait_track_end()
+            if self._arm_up_hold:
+                self._status("moving", "팔을 접고 할게요", _cmd_id(cmd))
+                folded = self._owner_arm(
+                    {"cmd": "pose", "name": "fold"},
+                    TRACK_FOLD_WAIT_S,
+                    cancelled=lambda: self._cmd_gen != gen,
+                )
+                if not folded:
+                    log(self, f"{cmd.cmd} dropped: arm not folded")
+                    self._status("idle", "팔을 접지 못해 하지 않았어요", _cmd_id(cmd))
+                    return
+                with self._lock:
+                    self._arm_up_hold = False
+        if self._cmd_gen != gen:
+            log(self, f"{cmd.cmd} dropped: stopped while folding")
+            return
+        self._handle_command(cmd)
 
     def _approach_and_wait(self) -> None:
         motion = plan_motion(
@@ -1607,7 +1903,7 @@ class WatchOutCarNode(Node):
         with self._wrist_lock:
             if recording or self._camera.on:
                 self._wrist_jpeg = bytes(msg.data)
-            if self._wrist_collect:
+            if self._wrist_collect or self._fall_wrist:
                 self._wrist_frames.append((time.monotonic(), bytes(msg.data)))
 
     def _record_loop(self) -> None:
@@ -1649,6 +1945,7 @@ class WatchOutCarNode(Node):
             if self._person_detector is not None:
                 self._person_detector.close()
                 self._person_detector = None
+            self._close_pose_detector()
 
     def close_recorder(self) -> None:
         if self._recorder is not None:
@@ -1730,10 +2027,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # 기본 none: ask는 입력 창 없이 켜면 멈췄고, deny는 진짜 낙상도 "아님"으로 보냈다 (#262)
     p.add_argument(
         "--vision",
-        choices=DemoJudge.MODES,
+        choices=(*DemoJudge.MODES, POSE_VISION),
         default="none",
-        help="쓰러짐 판단 (#46 전): none 판단 못 함(checked:false), ask y/n, auto, deny",
+        help="쓰러짐 판단: pose 손목 카메라 자세 모델(#46), none 판단 못 함(checked:false), "
+        "ask y/n, auto, deny",
     )
+    p.add_argument("--pose-model", default=DEFAULT_POSE_MODEL_PATH, help="헤일로 자세 모델 .hef")
     p.add_argument("--speed", type=float, default=DEFAULT_LINEAR_SPEED_MPS, help="앞뒤 속도 m/s")
     p.add_argument("--turn-speed", type=float, default=DEFAULT_TURN_SPEED_RAD_S, help="rad/s")
     p.add_argument("--approach-s", type=float, default=DEFAULT_APPROACH_S, help="다가가기 최대 초")
