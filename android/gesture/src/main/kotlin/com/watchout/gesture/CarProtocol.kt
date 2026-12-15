@@ -55,6 +55,12 @@ object CarProtocol {
     /** 명령: 로봇팔이 부탁한 이동 (#122, 차 쪽에서만 씀) */
     const val SOURCE_ARM = "arm"
 
+    /**
+     * 명령: 보호자 (#205 조이스틱, #275 상황 종료·직접 신고). 🛑 강제 정지 뒤에는 차가 따르지 않는다.
+     * 조이스틱은 차가 Firebase에서 직접 받고, 상황 종료는 환자 폰이 보호자 대신 보낸다
+     */
+    const val SOURCE_GUARDIAN = "guardian"
+
     /** 낙상 의심: 워치 낙상 감지 ([FallDetector]) → "괜찮으세요?" 10초 뒤 */
     const val SOURCE_SENSOR = "sensor"
 

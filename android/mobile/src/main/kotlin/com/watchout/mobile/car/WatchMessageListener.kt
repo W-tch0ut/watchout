@@ -35,6 +35,7 @@ class WatchMessageListener : WearableListenerService() {
                     ForwardResult.SENT -> ""
                     ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
                     ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+                    ForwardResult.FALL_ALARM -> " (낙상 화면 중이라 보내지 않음: 상황 종료·직접 신고로 끝내 주세요)"
                 }
                 CarHub.log(describeCommand(text) + note)
             }

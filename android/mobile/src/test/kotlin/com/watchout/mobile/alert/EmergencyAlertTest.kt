@@ -5,6 +5,8 @@ import com.watchout.mobile.auth.AppUser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -37,6 +39,40 @@ class EmergencyAlertTest {
         assertEquals("🚨 홍길동님 쓰러짐 확인 [테스트]", AlertFormat.title("홍길동", AlertSource.TEST))
         assertFalse(AlertFormat.detail(alert).contains("움직임"))
         assertEquals("방금 · 움직임 없음", AlertFormat.detail(alert.copy(source = AlertSource.ROBOT)))
+    }
+
+    private fun alert(createdAt: Long?, reason: CloseReason? = null, by: String? = null) = EmergencyAlert(
+        id = "a1", patientUid = "mom", createdAtMillis = createdAt, moving = false,
+        source = AlertSource.ROBOT, photo = null, ackedByName = null,
+        closedByName = by, closedReason = reason, closedAtMillis = createdAt,
+    )
+
+    @Test
+    fun `마무리 버튼은 아직 마무리 안 한 하루 안의 알림에만 보인다 (#275)`() {
+        val day = EmergencyAlert.CLOSE_WINDOW_MS
+        assertTrue(alert(createdAt = 1_000).canClose(1_000 + day - 1))
+        assertFalse(alert(createdAt = 1_000).canClose(1_000 + day))
+        assertTrue(alert(createdAt = null).canClose(5_000)) // 방금 만들어 시각을 아직 모름
+        assertFalse(alert(createdAt = 1_000, reason = CloseReason.ENDED, by = "김딸").canClose(2_000))
+    }
+
+    @Test
+    fun `마무리 줄은 누가 어떻게 했는지, 신고는 시뮬레이션이라고 쓴다 (#275)`() {
+        assertNull(AlertFormat.closed(alert(1_000)))
+        assertEquals(
+            "✅ 김딸님이 상황을 종료했어요. 로봇카는 팔을 접고 집으로 가요",
+            AlertFormat.closed(alert(1_000, CloseReason.ENDED, "김딸")),
+        )
+        val reported = AlertFormat.closed(alert(1_000, CloseReason.REPORTED, " "))!!
+        assertTrue(reported.startsWith("🚑 보호자님이 119에 신고했어요"))
+        assertTrue(reported.contains("실제로 연락하지 않았어요"))
+    }
+
+    @Test
+    fun `모르는 마무리 값은 상황 종료로 읽는다`() {
+        assertNull(CloseReason.fromFirestore(null))
+        assertEquals(CloseReason.REPORTED, CloseReason.fromFirestore("reported"))
+        assertEquals(CloseReason.ENDED, CloseReason.fromFirestore("something_new"))
     }
 
     @Test

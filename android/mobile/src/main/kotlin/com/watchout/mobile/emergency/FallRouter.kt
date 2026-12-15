@@ -32,12 +32,15 @@ data class FallRoute(
 /**
  * 로봇카 결과 하나를 처리한 뒤 할 일.
  * @property outcome 보호자에게 알린 결과 (확정일 때만). 출동 영상 토큰을 차에 넘길 때 알림 id를 쓴다 (#200)
+ * @property alertId 보호자에게 보낸 알림 id (확정·확인 못 한 의심 둘 다, 저장했을 때만). 🆘 낙상 화면의
+ *   [상황 종료]·[직접 신고]를 이 알림에 남긴다 (#275)
  */
 data class ResultRoute(
     val log: String,
     val alert: PhoneAlert? = null,
     val watchReply: String? = null,
     val outcome: RobotFallOutcome.Notified? = null,
+    val alertId: String? = null,
 )
 
 /**
@@ -102,14 +105,15 @@ class FallRouter(
      * @return 알린 뒤 폰 알림을 바꿀 내용 (같은 알림 자리에 덮어쓴다)
      */
     suspend fun notifyUnchecked(suspected: FallSuspected): ResultRoute {
-        val (title, text) = when (val outcome = handler.onNotDelivered(suspected)) {
+        val outcome = handler.onNotDelivered(suspected)
+        val (title, text) = when (outcome) {
             RobotFallOutcome.NotSignedIn -> NOT_DELIVERED_TITLE to
                 "$NOT_DELIVERED. 로그인하지 않아 보호자에게도 알리지 못했어요. 앱에서 로그인해 주세요"
             is RobotFallOutcome.Notified -> UNCHECKED_NOTIFIED_TITLE to "$NOT_DELIVERED. ${describe(outcome)}"
             RobotFallOutcome.AlreadyNotified -> UNCHECKED_NOTIFIED_TITLE to "$NOT_DELIVERED. $ALREADY_NOTIFIED"
             else -> NOT_DELIVERED_TITLE to NOT_DELIVERED // 위 셋 말고는 나오지 않는다
         }
-        return ResultRoute("📨 $title", PhoneAlert(title, text))
+        return ResultRoute("📨 $title", PhoneAlert(title, text), alertId = (outcome as? RobotFallOutcome.Notified)?.alertId)
     }
 
     /** 보러 오기: 로봇카가 바쁘면 기다리게 하고, 아니면 보낸다. 폰 알림·워치 결과는 없다 (조용히, #45) */
@@ -194,6 +198,7 @@ class FallRouter(
             if (unjudged) unjudgedForWatch(result, title) else forWatch(result, title),
             // 출동 영상 토큰은 쓰러짐이 확정됐을 때만 차에 넘긴다 (#200, CLAUDE.md 영상 보호)
             outcome = (outcome as? RobotFallOutcome.Notified)?.takeIf { it.confirmed },
+            alertId = (outcome as? RobotFallOutcome.Notified)?.alertId,
         )
     }
 

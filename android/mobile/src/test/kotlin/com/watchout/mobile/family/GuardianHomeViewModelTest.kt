@@ -5,6 +5,7 @@ package com.watchout.mobile.family
 import com.watchout.mobile.MainDispatcherExtension
 import com.watchout.mobile.alert.AlertError
 import com.watchout.mobile.alert.AlertSource
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
 import com.watchout.mobile.fakes.FakeAlertRepository
 import com.watchout.mobile.fakes.FakeLinkRepository
@@ -125,6 +126,49 @@ class GuardianHomeViewModelTest {
         assertEquals("김딸", a.ackedByName)
         assertTrue(vm.state.value.acking.isEmpty())
         assertEquals(0, vm.state.value.unacknowledgedCount)
+    }
+
+    @Test
+    fun `상황 종료를 누르면 내 이름으로 한 번만 기록된다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.ENDED)
+
+        val a = vm.state.value.alerts.single().alert
+        assertEquals("김딸", a.closedByName)
+        assertEquals(CloseReason.ENDED, a.closedReason)
+        assertTrue(vm.state.value.closing.isEmpty())
+        assertTrue(vm.state.value.message!!.contains("집으로"))
+
+        // 이미 마무리한 알림은 다시 보내지 않는다 (가짜 저장소는 두 번째면 오류를 낸다)
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.REPORTED)
+        assertNull(vm.state.value.errorMessage)
+        assertEquals(CloseReason.ENDED, vm.state.value.alerts.single().alert.closedReason)
+    }
+
+    @Test
+    fun `직접 신고는 시뮬레이션이라고 알려 준다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.REPORTED)
+
+        assertEquals(CloseReason.REPORTED, vm.state.value.alerts.single().alert.closedReason)
+        assertTrue(vm.state.value.message!!.contains("시뮬레이션"))
+    }
+
+    @Test
+    fun `상황 종료가 실패하면 안내하고 다시 누를 수 있다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+        alerts.failClose = true
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.ENDED)
+
+        assertEquals(AlertError.CLOSE_FAILED.message, vm.state.value.errorMessage)
+        assertFalse(vm.state.value.alerts.single().alert.isClosed)
+        assertTrue(vm.state.value.closing.isEmpty())
     }
 
     @Test

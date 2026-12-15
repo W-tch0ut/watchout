@@ -17,7 +17,7 @@ import kotlinx.coroutines.tasks.await
  *
  * - 읽기: 환자 본인 + 연결된 보호자 (users/{환자}/links/{보호자 uid}가 있는 사람)
  * - 만들기: 환자 본인 (로봇카가 확정한 알림도 환자 폰이 만든다, #78)
- * - 고치기: 연결된 보호자가 "확인" 필드만
+ * - 고치기: 연결된 보호자가 "확인" 필드만, 또는 "마무리"(상황 종료·직접 신고) 필드만 한 번 (#275)
  *
  * 사진은 무료 요금제에서 Cloud Storage를 새로 만들 수 없어서, 작게 줄인 JPEG을 문서 안(Blob)에 넣는다.
  */
@@ -51,6 +51,9 @@ class FirestoreAlertRepository(private val db: FirebaseFirestore) : AlertReposit
             source = AlertSource.fromFirestore(getString("source")),
             photo = getBlob("photo")?.toBytes()?.let(::AlertPhoto),
             ackedByName = getString("ackedByName"),
+            closedByName = getString("closedByName"),
+            closedReason = CloseReason.fromFirestore(getString("closedReason")),
+            closedAtMillis = getTimestamp("closedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDate()?.time,
         )
     }
 
@@ -71,6 +74,16 @@ class FirestoreAlertRepository(private val db: FirebaseFirestore) : AlertReposit
             "ackedBy" to guardianUid,
             "ackedByName" to guardianName,
             "ackedAt" to FieldValue.serverTimestamp(),
+        )
+        alerts(patientUid).document(alertId).update(data).await()
+    }
+
+    override suspend fun close(patientUid: String, alertId: String, guardianUid: String, guardianName: String, reason: CloseReason) {
+        val data = mapOf(
+            "closedBy" to guardianUid,
+            "closedByName" to guardianName,
+            "closedAt" to FieldValue.serverTimestamp(),
+            "closedReason" to reason.firestoreValue,
         )
         alerts(patientUid).document(alertId).update(data).await()
     }
