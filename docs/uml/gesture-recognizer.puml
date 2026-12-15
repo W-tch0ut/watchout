@@ -117,6 +117,7 @@ class MotionSegmenter {
     - active: ArrayList<MotionFrame>
     + {static} GRAVITY: Float = SensorSample.GRAVITY
     + stats: SegmentStats
+    + ppgPulse: Float
     + onSample(sample: SensorSample): List<MotionFrame>?
     + reset(): Unit
     + resetStats(keepPpgStart: Float): Unit
