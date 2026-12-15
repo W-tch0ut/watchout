@@ -141,6 +141,14 @@ class WatchLinkTest {
     }
 
     @Test
+    fun `제스처 이름 후보로 재롱 1·2를 고를 수 있다`() {
+        // 2026-12-15 사용자: 폰·워치 제스처 등록에 재롱잔치가 없었음 (#252)
+        val commands = GesturePresets.ALL.map { it.second }
+        assertTrue(CarCommand.SHOW_DANCE in commands)
+        assertTrue(CarCommand.SHOW_DANCE2 in commands)
+    }
+
+    @Test
     fun `방송을 들으면 로봇카를 한 번씩만 찾는다`() {
         val port = ServerSocket(0).use { it.localPort } // 비어 있는 포트 하나 고르기
         val packet = """{"type":"watchout_car","id":"demo-car","name":"데모","host":"10.0.0.2","port":1883}"""

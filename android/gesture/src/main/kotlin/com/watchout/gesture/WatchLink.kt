@@ -354,5 +354,8 @@ object GesturePresets {
         "휴대폰 가져와" to CarCommand.GRAB_PHONE,
         "내 제스처 1" to CarCommand.FORWARD,
         "내 제스처 2" to CarCommand.BACKWARD,
+        // 재롱잔치 (#252, 2026-12-15 사용자: 폰·워치 제스처 등록에서 재롱 1·2를 고를 수 있게)
+        "재롱 1 (춤)" to CarCommand.SHOW_DANCE,
+        "재롱 2 (춤)" to CarCommand.SHOW_DANCE2,
     )
 }
