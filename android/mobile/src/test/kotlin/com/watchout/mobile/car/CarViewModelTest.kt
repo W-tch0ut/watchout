@@ -490,7 +490,7 @@ class CarViewModelTest {
         vm.toggleSpeaker() // 끄기: 크기는 50 그대로 보낸다
 
         assertEquals(listOf(false, true, false), session.speakerSent)
-        assertEquals(listOf(75, 50, 50), session.volumeSent)
+        assertEquals(listOf(50, 50, 50), session.volumeSent)
     }
 
     @Test

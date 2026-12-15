@@ -55,4 +55,16 @@ class RobotCommandTest {
 
         assertEquals(listOf("""{"cmd":"stop"}"""), sent)
     }
+
+    @Test
+    fun `재롱잔치 형식과 서버 값 검사 (#252)`() {
+        assertEquals("""{"cmd":"show","name":"dance"}""", RobotCommand.Show(ShowKind.DANCE).toJson())
+        assertEquals("""{"cmd":"show","name":"dance2"}""", RobotCommand.Show(ShowKind.DANCE2).toJson())
+        assertEquals("재롱 1", RobotCommand.Show(ShowKind.DANCE).label)
+        assertEquals("재롱 2", RobotCommand.Show(ShowKind.DANCE2).label)
+        assertEquals(RobotCommand.Show(ShowKind.DANCE2), RobotCommand.fromWire(mapOf("cmd" to "show", "name" to "dance2")))
+        assertEquals(RobotCommand.Show(ShowKind.DANCE), RobotCommand.fromWire(mapOf("cmd" to "show"))) // 이름 없으면 춤
+        assertEquals(null, RobotCommand.fromWire(mapOf("cmd" to "show", "name" to "moonwalk")))
+        assertEquals(listOf("dance", "dance2"), ShowKind.entries.map { it.id }) // demo/protocol.py SHOW_NAMES와 같다
+    }
 }

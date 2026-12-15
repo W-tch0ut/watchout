@@ -70,6 +70,15 @@ object CarButtons {
         ),
     )
 
+    /** 재롱잔치 (#252): 재롱 1·2. 폰 🎮 다른 명령의 둘째 줄 */
+    val SHOW = CarButtonGroup(
+        "재롱잔치",
+        listOf(
+            CarButton(CarCommand.SHOW_DANCE, "🎉", "재롱 1"),
+            CarButton(CarCommand.SHOW_DANCE2, "🎊", "재롱 2"),
+        ),
+    )
+
     /** 가져오기 (로봇팔). 폰은 이 묶음을 버튼 하나([FETCH_TITLE])로 그리고, 누르면 물건을 고른다 */
     val FETCH = CarButtonGroup(
         "가져오기 (로봇팔)",
@@ -85,7 +94,7 @@ object CarButtons {
     /** 폰 "🎮 다른 명령"에서 [FETCH] 묶음 대신 보이는 버튼 한 칸의 글자 */
     const val FETCH_TITLE = "🦾 가져오기"
 
-    val GROUPS: List<CarButtonGroup> = listOf(MOVE, TOGETHER, FETCH)
+    val GROUPS: List<CarButtonGroup> = listOf(MOVE, TOGETHER, FETCH, SHOW)
 
     // ── 화면별 목록과 찾기 ──
 
@@ -96,7 +105,7 @@ object CarButtons {
     val ALL: List<CarButton> = listOf(CALL, STOP) + GROUPS.flatMap { it.buttons }
 
     /** 워치 화면에 바로 보이는 버튼 (작은 화면이라 자주 쓰는 것만) */
-    val WATCH_QUICK: List<CarButton> = listOf(CALL, STOP)
+    val WATCH_QUICK: List<CarButton> = listOf(CALL, STOP, of(CarCommand.SHOW_DANCE))
 
     /** 이 명령의 버튼 */
     fun of(cmd: CarCommand): CarButton = ALL.first { it.command == cmd }

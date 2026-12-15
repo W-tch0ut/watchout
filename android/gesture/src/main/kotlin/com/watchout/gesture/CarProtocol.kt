@@ -5,6 +5,7 @@ package com.watchout.gesture
 
 import com.watchout.command.GrabTarget
 import com.watchout.command.RobotCommand
+import com.watchout.command.ShowKind
 
 /**
  * 폰 ↔ 로봇카 메시지 규약 (#34, CLAUDE.md "명령 메시지 형식"). Python 쪽은 `demo/protocol.py`. **한쪽을 바꾸면 다른 쪽과 CLAUDE.md 표도 같이 바꾼다.**
@@ -130,7 +131,7 @@ object CarProtocol {
     fun videoAuthTopic(carId: String) = "watchout/cars/$carId/video/auth"
 
     /**
-     * 로봇카 소리 안내 켜기·끄기 + 소리 크기 (앱 🔊/🔇). 폰이 retained로 붙여 둔다: `{"on":true,"volume":75}`.
+     * 로봇카 소리 안내 켜기·끄기 + 소리 크기 (앱 🔊/🔇). 폰이 retained로 붙여 둔다: `{"on":true,"volume":50}`.
      * `volume`은 차가 낼 수 있는 가장 큰 소리(스피커 보호 상한 `MAX_VOLUME` 0.8배)의 몇 %인지 0~100이다 (#254).
      * 크기가 없으면(옛 폰 앱) 차는 지금 크기를 그대로 둔다 (`demo/protocol.py` `parse_speaker_volume`).
      */
@@ -141,10 +142,10 @@ object CarProtocol {
 
     /**
      * 앱 소리 크기 (%, #254): 폰 소리 창 막대로 [SPEAKER_VOLUME_MIN]~[SPEAKER_VOLUME_MAX]를 [SPEAKER_VOLUME_STEP]씩.
-     * 75% = 0.6배로 예전 차 기본값과 같아 처음 값으로 쓴다. 0%는 "켜져 있는데 안 들림"이 돼 헷갈리므로
+     * 50% = 0.4배로 지금 차 소리 안내(`--volume 0.4`)와 같아 처음 값으로 쓴다(재롱 음악은 50% 이상에서 최대). 0%는 "켜져 있는데 안 들림"이 돼 헷갈리므로
      * 앱에서는 고르지 않는다(끄려면 스위치). 차는 0~100 어느 값이든 받는다.
      */
-    const val SPEAKER_VOLUME_DEFAULT = 75
+    const val SPEAKER_VOLUME_DEFAULT = 50
     const val SPEAKER_VOLUME_MIN = 5
     const val SPEAKER_VOLUME_MAX = 100
     const val SPEAKER_VOLUME_STEP = 5
@@ -401,6 +402,10 @@ enum class CarCommand(
     GRAB_REMOTE("grab_remote", "로봇팔: 리모컨 가져오기", RobotCommand.Grab(GrabTarget.REMOTE)),
     GRAB_GLASSES("grab_glasses", "로봇팔: 안경 가져오기", RobotCommand.Grab(GrabTarget.GLASSES)),
     GRAB_CUP("grab_cup", "로봇팔: 컵 가져오기", RobotCommand.Grab(GrabTarget.CUP)),
+
+    // ↓ 재롱잔치 (#252). 내 제스처에도 고를 수 있다
+    SHOW_DANCE("show_dance", "재롱 1", RobotCommand.Show(ShowKind.DANCE)),
+    SHOW_DANCE2("show_dance2", "재롱 2", RobotCommand.Show(ShowKind.DANCE2)),
     ;
 
     /** 로봇카로 보내는 `cmd` 값 */

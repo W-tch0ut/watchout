@@ -633,6 +633,90 @@ def test_broker_drop(broker: TestBroker, phone_port: int) -> list[Peer]:
     return [watcher]
 
 
+def test_show(phone: Peer, arm: Peer) -> None:
+    print("\n[4] 재롱잔치 (#252)")
+    answered: list[str] = []
+    answering = threading.Event()
+    answering.set()
+    stop_answer = threading.Event()
+
+    def answer() -> None:  # 팔 서비스 흉내: show- 명령에 0.3초 뒤 done (answering일 때만)
+        while not stop_answer.is_set():
+            for _, d in list(arm.arm_cmds):
+                cid = d.get("id")
+                if (
+                    answering.is_set()
+                    and isinstance(cid, str)
+                    and cid.startswith("show-")
+                    and cid not in answered
+                ):
+                    answered.append(cid)
+                    time.sleep(0.3)
+                    arm.arm_status("done", id=cid, result="pose_ok")
+            stop_answer.wait(0.05)
+
+    threading.Thread(target=answer, daemon=True).start()
+    arm.arm_status("ready")  # 팔 서비스가 살아 있다
+    time.sleep(0.3)
+
+    t0 = time.monotonic()
+    cid = phone.cmd("show", source="button", name="dance")
+    r = phone.wait_reply(cid, "show")
+    check("show 받으면 state show로 답 (같은 id)", r is not None, r and r.get("msg", ""))
+    check("재롱 시작하면 바퀴가 움직임", wait_moving())
+    other = phone.cmd("move", source="button", dist_cm=30)
+    r = phone.wait_reply(other)
+    check(
+        "재롱 중 다른 명령은 거절",
+        r is not None and r["state"] == "show" and "재롱" in r["msg"],
+        r and r["msg"],
+    )
+    done = phone.wait_reply(cid, "idle", timeout=45)
+    check("춤이 끝나면 같은 id로 idle", done is not None, done and done.get("msg", ""))
+    sent = [d for t, d in arm.arm_cmds if t >= t0 and str(d.get("id", "")).startswith("show-")]
+    names = [d.get("name") or d.get("cmd") for d in sent]
+    raised_then_folded = names[:1] == ["high"] and names[-1:] == ["fold"]
+    check("팔: 높이 들기 → 흔들기 → 접기", raised_then_folded, str(names))
+    ws = wheels_since(t0)
+    check("재롱 중 앞뒤 속도는 늘 0", all(abs(v[0]) < 1e-9 for _, v in ws), f"속도 {len(ws)}번")
+    cues = [d for t, d in phone.status if t >= t0 and d.get("state") == "show" and "id" not in d]
+    check("소리 신호(state show)가 중간에 나감", len(cues) >= 2, f"{len(cues)}번")
+
+    # 팔이 들린 채(답 안 함) 멈춤 → 바퀴 멈춤 + 팔에도 stop
+    answering.clear()
+    cid = phone.cmd("show", source="button", name="dance")
+    phone.wait_reply(cid, "show")
+    end = time.monotonic() + 15
+    while time.monotonic() < end and not any(
+        d.get("name") == "high" and d.get("id") not in answered for _, d in arm.arm_cmds
+    ):
+        time.sleep(0.05)
+    t1 = time.monotonic()
+    phone.cmd("stop", source="button")
+    lag = last_move_after(t1, wait=0.8)
+    check("팔 칸에서 멈춤 → 바퀴 곧 멈춤", lag is None or lag < 0.15, fmt_lag(lag))
+    fwd = [d for t, d in arm.arm_cmds if t >= t1 and d.get("cmd") == "stop"]
+    check("팔이 들린 채 멈추면 팔에도 stop", bool(fwd))
+    arm.arm_status("done", result="stopped")  # 팔이 멈췄다 → 차가 팔을 접게 한다
+    end = time.monotonic() + 3
+    folds: list = []
+    while time.monotonic() < end and not folds:
+        folds = [d for t, d in arm.arm_cmds if t >= t1 and d.get("name") == "fold"]
+        time.sleep(0.05)
+    check(
+        "멈춘 뒤 팔이 멈추면 팔 접기",
+        bool(folds) and str(folds[0].get("id", "")).startswith("show-"),
+        str(folds[:1]),
+    )
+    if folds:
+        arm.arm_status("done", id=folds[0]["id"], result="pose_ok")
+    cid = phone.cmd("move", source="button", dist_cm=10)
+    r = phone.wait_reply(cid)
+    check("멈춘 뒤 다른 명령 다시 받음", r is not None and r["state"] == "moving")
+    stop_answer.set()
+    settle(phone)
+
+
 # ---------------------------------------------------------------- 실행
 
 
@@ -687,6 +771,7 @@ def main() -> int:
     test_stop_holds(phone)
     test_motion_timeout(phone)
     test_arm_timeout(phone, arm)
+    test_show(phone, arm)
     phone.stop_pinging()  # 끊김 시험은 다른 폰 하나만 붙은 것처럼
     time.sleep(1.2)
     test_phone_link_lost(port)

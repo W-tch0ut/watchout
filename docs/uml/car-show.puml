@@ -1,0 +1,196 @@
+' 재롱잔치 (#252) — 로봇카가 음악에 맞춰 제자리 돌기(실룩·도리도리·빙글)·팔 춤을 한다.
+' 코드: car/show.py (순서표·진행, 기기 없이 pytest), car/watchout_car_node.py (0.1초마다 update),
+'       demo/protocol.py (show 명령·SHOW_STATE), voice/announcer.py·voice/audio.py·voice/mixer.py (재롱 음악),
+'       voice/make_show_clips.py (음악 만들기), arm/arm_service.py (dance), android .../RobotCommand.kt (Show·ShowKind)
+@startuml
+title 재롱잔치 구조 (car/show.py)
+skinparam classAttributeIconSize 0
+
+package "car/show.py (모터·MQTT 없음)" {
+    class ShowStep <<dataclass, frozen>> {
+        + label: str
+        + duration_s: float
+        + vy: float
+        + wz: float
+        + half_s: float
+        + arm: Mapping[str, object] | None
+        + cue: bool
+        + centered: bool
+        + period_s: float
+    }
+
+    class ShowTick <<dataclass, frozen>> {
+        + out: tuple[float, float, float]
+        + arm_cmd: dict | None
+        + cue: str | None
+        + finished: bool
+        + arm_lost: bool
+    }
+
+    class ShowRunner {
+        - _steps: tuple[ShowStep, ...]
+        - _index: int
+        - _started_at: float | None
+        - _arm_on: bool
+        - _arm_raised: bool
+        - _arm_seq: int
+        - _arm_wait_id: str | None
+        - _arm_deadline: float
+        - _arm_done_after: float | None
+        + active: bool
+        + name: str
+        + label: str
+        + start(name: str, arm_ready: bool): str | None
+        + stop(): bool
+        + on_arm_done(cmd_id: str | None): None
+        + on_arm_status(state: str, cmd_id: str | None, result: str): dict | None
+        + cancel_fold(): None
+        + fold_pending: bool
+        + update(now: float): ShowTick
+        - _begin(step: ShowStep, now: float): dict | None
+        - _step_end(step: ShowStep): float
+        - {static} _speed(step: ShowStep, elapsed: float): tuple[float, float, float]
+    }
+
+    class "show" as show_mod <<module>> {
+        + SHOWS: dict[str, tuple[str, tuple[ShowStep, ...]]]
+        + DANCE / DANCE2: tuple[ShowStep, ...]
+        + DANCE_TARGET_S: float = 23.1
+        + DANCE2_TARGET_S: float = 24.6
+        + SHOW_BPM: int = 150
+        + BEAT_S: float = 0.4
+        + LOOK_BACK_S: float = 1.6
+        + ARM_DANCE_BEATS: int = 8
+        - _look_back(label: str, cue: bool): tuple[ShowStep, ShowStep]
+        - _arm_dance(label: str, moves: tuple[str, ...], cue: bool): ShowStep
+        - _dance_cmd(moves: tuple[str, ...]): dict
+        + FOLD_TRIES: int = 3
+        + TALL_POSES: tuple[str, ...] = ("high", "high_wide")
+        + MAX_SHOW_TURN_RAD_S: float = 1.0
+        + MAX_SHOW_STRAFE_MPS: float = 0.1
+        + ARM_WAIT_S: float = 8.0
+        + ARM_FRESH_S: float = 6.0
+        + ARM_ID_PREFIX: str = "show-"
+        + wheel_plan(steps: tuple[ShowStep, ...]): tuple[float, float, float]
+    }
+}
+
+class WatchOutCarNode {
+    - _show: ShowRunner
+    - _show_cmd: Command | None
+    - _arm_heard_at: float
+    - _start_show(cmd: Command): None
+    - _on_show_tick(tick: ShowTick): None
+    - _end_show(why: str): None
+    + stop_now(): None
+}
+
+class "demo.protocol" as protocol <<module>> {
+    + SHOW_CMD: str = "show"
+    + SHOW_STATE: str = "show"
+    + SHOW_NAMES: dict[str, str]
+    + SHOW_BUSY_MSG: str
+    + SHOW_DONE_MSG: str
+    + show(name: str, source: str, ts: int): str
+    + show_name(args: Mapping[str, object]): str | None
+}
+
+class Announcer {
+    + on_state(state: str): Phrase | None
+    - _set_music(on: bool): None
+}
+class ClipSpeaker {
+    - _mixer: Mixer
+    + music(on: bool): None
+}
+class Mixer {
+    + play(name: str, pcm: bytes, loop: bool, until_frames: int | None): None
+    + read(frames: int): bytes
+}
+class make_show_clips <<module>> {
+    + MUSIC_BPM: int = 150
+    + SONG: tuple[tuple[int, tuple[int | None, ...]], ...]
+    + show_music(): list[float]
+    + to_wav(samples: list[float]): bytes
+    + build(out_dir: Path): list[Path]
+}
+class "arm_service" as arm_mod <<module>> {
+    + DANCE_MOVES = ("hello", "wave", "groove")
+    + dance_frames(moves: list[str], beats: int): list[DanceFrame]
+}
+
+note right of show_mod
+  바퀴는 제자리 돌기만 (vx·vy 없음)
+  도리도리(centered)는 가운데를 두고 좌우로
+  실룩은 왕복이 끝나는 자리에서 멈춘다 → 제자리로
+  팔은 high로 들고(빠른 펴기) dance 명령 한 번(웨이브 → 그루브 → 정면 꾸벅 인사), 끝에 fold
+  팔 춤은 팔 서비스가 0.1초마다 다음 목표를 미리 보내 서지 않고 흐른다
+  재롱 중 소리는 음악만 (효과음 없음, 2026-12-11)
+  high부터 fold 끝까지 바퀴 0, 그 사이 팔 답이 끊기면 바로 끝
+end note
+
+ShowRunner *-- ShowStep
+ShowRunner --> ShowTick
+ShowRunner --> show_mod
+show_mod --> ShowStep
+show_mod --> protocol : SHOW_DANCE·SHOW_DANCE2·SHOW_NAMES
+WatchOutCarNode *-- ShowRunner
+WatchOutCarNode --> protocol
+Announcer ..> protocol : state "show"
+ClipSpeaker *-- Mixer
+Announcer --> ClipSpeaker : music(on)
+make_show_clips ..> ClipSpeaker : music_show.wav
+show_mod ..> arm_mod : dance 명령 (MQTT)
+@enduml
+
+@startuml
+title 재롱잔치 흐름 (춤 한 세트, 팔 있음)
+actor 사용자
+participant "폰·워치\n(버튼·채팅·음성·내 제스처)" as PH
+participant "차 노드\n(WatchOutCarNode)" as CAR
+participant ShowRunner as SR
+participant "팔 서비스\n(arm/arm_service.py)" as ARM
+participant "소리 안내\n(mqtt_listener)" as V
+
+ARM -> CAR : arm/status {"state":"ready"} (2초마다)
+사용자 -> PH : 🎉 재롱잔치
+PH -> CAR : {"cmd":"show","name":"dance","id":"c1"}
+CAR -> SR : start("dance", arm_ready=True)
+CAR -> PH : status {"state":"show","msg":"🎉 재롱 1","id":"c1"}
+PH -> V : (같은 방송)
+V -> V : 재롱 음악 켜기 (반복, 효과음 없음)
+loop 0.1초마다
+    CAR -> SR : update(now)
+    SR --> CAR : ShowTick(out, arm_cmd, cue)
+    CAR -> CAR : 바퀴 속도 (제자리 돌기)
+end
+SR --> CAR : cue "도리도리"
+CAR -> PH : status {"state":"show","msg":"🎉 도리도리"}
+SR --> CAR : arm_cmd {"cmd":"pose","name":"high","id":"show-1"}
+CAR -> ARM : arm/cmd
+ARM -> CAR : arm/status {"id":"show-1","state":"done"}
+note right of CAR : id가 show-로 시작하면\n가져오기 "잡는 중"(#122)으로 보지 않는다
+CAR -> SR : on_arm_done("show-1")
+SR --> CAR : arm_cmd {"cmd":"dance","moves":["wave","groove","hello"],"bpm":150,"beats":8,"id":"show-2"}
+CAR -> ARM : arm/cmd (바퀴는 서 있음)
+loop 0.1초마다 (9.6초)
+    ARM -> ARM : 다음 관절 목표를 미리 보냄 (도착을 기다리지 않아 흐르듯)
+end
+ARM -> CAR : arm/status {"id":"show-2","state":"done","result":"dance_ok"}
+... 꾸벅 인사 → 팔 접기로 끝 (약 23초) ...
+alt 끝까지 함
+    SR --> CAR : finished
+    CAR -> PH : status {"state":"idle","msg":"🎉 재롱잔치 끝!","id":"c1"}
+    PH -> V : (같은 방송)
+    V -> V : 음악 끄기 (show가 아닌 상태)
+else 중간에 다른 명령
+    PH -> CAR : {"cmd":"move",...}
+    CAR -> PH : status {"state":"show","msg":"재롱잔치 중이에요. 멈춰를 누르면 끝나요"}
+    note right of V : 이 답에는 소리를 내지 않는다
+else 멈춤·강제 정지·낙상 의심·연결 끊김
+    PH -> CAR : {"cmd":"stop"}
+    CAR -> SR : stop() → 팔이 들려 있었다 (True)
+    CAR -> CAR : 바퀴 0
+    CAR -> ARM : arm/cmd {"cmd":"stop"}
+end
+@enduml

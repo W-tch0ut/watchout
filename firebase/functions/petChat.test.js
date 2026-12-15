@@ -109,3 +109,11 @@ test("JSON이 객체가 아니어도(null·숫자) 죽지 않고 '못 알아들�
     assert.deepEqual(parseReply(raw), { reply: "잘 못 알아들었어요.", command: null });
   }
 });
+
+test("재롱잔치: dance·dance2(재롱 1·2)는 앱에 show 명령으로 보낸다 (#252)", () => {
+  assert.deepEqual(parseReply(ai({ cmd: "dance" })).command, { cmd: "show", name: "dance" });
+  assert.deepEqual(parseReply(ai({ cmd: "dance2" })).command, { cmd: "show", name: "dance2" });
+  assert.equal(parseReply(ai({ cmd: "trick" })).command, null); // 예전 묘기는 이제 목록 밖
+  // AI가 show를 직접 주면 목록 밖이라 버린다 (이름을 마음대로 못 넣게)
+  assert.equal(parseReply(ai({ cmd: "show" })).command, null);
+});

@@ -1,5 +1,5 @@
 // 🚗 로봇카 화면들 (#113·#124·#138·#139·#153·#189).
-// CarScreen(연결 상자·최근 일(스크롤)·다른 명령 2칸·이리 와/멈춰·🕹 조이스틱(#205)·🛠 개발용 창), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
+// CarScreen(연결 상자·최근 일(스크롤)·다른 명령 2줄·이리 와/멈춰·🕹 조이스틱(#205)·🛠 개발용 창), CarRequiredScreen(처음 연결하기), 찾기 목록·연결 상자·도움말.
 package com.watchout.mobile.ui
 
 import android.Manifest
@@ -136,7 +136,7 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
         if (connected) {
             var devTools by rememberSaveable { mutableStateOf(false) }
             // 연결 카드 바로 밑에 "최근 일"이 남은 칸을 채우고 **그 칸 안에서만** 스크롤한다 (2026-12-11 사용자 결정, #254).
-            // 그 아래(엄지가 닿는 쪽)에 다른 명령 2칸 → 이리 와·멈춰 → 조종 시작. 기록이 쌓여도 버튼 자리는 그대로다.
+            // 그 아래(엄지가 닿는 쪽)에 다른 명령 2줄 → 이리 와·멈춰 → 조종 시작. 기록이 쌓여도 버튼 자리는 그대로다.
             // 조종 중에는 버튼 자리만 조종 층(DriveOverlay: 조이스틱·돌기·조종 끝)으로 바뀌고 기록은 크기 그대로 보인다.
             // 실수로 다른 명령이 가지 않게 다른 버튼은 숨긴다. 🛑 강제 정지는 그 아래에 늘 있다
             Box(Modifier.weight(1f)) {
@@ -328,7 +328,7 @@ private fun CommandProblemToast(seq: Long, message: String?) {
 
 /**
  * 🎮 다른 명령 (#205·#254). 움직이기는 🕹 조이스틱이 맡는다.
- * 접지 않고 늘 한 줄 2칸: [CarButtons.TOGETHER]의 🏠 집으로, 그리고 [CarButtons.FETCH_TITLE] 하나
+ * 접지 않고 늘 2줄 2칸: [CarButtons.TOGETHER]의 🏠 집으로와 [CarButtons.FETCH_TITLE] 하나, 그 아래 [CarButtons.SHOW] 재롱 1·2 (#252)
  * (2026-12-11 사용자 결정, 🐾 이리 와(따라오기)는 2026-12-15에 뺐다). 가져오기 물건 5개는 같은 종류라 버튼 하나로 묶고, 누르면 무엇을 가져올지 고른다 ([FetchPicker]).
  * 멈춰는 여기에 없고 늘 크게 따로 있다.
  */
@@ -344,11 +344,19 @@ private fun MoreCommands(enabled: Boolean, onPress: (CarButton) -> Unit) {
             onDismiss = { picking = false },
         )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        CarButtons.TOGETHER.buttons.forEach { b ->
-            SmallCommandButton(b.title, enabled, Modifier.weight(1f)) { onPress(b) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            CarButtons.TOGETHER.buttons.forEach { b ->
+                SmallCommandButton(b.title, enabled, Modifier.weight(1f)) { onPress(b) }
+            }
+            SmallCommandButton(CarButtons.FETCH_TITLE, enabled, Modifier.weight(1f)) { picking = true }
         }
-        SmallCommandButton(CarButtons.FETCH_TITLE, enabled, Modifier.weight(1f)) { picking = true }
+        // 재롱잔치 (#252): 🎉 재롱 1 · 🎊 재롱 2
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            CarButtons.SHOW.buttons.forEach { b ->
+                SmallCommandButton(b.title, enabled, Modifier.weight(1f)) { onPress(b) }
+            }
+        }
     }
 }
 

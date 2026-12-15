@@ -160,4 +160,30 @@ class VoiceCommandParserTest {
         assertNull(VoiceCommandParser.answerTarget("아니 그게 아니고 휴대폰 말고 다른 거"))
         assertNull(VoiceCommandParser.answerTarget(""))
     }
+
+    // ── 재롱잔치 (#252) ──
+
+    @ParameterizedTest
+    @ValueSource(strings = ["재롱 부려 봐", "춤춰 봐", "춤 춰줘", "춤을 보여 줘", "댄스 타임"])
+    fun `재롱·춤 - 재롱 1`(text: String) {
+        assertEquals("""{"cmd":"show","name":"dance"}""", json(text))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["재롱 2 해 줘", "재롱2 보여 줘", "재롱 둘", "재롱이 해 봐", "두 번째 춤 춰 줘", "두 번째 재롱", "묘기 보여 줘", "개인기 해 봐", "재주 부려 봐"])
+    fun `재롱 2·두 번째·묘기 - 재롱 2`(text: String) {
+        assertEquals("""{"cmd":"show","name":"dance2"}""", json(text))
+    }
+
+    @Test
+    fun `2번만으로는 재롱 2가 아니다`() {
+        assertTrue(json("2번 돌아") != """{"cmd":"show","name":"dance2"}""")
+    }
+
+    @Test
+    fun `재롱 중에도 멈춤이 이기고 멈춤은 춤이 아니다`() {
+        assertEquals("""{"cmd":"stop"}""", json("재롱 그만"))
+        assertEquals("""{"cmd":"stop"}""", json("춤추지 말고 멈춰"))
+        assertTrue(json("멈춤") != """{"cmd":"show","name":"dance"}""") // "멈춤"에 "춤"이 들어 있다
+    }
 }

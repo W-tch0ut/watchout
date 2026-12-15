@@ -76,6 +76,9 @@ class FakeSpeaker:
     def __init__(self):
         self.said = []
 
+    def music(self, on):
+        self.music_calls = [*getattr(self, "music_calls", []), on]
+
     def say(self, phrase):
         self.said.append((phrase.id, phrase.urgent))
 
@@ -212,3 +215,14 @@ def test_volume_on_speaker_without_volume_control_is_ignored():
     announcer = Announcer(speaker, lambda: 0.0)
     dispatch(announcer, parse_message(protocol.speaker_topic(CAR), b'{"on":true,"volume":30}', CAR))
     assert announcer.muted is False
+
+
+def test_show_busy_reply_is_silent_but_show_cues_beep():
+    # 재롱잔치 (#252): 신호는 소리, 재롱 중 다른 명령을 거절한 답은 소리 없음
+    from voice.mqtt_listener import SHOW_BUSY_STATUS_MSG
+
+    assert SHOW_BUSY_STATUS_MSG == protocol.SHOW_BUSY_MSG
+    busy = protocol.status(protocol.SHOW_STATE, protocol.SHOW_BUSY_MSG).encode("utf-8")
+    assert parse_message(protocol.status_topic(CAR), busy, CAR) is None
+    cue = protocol.status(protocol.SHOW_STATE, "🎉 빙글빙글 한 바퀴").encode("utf-8")
+    assert parse_message(protocol.status_topic(CAR), cue, CAR) == ("state", "show")

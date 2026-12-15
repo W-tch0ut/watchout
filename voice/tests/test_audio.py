@@ -18,6 +18,7 @@ from voice.audio import (
     OUTPUT_RATE,
     ClipSpeaker,
     clamp_volume,
+    clip_choices,
     convert_pcm16,
     read_wav,
     scale_pcm16,
@@ -123,12 +124,12 @@ def test_existing_clip_is_loaded(tmp_path):
 
 
 def test_app_volume_percent_maps_to_max_volume(tmp_path):
-    # 앱 소리 크기 (#254): 100% = MAX_VOLUME(스피커 보호 상한), 75% = 0.6배(예전 기본값)
+    # 앱 소리 크기 (#254): 100% = MAX_VOLUME(스피커 보호 상한), 50% = 0.4배(지금 차 --volume)
     speaker = make_speaker(tmp_path, [])
     speaker.set_volume_percent(100)
     assert speaker.volume == MAX_VOLUME
-    speaker.set_volume_percent(75)
-    assert abs(speaker.volume - 0.6) < 1e-9
+    speaker.set_volume_percent(50)
+    assert abs(speaker.volume - 0.4) < 1e-9
     speaker.set_volume_percent(0)
     assert speaker.volume == 0.0
     # 범위 밖도 상한을 넘지 않는다
@@ -136,3 +137,186 @@ def test_app_volume_percent_maps_to_max_volume(tmp_path):
     assert speaker.volume == MAX_VOLUME
     speaker.set_volume_percent(-20)
     assert speaker.volume == 0.0
+
+
+def test_clip_choices_finds_numbered_variants_only(tmp_path):
+    # 재롱잔치 (#252): state_show_1·_2·_3 중 랜덤. 다른 안내 이름이 앞부분만 같으면 섞지 않는다
+    for name in (
+        "state_show_1",
+        "state_show_2",
+        "state_show_x",
+        "state_shows",
+        "cmd_go",
+        "cmd_go_home",
+    ):
+        (tmp_path / f"{name}.wav").write_bytes(make_wav())
+    assert [p.name for p in clip_choices(tmp_path, "state_show")] == [
+        "state_show_1.wav",
+        "state_show_2.wav",
+    ]
+    assert [p.name for p in clip_choices(tmp_path, "cmd_go")] == ["cmd_go.wav"]
+    assert clip_choices(tmp_path, "state_moving") == []
+
+
+def test_speaker_picks_one_variant_with_its_rng(tmp_path):
+    import random
+
+    (tmp_path / "state_show_1.wav").write_bytes(make_wav(frames=b"\x01\x00" * 4))
+    (tmp_path / "state_show_2.wav").write_bytes(make_wav(frames=b"\x02\x00" * 4))
+
+    class Last(random.Random):
+        def choice(self, seq):
+            return seq[-1]
+
+    speaker = ClipSpeaker(tmp_path, log=lambda _: None, rng=Last())
+    wav = speaker._load(Phrase("state_show", "재롱잔치!", urgent=True))
+    assert read_wav(wav)[0] == b"\x02\x00" * 4
+
+
+class FakeOut:
+    """가짜 스피커 장치: 받은 소리를 모은다."""
+
+    def __init__(self, sink):
+        self.sink = sink
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def write(self, data):
+        import time
+
+        self.sink.append(data)
+        time.sleep(
+            0.005
+        )  # 진짜 장치처럼 받는 데 시간이 걸린다 (안 그러면 음악 40초가 순식간에 끝남)
+
+
+def speaker_with_fake_output(tmp_path, sink, logs=None):
+    speaker = ClipSpeaker(tmp_path, log=(logs if logs is not None else []).append)
+    speaker._open_output = lambda: FakeOut(sink)
+    return speaker
+
+
+def wait_until(check, timeout=3.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_effect_plays_through_the_mixer(tmp_path):
+    (tmp_path / "cmd_stop.wav").write_bytes(make_wav(frames=b"\x10\x00" * 480))
+    sink = []
+    speaker = speaker_with_fake_output(tmp_path, sink)
+    speaker._play(Phrase("cmd_stop", "멈출게요", urgent=True))  # 끝날 때까지 기다린다
+    assert sink and any(any(b) for b in sink)
+    assert not speaker._mixer.playing("fx")
+
+
+def test_music_and_effect_play_at_the_same_time(tmp_path):
+    from voice import audio
+
+    (tmp_path / "music_show.wav").write_bytes(make_wav(frames=b"\x00\x10" * 4800))
+    (tmp_path / "state_show_1.wav").write_bytes(make_wav(frames=b"\x00\x10" * 480))
+    sink = []
+    speaker = speaker_with_fake_output(tmp_path, sink)
+    speaker.music(True)
+    assert wait_until(lambda: speaker._mixer.playing("music"))
+    speaker._play(Phrase("state_show", "재롱잔치!", urgent=True))
+    assert speaker._mixer.playing("music")  # 효과음이 끝나도 음악은 계속
+    speaker.music(False)
+    assert not speaker._mixer.playing("music")
+    # 효과음 + 음악을 더해도 스피커 보호 한계를 넘지 않는다
+    limit = int(audio.MAX_VOLUME * 32767)
+    import array as _array
+
+    assert max(max(_array.array("h", b"".join(sink))), 0) <= limit
+
+
+def test_music_without_file_is_silent_and_logs(tmp_path):
+    logs = []
+    speaker = speaker_with_fake_output(tmp_path, [], logs)
+    speaker.music(True)
+    assert wait_until(lambda: logs)
+    assert logs == ["[안내] 재롱 음악 (소리 파일 없음: music_show.wav)"]
+    assert not speaker._mixer.busy
+
+
+def test_music_turned_off_while_loading_does_not_start(tmp_path):
+    (tmp_path / "music_show.wav").write_bytes(make_wav(frames=b"\x00\x10" * 480))
+    speaker = speaker_with_fake_output(tmp_path, [])
+    speaker._music_on = False  # 불러오는 사이 꺼 달라고 함
+    speaker._start_music()
+    assert not speaker._mixer.playing("music")
+
+
+def test_broken_device_drops_sounds_instead_of_hanging(tmp_path):
+    (tmp_path / "cmd_stop.wav").write_bytes(make_wav(frames=b"\x10\x00" * 480))
+    logs = []
+    speaker = ClipSpeaker(tmp_path, log=logs.append)
+
+    def broken():
+        raise OSError("장치 없음")
+
+    speaker._open_output = broken
+    speaker._play(Phrase("cmd_stop", "멈출게요", urgent=True))  # 멈추지 않고 돌아와야 한다
+    assert "[스피커 오류] 장치 없음" in logs
+
+
+def test_music_plays_at_the_speaker_limit_but_effects_keep_the_volume(tmp_path):
+    # 2026-12-15 사용자: 재롱 노래가 작아 잘 안 들림
+    # → 음악만 MAX_VOLUME, 삐요요 안내는 --volume 그대로
+    from voice import audio
+
+    full = (32767).to_bytes(2, "little", signed=True) * 4800
+    (tmp_path / "music_show.wav").write_bytes(make_wav(rate=48000, frames=full))
+    (tmp_path / "cmd_stop.wav").write_bytes(make_wav(rate=48000, frames=full))
+    sink = []
+    speaker = ClipSpeaker(tmp_path, volume=0.4, log=[].append)
+    speaker._open_output = lambda: FakeOut(sink)
+    music = speaker._music_data()
+    speaker._play(Phrase("cmd_stop", "멈출게요", urgent=True))  # 스피커로 나간 소리를 잰다
+    import array as _array
+
+    top_music = max(_array.array("h", music))
+    top_effect = max(_array.array("h", b"".join(sink)))
+    assert top_music == pytest.approx(audio.MAX_VOLUME * 32767, abs=2)  # 보호 한계까지 (넘지 않음)
+    assert top_effect == pytest.approx(0.4 * 32767, abs=2)  # 안내 소리는 그대로
+
+
+def test_app_volume_turns_music_down_only_below_the_default(tmp_path):
+    # 앱 기본(50%) 이상이면 재롱 음악은 크게 그대로(2026-12-15 결정), 그 밑은 같은 비율로 작게
+    from demo import protocol
+    from voice import audio
+
+    assert audio.MUSIC_FULL_AT_PERCENT == protocol.SPEAKER_VOLUME_DEFAULT
+    speaker = make_speaker(tmp_path, [])
+    assert speaker.music_volume == audio.MUSIC_VOLUME  # 앱이 크기를 보내기 전
+    speaker.set_volume_percent(100)
+    assert speaker.music_volume == audio.MUSIC_VOLUME
+    speaker.set_volume_percent(50)
+    assert speaker.music_volume == audio.MUSIC_VOLUME
+    speaker.set_volume_percent(25)
+    assert speaker.music_volume == pytest.approx(audio.MUSIC_VOLUME / 2)
+    speaker.set_volume_percent(0)
+    assert speaker.music_volume == 0.0
+
+
+def test_music_is_rebuilt_when_app_volume_changes(tmp_path):
+    full = (32767).to_bytes(2, "little", signed=True) * 4800
+    (tmp_path / "music_show.wav").write_bytes(make_wav(rate=48000, frames=full))
+    speaker = ClipSpeaker(tmp_path, volume=0.4, log=[].append)
+    import array as _array
+
+    loud = max(_array.array("h", speaker._music_data()))
+    speaker.set_volume_percent(25)
+    quiet = max(_array.array("h", speaker._music_data()))
+    assert quiet == pytest.approx(loud / 2, abs=2)
+    assert len(speaker._music_cache) == 1  # 지난 크기 음악은 버린다

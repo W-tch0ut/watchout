@@ -73,7 +73,19 @@ class CarButtonsTest {
     fun `따라오기 버튼은 없다 - 이리 와는 큰 버튼 하나뿐 (2026-12-15)`() {
         assertTrue(CarButtons.ALL.none { it.command.wireCmd == "follow" })
         assertEquals(1, CarButtons.ALL.count { it.text == "이리 와" })
-        assertEquals(listOf(CarButtons.CALL, CarButtons.STOP), CarButtons.WATCH_QUICK)
+        assertEquals(listOf(CarButtons.CALL, CarButtons.STOP, CarButtons.of(CarCommand.SHOW_DANCE)), CarButtons.WATCH_QUICK)
         assertEquals(listOf(CarCommand.GO_HOME), CarButtons.TOGETHER.buttons.map { it.command })
+    }
+
+    @Test
+    fun `재롱잔치 버튼은 폰 다른 명령과 워치에 있다 (#252)`() {
+        assertEquals(
+            """{"cmd":"show","name":"dance","source":"button","gesture":null,"ts":1}""",
+            CarProtocol.command(CarCommand.SHOW_DANCE, CarButtons.SOURCE, null, 1),
+        )
+        val phone = CarButtons.PHONE_GROUPS.flatMap { it.buttons }.map { it.command }
+        assertTrue(CarCommand.SHOW_DANCE in phone && CarCommand.SHOW_DANCE2 in phone)
+        assertTrue(CarButtons.of(CarCommand.SHOW_DANCE) in CarButtons.WATCH_QUICK)
+        assertEquals(CarCommand.SHOW_DANCE2, CarCommand.fromId("show_dance2")) // 내 제스처 저장 이름
     }
 }

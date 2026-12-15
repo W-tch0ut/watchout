@@ -26,6 +26,16 @@ package "com.watchout.command (:command, 순수 Kotlin)" {
         + distCm: Int
     }
     class GoHome <<object>>
+    class Show <<data>> {
+        + kind: ShowKind
+    }
+    enum ShowKind {
+        DANCE
+        DANCE2
+        + id: String
+        + label: String
+    }
+    note bottom of ShowKind : 재롱잔치 (#252). id는 명령의 name\n(demo/protocol.py SHOW_NAMES와 같다)
     enum GrabTarget {
         PHONE
         MEDICINE
@@ -111,6 +121,8 @@ RobotCommand <|.. Turn
 RobotCommand <|.. Move
 RobotCommand <|.. Strafe
 RobotCommand <|.. GoHome
+RobotCommand <|.. Show
+Show --> ShowKind
 Grab --> GrabTarget
 VoiceResult <|.. Understood
 VoiceResult <|.. AskTarget

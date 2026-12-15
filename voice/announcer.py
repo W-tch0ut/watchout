@@ -16,6 +16,8 @@ stopped·checking(CLAUDE.md "명령 메시지 형식"), 명령은 #34 명령 목
 있는 동안 0.15초마다 오고(넣으면 1초에 7번 울림), 손을 떼면 stop이 온다. 그래서 마지막 drive 뒤
 JOYSTICK_QUIET_S 동안 온 stop과 상태(움직임·멈춤·막힘)는 조용히 넘긴다. 낙상 확인(checking)은 예외.
 소리를 끄면(mute, 앱 🔇 버튼 #speaker) 아무 소리도 내지 않는다.
+재롱잔치(#252)는 효과음 없이 재롱 음악만 낸다(2026-12-11 사용자 결정): 첫 show에 켜고,
+show가 아닌 상태(끝·멈춤)나 멈춤 명령·소리 끄기에서 끈다.
 """
 
 from __future__ import annotations
@@ -72,6 +74,9 @@ class Speaker(Protocol):
 
     def say(self, phrase: Phrase) -> None: ...
 
+    def music(self, on: bool) -> None:
+        """재롱 음악 켜기·끄기 (효과음과 같이 난다)."""
+
 
 class Announcer:
     """명령을 받거나 상태가 바뀌면 안내 문장을 말한다."""
@@ -89,7 +94,23 @@ class Announcer:
         self._last_time: float | None = None
         self._joystick_at: float | None = None  # 마지막 조이스틱 drive (또는 그 뒤 stop) 시각
         self._reply_at: float | None = None  # 마지막 명령 대답 소리 시각 (stop 제외)
-        self.muted = False  # 앱에서 소리 끄기 (#speaker)
+        self._muted = False  # 앱에서 소리 끄기 (#speaker)
+        self._music = False  # 재롱 음악이 켜져 있는가
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    @muted.setter
+    def muted(self, value: bool) -> None:
+        self._muted = value
+        if value:
+            self._set_music(False)
+
+    def _set_music(self, on: bool) -> None:
+        if on != self._music:
+            self._music = on
+            self._speaker.music(on)
 
     def set_volume_percent(self, percent: int) -> None:
         """앱 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리의 percent%.
@@ -112,6 +133,8 @@ class Announcer:
         출발(moving)은 대답이 대신하므로 소리 없이 넘긴다. 도착·막힘·낙상 확인은 그대로 낸다.
         """
         name = str(command.get("cmd"))
+        if name == "stop":
+            self._set_music(False)  # 재롱 중 멈춤: 차가 끝 상태를 보내기 전에 음악부터 끈다
         if name == "drive":
             self._joystick_at = self._clock()  # 조이스틱: 소리 없이 시각만 적는다
             return None
@@ -137,6 +160,7 @@ class Announcer:
 
     def on_state(self, state: str) -> Phrase | None:
         """로봇카 상태를 받는다. 말한 문장을, 말하지 않았으면 None을 돌려준다."""
+        self._set_music(state == "show" and not self.muted)
         phrase = STATE_PHRASES.get(state)
         if phrase is None:
             # 안내할 필요 없는 상태 (예: idle). 소리는 내지 않지만 상태가 바뀐 것은 기억한다.
