@@ -92,17 +92,28 @@ fun GestureScreen(vm: GestureViewModel) {
             title = { Text("어떤 제스처인가요?") },
             text = {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(GesturePresets.ALL) { (name, cmd) ->
-                        Card(
-                            onClick = {
-                                picking = false
-                                vm.start(name, cmd)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(name, style = MaterialTheme.typography.titleSmall)
-                                Text("→ ${cmd.label}", style = MaterialTheme.typography.bodySmall)
+                    // 모든 명령을 묶음으로 (2026-12-15 사용자: 후보가 몇 개뿐이었음)
+                    GesturePresets.GROUPS.forEach { (group, presets) ->
+                        item {
+                            Text(
+                                group,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(presets) { (name, cmd) ->
+                            Card(
+                                onClick = {
+                                    picking = false
+                                    vm.start(name, cmd)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(name, style = MaterialTheme.typography.titleSmall)
+                                    Text("→ ${cmd.label}", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }

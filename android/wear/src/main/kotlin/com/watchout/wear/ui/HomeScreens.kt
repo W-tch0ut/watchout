@@ -36,6 +36,7 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
+import com.watchout.gesture.GesturePresets
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegState
 import com.watchout.gesture.WatchLink
@@ -195,14 +196,17 @@ fun GesturesScreen(vm: WatchViewModel, onNew: () -> Unit) {
 fun NewGestureScreen(onPick: (name: String, command: CarCommand) -> Unit) {
     ListScreen {
         item { Text("어떤 제스처인가요?", style = MaterialTheme.typography.caption1) }
-        WatchViewModel.NAME_PRESETS.forEach { (name, cmd) ->
-            item {
-                Chip(
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(name) },
-                    secondaryLabel = { Text("→ ${cmd.label}") },
-                    onClick = { onPick(name, cmd) },
-                )
+        GesturePresets.GROUPS.forEach { (group, presets) ->
+            item { Text(group, style = MaterialTheme.typography.caption2, color = Color.Gray) }
+            presets.forEach { (name, cmd) ->
+                item {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(name) },
+                        secondaryLabel = { Text("→ ${cmd.label}") },
+                        onClick = { onPick(name, cmd) },
+                    )
+                }
             }
         }
     }

@@ -143,6 +143,16 @@ class WatchLinkTest {
     }
 
     @Test
+    fun `모든 명령마다 제스처 이름 후보가 하나씩 있고 이름에 명령이 드러난다`() {
+        // 2026-12-15 사용자: 집으로·옆걸음·약·안경·컵을 제스처로 못 만들었고 "내 제스처 1·2"는 무슨 명령인지 몰랐다
+        val commands = GesturePresets.ALL.map { it.second }
+        assertEquals(CarCommand.entries.toSet(), commands.toSet())
+        assertEquals(commands.size, commands.toSet().size)
+        assertTrue(GesturePresets.ALL.none { it.first.startsWith("내 제스처") })
+        assertEquals(GesturePresets.ALL, GesturePresets.GROUPS.flatMap { it.second })
+    }
+
+    @Test
     fun `제스처 이름 후보로 재롱 1·2를 고를 수 있다`() {
         // 2026-12-15 사용자: 폰·워치 제스처 등록에 재롱잔치가 없었음 (#252)
         val commands = GesturePresets.ALL.map { it.second }
