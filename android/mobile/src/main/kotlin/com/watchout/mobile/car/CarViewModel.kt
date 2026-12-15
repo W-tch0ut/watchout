@@ -71,6 +71,12 @@ interface CarSession {
     /** 조이스틱에서 손을 뗐다: 멈춤 (QoS 1, 기록·빛 신호는 건드리지 않음). 보냈으면 true */
     fun sendDriveStop(): Boolean = false
 
+    /**
+     * 조종 시작·끝 (#281). 기록에 [line] 한 줄을 남기고, 조종 중에는 로봇카의 움직임·멈춤 답을 기록하지 않게 한다
+     * ([CarHub.driving]). [line]이 null이면 기록 없이 바꾸기만 한다.
+     */
+    fun setDriveMode(on: Boolean, line: String?) {}
+
     /** 🛑 강제 정지 (무엇을 하든 멈춤 + 팔 멈춤). 로봇카로 보냈으면 true */
     fun emergencyStop(): Boolean = sendCommand(CarCommand.STOP)
 
@@ -121,6 +127,11 @@ class ServiceCarSession(context: Context) : CarSession {
     override fun sendDriveStop(): Boolean = CarConnectionService.forwardCommand(
         CarProtocol.command(CarCommand.STOP, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis()),
     ) == ForwardResult.SENT
+
+    override fun setDriveMode(on: Boolean, line: String?) {
+        CarHub.driving = on
+        line?.let(CarHub::log)
+    }
 
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
 
@@ -494,7 +505,9 @@ class CarViewModel(
             _state.update { it.copy(drive = it.drive.copy(message = NOT_CONNECTED)) }
             return
         }
+        val wasUnlocked = drive.isUnlocked()
         drive.startManual()
+        if (!wasUnlocked) session.setDriveMode(true, DRIVE_STARTED_LOG)
         refreshDrive(MANUAL_UNLOCKED)
         watchDrive()
     }
@@ -502,7 +515,9 @@ class CarViewModel(
     /** 조종 끝: 움직이는 중이면 멈추고 잠근다 */
     fun endDriving(message: String? = null) {
         stopSending()
+        val wasUnlocked = drive.isUnlocked()
         drive.lock()
+        if (wasUnlocked) session.setDriveMode(false, driveEndedLog(message))
         refreshDrive(message)
     }
 
@@ -554,6 +569,7 @@ class CarViewModel(
                 val unlocked = drive.isUnlocked()
                 if (wasUnlocked && !unlocked) {
                     stopSending()
+                    session.setDriveMode(false, driveEndedLog(AUTO_LOCKED))
                     refreshDrive(AUTO_LOCKED)
                     break
                 }
@@ -578,6 +594,7 @@ class CarViewModel(
 
     override fun onCleared() {
         stopSending() // 화면이 사라질 때 움직이던 로봇카를 세운다
+        if (drive.isUnlocked()) session.setDriveMode(false, null) // 기록 빼기를 풀어 둔다
         super.onCleared()
     }
 
@@ -587,6 +604,17 @@ class CarViewModel(
         const val LOCKED_HINT = "🔒 잠겨 있어요. 🎮 조종 시작을 누른 뒤 움직여 주세요"
         const val AUTO_LOCKED = "🔒 한동안 안 만져서 조이스틱을 잠갔어요"
         const val LOCK_DISCONNECTED = "🔒 로봇카 연결이 끊겨 조이스틱을 잠갔어요"
+
+        // 조종 기록 (#281): 조종 중에는 시작·끝·장애물만 남긴다
+        const val DRIVE_STARTED_LOG = "🎮 조종 시작"
+        const val DRIVE_ENDED_LOG = "🔒 조종 끝"
+
+        /** 조종 끝 기록 한 줄: 저절로 잠겼거나 끊겼으면 까닭을 붙인다 */
+        fun driveEndedLog(reason: String?): String = when (reason) {
+            AUTO_LOCKED -> "$DRIVE_ENDED_LOG (1분 동안 안 만짐)"
+            LOCK_DISCONNECTED -> "$DRIVE_ENDED_LOG (연결 끊김)"
+            else -> DRIVE_ENDED_LOG
+        }
         private const val WATCH_EVERY_MS = 1_000L
 
         /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */

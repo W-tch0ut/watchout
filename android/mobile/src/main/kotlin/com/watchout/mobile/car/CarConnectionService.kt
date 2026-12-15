@@ -225,7 +225,8 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onStatus(json: String) {
         val status = CarProtocol.parseStatus(json) ?: return
-        CarHub.logCarStatus(status.message) // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142)
+        // 로봇카가 하는 일을 아래 기록에도 남긴다 (#142). 조이스틱 조종 중의 움직임·멈춤 답은 빼고 (#281)
+        CarHub.logCarStatus(status.message, status.state)
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         busyHold.onCarState(status.state) // 일하는 동안만 폰을 깨워 둔다 (#260)
