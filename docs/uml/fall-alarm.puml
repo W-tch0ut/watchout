@@ -1,0 +1,130 @@
+@startuml fall-alarm
+' 🆘 빨간 낙상 화면 (#275, 2026-12-15 사용자 결정): 낙상이 감지되면 앱 화면 대신 빨간 전체 화면.
+' 환자 폰에만 있고 [상황 종료]·[직접 신고]로만 끝낸다 (보호자 앱에는 없음, 2026-12-15 사용자 결정).
+' 직접 신고도 실제 119에는 연락하지 않는다 (시뮬레이션). 보호자 마무리 흐름은 guardian-close.puml
+title 🆘 빨간 낙상 화면 — 클래스 구조
+skinparam classAttributeIconSize 0
+
+package "com.watchout.mobile.emergency" {
+    class FallAlarmState <<data>> {
+        + startedAt: Long
+        + title: String
+        + detail: String
+        + alertId: String?
+        + test: Boolean
+    }
+    class FallAlarm {
+        - _state: MutableStateFlow<FallAlarmState?>
+        - clock: () -> Long
+        + state: StateFlow<FallAlarmState?>
+        + onForwarded(json: String, route: FallRoute): Unit
+        + onUpdate(route: ResultRoute): Unit
+        + blocks(commandJson: String): Boolean
+        + close(): FallAlarmState?
+        + onClosedByGuardian(alertId: String): Unit
+        + {static} titleOf(alertTitle: String): String
+    }
+    class FallAlarmActions {
+        - alarm: FallAlarm
+        - handler: RobotFallHandler
+        - closeWatch: SituationCloseWatch
+        - sendGoHome: () -> Boolean
+        - closeAlert: suspend (String, CloseReason) -> Boolean
+        - log: (String) -> Unit
+        + finish(reason: CloseReason): String?
+    }
+    class FallRouter {
+        + forward(json: String, fromWatch: Boolean, transport: (String) -> Boolean): FallRoute
+        + onResult(result: FallResult): ResultRoute
+        + notifyUnchecked(suspected: FallSuspected): ResultRoute
+    }
+    class ResultRoute <<data>> {
+        + log: String
+        + alert: PhoneAlert?
+        + alertId: String?
+    }
+    class RobotFallHandler {
+        + cancelPending(): Int
+    }
+    class SituationCloseWatch {
+        + markHandled(alertId: String): Unit
+        + take(alerts: List<EmergencyAlert>, nowMillis: Long): List<EmergencyAlert>
+    }
+    class FallNotifier <<object>> {
+        + show(context: Context, alert: PhoneAlert, urgent: Boolean): Unit
+    }
+    FallAlarm *-- FallAlarmState
+    FallAlarm ..> ResultRoute
+    FallRouter ..> ResultRoute
+    FallAlarmActions --> FallAlarm
+    FallAlarmActions --> RobotFallHandler
+    FallAlarmActions --> SituationCloseWatch
+    class GoHomeAfterCheck {
+        - send: () -> Boolean
+        - waiting: Boolean
+        - tries: Int
+        + start(): Unit
+        + onCarState(state: String?): String?
+        + onCheckDone(): String?
+        + cancel(): Unit
+        + {static} REJECT_WINDOW_MS: Long
+        + {static} EXPIRE_MS: Long
+        + {static} MAX_TRIES: Int
+    }
+    FallAlarmActions ..> GoHomeAfterCheck : 집 가기 보낸 뒤 start
+}
+
+package "com.watchout.mobile.ui" {
+    class FallAlarmScreen <<composable>> {
+        + FallAlarmScreen(title: String, detail: String, startedAt: Long?, patient: Boolean, name: String, busy: Boolean, onFinish: (CloseReason) -> Unit)
+    }
+    class PatientFallAlarm <<composable>>
+    class FallAlarmText <<object>> {
+        + ago(elapsedMs: Long): String
+        + confirm(reason: CloseReason, patient: Boolean, name: String): Confirm
+    }
+    PatientFallAlarm --> FallAlarmScreen
+    FallAlarmScreen --> FallAlarmText
+    PatientFallAlarm --> FallAlarm : state
+    PatientFallAlarm ..> FallAlarmActions : finish
+}
+
+package "com.watchout.mobile.car" {
+    class CarConnectionService
+    CarConnectionService --> FallRouter
+    CarConnectionService --> FallAlarm : onForwarded · onUpdate · onClosedByGuardian
+    CarConnectionService --> FallNotifier : urgent = 낙상 의심
+    CarConnectionService --> GoHomeAfterCheck : status state · fall/result · 다른 명령이면 cancel
+    note right of CarConnectionService : forwardCommand: FallAlarm.blocks(json)이면\nFALL_ALARM (멈춤만 보냄)
+}
+@enduml
+
+@startuml fall-alarm-sequence
+title 환자 폰 🆘 낙상 화면 → [상황 종료] (#275)
+actor 환자
+participant "워치" as W
+participant "환자 폰\nCarConnectionService" as P
+participant "FallAlarm" as F
+participant "FallAlarmActions" as X
+participant "로봇카" as C
+database "Firestore 알림" as FS
+
+W -> P : 낙상 의심 (10초 괜찮아요 없음)
+P -> C : fall
+P -> F : onForwarded → 빨간 화면 "🆘 낙상 감지 중"
+P -> P : 전체 화면 알림 (잠금 화면 위에도)
+C --> P : fall/result
+P -> F : onUpdate (보호자에게 알렸어요 · alertId)
+환자 -> X : [✅ 상황 종료] → 한 번 더 확인
+X -> F : close()
+X -> X : RobotFallHandler.cancelPending()\n뒤늦은 결과는 알리지 않음
+X -> C : cmd go_home fold_arm (source button)
+alt 로봇카가 아직 낙상 확인 중
+    C --> P : status checking "낙상 확인 중이라 멈춤만 받아요"
+    P -> P : GoHomeAfterCheck: 거절 기억
+    C --> P : fall/result 또는 status idle (확인 끝)
+    P -> C : cmd go_home fold_arm 다시 (최대 3번, 5분까지)
+end
+X -> FS : alertId가 있으면 closedBy=나 (보안 규칙: 본인, 한 번만)
+FS --> "보호자 앱" : 카드의 버튼 사라짐, "○○님이 상황을 종료했어요"
+@enduml

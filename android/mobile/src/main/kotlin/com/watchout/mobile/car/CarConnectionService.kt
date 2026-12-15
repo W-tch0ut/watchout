@@ -17,22 +17,30 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import com.watchout.command.RobotCommand
 import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
+import com.watchout.gesture.Json
 import com.watchout.gesture.LinkState
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.AppContainer
 import com.watchout.mobile.MainActivity
 import com.watchout.mobile.WatchOutApp
+import com.watchout.mobile.alert.EmergencyAlert
 import com.watchout.mobile.emergency.FallNotifier
 import com.watchout.mobile.emergency.FallRouter
 import com.watchout.mobile.emergency.RobotFallHandler
+import com.watchout.mobile.emergency.SituationCloseWatch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -77,6 +85,9 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 차마다 저장한 MQTT 아이디·비밀번호 (#189) */
     private val loginStore: CarLoginStore by lazy { PrefsCarLoginStore(this) }
 
+    /** 로봇카가 일하는 중이면 새 명령을 막는다 (2026-12-15) */
+    val busyGate = CarBusyGate()
+
     private val container: AppContainer get() = (application as WatchOutApp).container
 
     /** 낙상 의심·결과의 길잡이 (보러 오기 기다림 포함, #141·#216). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
@@ -104,6 +115,39 @@ class CarConnectionService : Service(), CarLink.Listener {
             cancel(OLD_NOTIFY_LINK)
         }
         FallNotifier.createChannel(this)
+        scope.launch { watchSituationClose() }
+    }
+
+    /**
+     * 보호자가 내 알림에 [상황 종료]·[직접 신고]를 누르면 로봇카에 "팔 접고 집으로"를 보낸다 (#275).
+     * 보호자는 로봇카에 직접 닿지 않으므로(차는 집 와이파이 안) 환자 폰이 대신 보낸다.
+     * 로그인한 내 알림을 듣고, 읽을 수 없으면(끊김·로그아웃) 잠시 뒤 다시 듣는다.
+     */
+    private suspend fun watchSituationClose() {
+        val watch = container.situationCloseWatch
+        container.authRepository.currentUser.map { it?.uid }.distinctUntilChanged().collectLatest { uid ->
+            if (uid == null) return@collectLatest
+            while (true) {
+                try {
+                    container.alertRepository.observe(uid).collect { alerts ->
+                        watch.take(alerts, System.currentTimeMillis()).forEach(::onSituationClosed)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w(TAG, "알림을 듣지 못했어요: ${e.javaClass.simpleName}")
+                }
+                delay(CLOSE_WATCH_RETRY_MS)
+            }
+        }
+    }
+
+    private fun onSituationClosed(alert: EmergencyAlert) {
+        val json = CarProtocol.command(RobotCommand.GoHomeFoldArm, CarProtocol.SOURCE_GUARDIAN, null, System.currentTimeMillis())
+        val sent = send(CarProtocol::cmdTopic, json)
+        CarHub.log(SituationCloseWatch.log(alert, sent))
+        container.fallAlarm.onClosedByGuardian(alert.id) // 보호자가 끝냈으면 환자 폰의 🆘 낙상 화면도 닫는다
+        SituationCloseWatch.notice(alert)?.let { FallNotifier.show(this, it) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -230,8 +274,11 @@ class CarConnectionService : Service(), CarLink.Listener {
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         busyHold.onCarState(status.state) // 일하는 동안만 폰을 깨워 둔다 (#260)
+        busyGate.onCarState(status.state) // 일하는 중 새 명령 막기 (2026-12-15)
         // 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141)
         router.onCarState(status.state) { send(CarProtocol::fallTopic, it) }?.let(CarHub::log)
+        // 낙상 확인 중이라 거절된 집 가기를 확인이 끝나면 다시 보낸다 (#275)
+        container.goHomeAfterCheck.onCarState(status.state)?.let(CarHub::log)
         if (carOnline == false) return // "차 프로그램 꺼짐" 경고를 덮어쓰지 않는다
         // 워치에도 로봇카 state를 넘긴다 → 로봇카가 도착하면 워치 빛 신호가 꺼진다 (#105)
         setState(LinkState.CONNECTED, status.message.ifEmpty { status.state }, carState = status.state)
@@ -239,12 +286,14 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onFallResult(json: String) {
         val result = CarProtocol.parseFallResult(json) ?: return
+        container.goHomeAfterCheck.onCheckDone()?.let(CarHub::log) // 확인이 끝났다 (#275)
         val app = applicationContext
         // 서비스 범위가 아니라 앱 범위에서 돌린다 (#257): 문자를 보내는 도중 서비스가 꺼져도 취소되지 않게
         replyScope.launch {
             // 보호자 알림·문자는 폰이 보낸다 (로봇카는 확인 결과와 사진만 보낸다). 문구는 FallRouter가 정한다 (#216)
             val route = router.onResult(result)
             CarHub.log(route.log)
+            container.fallAlarm.onUpdate(route) // 🆘 낙상 화면 글도 결과로 바꾼다 (#275)
             // 확정 + 알림 저장이면 차가 출동 영상을 올릴 토큰을 넘긴다 (#200). 실패해도 알림 흐름은 그대로
             route.outcome?.let { o -> launch { container.carVideoAuth.onFallOutcome(o, result.ts) { send(CarProtocol::videoAuthTopic, it) } } }
             route.alert?.let { FallNotifier.show(app, it) }
@@ -297,6 +346,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         loginPrompt: LoginPrompt? = null,
     ) {
         val after = CarLinkState(state, car, message, carState, loginPrompt)
+        if (carState == null) busyGate.reset() // 연결·끊김: 지난 로봇카 상태를 잊는다
         val before = CarHub.link.getAndUpdate { after }
         // 워치에는 정말 바뀌었을 때만 (#260): 다시 연결 시도마다 같은 "끊김"을 급하게 보내 폰·워치를 깨우지 않게
         if (after.changedForWatch(before)) WatchBridge.publishStatus(this, after)
@@ -328,6 +378,9 @@ class CarConnectionService : Service(), CarLink.Listener {
         private const val CH_ONGOING = "car"
         private const val NOTIFY_ONGOING = 1
         private const val TAG = "WatchOutCar"
+
+        /** 보호자 마무리(#275)를 듣지 못했을 때 다시 듣기까지 */
+        private const val CLOSE_WATCH_RETRY_MS = 30_000L
 
         /** 예전(#138) 연결 문제 알림. 기능은 없앴고, 폰에 남아 있으면 지운다 (#164) */
         private const val OLD_NOTIFY_LINK = 3
@@ -430,9 +483,21 @@ class CarConnectionService : Service(), CarLink.Listener {
         }
 
         /** 워치가 보낸 명령을 로봇카로 */
+        private const val GO_HOME_CMD = "go_home"
+
         fun forwardCommand(json: String): ForwardResult {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
-            return if (service.send(CarProtocol::cmdTopic, json)) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
+            // 🆘 낙상 화면이 떠 있으면 멈춤 말고는 보내지 않는다: 상황 종료·직접 신고로만 끝낸다 (2026-12-15 사용자 결정)
+            if (service.container.fallAlarm.blocks(json)) return ForwardResult.FALL_ALARM
+            // 로봇카가 일하는 중이면 멈춤·조이스틱·팔 접고 집으로 말고는 보내지 않는다 (2026-12-15 사용자 결정)
+            if (service.busyGate.blocks(json)) {
+                CarHub.log(CarBusyGate.BLOCKED_LOG)
+                return ForwardResult.CAR_BUSY
+            }
+            val sent = service.send(CarProtocol::cmdTopic, json)
+            // 사람이 다른 일을 시켰으면 "확인 끝나면 집으로"를 잊는다 (#275)
+            if (sent && runCatching { Json.parseFlat(json)["cmd"] }.getOrNull() != GO_HOME_CMD) service.container.goHomeAfterCheck.cancel()
+            return if (sent) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
         }
 
         /**
@@ -452,13 +517,16 @@ class CarConnectionService : Service(), CarLink.Listener {
                 service?.send(CarProtocol::fallTopic, j) ?: false
             }
             CarHub.log(route.log)
-            route.alert?.let { FallNotifier.show(app, it) }
+            // 🆘 진짜 낙상 의심이면 앱 화면 대신 빨간 낙상 화면을 띄운다 (#275). 알림을 누르거나 앱을 열면 보인다
+            containerOf(app).fallAlarm.onForwarded(json, route)
+            route.alert?.let { FallNotifier.show(app, it, urgent = true) }
             route.watchReply?.let { reply -> replyScope.launch { WatchBridge.send(app, WatchLink.MSG_FALL_RESULT, reply) } }
             // 로봇카가 확인하러 못 가는 진짜 낙상 의심 → 보호자에게도 알린다 (#224). 끝나면 폰 알림을 결과로 바꾼다
             route.unchecked?.let { suspected ->
                 replyScope.launch {
                     val done = containerOf(app).fallRouter.notifyUnchecked(suspected)
                     CarHub.log(done.log)
+                    containerOf(app).fallAlarm.onUpdate(done)
                     done.alert?.let { FallNotifier.show(app, it) }
                 }
             }
@@ -475,4 +543,10 @@ enum class ForwardResult {
 
     /** "보러 오기"인데 로봇카가 하던 일이 있어서 아직 보내지 않았다 (2분까지 기다렸다가 한가해지면 보낸다) */
     BUSY,
+
+    /** 🆘 낙상 화면이 떠 있어 멈춤 말고는 보내지 않았다 ([com.watchout.mobile.emergency.FallAlarm.blocks]) */
+    FALL_ALARM,
+
+    /** 로봇카가 일하는 중이라 보내지 않았다 ([CarBusyGate]) */
+    CAR_BUSY,
 }

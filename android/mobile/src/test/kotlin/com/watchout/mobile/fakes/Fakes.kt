@@ -3,6 +3,7 @@
 package com.watchout.mobile.fakes
 
 import com.watchout.mobile.alert.AlertRepository
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
 import com.watchout.mobile.alert.NewAlert
 import com.watchout.mobile.link.LinkError
@@ -107,12 +108,16 @@ class FakeAlertRepository : AlertRepository {
     val unreadable = mutableSetOf<String>()
     var failCreate = false
     var failAck = false
+    var failClose = false
 
     /** 저장이 끝나지 않는다 (인터넷이 없을 때 Firestore 쓰기처럼 기다리기만 함, #257) */
     var hangCreate = false
     private var nextId = 1
 
     private fun of(uid: String) = alerts.getOrPut(uid) { MutableStateFlow(emptyList()) }
+
+    /** 지금 들어 있는 알림 (시험에서 바로 읽기) */
+    fun observeNow(uid: String): List<EmergencyAlert> = of(uid).value
 
     override fun observe(patientUid: String): Flow<List<EmergencyAlert>> = of(patientUid).map { list ->
         if (patientUid in unreadable) error("permission denied")
@@ -140,6 +145,15 @@ class FakeAlertRepository : AlertRepository {
         if (failAck) error("network")
         of(patientUid).value = of(patientUid).value.map {
             if (it.id == alertId && it.ackedByName == null) it.copy(ackedByName = guardianName) else it
+        }
+    }
+
+    override suspend fun close(patientUid: String, alertId: String, guardianUid: String, guardianName: String, reason: CloseReason) {
+        if (failClose) error("network")
+        // 규칙처럼 한 번만: 이미 마무리된 알림은 거절
+        if (of(patientUid).value.any { it.id == alertId && it.isClosed }) error("permission denied")
+        of(patientUid).value = of(patientUid).value.map {
+            if (it.id == alertId) it.copy(closedByName = guardianName, closedReason = reason, closedAtMillis = 9_000L) else it
         }
     }
 

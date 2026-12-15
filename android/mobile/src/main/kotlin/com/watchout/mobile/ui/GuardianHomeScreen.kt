@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watchout.mobile.alert.AlertFormat
 import com.watchout.mobile.alert.AlertPhoto
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.family.FamilyAlert
 import com.watchout.mobile.family.GuardianHomeUiState
 import com.watchout.mobile.family.GuardianHomeViewModel
@@ -79,7 +80,13 @@ fun GuardianHomeScreen(
         }
     }
     s.alerts.firstOrNull { it.key == liveKey }?.let { item ->
-        LiveViewScreen(item, name = nameOf(item.alert.patientUid, item.patientName), onClose = { liveKey = null })
+        LiveViewScreen(
+            item,
+            name = nameOf(item.alert.patientUid, item.patientName),
+            onClose = { liveKey = null },
+            closing = item.alert.id in s.closing,
+            onCloseSituation = { reason -> vm.closeSituation(item, reason) },
+        )
         return
     }
     s.alerts.firstOrNull { it.key == viewingKey }?.let { item ->
@@ -131,15 +138,23 @@ fun GuardianHomeScreen(
                     item,
                     name = nameOf(item.alert.patientUid, item.patientName),
                     onPhoto = { viewingKey = item.key },
+                    closing = item.alert.id in s.closing,
+                    onCloseSituation = { reason -> vm.closeSituation(item, reason) },
                 )
             }
         }
     }
 }
 
-/** 알림 한 장: 누가 · 언제 · 움직임 · 사진 · 119 시뮬레이션 · 확인한 사람 */
+/** 알림 한 장: 누가 · 언제 · 움직임 · 사진 · 119 시뮬레이션 · 확인한 사람 · 마무리(상황 종료·직접 신고, #275) */
 @Composable
-private fun AlertCard(item: FamilyAlert, name: String, onPhoto: () -> Unit) {
+private fun AlertCard(
+    item: FamilyAlert,
+    name: String,
+    onPhoto: () -> Unit,
+    closing: Boolean,
+    onCloseSituation: (CloseReason) -> Unit,
+) {
     val a = item.alert
     // 확인 안 한 알림은 눈에 띄게 빨간 계열 바탕
     val colors = if (a.isAcknowledged) {
@@ -155,6 +170,10 @@ private fun AlertCard(item: FamilyAlert, name: String, onPhoto: () -> Unit) {
             Text("🚑 119 연락: 시뮬레이션 (실제로 전화하지 않았어요)", style = MaterialTheme.typography.bodySmall)
             if (a.isAcknowledged) {
                 Text("✅ ${a.ackedByName}님이 확인했어요", style = MaterialTheme.typography.bodySmall)
+            }
+            AlertFormat.closed(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (a.canClose(System.currentTimeMillis())) {
+                SituationButtons(name = name, busy = closing, onConfirm = onCloseSituation, modifier = Modifier.fillMaxWidth())
             }
         }
     }

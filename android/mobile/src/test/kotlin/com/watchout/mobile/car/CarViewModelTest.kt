@@ -75,6 +75,13 @@ private class FakeSession : CarSession {
         return sendOk
     }
 
+    /** 🐶 물어와를 몇 번 눌렀나 (빛 신호와 같이 보내는 길) */
+    var fetchGames = 0
+    override fun sendFetchGame(): Boolean {
+        fetchGames++
+        return sendOk
+    }
+
     /** 조이스틱으로 보낸 속도들과 손을 뗀 멈춤 수 (#205) */
     val drives = mutableListOf<DriveSpeed>()
     var driveStops = 0
@@ -280,6 +287,17 @@ class CarViewModelTest {
         vm.press(CarButtons.of(CarCommand.GRAB_CUP))
 
         assertEquals(listOf(CarCommand.TURN_LEFT, CarCommand.GRAB_CUP), session.commands)
+    }
+
+    @Test
+    fun `물어와는 빛 신호 길로 보내고 리모컨 가져오기가 아니라 물어와로 알린다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+
+        vm.press(CarButtons.FETCH_GAME)
+
+        assertEquals(1, session.fetchGames)
+        assertTrue(session.commands.isEmpty())
+        assertEquals(CarViewModel.FETCH_GAME_SENT, vm.state.value.commandMessage)
     }
 
     @Test

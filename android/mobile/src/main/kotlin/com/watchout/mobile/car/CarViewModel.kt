@@ -54,6 +54,13 @@ interface CarSession {
     fun sendCommand(cmd: CarCommand): Boolean
 
     /**
+     * 🐶 물어와 (2026-12-15 사용자 결정): `grab remote`를 보내되(차 쪽 물어와 도구의 신호) 기록에는 "물어와"로 남기고,
+     * 이리 와처럼 워치(없으면 폰) 빛 신호를 켠다 → 차가 빛으로 주인을 찾은 뒤 인형을 가져온다.
+     * 기본은 그냥 명령만 보낸다 (시험용 가짜).
+     */
+    fun sendFetchGame(): Boolean = sendCommand(CarButtons.FETCH_GAME.command)
+
+    /**
      * 개발용 갤럭시 낙상 알림 흉내 (#141): 워치에 삼성 "넘어지셨나요?" 알림이 뜬 것처럼 시킨다.
      * 워치가 받았으면 true (워치가 없으면 false).
      */
@@ -117,6 +124,13 @@ class ServiceCarSession(context: Context) : CarSession {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         val sent = PhoneCarCommands.send(app, json) == ForwardResult.SENT
         CarHub.log("📱 ${cmd.label}" + if (sent) "" else " (로봇카 연결 안 됨)")
+        return sent
+    }
+
+    override fun sendFetchGame(): Boolean {
+        val json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis())
+        val sent = PhoneCarCommands.sendWithBeacon(app, json) == ForwardResult.SENT
+        CarHub.log("📱 ${CarButtons.FETCH_GAME.title} (빛으로 주인 찾고 인형 가져오기)" + if (sent) "" else " (로봇카 연결 안 됨)")
         return sent
     }
 
@@ -493,7 +507,12 @@ class CarViewModel(
             tell(NOT_CONNECTED)
             return
         }
-        val message = if (session.sendCommand(button.command)) "${button.title} 보냈어요" else SEND_FAILED
+        val sent = if (button === CarButtons.FETCH_GAME) session.sendFetchGame() else session.sendCommand(button.command)
+        val message = when {
+            !sent -> SEND_FAILED
+            button === CarButtons.FETCH_GAME -> FETCH_GAME_SENT
+            else -> "${button.title} 보냈어요"
+        }
         tell(message)
     }
 
@@ -618,6 +637,7 @@ class CarViewModel(
         private const val WATCH_EVERY_MS = 1_000L
 
         /** 명령 버튼 안내: 연결 전에 눌렀을 때, 보내지 못했을 때 */
+        const val FETCH_GAME_SENT = "🐶 물어와 보냈어요. 빛 신호로 주인을 찾은 뒤 인형을 가져와요"
         const val NOT_CONNECTED = "로봇카에 연결된 뒤에 눌러 주세요"
         const val SEND_FAILED = "보내지 못했어요. 로봇카 연결을 확인해 주세요"
         const val RETRY_EXPIRED = "멈춘 지 오래돼 다시 할 수 없어요. 버튼으로 새로 시켜 주세요"

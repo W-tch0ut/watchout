@@ -205,6 +205,16 @@ def is_emergency_stop(cmd: Command) -> bool:
     return cmd.cmd == "stop" and cmd.args.get(EMERGENCY_FIELD) is True
 
 
+# 보호자 상황 종료·직접 신고(#275): go_home에 붙이면 팔을 접은 뒤에만 집으로 간다.
+# 폰 RobotCommand.GoHomeFoldArm과 같은 모양. 모르는 차는 그냥 집으로 간다 (모르는 필드 무시)
+FOLD_ARM_FIELD = "fold_arm"
+
+
+def wants_fold_arm(cmd: Command) -> bool:
+    """팔을 접고 집으로 가라는 go_home인가. 값이 true가 아니면(없음·"yes" 등) 보통 집 가기."""
+    return cmd.cmd == "go_home" and cmd.args.get(FOLD_ARM_FIELD) is True
+
+
 DRIVE_CMD = "drive"
 # 조이스틱으로 앞으로 가다 막혔을 때 차가 보내는 말 (#205).
 # 폰은 state "stopped"를 보고 알림을 띄운다
