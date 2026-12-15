@@ -253,7 +253,7 @@ sudo systemctl restart mosquitto
   mosquitto_pub -h localhost -q 1 -t watchout/cars/wo-pi/cmd -m '{"cmd":"stop"}'
   ```
 
-- 낙상 시험: 폰 로봇카 화면의 🆘 낙상 테스트(debug 빌드) → 탭 3에서 y/n. 결과 줄 `fall result sent: confirmed=True, moving=False, photo=8KB`에서
+- 낙상 시험: 워치 개발자 모드의 🆘 낙상 감지 데모 → 낙상 테스트 → 탭 3에서 y/n. 결과 줄 `fall result sent: confirmed=True, moving=False, photo=8KB`에서
   `photo=none`이면 컬러 영상을 못 받은 것이다 (위에 `no color frame` 경고가 함께 나온다). 확정(y)이면 폰이 보호자에게 **진짜 문자**를 보내니 보호자 번호를 팀원 번호로 둔다.
 - `--vision ask`: 낙상 확인 때 노드 터미널에서 y/n으로 쓰러짐을 정한다 (`auto` 항상 쓰러짐, `deny` 항상 아님, 기본 `none` 판단 못 함 `checked:false`. `ask`인데 입력 창이 없으면 판단 못 함으로 보낸다). 실제 비전 AI는 #46.
 - `--speed 0.2`(m/s, 최대 0.3), `--turn-speed 1.0`(rad/s), `--approach-s 5`(이리 와 최대 초). 바퀴가 안 돌면 배터리(`http://차주소:8081`, 7.4V 근처면 충전)와 속도를 확인한다.
