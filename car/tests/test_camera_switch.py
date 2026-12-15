@@ -35,3 +35,11 @@ def test_watching_end_keeps_camera_while_recording():
     cam.set_recording(True)
     assert cam.set_watching(False) is None
     assert cam.on is True
+
+
+def test_fall_check_keeps_camera_after_recording_ends():
+    switch = CameraSwitch()
+    assert switch.set_checking(True) is True
+    assert switch.set_recording(True) is None
+    assert switch.set_recording(False) is None  # 따라 보기 중: 녹화가 끝나도 켜 둔다
+    assert switch.set_checking(False) is False

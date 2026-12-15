@@ -223,3 +223,61 @@ def test_pick_person_jumps_only_nearby_when_no_overlap():
 
 def test_pick_person_empty():
     assert pick_person([], None) is None
+
+
+def scan_all(flow, person_for_view):
+    """둘러보기를 끝까지. person_for_view(view)가 그 자리에서 볼 사람(또는 None)."""
+    t = 0.0
+    while flow.stage is FallStage.SCAN:
+        do_actions(flow, t)
+        t = watch(flow, person_for_view(flow.view), t + 0.5, 5.0) + STEP
+    return t
+
+
+def end_on(u=320.0):
+    """발이 차 쪽인 누운 사람: 짧은 덩어리로 보여 서 있음도 누움도 아님 (실물 가로/세로 1.2)."""
+    return PoseObservation(0.4, (u - 75, 200, u + 75, 325), None, 0.0)
+
+
+def test_not_seen_on_recheck_is_unknown_not_not_fallen():
+    flow = FallFlow()
+    flow.start(0.0)
+    do_actions(flow, 0.0)
+    t = watch(flow, lying(), 0.5, 4.0)
+    do_actions(flow, t)
+
+    watch(flow, None, t + 0.5, 7.0)  # 가까이 가니 화면 밖으로 빠져 한 장도 안 보임
+
+    assert not flow.result.confirmed
+    assert flow.result.reason == "not_seen"
+
+
+def test_unknown_person_seen_again_and_again_becomes_candidate():
+    flow = FallFlow()
+    flow.start(0.0)
+    # 처음 방향, 받침 +30°, 화면 왼쪽(u=160)에서만 보임
+    target = View(0, 30, -15)
+    scan_all(flow, lambda view: end_on(u=160) if view == target else None)
+
+    result = flow.result
+    assert result.reason == "not_found"
+    assert result.candidate_seen >= 3
+    # 둘러보기가 끝난 차 방향(240°) 기준: 30 + 16.5 - 240 → -193.5 → +166.5
+    assert result.candidate_deg == pytest.approx(166.5, abs=0.5)
+
+
+def test_upright_or_jumping_sightings_are_not_candidates():
+    flow = FallFlow()
+    flow.start(0.0)
+    target = View(0, 0, -15)
+    scan_all(flow, lambda view: sitting() if view == target else None)
+    assert flow.result.candidate_deg is None
+
+    jumpy = FallFlow()
+    jumpy.start(0.0)
+    do_actions(jumpy, 0.0)
+    for k in range(10):  # 매 장 400px씩 튐 → 같은 것으로 보지 않음
+        jumpy.update(end_on(u=100 if k % 2 else 500), 0.5 + k * STEP)
+    jumpy.update(None, 3.0)  # 1.5초 넘게 안 보임 → 다음 곳
+    scan_all(jumpy, lambda view: None)
+    assert jumpy.result.candidate_deg is None

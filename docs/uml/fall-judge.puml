@@ -39,6 +39,9 @@ class FallJudgeConfig <<data>> {
     + upright_hold_s: float
     + move_window_s: float
     + move_ratio: float
+    + image_height_px: float | None
+    + edge_px: float
+    + edge_min_height_px: float
 }
 
 class FallVerdict <<data>> {
@@ -63,6 +66,7 @@ class FallJudge {
 class "fall_judge" as fall_judge_module <<module>> {
     + torso_tilt_deg(keypoints: ndarray, min_keypoint: float, min_torso_px: float): float | None
     + read_posture(obs: PoseObservation, config: FallJudgeConfig): PostureReading
+    + clipped_sliver(obs: PoseObservation, config: FallJudgeConfig): bool
 }
 
 FallJudge *-- FallJudgeConfig

@@ -22,6 +22,8 @@ class FallFlowConfig <<data>> {
     + hfov_deg: float
     + min_turn_deg: float
     + max_run_s: float
+    + candidate_min_sightings: int
+    + max_jump_px: float
 }
 
 class FallFlowResult <<data>> {
@@ -29,7 +31,10 @@ class FallFlowResult <<data>> {
     + reason: str
     + moving: bool | None
     + bearing_deg: float | None
+    + candidate_deg: float | None
+    + candidate_seen: int
 }
+note right of FallFlowResult : reason not_seen = 다시 확인에서 사람을 못 봄 → 모름 (아님 아님)\ncandidate = 둘러보다 서 있음 아닌 사람을 같은 자리에서 3번 넘게 본 방향 (#46)
 
 class FallFlow {
     - _cfg: FallFlowConfig
