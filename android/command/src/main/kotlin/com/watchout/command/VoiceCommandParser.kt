@@ -1,5 +1,5 @@
 // 받아쓴 글자 → 로봇카 명령 (#69 워치 음성 명령). 상태 없는 순수 함수 모음.
-// 멈춤 → 가져오기 → 회전 → 따라오기 → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
+// 멈춤 → 재롱 → 가져오기 → 회전 → 따라오기 → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
 // VoiceResult(알아들음·물건 묻기·모름), VoiceCommandParser(해석, 멈춤 검사, 물건·짧은 대답 찾기).
 package com.watchout.command
 
@@ -24,6 +24,7 @@ sealed interface VoiceResult {
  * **순서가 중요하다.** 앞 규칙이 이긴다.
  *
  * 1. 멈춤     — 다른 말과 섞여 있어도 stop ("이리 와 아니 멈춰" → stop)
+ * 1-1. 재롱   — "재롱 2·두 번째·묘기·개인기·재주" → 재롱 2, "재롱·춤춰·댄스" → 재롱 1 (#252). "춤"만은 보지 않는다("멈춤"에 들어 있다)
  * 2. 가져오기 — "가져다·갖다·…" + 물건. 물건이 없으면 [VoiceResult.AskTarget]
  * 3. 회전     — "돌아·회전·돌려" + 방향. "뒤로 돌아"가 5번(뒤로 이동)보다 먼저 걸리도록 앞에 둔다.
  * 4. 따라오기
@@ -38,6 +39,10 @@ object VoiceCommandParser {
     private val TURN_WORDS = listOf("돌아", "회전", "돌려")
     private val FOLLOW_WORDS = listOf("따라와", "따라오", "따라다")
     private val MOVE_VERBS = listOf("가", "와", "이동")
+    // 재롱 2 (띄어쓰기는 normalize가 뺀다). "재롱이"는 받아쓰기가 "재롱 2"를 이렇게 적을 때가 있어서.
+    // "2번"·"두 번째"만으로는 보지 않는다 ("2번 돌아"는 회전)
+    private val DANCE2_WORDS = listOf("재롱2", "재롱둘", "재롱이", "두번째춤", "두번째재롱", "묘기", "개인기", "재주")
+    private val DANCE_WORDS = listOf("재롱", "춤춰", "춤추", "춤을", "댄스")
     private val APPROACH_WORDS = listOf("이리와", "이리로와", "여기로와", "여기와", "와줘", "와봐", "오세요", "이리오")
 
     /**
@@ -105,6 +110,10 @@ object VoiceCommandParser {
 
         // 1. 멈춤
         if (t.containsAny(STOP_WORDS)) return understood(RobotCommand.Stop)
+
+        // 1-1. 재롱잔치 (#252) — 재롱 2를 먼저 본다 ("재롱 2 해 줘"에는 "재롱"도 들어 있다)
+        if (t.containsAny(DANCE2_WORDS)) return understood(RobotCommand.Show(ShowKind.DANCE2))
+        if (t.containsAny(DANCE_WORDS)) return understood(RobotCommand.Show(ShowKind.DANCE))
 
         // 2. 가져오기
         if (t.containsAny(GRAB_WORDS)) {

@@ -61,4 +61,16 @@ class CarButtonsTest {
         assertTrue(CarButtons.MOVE in CarButtons.GROUPS) // 목록에는 남아 있다 (명령마다 버튼 규칙)
         assertEquals(CarButtons.GROUPS.size - 1, CarButtons.PHONE_GROUPS.size)
     }
+
+    @Test
+    fun `재롱잔치 버튼은 폰 다른 명령과 워치에 있다 (#252)`() {
+        assertEquals(
+            """{"cmd":"show","name":"dance","source":"button","gesture":null,"ts":1}""",
+            CarProtocol.command(CarCommand.SHOW_DANCE, CarButtons.SOURCE, null, 1),
+        )
+        val phone = CarButtons.PHONE_GROUPS.flatMap { it.buttons }.map { it.command }
+        assertTrue(CarCommand.SHOW_DANCE in phone && CarCommand.SHOW_DANCE2 in phone)
+        assertTrue(CarButtons.of(CarCommand.SHOW_DANCE) in CarButtons.WATCH_QUICK)
+        assertEquals(CarCommand.SHOW_DANCE2, CarCommand.fromId("show_dance2")) // 내 제스처 저장 이름
+    }
 }

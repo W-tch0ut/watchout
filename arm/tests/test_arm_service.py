@@ -8,13 +8,20 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from arm_service import (  # noqa: E402
+    DANCE_FRAMES_PER_BEAT,
+    DANCE_LIMIT_DEG,
+    DANCE_MAX_SPEED,
+    DANCE_MOVES,
     DEFAULT_TIME_LIMITS_S,
+    MAX_DANCE_TOTAL_BEATS,
     RELEASE_EXTRA_S,
     ArmService,
+    DanceFrame,
     GrabResult,
     PlaceResult,
     PoseNotReached,
     Stopped,
+    dance_frames,
     pose_shortfall,
     synced_speeds,
     twist_goal,
@@ -58,6 +65,10 @@ class FakeActions:
 
     def twist(self, deg):
         self.calls.append(("twist", deg))
+        self._work()
+
+    def dance(self, frames, frame_s):
+        self.calls.append(("dance", len(frames), frame_s))
         self._work()
 
     def grab(self, target, car_xy_m):
@@ -890,3 +901,112 @@ def test_camera_worker_survives_a_publish_error():
 
     assert service.wait_camera(WAIT)
     assert done(sent, "c2")[0]["result"] == "camera_off"
+
+
+# ---------- 재롱 팔 춤 (#252) ----------
+
+
+def test_dance_runs_frames_at_the_beat_and_answers():
+    service, actions, sent = make()
+    service.handle({"cmd": "dance", "moves": ["hello", "wave"], "bpm": 150, "beats": 8, "id": "d1"})
+    assert service.wait_idle(WAIT)
+    # 2동작 × 8박 × 4칸 + 끝(처음 자세) 1칸, 한 칸 = 0.4초 / 4
+    assert actions.calls == [("dance", 2 * 8 * DANCE_FRAMES_PER_BEAT + 1, pytest.approx(0.1))]
+    assert done(sent, "d1")[0]["result"] == "dance_ok"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"moves": []},
+        {"moves": "wave"},
+        {"moves": ["moonwalk"]},
+        {"moves": ["wave"] * 7},
+        {"moves": ["wave"], "bpm": 300},
+        {"moves": ["wave"], "bpm": True},
+        {"moves": ["wave"], "beats": 12},
+        {"moves": ["wave"], "beats": 40},
+        {"moves": ["wave"], "beats": 8.0},
+        {"moves": ["wave", "groove", "hello"], "beats": 32},  # 96박: 너무 김
+    ],
+)
+def test_bad_dance_is_refused(bad):
+    service, actions, sent = make()
+    service.handle({"cmd": "dance", "id": "d", **bad})
+    assert actions.calls == []
+    assert done(sent, "d")[0]["reason"] == "bad_command"
+
+
+def test_dance_has_its_own_time_limit():
+    # 가장 긴 춤(64박)을 가장 느린 박(60BPM)으로 해도 시간 한계 안
+    assert DEFAULT_TIME_LIMITS_S["dance"] > MAX_DANCE_TOTAL_BEATS * 60 / 60
+
+
+def test_dance_can_be_stopped():
+    service, actions, sent = make(FakeActions(hold=True))
+    service.handle({"cmd": "dance", "moves": ["groove"], "id": "d"})
+    assert actions.started.wait(WAIT)
+    service.handle({"cmd": "stop", "id": "s"})
+    assert service.wait_idle(WAIT)
+    assert done(sent, "s")[0]["result"] == "stopped"
+
+
+@pytest.mark.parametrize("move", DANCE_MOVES)
+def test_every_dance_starts_and_ends_at_the_start_pose(move):
+    frames = dance_frames([move], 8)
+    assert frames[0] == DanceFrame() and frames[-1] == DanceFrame()
+
+
+def test_dance_stays_inside_joint_limits():
+    for f in dance_frames(list(DANCE_MOVES), 32):
+        for key, lim in DANCE_LIMIT_DEG.items():
+            assert abs(getattr(f, key)) <= lim
+    assert DANCE_LIMIT_DEG["pan"] <= 60  # 팔 서비스 받침 한계 (MAX_PAN_DEG) 안
+
+
+def test_hello_bows_facing_front():
+    # 2026-12-11 사용자 결정: 인사는 좌우가 아니라 앞을 보고.
+    # 2026-12-15: 손목 흔들기는 도리도리처럼 보여서 꾸벅(고개 숙임)으로 확실하게
+    frames = dance_frames(["hello"], 8)
+    assert all(f.pan == 0 and f.twist == 0 and f.elbow == 0 for f in frames)
+    assert all(f.tilt <= 0 for f in frames)  # 숙이기만 (위로 들지 않음)
+    deepest = [f for f in frames if f.tilt == -DANCE_LIMIT_DEG["tilt"]]
+    assert len(deepest) >= 2 * DANCE_FRAMES_PER_BEAT  # 가장 깊이 숙인 채 2박 멈춤
+
+
+def test_hello_bow_goes_down_faster_than_it_comes_up():
+    # 꾸벅: 숙이기 1박, 들기 2박
+    tilts = [f.tilt for f in dance_frames(["hello"], 8)]
+    bottom = tilts.index(-DANCE_LIMIT_DEG["tilt"])
+    leave = len(tilts) - 1 - tilts[::-1].index(-DANCE_LIMIT_DEG["tilt"])
+    down = bottom - next(i for i, t in enumerate(tilts) if t < 0)
+    up = next(i for i in range(leave, len(tilts)) if tilts[i] == 0) - leave
+    assert down < up
+
+
+def test_dance_moves_are_big():
+    # 2026-12-15 사용자: 부드러움은 그대로, 동작은 더 크게 (받침 30° 넘게, 손목 30° 넘게)
+    def reach(move, key):
+        return max(abs(getattr(f, key)) for f in dance_frames([move], 8))
+
+    assert reach("groove", "pan") > 30
+    assert reach("wave", "tilt") > 30 and reach("wave", "twist") > 30
+    assert reach("hello", "tilt") >= 35
+
+
+def test_dance_speed_fits_the_servo_caps_at_150_bpm():
+    # 한 칸(0.1초) 사이 움직일 양 → 서보 속도(틱/초)가 관절마다 정한 상한 안 (그래야 박자에 맞게 닿는다)
+    frames = dance_frames(list(DANCE_MOVES), 8)
+    frame_s = 60 / 150 / DANCE_FRAMES_PER_BEAT
+    for key, cap in DANCE_MAX_SPEED.items():
+        vals = [getattr(f, key) for f in frames]
+        fastest = max(abs(b - a) for a, b in zip(vals, vals[1:], strict=False)) / frame_s
+        assert fastest * 4096 / 360 <= cap, key
+
+
+def test_dance_keeps_moving_without_stops():
+    # 팔이 서지 않고 흐른다: 동작 한가운데에서는 이웃한 칸이 같은 자리가 아니다
+    frames = dance_frames(["wave"], 8)
+    middle = frames[4:-4]
+    assert all(a != b for a, b in zip(middle, middle[1:], strict=False))

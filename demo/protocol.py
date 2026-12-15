@@ -15,6 +15,10 @@
       차는 그 속도로 0.5초만 간다.
       폰은 손가락이 닿아 있는 동안 0.15초마다 다시 보내고(QoS 0), 손을 떼면 stop(QoS 1).
       앞이 막히면 차는 state "stopped" + DRIVE_BLOCKED_MSG로 답한다.
+    {"cmd": "show", "name": "dance", "source": "button", ...}
+      재롱잔치 (#252). name: "dance"(재롱 1) · "dance2"(재롱 2). 없으면 dance.
+      (예전 "trick"(묘기, 차가 무작위로 고름)은 재롱 2로 받는다. 2026-12-15 사용자 결정)
+      차는 하는 동안 state "show"(펫 소리 신호), 끝나면 idle로 답한다. 순서는 car/show.py.
 - watchout/cars/{id}/status (차 → 폰)
     {"state": "moving", "msg": "사용자에게 가는 중"}
     명령에 id가 있었으면 그 명령의 답에 같은 id를 넣는다 {"state": "idle", "id": "a1", ...}
@@ -208,6 +212,37 @@ def drive(vx: float, vy: float, wz: float, source: str = "button", ts: int = 0) 
     return json.dumps(data, ensure_ascii=False)
 
 
+SHOW_CMD = "show"
+# 재롱잔치 하는 동안 차가 보내는 상태. 소리 안내는 이 상태마다 재롱 펫 소리를 하나 고른다 (#252)
+SHOW_STATE = "show"
+SHOW_DANCE = "dance"
+SHOW_DANCE2 = "dance2"
+# 예전 이름 → 지금 이름 (옛 앱이 보내도 받는다)
+SHOW_ALIASES: dict[str, str] = {"trick": SHOW_DANCE2}
+# 재롱잔치 중에 다른 명령을 받지 않았을 때의 답 (state "show").
+# 소리 안내는 이 답에는 소리를 내지 않는다
+SHOW_BUSY_MSG = "재롱잔치 중이에요. 멈춰를 누르면 끝나요"
+SHOW_DONE_MSG = "🎉 재롱잔치 끝!"
+# 재롱 이름 → 한국어 (폰 RobotCommand ShowKind와 같은 id)
+SHOW_NAMES: dict[str, str] = {SHOW_DANCE: "재롱 1", SHOW_DANCE2: "재롱 2"}
+
+
+def show(name: str = SHOW_DANCE, source: str = "button", ts: int = 0) -> str:
+    """재롱잔치 명령 (#252). 폰 CarProtocol.command(RobotCommand.Show)와 같은 모양 (테스트용)"""
+    data = {"cmd": SHOW_CMD, "name": name, "source": source, "ts": ts}
+    return json.dumps(data, ensure_ascii=False)
+
+
+def show_name(args: Mapping[str, object]) -> str | None:
+    """show 명령의 name. 없으면 dance, 옛 이름은 지금 이름으로, 모르는 이름이면 None
+    (차는 "모르는 재롱"으로 답한다)."""
+    name = args.get("name", SHOW_DANCE)
+    if not isinstance(name, str):
+        return None
+    name = SHOW_ALIASES.get(name, name)
+    return name if name in SHOW_NAMES else None
+
+
 def describe(cmd: str, args: dict) -> str:
     """명령 → 데모 로봇카가 화면에 보여줄 설명 (실제 차에서는 HW팀이 주행 코드로 바꾼다)"""
     if cmd == "stop":
@@ -224,6 +259,9 @@ def describe(cmd: str, args: dict) -> str:
         return "🎮 조종 중"
     if cmd == RETRY_CMD:
         return "멈춘 일을 다시 합니다"
+    if cmd == SHOW_CMD:
+        name = show_name(args)
+        return f"🎉 {SHOW_NAMES[name]} 보여 줘요" if name else "모르는 재롱이에요"
     if cmd == "grab":
         target = args.get("target")
         name = GRAB_TARGETS.get(str(target), str(target))

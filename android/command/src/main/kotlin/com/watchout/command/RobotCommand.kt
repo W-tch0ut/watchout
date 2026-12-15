@@ -1,5 +1,5 @@
 // 로봇카 명령 메시지 하나의 모양 (#69, #113, #215, CLAUDE.md "명령 메시지 형식"). 폰·워치에서 로봇카로 가는 명령은 모두 이것이다.
-// RobotCommand(명령 종류·값과 JSON), GrabTarget(가져올 물건 5개), CommandSender(보내는 길),
+// RobotCommand(명령 종류·값과 JSON), GrabTarget(가져올 물건 5개), ShowKind(재롱 종류), CommandSender(보내는 길),
 // fromWire(서버 AI가 준 값을 정해진 명령·범위로 검사). 제스처·버튼에 붙이는 이름표 목록은 :gesture의 CarCommand(이 값을 하나씩 든다).
 package com.watchout.command
 
@@ -20,6 +20,7 @@ package com.watchout.command
  * {"cmd":"move","dist_cm":30}       앞 +, 뒤 -
  * {"cmd":"strafe","dist_cm":10}     옆걸음, 왼쪽 +
  * {"cmd":"go_home"}
+ * {"cmd":"show","name":"dance"}   재롱잔치 (#252). name: dance(재롱 1) · dance2(재롱 2)
  * ```
  */
 sealed interface RobotCommand {
@@ -95,6 +96,13 @@ sealed interface RobotCommand {
         override val label = "제자리로"
     }
 
+    /** 재롱잔치 (#252). 차는 제자리 돌기·옆걸음과 팔 흔들기만 하고, 하는 동안 멈춤만 받는다 */
+    data class Show(val kind: ShowKind) : RobotCommand {
+        override val wireCmd = "show"
+        override val args: Map<String, Any> get() = mapOf("name" to kind.id)
+        override val label get() = kind.label
+    }
+
     companion object {
         /** approach·follow의 대상. 지금은 사용자 한 명뿐이다. */
         const val USER = "user"
@@ -116,6 +124,22 @@ enum class GrabTarget(val id: String, val label: String, val words: List<String>
     REMOTE("remote", "리모컨", listOf("리모컨", "리모콘")),
     GLASSES("glasses", "안경", listOf("안경")),
     CUP("cup", "컵", listOf("컵", "물컵")),
+}
+
+// ── 재롱 종류 ──
+
+/**
+ * 재롱잔치 종류 (#252). [id]는 명령 메시지의 `name` 값이다 (`demo/protocol.py` SHOW_NAMES와 같다).
+ */
+enum class ShowKind(val id: String, val label: String) {
+    /** 재롱 1: 실룩·휙 돌아보기·도리도리 → 팔 춤 → 꾸벅 인사 → 팔 접기 (약 23초) */
+    DANCE("dance", "재롱 1"),
+
+    /**
+     * 재롱 2: 빙글 한 바퀴·실룩 → 팔 춤 → 꾸벅 인사 → 팔 접기 (약 25초). 예전 묘기(trick, 차가 무작위로
+     * 고름)는 시연 때 뭐가 나올지 몰라 정해진 두 번째 춤으로 바꿨다 (2026-12-15 사용자 결정)
+     */
+    DANCE2("dance2", "재롱 2"),
 }
 
 // ── 보내는 길 ──
@@ -155,6 +179,8 @@ fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
         "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }
         "strafe" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Strafe(it.coerceIn(-MAX_STRAFE_CM, MAX_STRAFE_CM)) }
         "go_home" -> RobotCommand.GoHome
+        // name이 없으면 춤 (차와 같은 규칙), 모르는 이름이면 버린다
+        "show" -> (values["name"] ?: ShowKind.DANCE.id).let { n -> ShowKind.entries.firstOrNull { it.id == n } }?.let { RobotCommand.Show(it) }
         else -> null
     }
 }
