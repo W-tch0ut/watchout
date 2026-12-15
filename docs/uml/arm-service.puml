@@ -80,6 +80,9 @@ class "arm_service" as arm_service_module <<module>> {
     + DANCE_LIMIT_DEG: dict[str, float]
     + DANCE_MAX_SPEED: dict[str, int]
     + DANCE_NO_FADE = ("hello",)
+    + BOW_COUNT = 2
+    + BOW_BEATS = 2
+    + BOW_DEG = 30.0
     + DANCE_FADE_BEATS = 2
     + dance_frames(moves: list[str], beats: int): list[DanceFrame]
     - _dance_move(name: str, beat: float): DanceFrame
