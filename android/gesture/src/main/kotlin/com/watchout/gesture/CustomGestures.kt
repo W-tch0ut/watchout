@@ -15,6 +15,9 @@ data class CustomGesture(
     val command: CarCommand,
     val templates: List<FloatArray>,
     val threshold: Float,
-)
+) {
+    /** 이 제스처를 비교할 때 심박 광센서도 쓸지 ([DtwMatcher.ppgHelps]). 시연에서 한 번만 계산한다 */
+    val usePpg: Boolean by lazy { DtwMatcher.ppgHelps(templates) }
+}
 
 data class CustomMatch(val gesture: CustomGesture, val distance: Float)

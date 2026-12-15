@@ -168,7 +168,9 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
             regPhase = RegPhase.Recording
             when (val r = capture.record()) {
                 is GestureCapture.Result.NoSegment -> regPhase = RegPhase.Failed("동작이 안 잡혔어요\n${r.why}")
-                is GestureCapture.Result.Shape -> {
+                is GestureCapture.Result.Shape -> if (DtwMatcher.isWeakDemo(r.shape, regShapes)) {
+                    regPhase = RegPhase.Failed(RemoteRegistrar.WEAK_MESSAGE)
+                } else {
                     regShapes.add(r.shape)
                     regPhase = RegPhase.Added(regShapes.size)
                 }

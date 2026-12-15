@@ -32,6 +32,9 @@ object RemoteRegistrar {
     /** 시연마다 세는 초 */
     private const val COUNTDOWN_SECONDS = 3
 
+    /** 다른 시연보다 훨씬 약한 시연을 뺐을 때 (워치 혼자 등록 [WatchViewModel]도 같은 말) */
+    const val WEAK_MESSAGE = "앞 시연보다 너무 약해요\n같은 크기로 다시 해 주세요"
+
     /** 끝난 결과(저장·취소)를 화면에 남겨 두는 시간 */
     private const val RESULT_SHOW_MS = 2500L
 
@@ -117,7 +120,12 @@ object RemoteRegistrar {
                     report(app, RegState(RegPhase.FAILED, name, shapes.size, message = "동작이 안 잡혔어요\n${r.why}"))
                     Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
                 }
-                is GestureCapture.Result.Shape -> {
+                is GestureCapture.Result.Shape -> if (DtwMatcher.isWeakDemo(r.shape, shapes)) {
+                    // 다른 시연보다 훨씬 약하면 넣지 않는다 (기준 거리가 그 시연에 맞춰 좁아져 실제 손짓이 빠짐)
+                    Log.i("WatchOutGesture", "등록: 약한 시연이라 뺌")
+                    report(app, RegState(RegPhase.FAILED, name, shapes.size, message = WEAK_MESSAGE))
+                    Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
+                } else {
                     shapes += r.shape
                     report(app, RegState(RegPhase.ADDED, name, shapes.size, message = "${shapes.size}번째 저장 ✓"))
                 }
