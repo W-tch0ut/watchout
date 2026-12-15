@@ -85,6 +85,9 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 차마다 저장한 MQTT 아이디·비밀번호 (#189) */
     private val loginStore: CarLoginStore by lazy { PrefsCarLoginStore(this) }
 
+    /** 로봇카가 일하는 중이면 새 명령을 막는다 (2026-12-15) */
+    val busyGate = CarBusyGate()
+
     private val container: AppContainer get() = (application as WatchOutApp).container
 
     /** 낙상 의심·결과의 길잡이 (보러 오기 기다림 포함, #141·#216). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
@@ -271,6 +274,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         busyHold.onCarState(status.state) // 일하는 동안만 폰을 깨워 둔다 (#260)
+        busyGate.onCarState(status.state) // 일하는 중 새 명령 막기 (2026-12-15)
         // 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141)
         router.onCarState(status.state) { send(CarProtocol::fallTopic, it) }?.let(CarHub::log)
         // 낙상 확인 중이라 거절된 집 가기를 확인이 끝나면 다시 보낸다 (#275)
@@ -342,6 +346,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         loginPrompt: LoginPrompt? = null,
     ) {
         val after = CarLinkState(state, car, message, carState, loginPrompt)
+        if (carState == null) busyGate.reset() // 연결·끊김: 지난 로봇카 상태를 잊는다
         val before = CarHub.link.getAndUpdate { after }
         // 워치에는 정말 바뀌었을 때만 (#260): 다시 연결 시도마다 같은 "끊김"을 급하게 보내 폰·워치를 깨우지 않게
         if (after.changedForWatch(before)) WatchBridge.publishStatus(this, after)
@@ -484,6 +489,11 @@ class CarConnectionService : Service(), CarLink.Listener {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
             // 🆘 낙상 화면이 떠 있으면 멈춤 말고는 보내지 않는다: 상황 종료·직접 신고로만 끝낸다 (2026-12-15 사용자 결정)
             if (service.container.fallAlarm.blocks(json)) return ForwardResult.FALL_ALARM
+            // 로봇카가 일하는 중이면 멈춤·조이스틱·팔 접고 집으로 말고는 보내지 않는다 (2026-12-15 사용자 결정)
+            if (service.busyGate.blocks(json)) {
+                CarHub.log(CarBusyGate.BLOCKED_LOG)
+                return ForwardResult.CAR_BUSY
+            }
             val sent = service.send(CarProtocol::cmdTopic, json)
             // 사람이 다른 일을 시켰으면 "확인 끝나면 집으로"를 잊는다 (#275)
             if (sent && runCatching { Json.parseFlat(json)["cmd"] }.getOrNull() != GO_HOME_CMD) service.container.goHomeAfterCheck.cancel()
@@ -536,4 +546,7 @@ enum class ForwardResult {
 
     /** 🆘 낙상 화면이 떠 있어 멈춤 말고는 보내지 않았다 ([com.watchout.mobile.emergency.FallAlarm.blocks]) */
     FALL_ALARM,
+
+    /** 로봇카가 일하는 중이라 보내지 않았다 ([CarBusyGate]) */
+    CAR_BUSY,
 }

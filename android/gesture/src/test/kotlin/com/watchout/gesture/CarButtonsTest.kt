@@ -41,6 +41,34 @@ class CarButtonsTest {
     }
 
     @Test
+    fun `물어와는 바로 grab remote를 보낸다 - 차 쪽 물어와 도구의 신호 (2026-12-15)`() {
+        assertEquals("🐶 물어와", CarButtons.FETCH_GAME.title)
+        assertEquals(
+            """{"cmd":"grab","target":"remote","source":"button","gesture":null,"ts":1}""",
+            CarProtocol.command(CarButtons.FETCH_GAME.command, CarButtons.SOURCE, null, 1),
+        )
+        // 리모컨 가져오기 버튼은 그대로 (of는 원래 버튼을 찾는다)
+        assertEquals("📺 리모컨", CarButtons.of(CarCommand.GRAB_REMOTE).title)
+    }
+
+    @Test
+    fun `워치에도 모든 버튼과 물어와가 있다 (2026-12-15)`() {
+        val watch = listOf(CarButtons.CALL, CarButtons.STOP) + CarButtons.WATCH_GROUPS.flatMap { it.buttons }
+        assertTrue(watch.containsAll(CarButtons.ALL))
+        assertTrue(CarButtons.FETCH_GAME in watch)
+        assertEquals(watch.size, watch.toSet().size) // 같은 버튼 두 번 없음
+    }
+
+    @Test
+    fun `물어와 명령은 grab remote에 game 꼬리표를 단다`() {
+        val json = CarProtocol.fetchGame(CarButtons.SOURCE, 1)
+        assertEquals("""{"cmd":"grab","target":"remote","source":"button","gesture":null,"ts":1,"game":"fetch"}""", json)
+        assertTrue(CarProtocol.isFetchGame(json))
+        assertFalse(CarProtocol.isFetchGame(CarProtocol.command(CarCommand.GRAB_REMOTE, CarButtons.SOURCE, null, 1)))
+        assertFalse(CarProtocol.isFetchGame("깨진 글"))
+    }
+
+    @Test
     fun `옆걸음은 차가 받는 15cm 안이다`() {
         listOf(CarCommand.STRAFE_LEFT, CarCommand.STRAFE_RIGHT).forEach {
             val cm = it.args["dist_cm"] as Int

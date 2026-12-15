@@ -9,6 +9,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.watchout.command.RobotCommand
 import com.watchout.command.fromWire
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.Json
@@ -35,6 +36,7 @@ class WatchMessageListener : WearableListenerService() {
                     ForwardResult.SENT -> ""
                     ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
                     ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+                    ForwardResult.CAR_BUSY -> " (로봇카가 하던 일이 있어 보내지 않음)"
                     ForwardResult.FALL_ALARM -> " (낙상 화면 중이라 보내지 않음: 상황 종료·직접 신고로 끝내 주세요)"
                 }
                 CarHub.log(describeCommand(text) + note)
@@ -67,7 +69,11 @@ class WatchMessageListener : WearableListenerService() {
         val gesture = m["gesture"] as? String
         // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
         val robot = RobotCommand.fromWire(m)
-        val label = robot?.let { CarCommand.of(it)?.label ?: it.label } ?: (m["cmd"] as? String ?: "?")
+        val label = when {
+            CarProtocol.isFetchGame(json) -> CarButtons.FETCH_GAME.title // 워치 🐶 물어와 (리모컨 가져오기와 같은 grab)
+            robot != null -> CarCommand.of(robot)?.label ?: robot.label
+            else -> m["cmd"] as? String ?: "?"
+        }
         return when {
             gesture != null -> "✋ $gesture → $label"
             m["source"] == CarProtocol.SOURCE_VOICE -> "🎤 $label" // 워치 음성 명령 (#71)
