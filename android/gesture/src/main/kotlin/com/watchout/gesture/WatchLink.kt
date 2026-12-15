@@ -351,7 +351,8 @@ object GesturePresets {
         "멈춰" to CarCommand.STOP,
         "왼쪽으로" to CarCommand.TURN_LEFT,
         "오른쪽으로" to CarCommand.TURN_RIGHT,
-        "휴대폰 가져와" to CarCommand.GRAB_PHONE,
+        // 지금 차가 찾을 수 있는 물건은 리모컨이라 후보도 리모컨으로 (2026-12-15 사용자. 다른 물건은 버튼·음성으로)
+        "리모컨 가져와" to CarCommand.GRAB_REMOTE,
         "내 제스처 1" to CarCommand.FORWARD,
         "내 제스처 2" to CarCommand.BACKWARD,
         // 재롱잔치 (#252, 2026-12-15 사용자: 폰·워치 제스처 등록에서 재롱 1·2를 고를 수 있게)
