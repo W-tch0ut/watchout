@@ -11,6 +11,7 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
 
 명령 (arm/cmd, 명령마다 id → 답에 같은 id)
   {"cmd":"pose","name":"look"}      fold · look · carry · high → done pose_ok
+                                    (막혀 목표와 POSE_FAIL_DEG보다 멀면 failed not_reached, #263)
                                      (high: 카메라를 가장 높이 들고 정면을 봄. 높이 35cm를 넘으니 서 있을 때만)
   {"cmd":"look","pan_deg":-30}      look 자세에서 좌우로 돌기 (+ 왼쪽) → done pose_ok
   {"cmd":"pan","pan_deg":60}         지금 자세 그대로 받침만 돌리기 (+ 왼쪽, 물건 찾기 #136) → done pose_ok
@@ -29,6 +30,7 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
                                      back = 방금 집은 자리(잡기 단계), side = 차 옆 바닥(dir 필수)
                                      들고 있지 않으면 움직이지 않고 바로 placed (held: false)
   {"cmd":"stop"}                     언제든 가장 먼저 멈춤     → done stopped
+                                    (멈춤을 확인 못 하면 failed stop_unconfirmed, 다시 보내면 다시 멈춤)
 답 (arm/status): {"id":..., "state":"working"|"done"|"ready", "result":..., "msg":..., "ts":...}
   쉬는 동안 몇 초마다 ready를 보낸다 (차가 "팔 서비스가 살아 있다"를 안다).
 
@@ -135,6 +137,30 @@ class ArmActions(Protocol):
 
 class Stopped(Exception):
     """stop 명령으로 동작을 그만둠 (ArmActions가 던진다)."""
+
+
+# pose가 막히거나 시간이 넘어 끝났을 때 목표와 이만큼(도)보다 멀면 not_reached (#263).
+# 도착 판정(ArmSkills.ARRIVE_DEG 2°)보다 넓다: 무게 때문에 몇 도 처진 채 서는 것은 정상이라.
+# 2026-12-14 실물: 정상 이동은 2.5° 이하(12/10 접기 10번 포함), 손으로 막은 접기는 9.5°·10.6°.
+# 처음 10°는 9.5°를 통과시켜 5°로 (GPT와 상의). 짐을 든 자세의 처짐은 아직 안 잼 → 잠정값.
+POSE_FAIL_DEG = 5.0
+_TICKS_PER_DEG = 4096 / 360  # 서보 한 바퀴 4096칸 (#219)
+
+
+class PoseNotReached(Exception):
+    """pose가 목표 자세에 못 감 (막힘·시간 초과). ArmService가 failed(not_reached)로 답한다."""
+
+
+def pose_shortfall(goals: dict[int, int], positions: dict[int, int | None]) -> tuple[int, float]:
+    """목표와 지금 위치가 가장 많이 다른 관절과 그 차이(도). 위치를 못 읽은 관절은 무한대로 본다
+    (못 읽었는데 도착했다고 하지 않게)."""
+    worst_sid, worst = 0, 0.0
+    for sid, goal in goals.items():
+        pos = positions.get(sid)
+        diff = float("inf") if pos is None else abs(pos - goal) / _TICKS_PER_DEG
+        if diff > worst:
+            worst_sid, worst = sid, diff
+    return worst_sid, worst
 
 
 class BadCommand(ValueError):
@@ -363,6 +389,9 @@ class ArmService:
             result, msg, extra = job()
         except Stopped:
             result, msg, extra = "stopped", "멈췄어요", {}
+        except PoseNotReached as err:  # 막혀서 자세에 못 감: pose_ok로 답하지 않는다 (#263)
+            self._log(f"pose not reached: {err}")
+            result, msg, extra = "failed", "자세에 가지 못했어요", {"reason": "not_reached"}
         except Exception as err:  # 팔 오류가 나도 서비스는 살아 있어야 한다
             self._log(f"arm action failed: {err!r}")
             result, msg, extra = "failed", "팔 동작 중 오류가 났어요", {"reason": "error"}
@@ -413,7 +442,8 @@ class ArmService:
             )
 
     def _finish_stop(self) -> bool:
-        """팔을 멈추고 결과를 적는다. 시간 초과 뒤 멈춤을 확인 못 했으면 False."""
+        """팔을 멈추고 결과를 적는다. 멈춤을 확인 못 했으면 False.
+        사람이 보낸 stop도 시간 초과처럼 확인 못 하면 실패다 (#263)."""
         confirmed = None
         failed = True
         try:
@@ -423,7 +453,7 @@ class ArmService:
             self._log(f"arm stop failed: {err!r}")
         finally:
             with self._lock:
-                failed = failed or (self._timed_out and confirmed is False)
+                failed = failed or confirmed is False
                 self._stop_failed = failed
                 self._stop_finished.set()
         return not failed
@@ -431,9 +461,10 @@ class ArmService:
     def _stop(self, cmd_id: str | None) -> None:
         with self._lock:
             self._quit.set()
-            start_stop = self._stop_finished.is_set() and not (
-                self._stop_failed and self._worker is not None
-            )
+            # 앞 멈춤이 끝났으면 늘 다시 멈춘다. 확인 실패 상태에서 온 stop도 팔 보드에
+            # 멈춤을 다시 보내야 한다 (#263, 차는 stop_unconfirmed를 받으면 stop을 다시 보냄).
+            # 멈추는 중에 겹쳐 온 stop만 바로 stop_unconfirmed로 답한다
+            start_stop = self._stop_finished.is_set()
             if start_stop:
                 self._stop_finished.clear()
         if not start_stop:
@@ -495,6 +526,8 @@ class ArmService:
             cmd_id, on, exposure = self._camera_jobs.get()
             try:
                 self._camera_now(cmd_id, on, exposure)
+            except Exception as err:  # 답 보내기 오류 하나로 일꾼이 죽으면 뒤 요청이 영영 밀린다
+                self._log(f"camera job failed: {err!r}")
             finally:
                 with self._camera_idle:
                     self._camera_pending -= 1

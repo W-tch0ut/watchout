@@ -32,6 +32,19 @@ ABOVE = float(os.environ.get("MOBILE_ARM_ABOVE", "0.06"))
 # 2026-12-03 ㄴ자 주황 막대: 손가락이 기둥 왼쪽에 반쯤 걸려 아슬아슬 → 1.0 으로 5번 연속 성공
 GRIP_DY = float(os.environ.get("MOBILE_ARM_GRIP_DY", "0")) / 100
 ARRIVE_DEG = 2.0  # 목표와 이만큼 안이면 도착
+# 움직이는 동안 관절 값을 하나도 못 읽는 일이 이만큼 이어지면 RobotError (전원·선 문제).
+# 한두 번 못 읽는 것은 넘어간다. 전에는 max()가 빈 값 오류로 끝났다 (#263, 2026-12-14 실물:
+# 접는 팔을 붙잡자 모터가 과부하 보호로 응답을 멈춤)
+READ_LOST_S = 0.5
+READ_LOST_MSG = "관절 값을 하나도 못 읽었어요 (팔 12V 전원선·3핀 케이블 확인)"
+
+
+def known_error_deg(goals, pos):
+    """읽힌 관절 가운데 목표와 가장 먼 차이(도). 하나도 못 읽었으면 None."""
+    diffs = [abs(pos[s] - g) for s, g in goals.items() if pos.get(s) is not None]
+    return max(diffs) / TICKS_PER_DEG if diffs else None
+
+
 ALIGN_TRIES = 4  # 손목 카메라 위치 맞춤: 최대 몇 번 고치나
 ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉뚱한 것을 보고 있음 → 그만
 ALIGN_SETTLE = 0.3  # 움직인 뒤 이 초 기다렸다 보기 (흔들린 사진은 위치가 틀림)
@@ -169,6 +182,7 @@ class ArmSkills:
         send()
         goals = dict(self.bot._goals)  # 범위 안으로 잘린 실제 목표
         deadline, still_since, prev = time.time() + timeout, None, None
+        lost_since = None
         while True:
             self._check_quit()
             if self.is_unsafe():
@@ -178,10 +192,15 @@ class ArmSkills:
                 deadline, still_since, prev = time.time() + timeout, None, None
                 continue
             pos = self.bot.positions()
-            err = (
-                max(abs(pos[s] - g) for s, g in goals.items() if pos.get(s) is not None)
-                / TICKS_PER_DEG
-            )
+            err = known_error_deg(goals, pos)
+            if err is None:  # 하나도 못 읽음: 잠깐이면 다시 읽고, 이어지면 멈추고 알린다
+                lost_since = lost_since or time.time()
+                if time.time() - lost_since > READ_LOST_S:
+                    self.bot.stop()
+                    raise RobotError(READ_LOST_MSG)
+                time.sleep(0.05)
+                continue
+            lost_since = None
             if err <= ARRIVE_DEG:
                 break
             if prev and all(
