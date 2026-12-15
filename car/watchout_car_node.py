@@ -27,6 +27,10 @@ PC 데모 로봇카(demo/car.py) 자리를 실제 차가 맡는다. 폰과 주�
 - 물건 앞에 가기 (#169): approach + target "object" + x_cm·y_cm(차 중심 기준 물건 위치)를 받으면
   그 위치를 /odom으로 기억하며 다가가 팔이 잡을 자리에 선다 (car/object_memory.py,
   car/object_approach.py). 물건보다 10cm 넘게 가까운 것만 장애물로 본다.
+- 재롱잔치 (#252): show(name dance·dance2 = 재롱 1·2)를 받으면 car/show.py 순서표대로 제자리 돌기
+  (실룩·도리도리)와 팔 흔들기를 한다. 하는 동안 state "show"(소리 신호), 끝나면 idle.
+  멈춤만 받고, 멈춤·낙상 의심·연결 끊김이면 바로 끝낸다(팔이 들려 있었으면 팔에도 stop).
+  팔 답 id가 "show-"면 가져오기 잡는 중(#122)으로 보지 않는다.
 - 하우스(집): go_home이나 "일이 끝나고 조용하면"(car/auto_home.py) 집으로 간다.
   보낸 속도와 /imu 자이로로 위치를 기억하고 벽의 마커로 고친다 (car/home_return.py,
   car/home_marker.py, car/gyro_yaw.py). 마커 앞에서 180° 돌아 후면주차하므로
@@ -180,6 +184,7 @@ from car.owner_view import BeaconMark, draw_owner_view
 from car.person_detector import DEFAULT_MODEL_PATH, HailoPersonDetector
 from car.person_target import PersonTarget, make_targets
 from car.pose_detector import DEFAULT_POSE_MODEL_PATH, HailoPoseDetector
+from car.show import ARM_FRESH_S, ARM_ID_PREFIX, ShowRunner, ShowTick
 from car.stop_gate import StopGate
 from car.stop_policy import StopPolicy
 from cloud.video_service import VideoService
@@ -407,6 +412,10 @@ class WatchOutCarNode(Node):
         )
         self._depth_mm: np.ndarray | None = None
         self._depth_info: CameraIntrinsics | None = None
+        # 재롱잔치 (#252)
+        self._show = ShowRunner()
+        self._show_cmd: protocol.Command | None = None
+        self._arm_heard_at = -math.inf  # 팔 서비스 소식(ready 등)을 마지막으로 들은 때
 
         self._cmd_pub = self.create_publisher(Twist, CMD_VEL_TOPIC, 1)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -564,6 +573,7 @@ class WatchOutCarNode(Node):
         # 사람 찾기는 시간이 걸려(약 30ms) 잠금 밖에서 한다
         driving = self._person.state is ApproachState.DRIVING
         people = self._find_people(now) if driving else []
+        show_tick: ShowTick | None = None
         with self._lock:
             # 계산을 시작할 때의 멈춤 번호. 보내기 전에 멈춤이 끼어들면 이 속도는 버려진다 (#182)
             ticket = self._gate.ticket()
@@ -604,6 +614,11 @@ class WatchOutCarNode(Node):
                 # 이리 와: 팔 든 채 다가가기가 장애물(55cm까지)을 보고 정한 속도
                 fresh = now - self._owner_vel_at <= OWNER_VEL_MAX_AGE_S
                 out = self._owner_vel if fresh else (0.0, 0.0, 0.0)
+            elif self._show.active:
+                # 재롱잔치: 제자리 돌기만
+                # (앞뒤로 가지 않아 장애물 판단이 필요 없다, car/show.py)
+                show_tick = self._show.update(now)
+                out = show_tick.out
             else:
                 tick = self._driver.tick(reading, now, yaw_rate=self._yaw_rate)
                 out = (tick.linear_x, tick.linear_y, tick.angular_z)
@@ -636,6 +651,8 @@ class WatchOutCarNode(Node):
             self._at_owner_pub.publish(Bool(data=at_owner))
             self._at_owner_sent = at_owner
             log(self, f"at owner: {at_owner}")
+        if show_tick is not None:
+            self._on_show_tick(show_tick)
         if new_stage is not None:
             self._on_home_stage(new_stage)
         if object_step is not None:
@@ -684,6 +701,7 @@ class WatchOutCarNode(Node):
             or self._object.active
             or self._person.state is ApproachState.DRIVING
             or self._handoff.active
+            or self._show.active
             or self._fall_busy.locked()
             or self._owner_busy.locked()
         )
@@ -747,14 +765,18 @@ class WatchOutCarNode(Node):
             self._home.stop()
             self._object.stop()
             self._person.stop()
+            arm_up = self._show.stop()  # 재롱잔치도 그 자리에서 끝 (#252)
             self._active_cmd = None
             self._home_cmd = None
             self._object_cmd = None
             self._person_cmd = None
             self._owner_vel = None
+            self._show_cmd = None
             self._record_sent((0.0, 0.0, 0.0), time.monotonic())
         self._motion_done.set()
         self._gate.stop(FINAL_STOP_REPEAT)
+        if arm_up:
+            self._stop_arm()  # 재롱으로 팔이 움직이던 중이면 팔도 그 자리에서 멈춘다
 
     # ---------- MQTT ----------
 
@@ -827,8 +849,23 @@ class WatchOutCarNode(Node):
             arm = protocol.parse_arm_status(message.payload)
             if arm is not None:
                 with self._lock:
-                    self._handoff.on_arm_status(arm, time.monotonic())
+                    self._arm_heard_at = time.monotonic()  # 팔 서비스가 살아 있다 (재롱 팔 칸용)
+                    if arm.cmd_id is not None and arm.cmd_id.startswith(ARM_ID_PREFIX):
+                        # 재롱잔치 팔 동작의 답: 가져오기 잡는 중(#122)으로 보지 않는다
+                        if arm.state == "done":
+                            self._show.on_arm_done(arm.cmd_id)
+                    else:
+                        self._handoff.on_arm_status(arm, time.monotonic())
+                    # 재롱 중 멈췄으면 팔이 멈춘 뒤 접는다 (2026-12-11 사용자 결정)
+                    fold = self._show.on_arm_status(arm.state, arm.cmd_id, arm.result)
                 self._on_arm_reply(arm)
+                if fold is not None:
+                    log(self, "show stopped earlier → folding the arm")
+                    self.mqtt.publish(
+                        protocol.arm_cmd_topic(self.car_id),
+                        json.dumps(fold, ensure_ascii=False),
+                        qos=1,
+                    )
 
     def _on_guardian_drive(self, payload: str) -> None:
         """보호자 조이스틱 (#205, cloud.remote_drive): MQTT로 온 명령과 똑같이 처리한다."""
@@ -868,6 +905,14 @@ class WatchOutCarNode(Node):
             log(self, f"{cmd.cmd} ({cmd.source}) refused: emergency stop")
             self._status("idle", "강제 정지 뒤라 받지 않아요 (앱에서 다시 시켜 주세요)", cmd_id)
             return
+        with self._lock:
+            showing = self._show.active
+        if showing:
+            # 재롱잔치 중에는 멈춤만 받는다. 조이스틱은 1초에 7번 오니 답하지 않는다
+            if cmd.cmd != protocol.DRIVE_CMD:
+                log(self, f"{cmd.cmd} ({cmd.source or 'app'}) refused: show")
+                self._status(protocol.SHOW_STATE, protocol.SHOW_BUSY_MSG, cmd_id)
+            return
         if self._track_busy.locked() or self._arm_up_hold:
             if cmd.source == GUARDIAN_SOURCE and cmd.cmd == protocol.DRIVE_CMD:
                 # 보호자가 조종하면 따라 보기는 끝 (2026-12-15 팀 합의). 팔은 든 채, 느리게만
@@ -902,6 +947,9 @@ class WatchOutCarNode(Node):
             self._auto_home.on_user_command(time.monotonic())
         if cmd.cmd == "go_home":
             self._start_home(cmd)
+            return
+        if cmd.cmd == protocol.SHOW_CMD:
+            self._start_show(cmd)
             return
         if cmd.cmd == "approach" and cmd.args.get("target") == OBJECT_TARGET:
             self._start_object(cmd)
@@ -985,8 +1033,65 @@ class WatchOutCarNode(Node):
             self._object_cmd = None
             self._person.stop()
             self._person_cmd = None
+            self._show.stop()
+            self._show_cmd = None
             self._driver.start(motion, time.monotonic())
             self._active_cmd = cmd
+
+    # ---------- 재롱잔치 (#252) ----------
+
+    def _start_show(self, cmd: protocol.Command) -> None:
+        """재롱을 시작한다. 하던 움직임·집 가기·물건 가기는 그만둔다."""
+        cmd_id = _cmd_id(cmd)
+        name = protocol.show_name(cmd.args)
+        now = time.monotonic()
+        with self._lock:
+            arm_ready = now - self._arm_heard_at <= ARM_FRESH_S
+            label = None if name is None else self._show.start(name, arm_ready=arm_ready)
+            if label is not None:
+                self._driver.stop()
+                self._home.stop()
+                self._home_cmd = None
+                self._object.stop()
+                self._object_cmd = None
+                self._person.stop()
+                self._person_cmd = None
+                self._active_cmd = None
+                self._show_cmd = cmd
+        if label is None:
+            self._status("idle", "모르는 재롱이에요", cmd_id)
+            return
+        arm = "with arm" if arm_ready else "wheels only"
+        log(self, f"show ({cmd.source or 'app'}) → {self._show.name} ({arm})")
+        # 이 상태가 첫 소리 신호다 (순서표 첫 칸에는 소리 신호가 없다)
+        self._status(protocol.SHOW_STATE, f"🎉 {label}", cmd_id)
+
+    def _end_show(self, why: str) -> None:
+        """재롱잔치만 그 자리에서 끝낸다 (팔이 들려 있었으면 팔도 멈춤). 바퀴는 다음 일이 정한다."""
+        with self._lock:
+            was_on = self._show.active
+            arm_up = self._show.stop()
+            self._show.cancel_fold()  # 낙상 확인이 팔을 다룬다 (high_wide로 들어 둘러봄)
+            self._show_cmd = None
+        if arm_up:
+            self._stop_arm()
+        if was_on:
+            log(self, f"show stopped: {why}")
+
+    def _on_show_tick(self, tick: ShowTick) -> None:
+        """타이머 밖(lock 밖)에서: 팔 명령·소리 신호·끝 알림을 보낸다."""
+        if tick.arm_cmd is not None:
+            payload = json.dumps(tick.arm_cmd, ensure_ascii=False)
+            self.mqtt.publish(protocol.arm_cmd_topic(self.car_id), payload, qos=1)
+        if tick.arm_lost:
+            self.get_logger().warn("show: arm did not answer → wheels only")
+        if tick.cue is not None:
+            self._status(protocol.SHOW_STATE, f"🎉 {tick.cue}")
+        if tick.finished:
+            with self._lock:
+                cmd, self._show_cmd = self._show_cmd, None
+            log(self, "show finished")
+            self._status("idle", protocol.SHOW_DONE_MSG, _cmd_id(cmd))
 
     # ---------- 물건 앞에 가기 (#169) ----------
 
@@ -1529,7 +1634,10 @@ class WatchOutCarNode(Node):
         - 바퀴에 0을 한 번 더 여러 번 보낸다
         - 사람이 새 명령을 줄 때까지 팔의 이동 부탁·보호자 조종·자동 집 복귀를 받지 않는다
         낙상 확인 중이면 다가가기는 멈추고, 그 자리에서 보기만 한다 (새 낙상 신호는 받는다: 응급).
+        재롱으로 들린 팔도 접지 않고 그 자리에 둔다.
         """
+        with self._lock:
+            self._show.cancel_fold()
         self._stop_arm()
         self._gate.stop(FINAL_STOP_REPEAT)
         with self._lock:
@@ -1550,7 +1658,12 @@ class WatchOutCarNode(Node):
         with self._lock:
             self._link.on_wifi(wifi)
             event = self._link.check(now)
-            busy = self._driver.active is not None or self._home.active or self._object.active
+            busy = (
+                self._driver.active is not None
+                or self._home.active
+                or self._object.active
+                or self._show.active
+            )
         if event is None:
             return
         if event == "back":
@@ -1578,6 +1691,7 @@ class WatchOutCarNode(Node):
             self.get_logger().warn("fall check already running, skipped")
             return
         log(self, f"fall suspected ({event.impact_g:.1f}g, {event.source})")
+        self._end_show("fall suspected")  # 재롱잔치보다 낙상 확인이 먼저
         if self.args.vision == POSE_VISION:
             self._handle_pose_fall(event)
             return

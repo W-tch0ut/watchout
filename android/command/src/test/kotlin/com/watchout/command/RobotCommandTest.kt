@@ -11,7 +11,6 @@ class RobotCommandTest {
     fun `명령별 JSON 형식`() {
         assertEquals("""{"cmd":"stop"}""", RobotCommand.Stop.toJson())
         assertEquals("""{"cmd":"approach","target":"user"}""", RobotCommand.Approach.toJson())
-        assertEquals("""{"cmd":"follow","target":"user"}""", RobotCommand.Follow.toJson())
         assertEquals("""{"cmd":"grab","target":"remote"}""", RobotCommand.Grab(GrabTarget.REMOTE).toJson())
         assertEquals("""{"cmd":"turn","angle_deg":-90}""", RobotCommand.Turn(-90).toJson())
         assertEquals("""{"cmd":"move","dist_cm":30}""", RobotCommand.Move(30).toJson())
@@ -55,5 +54,17 @@ class RobotCommandTest {
         sender.send(RobotCommand.Stop)
 
         assertEquals(listOf("""{"cmd":"stop"}"""), sent)
+    }
+
+    @Test
+    fun `재롱잔치 형식과 서버 값 검사 (#252)`() {
+        assertEquals("""{"cmd":"show","name":"dance"}""", RobotCommand.Show(ShowKind.DANCE).toJson())
+        assertEquals("""{"cmd":"show","name":"dance2"}""", RobotCommand.Show(ShowKind.DANCE2).toJson())
+        assertEquals("재롱 1", RobotCommand.Show(ShowKind.DANCE).label)
+        assertEquals("재롱 2", RobotCommand.Show(ShowKind.DANCE2).label)
+        assertEquals(RobotCommand.Show(ShowKind.DANCE2), RobotCommand.fromWire(mapOf("cmd" to "show", "name" to "dance2")))
+        assertEquals(RobotCommand.Show(ShowKind.DANCE), RobotCommand.fromWire(mapOf("cmd" to "show"))) // 이름 없으면 춤
+        assertEquals(null, RobotCommand.fromWire(mapOf("cmd" to "show", "name" to "moonwalk")))
+        assertEquals(listOf("dance", "dance2"), ShowKind.entries.map { it.id }) // demo/protocol.py SHOW_NAMES와 같다
     }
 }

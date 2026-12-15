@@ -122,7 +122,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + WATCH_QUICK: List<CarButton>
         + of(cmd: CarCommand): CarButton
     }
-    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.\n폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)
+    note bottom of CarButtons : 폰·워치가 함께 쓰는 버튼 판.\n모든 CarCommand에 버튼이 하나씩 (CarButtonsTest).\n멈춰는 묶음 밖에 늘 따로.\n폰은 움직이기(MOVE) 대신 🕹 조이스틱이라 PHONE_GROUPS (#205)\n재롱잔치 묶음(🎉 재롱 1·🎊 재롱 2, #252). 워치 WATCH_QUICK에도 🎉 재롱 1
 }
 
 package "com.watchout.mobile (폰)" {
@@ -493,7 +493,7 @@ package "com.watchout.mobile (폰)" {
         + unlocked: Boolean
     }
     class DrivePad <<Composable>> {
-        + DrivePad(drive: DriveUiState, connected: Boolean, onStart: () -> Unit): Unit
+        + DrivePad(connected: Boolean, onStart: () -> Unit): Unit
     }
     class DriveOverlay <<Composable>> {
         + DriveOverlay(drive: DriveUiState, onEnd: () -> Unit, onInput: (DriveInput) -> Unit, modifier: Modifier): Unit
@@ -619,7 +619,7 @@ PhoneBeacon *-- BeaconBlinker
 PhoneBeacon --> PhoneBeaconFrame
 PhoneBeaconOverlay --> PhoneBeacon : active·frame
 PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop (테스트는 안 보냄)
-CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드, #153)
+CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드 🛠 개발용 창, #153·#254)
 note bottom of PhoneBeacon
 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
 깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker

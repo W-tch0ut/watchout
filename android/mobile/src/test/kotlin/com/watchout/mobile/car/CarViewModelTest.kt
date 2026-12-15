@@ -52,10 +52,18 @@ private class FakeSession : CarSession {
     /** 🔊/🔇 설정 (차 id → 켜짐)과 보낸 값들 */
     val speakers = mutableMapOf<String, Boolean>()
     val speakerSent = mutableListOf<Boolean>()
+    /** 소리 크기 (차 id → %)와 보낸 크기들 (#254) */
+    val volumes = mutableMapOf<String, Int>()
+    val volumeSent = mutableListOf<Int>()
     override fun speakerOn(car: CarInfo): Boolean = speakers[car.id] ?: true
-    override fun setSpeaker(on: Boolean): Boolean {
+    override fun speakerVolume(car: CarInfo): Int = volumes[car.id] ?: CarProtocol.SPEAKER_VOLUME_DEFAULT
+    override fun setSpeaker(on: Boolean, volume: Int): Boolean {
         speakerSent += on
-        link.value.car?.let { speakers[it.id] = on }
+        volumeSent += volume
+        link.value.car?.let {
+            speakers[it.id] = on
+            volumes[it.id] = volume
+        }
         return true
     }
 
@@ -202,6 +210,19 @@ class CarViewModelTest {
 
         assertTrue(session.commands.isEmpty())
         assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `같은 안내가 다시 와도 번호가 바뀌고 못 보냄만 화면에 띄울 것으로 본다 (#254)`() {
+        vm.callCar()
+        val first = vm.state.value.commandSeq
+        vm.callCar()
+        assertEquals(first + 1, vm.state.value.commandSeq) // 같은 "연결 안 됨"도 또 띄운다
+        assertTrue(CarViewModel.isProblem(CarViewModel.NOT_CONNECTED))
+        assertTrue(CarViewModel.isProblem(CarViewModel.SEND_FAILED))
+        assertTrue(CarViewModel.isProblem(CarViewModel.ESTOP_FAILED))
+        assertFalse(CarViewModel.isProblem("✋ 멈추라고 했어요"))
+        assertFalse(CarViewModel.isProblem(null))
     }
 
     @Test
@@ -455,6 +476,41 @@ class CarViewModelTest {
 
         assertTrue(vm.state.value.speakerOn)
         assertEquals(listOf(false, true), session.speakerSent)
+    }
+
+    @Test
+    fun `소리 크기를 고르면 그 크기로 켜서 보내고 켜기·끄기는 크기를 그대로 둔다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        assertEquals(CarProtocol.SPEAKER_VOLUME_DEFAULT, vm.state.value.speakerVolume)
+
+        vm.setSpeakerOn(false)
+        vm.setSpeakerVolume(50) // 꺼 둔 채 크기를 고르면 켠다
+        assertTrue(vm.state.value.speakerOn)
+        assertEquals(50, vm.state.value.speakerVolume)
+        vm.toggleSpeaker() // 끄기: 크기는 50 그대로 보낸다
+
+        assertEquals(listOf(false, true, false), session.speakerSent)
+        assertEquals(listOf(50, 50, 50), session.volumeSent)
+    }
+
+    @Test
+    fun `소리 크기는 5퍼센트 단위로 5에서 100까지 맞춘다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+        vm.setSpeakerVolume(63)
+        assertEquals(65, vm.state.value.speakerVolume)
+        vm.setSpeakerVolume(140)
+        assertEquals(100, vm.state.value.speakerVolume)
+        vm.setSpeakerVolume(-10)
+        assertEquals(5, vm.state.value.speakerVolume)
+        assertEquals(listOf(65, 100, 5), session.volumeSent)
+    }
+
+    @Test
+    fun `연결하면 저장해 둔 소리 크기를 보여 준다`() {
+        session.volumes[car.id] = 25
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "연결됨")
+
+        assertEquals(25, vm.state.value.speakerVolume)
     }
 
     @Test

@@ -50,8 +50,13 @@ def dispatch(announcer: Announcer, event: Event | None) -> None:
         return
     kind, value = event
     if kind == "speaker":
-        announcer.muted = not value  # 앱 🔊/🔇
-        print(f"[소리 안내] 앱에서 소리 {'켬' if value else '끔'}")
+        # 앱 🔊/🔇 + 소리 크기(%). 크기가 없으면(옛 폰 앱) 지금 크기 그대로
+        on, volume = value if isinstance(value, tuple) else (value, None)
+        announcer.muted = not on
+        if volume is not None:
+            announcer.set_volume_percent(int(volume))
+        size = "" if volume is None else f", 크기 {volume}%"
+        print(f"[소리 안내] 앱에서 소리 {'켬' if on else '끔'}{size}")
         return
     if kind == "state":
         announcer.on_state(str(value))

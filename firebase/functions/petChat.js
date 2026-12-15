@@ -13,7 +13,9 @@ const MAX_HISTORY = 6; // 앞 대화는 이만큼만 보낸다 (비용·개인�
 const MAX_REPLY = 80;
 const MAX_HISTORY_PET = 120; // 앞 대화의 펫 한 줄 (답장 80자 + 앱이 붙이는 안내)
 
-const COMMANDS = ["none", "stop", "approach", "follow", "turn", "move", "grab"];
+// 따라와(follow)는 앱에서 뺐다(2026-12-15 사용자 결정): 차에서 이리 와와 똑같이 움직여서 approach로 보낸다
+// dance·dance2(재롱 1·2)는 AI에게만 쓰는 이름이고, 앱에는 재롱잔치 명령 {"cmd":"show","name":...}으로 보낸다 (#252)
+const COMMANDS = ["none", "stop", "approach", "turn", "move", "grab", "dance", "dance2"];
 const GRAB_TARGETS = ["phone", "medicine", "remote", "glasses", "cup"];
 const MAX_ANGLE = 180;
 const MAX_DIST_CM = 100;
@@ -25,12 +27,13 @@ const SYSTEM_PROMPT = `너는 환자 곁을 지키는 반려 로봇카 "멍멍�
 
 명령 (cmd) — 하나만 고른다:
 - "stop": 멈춰, 그만, 가만히 있어. 위험하거나 그만하라는 말이면 항상 stop.
-- "approach": 이리 와, 나한테 와, 도와줘, 넘어졌어 등 사용자에게 다가와야 할 때. target은 null.
-- "follow": 따라와.
+- "approach": 이리 와, 나한테 와, 따라와, 도와줘, 넘어졌어 등 사용자에게 다가와야 할 때. target은 null.
 - "turn": 돌기. angle_deg: 왼쪽은 양수(90), 오른쪽은 음수(-90), 뒤돌기는 180.
 - "move": 앞뒤 이동. dist_cm: 앞은 양수, 뒤는 음수. 말이 없으면 30.
 - "grab": 물건 가져오기. target은 phone(휴대폰), medicine(약), remote(리모컨), glasses(안경), cup(컵) 중 하나.
   목록에 없는 물건이면 cmd는 "none"으로 하고 그 물건은 아직 못 가져온다고 답한다.
+- "dance": 재롱 부려 봐, 춤춰 봐, 심심해 놀아 줘, 재롱 1 등 재롱잔치(춤)를 보고 싶을 때.
+- "dance2": 재롱 2, 두 번째 춤, 다른 춤, 묘기·개인기·재주를 보여 달라고 할 때.
 - "none": 명령이 아닌 말(인사, 잡담, 질문).
 안 쓰는 값(target, angle_deg, dist_cm)은 null.
 
@@ -135,8 +138,8 @@ function parseReply(outputText) {
       out.command = { cmd: "stop" };
       break;
     case "approach":
-    case "follow":
-      out.command = { cmd: o.cmd, target: "user" };
+    case "follow": // 예전 값이 와도 이리 와로
+      out.command = { cmd: "approach", target: "user" };
       break;
     case "turn":
       if (Number.isFinite(o.angle_deg) && o.angle_deg !== 0) out.command = { cmd: "turn", angle_deg: clamp(o.angle_deg, MAX_ANGLE) };
@@ -148,6 +151,10 @@ function parseReply(outputText) {
     }
     case "grab":
       if (GRAB_TARGETS.includes(o.target)) out.command = { cmd: "grab", target: o.target };
+      break;
+    case "dance":
+    case "dance2":
+      out.command = { cmd: "show", name: o.cmd };
       break;
     default:
       break;

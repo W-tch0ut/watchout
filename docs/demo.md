@@ -72,7 +72,7 @@
 | UDP 방송 47474 | 차 → 모두 | `{"type":"watchout_car","id":"demo-car","name":"…","host":"192.168.0.34","port":1883}` |
 
 명령은 **워치 음성 명령(#71 `RobotCommand`)·CLAUDE.md 예시와 같은 형식**이다. 제스처든 음성이든 로봇카는 같은 메시지를 받는다.
-`{"cmd":"stop"}`, `{"cmd":"approach","target":"user"}`, `{"cmd":"follow","target":"user"}`, `{"cmd":"grab","target":"phone"}`,
+`{"cmd":"stop"}`, `{"cmd":"approach","target":"user"}`, `{"cmd":"grab","target":"phone"}`,
 `{"cmd":"turn","angle_deg":90}`(왼쪽 +, 오른쪽 -), `{"cmd":"move","dist_cm":30}`(앞 +, 뒤 -), `{"cmd":"go_home"}`(제안, #71에는 없음).
 제스처로 보낼 때는 뒤에 `source`·`gesture`·`ts`를, 음성으로 보낼 때는 `"source":"voice"`·`ts`를 덧붙인다. 로봇카는 모르는 필드를 무시한다.
 명령은 QoS 1(최소 한 번 전달)로 보낸다. 워치가 만든 명령·낙상 메시지는 폰이 **그대로** 로봇카에 전달한다.
@@ -122,7 +122,7 @@ demo\.venv\Scripts\python -m demo.car
 
 ```powershell
 cd android
-.\gradlew :mobile:installDebug   # 폰 (USB 또는 무선 디버깅으로 연결)
+.\gradlew :mobile:installDevDebug   # 폰 개발자용(시연용 낙상 테스트 버튼, USB 또는 무선 디버깅). 사용자용은 :mobile:installUserDebug
 .\gradlew :wear:installAppDebug  # 워치 (실제 앱)
 ```
 

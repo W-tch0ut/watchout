@@ -22,6 +22,7 @@ import config  # noqa: E402
 from arm_ik import TICKS_PER_DEG, check_reach  # noqa: E402
 from arm_port import arm_port  # noqa: E402
 from arm_service import (  # noqa: E402
+    DANCE_MAX_SPEED,
     HEARTBEAT_S,
     POSE_FAIL_DEG,
     ArmService,
@@ -184,6 +185,10 @@ class WristStream:
         self.log("wrist camera off")
 
 
+# 재롱 팔 춤(#252) 관절 번호 → arm_service.DANCE_MAX_SPEED 이름 (받침·팔꿈치·손목 끄덕·손목 비틀기)
+DANCE_JOINTS = {1: "pan", 3: "elbow", 4: "tilt", 5: "twist"}
+
+
 class RealActions:
     """ArmService가 부르는 실제 팔 동작. 성완님 ArmSkills를 그대로 쓴다."""
 
@@ -338,6 +343,52 @@ class RealActions:
             if goal != round(now + deg * TICKS_PER_DEG):
                 self.log(f"  ⚠ 손목 비틀기 한계 ±{TWIST_LIMIT_DEG:g}° → 여기까지만")
             self.skills._move({5: goal}, f"손목 비틀기 {deg:+.0f}°")
+
+        self._act(go)
+
+    def dance(self, frames, frame_s):
+        """재롱잔치 팔 춤 (#252). frame_s마다 다음 목표를 미리 보내 팔이 서지 않고 흐른다.
+
+        다른 동작은 목표에 닿을 때까지 기다리지만, 여기서는 닿기 전에 다음 목표를 보낸다. 관절마다
+        속도는 "다음 칸까지 갈 거리 / frame_s"로 맞춰 한 칸 시간에 거의 닿게 한다(DANCE_MAX_SPEED까지).
+        high 자세에서만 한다(접힌 팔로 받침·팔꿈치를 흔들면 차 몸체에 닿을 수 있음).
+        받침은 절대 각도(정면 0), 팔꿈치·손목은 춤을 시작한 자세에서 더한 값. 끝 칸은 처음 자세다."""
+
+        def go():
+            if not self._is_raised():
+                raise RobotError("팔 춤은 high 자세에서만 해요")
+            start = {sid: self._present(sid) for sid in (1, 3, 4, 5)}
+            caps = {sid: DANCE_MAX_SPEED[key] for sid, key in DANCE_JOINTS.items()}
+            prev = dict(start)
+            next_at = time.monotonic()
+            for f in frames:
+                self.skills._check_quit()  # stop이 오면 그 자리에 멈추고 Stopped
+                goals = {
+                    1: deg_to_pos(-f.pan),  # 관절 +가 오른쪽이라 뒤집음 (_pan_base와 같음)
+                    3: round(start[3] + f.elbow * TICKS_PER_DEG),
+                    4: round(start[4] + WRIST_UP_SIGN * f.tilt * TICKS_PER_DEG),
+                    5: round(start[5] + f.twist * TICKS_PER_DEG),
+                }
+                goals = {sid: self.bot._clamp(sid, pos) for sid, pos in goals.items()}
+                for sid, pos in goals.items():
+                    need = abs(pos - prev[sid]) / frame_s * 1.2
+                    self.bot._set_speed(sid, int(min(caps[sid], max(MIN_JOINT_SPEED, need))))
+                self.bot._goals = goals
+                self.bot.driver.set_all_positions(goals)
+                prev = goals
+                next_at += frame_s
+                time.sleep(max(0.0, next_at - time.monotonic()))
+            deadline = time.monotonic() + 1.5  # 끝 칸(처음 자세)에 닿기를 잠깐 기다림
+            while time.monotonic() < deadline:
+                self.skills._check_quit()
+                pos = self.bot.positions()
+                if all(
+                    pos.get(sid) is not None and abs(pos[sid] - g) / TICKS_PER_DEG <= ARRIVE_DEG
+                    for sid, g in prev.items()
+                ):
+                    break
+                time.sleep(0.05)
+            self.log(f"  → 팔 춤 ({len(frames)}칸)")
 
         self._act(go)
 

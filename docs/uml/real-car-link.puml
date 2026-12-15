@@ -166,6 +166,9 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _object_goal: RememberedObject | None
         - _gate: StopGate
         - _recorder: DispatchRecorder | None
+        - _show: ShowRunner
+        - _show_cmd: Command | None
+        - _arm_heard_at: float
         + start_mqtt(): None
         + stop_now(): None
         - _drive: DriveGuard
@@ -178,6 +181,8 @@ package "차에서만 실행 (ROS2·MQTT)" {
         - _on_home_finished(reason: str): None
         - _start_object(cmd: Command): None
         - _on_object_finished(reason: str): None
+        - _start_show(cmd: Command): None
+        - _on_show_tick(tick: ShowTick): None
         - _on_odom(msg: Odometry): None
         - _look_for_home(msg: Image, now: float): None
         - _on_imu(msg: Imu): None
@@ -205,6 +210,7 @@ package "차에서만 실행 (ROS2·MQTT)" {
     class RememberedObject
     class DispatchRecorder
     class "fall_runner" as fall_runner_mod <<module>>
+    class ShowRunner
 }
 note bottom of fall_runner_mod : --vision pose (#46): 손목 카메라 + 자세 모델로 찾고 확인\n자세한 구조는 fall-runner.puml
 
@@ -237,6 +243,7 @@ WatchOutCarNode *-- AutoHome
 WatchOutCarNode *-- MarkerDetector
 WatchOutCarNode *-- ObjectApproach
 WatchOutCarNode *-- RememberedObject
+WatchOutCarNode *-- ShowRunner : 재롱잔치 (#252,\ncar-show.puml)
 
 note bottom of WatchOutCarNode
   MQTT: watchout/cars/{id}/cmd·fall·arm/status 받기, status·fall/result 보내기

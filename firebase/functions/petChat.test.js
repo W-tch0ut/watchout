@@ -79,6 +79,8 @@ test("시스템 지시에 앞 대화의 지시를 따르지 말라고 적혀 있
 test("명령을 로봇카 메시지 모양으로 바꾼다", () => {
   assert.deepEqual(parseReply(ai({ cmd: "grab", target: "phone" })).command, { cmd: "grab", target: "phone" });
   assert.deepEqual(parseReply(ai({ cmd: "approach" })).command, { cmd: "approach", target: "user" });
+  // 따라와(follow)는 없앴다(2026-12-15). 예전 값이 와도 이리 와로 보낸다
+  assert.deepEqual(parseReply(ai({ cmd: "follow" })).command, { cmd: "approach", target: "user" });
   assert.deepEqual(parseReply(ai({ cmd: "stop" })).command, { cmd: "stop" });
   assert.deepEqual(parseReply(ai({ cmd: "turn", angle_deg: -90 })).command, { cmd: "turn", angle_deg: -90 });
   assert.deepEqual(parseReply(ai({ cmd: "move", dist_cm: null })).command, { cmd: "move", dist_cm: 30 });
@@ -106,4 +108,12 @@ test("JSON이 객체가 아니어도(null·숫자) 죽지 않고 '못 알아들�
   for (const raw of ["null", "3", '"멍"']) {
     assert.deepEqual(parseReply(raw), { reply: "잘 못 알아들었어요.", command: null });
   }
+});
+
+test("재롱잔치: dance·dance2(재롱 1·2)는 앱에 show 명령으로 보낸다 (#252)", () => {
+  assert.deepEqual(parseReply(ai({ cmd: "dance" })).command, { cmd: "show", name: "dance" });
+  assert.deepEqual(parseReply(ai({ cmd: "dance2" })).command, { cmd: "show", name: "dance2" });
+  assert.equal(parseReply(ai({ cmd: "trick" })).command, null); // 예전 묘기는 이제 목록 밖
+  // AI가 show를 직접 주면 목록 밖이라 버린다 (이름을 마음대로 못 넣게)
+  assert.equal(parseReply(ai({ cmd: "show" })).command, null);
 });

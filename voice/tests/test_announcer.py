@@ -6,6 +6,10 @@ from voice.announcer import COMMAND_PHRASES, STATE_PHRASES, Announcer, all_phras
 class FakeSpeaker:
     def __init__(self):
         self.said = []
+        self.music_calls = []
+
+    def music(self, on):
+        self.music_calls.append(on)
 
     def say(self, phrase):
         self.said.append(phrase.text)
@@ -31,7 +35,7 @@ def test_state_phrases():
 
 
 def test_only_states_the_car_sends_are_announced():
-    # 차 노드가 보내는 상태: idle(소리 없음)·moving·arrived·stopped·checking (#220)
+    # 차 노드가 보내는 상태: idle(소리 없음)·moving·arrived·stopped·checking (#220), show (#252)
     assert set(STATE_PHRASES) == {"moving", "arrived", "stopped", "checking"}
 
 
@@ -236,3 +240,56 @@ def test_phrase_ids_are_unique():
 def test_no_real_119_announcement():
     # 119는 실제로 연락하지 않는다
     assert all("119" not in p.text for p in all_phrases())
+
+
+def test_show_makes_no_effect_sound_only_music():
+    # 재롱잔치 (#252): 효과음은 빼고 음악만 (2026-12-11 사용자 결정)
+    announcer, speaker, clock = make()
+    for t in (0.0, 1.0, 2.0):
+        clock.now = t
+        assert announcer.on_state("show") is None
+    assert speaker.said == []
+    assert speaker.music_calls == [True]
+
+
+def test_show_command_itself_is_silent_and_car_status_makes_the_sound():
+    # 명령만으로는 소리를 내지 않는다: 차가 실제로 시작해 show를 보내야 난다 (거절되면 조용)
+    announcer, speaker, _ = make()
+    assert announcer.on_command({"cmd": "show", "name": "dance"}) is None
+    assert speaker.said == []
+
+
+def test_show_is_silent_when_muted():
+    announcer, speaker, _ = make()
+    announcer.muted = True
+    assert announcer.on_state("show") is None
+    assert speaker.said == []
+
+
+def test_show_music_starts_once_and_stops_when_show_ends():
+    # 재롱 음악 (#252): 첫 show에 한 번 켜고, 신호마다 다시 켜지 않고, 끝(idle)에 끈다
+    announcer, speaker, clock = make()
+    for t in (0.0, 1.0, 2.0):
+        clock.now = t
+        announcer.on_state("show")
+    assert speaker.music_calls == [True]
+    announcer.on_state("idle")
+    assert speaker.music_calls == [True, False]
+    announcer.on_state("moving")  # 이미 꺼져 있으면 또 끄지 않는다
+    assert speaker.music_calls == [True, False]
+
+
+def test_stop_command_stops_the_music_right_away():
+    announcer, speaker, _ = make()
+    announcer.on_state("show")
+    announcer.on_command({"cmd": "stop"})
+    assert speaker.music_calls == [True, False]
+
+
+def test_mute_stops_music_and_no_music_while_muted():
+    announcer, speaker, _ = make()
+    announcer.on_state("show")
+    announcer.muted = True
+    assert speaker.music_calls == [True, False]
+    announcer.on_state("show")
+    assert speaker.music_calls == [True, False]

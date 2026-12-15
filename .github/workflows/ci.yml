@@ -150,6 +150,6 @@ jobs:
           chmod +x gradlew
           ./gradlew --console=plain :gesture:test :command:test :gesture:lint :command:lint \
             :wear:assembleDebug :wear:lintAppDebug :wear:lintToolsDebug \
-            :mobile:testDebugUnitTest :mobile:assembleDebug :mobile:lintDebug
+            :mobile:testUserDebugUnitTest :mobile:testDevDebugUnitTest :mobile:assembleDebug :mobile:lintUserDebug :mobile:lintDevDebug
 
   # TODO(#30): ktlint 추가

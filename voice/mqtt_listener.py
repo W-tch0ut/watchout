@@ -26,6 +26,9 @@ from voice.run import Event, dispatch, parse_device
 # 차 노드가 조이스틱으로 움직이기 시작할 때 보내는 status msg (car/motion.py DRIVE_LABEL과 같아야
 # 함. 소리 안내는 도커 밖에서 돌아 car 모듈을 읽지 않는다. 테스트가 같은지 확인한다)
 JOYSTICK_STATUS_MSG = "🎮 조종 중"
+# 재롱잔치 중 다른 명령을 거절한 답 (#252). state는 show지만 재롱 신호가 아니라 소리를 내지 않는다.
+# 차 본체의 옛 demo/protocol.py에 없을 수 있어 글자로도 둔다 (테스트가 같은지 확인한다)
+SHOW_BUSY_STATUS_MSG = "재롱잔치 중이에요. 멈춰를 누르면 끝나요"
 
 
 def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
@@ -44,10 +47,13 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
             # 알리면 조이스틱 drive를 받은 것으로 본다 (조이스틱은 소리 없음, 2026-12-10).
             # 글자로 쓴다: 차 본체의 옛 demo/protocol.py에는 DRIVE_CMD가 없다
             return ("command", {"cmd": "drive"})
+        if message.get("msg") == SHOW_BUSY_STATUS_MSG:
+            return None  # 재롱잔치 중 거절 답: 소리 없음
         return ("state", message["state"])
     if topic == protocol.speaker_topic(car_id):
+        # 켜기·끄기 + 소리 크기(%, 없으면 None = 그대로). 옛 폰 앱은 크기를 보내지 않는다
         on = protocol.parse_speaker(payload)
-        return None if on is None else ("speaker", on)
+        return None if on is None else ("speaker", (on, protocol.parse_speaker_volume(payload)))
     return None
 
 

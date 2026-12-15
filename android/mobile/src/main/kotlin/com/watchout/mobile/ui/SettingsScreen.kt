@@ -98,12 +98,12 @@ fun SettingsScreen(
         ChatHistoryRows(pet.name)
         HorizontalDivider()
 
-        // 개발자 모드 (#139): 켜져 있을 때만 보인다. 켜기는 맨 위 "Watch-out"을 7번 누르기
+        // 개발자 모드 (#139·#254): 개발자용 빌드에서 켜져 있을 때만 보인다. 누르면 일반 모드, 돌아오기는 맨 위 "Watch-out" 7번 누르기
         val dev by DevMode.on.collectAsStateWithLifecycle()
         if (dev) {
             SettingsRow(
                 title = "🛠 개발자 모드",
-                status = "켜짐 · 개발용 버튼(낙상 테스트 등)이 보여요. 눌러서 끄기",
+                status = "켜짐 · 개발용 버튼(낙상 테스트 등)이 보여요. 눌러서 일반 모드로",
                 onClick = { DevMode.set(context, false) },
             )
             HorizontalDivider()
