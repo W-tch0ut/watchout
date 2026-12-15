@@ -62,6 +62,23 @@ SET_LOW_COLUMN = 0x00
 SET_HIGH_COLUMN = 0x10
 
 
+# 화면 방향·줄 설정 (luma ssd1306 켤 때와 같은 값). 그림을 보낼 때마다 다시 보낸다.
+# bitbang 신호가 한 번 튀어 칩 설정이 바뀌면 위아래가 뒤집히고 절반쯤 밀려 보였다(2026-12-15 실물).
+# 다시 보내면 다음 그림부터 저절로 바로잡힌다.
+SETUP_COMMANDS = (
+    0xA8, 0x3F,  # 줄 수 64
+    0xD3, 0x00,  # 세로 밀기 0
+    0x40,  # 시작 줄 0
+    0xA1,  # 좌우 방향
+    0xC8,  # 위아래 방향
+    0xDA, 0x12,  # 줄 배선 방식 (128×64)
+    0xA4,  # 화면 메모리대로 켜기
+    0xA6,  # 흑백 그대로 (뒤집지 않음)
+    0xAF,  # 화면 켜기
+)  # fmt: skip
+REDRAW_EVERY_S = 5.0  # 그림이 그대로여도 이만큼마다 다시 보낸다 (튄 점·설정 바로잡기)
+
+
 def to_pages(pixels, width: int, height: int) -> bytearray:
     """1비트 그림(왼쪽 위부터 한 줄씩, 0 = 검정) → 화면 메모리 바이트.
 
@@ -94,6 +111,7 @@ def page_mode(base):
         def display(self, image):
             image = self.preprocess(image)  # 화면 돌리기(--rotate) 반영
             buf = to_pages(image.getdata(), self._w, self._h)
+            self.command(*SETUP_COMMANDS)
             self.command(SET_MEMORY_MODE, PAGE_MODE)
             for page in range(self._h // 8):
                 self.command(*page_mode_commands(page, getattr(self, "_colstart", 0)))
@@ -113,9 +131,13 @@ def default_dc(bus: str, dc: int | None = None) -> int:
 class OledScreen:
     """OLED 한 대. show(frame)으로 그리고 close()로 끈다."""
 
-    def __init__(self, device, font_path: str | None = None, canvas=None) -> None:
+    def __init__(
+        self, device, font_path: str | None = None, canvas=None, clock=time.monotonic
+    ) -> None:
         """device: luma 기기. canvas: 그림판을 여는 함수 (기본은 luma canvas, 테스트는 가짜)."""
         self._device = device
+        self._clock = clock
+        self._drawn_at = 0.0
         self._canvas = canvas
         self._font, self.has_korean = load_font(font_path or find_font())
         self._last: Frame | None = None
@@ -169,8 +191,9 @@ class OledScreen:
         return cls(device, font_path)
 
     def show(self, frame: Frame) -> bool:
-        """화면이 바뀌었을 때만 다시 그린다 (같은 그림을 계속 보내지 않게). 그렸으면 True."""
-        if frame == self._last:
+        """화면이 바뀌었거나 REDRAW_EVERY_S가 지났을 때만 다시 그린다. 그렸으면 True."""
+        now = self._clock()
+        if frame == self._last and now - self._drawn_at < REDRAW_EVERY_S:
             return False
         if self._canvas is None:
             from luma.core.render import canvas
@@ -179,6 +202,7 @@ class OledScreen:
         with self._canvas(self._device) as draw:
             draw_frame(draw, frame, self._font, self.has_korean)
         self._last = frame
+        self._drawn_at = now
         return True
 
     def close(self) -> None:

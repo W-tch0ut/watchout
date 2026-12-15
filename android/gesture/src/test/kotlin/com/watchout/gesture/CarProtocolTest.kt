@@ -235,6 +235,11 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `배터리 토픽 (OLED, Python과 같음)`() {
+        assertEquals("watchout/cars/wo-pi/battery", CarProtocol.batteryTopic("wo-pi"))
+    }
+
+    @Test
     fun `소리 켜기 끄기 토픽과 메시지 (앱 🔊)`() {
         assertEquals("watchout/cars/wo-pi/speaker", CarProtocol.speakerTopic("wo-pi"))
         assertEquals("""{"on":false}""", CarProtocol.speaker(false))

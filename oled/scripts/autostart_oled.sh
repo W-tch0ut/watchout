@@ -7,6 +7,8 @@
 # 이 스크립트의 두 단계 위 폴더(oled/와 demo/가 있는 곳)에서 실행한다.
 # 그 폴더의 .venv(luma.oled, paho-mqtt)를 쓴다. 소리 안내(voice/)와 같은 .venv다.
 # MQTT 방송국(mosquitto)이 늦게 켜져도 mqtt_face가 알아서 다시 연결한다 (그동안 "연결 끊김" 얼굴).
+# 오른쪽 위 배터리 표시용 다리(도커 안 car.battery_mqtt_node)도 여기서 같이 켠다. 그래서 crontab은
+# 이 줄 하나면 된다. 끄려면 WATCHOUT_OLED_BATTERY=0.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PY="$ROOT/.venv/bin/python"
@@ -28,6 +30,13 @@ LOG="$(dirname "$0")/autostart_oled.log"
 # GPIO·SPI·I2C 장치가 준비될 때까지 기다리는 횟수와 간격 (2초 x 30번 = 최대 1분)
 TRIES=30
 WAIT_S=2
+
+# 배터리 다리: 컨테이너를 최대 5분 기다리므로 뒤에서 따로 돌린다 (이미 켜져 있으면 그 스크립트가 그냥 끝남).
+# 바퀴 보드 프로그램이 나중에 켜져도 배터리 값이 오기 시작하면 바로 보낸다.
+BATTERY_SCRIPT="$ROOT/car/scripts/autostart_battery.sh"
+if [ "${WATCHOUT_OLED_BATTERY:-1}" != "0" ] && [ -f "$BATTERY_SCRIPT" ]; then
+    sh "$BATTERY_SCRIPT" >/dev/null 2>&1 &
+fi
 
 if pgrep -f "oled.mqtt_face" >/dev/null 2>&1; then
     echo "$(date -Is) already running" >>"$LOG"

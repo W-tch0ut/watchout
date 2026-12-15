@@ -45,6 +45,7 @@
 | `watchout/cars/{id}/online` | 차 → 폰 | `{"online":true}` 차 프로그램이 접속하면 **retained**로 붙인다. 끝날 때 `{"online":false}`, 갑자기 죽으면 브로커가 유언(Last Will)으로 `{"online":false}`를 붙인다 (#126) |
 | `watchout/cars/{id}/ping/{폰 client id}` | 폰 → 폰 | `{"ts":...}` 폰이 **1초**마다 자기한테 보내는 확인 편지(QoS 0, #126, `every_ms`에 간격, 2026-12-10 5초→1초). 차 노드도 들어서 폰이 붙어 있는지 본다(아래 "연결이 끊기면 차가 스스로 멈춤") |
 | `watchout/cars/{id}/speaker` | 폰 → 차 | `{"on":false,"volume":50}` 앱 🔊/🔇 버튼, **retained**. 폰은 차마다 저장하고 연결될 때마다 다시 붙인다. 차 소리 안내(`voice.mqtt_listener`)가 꺼지면 펫 소리를 전혀 내지 않는다(주행과 상관없음). `volume`(#254)은 차가 낼 수 있는 가장 큰 소리(`MAX_VOLUME` 0.8배)의 몇 %인지 0~100이고, 폰 🔊 소리 창의 막대(또는 −/＋)로 **5~100%를 5%씩** 고르고 손을 뗄 때 한 번 보낸다(처음 50 = 0.4배, 지금 차 `--volume 0.4`와 같음. 재롱 음악은 50% 이상이면 최대(0.8배) 그대로, 그 밑은 같은 비율로 작게. 0%는 앱에서 고르지 않고 끄기는 스위치). 없으면(옛 폰 앱) 차는 지금 크기 그대로, 범위 밖은 0~100으로 자른다 |
+| `watchout/cars/{id}/battery` | 차 → OLED | `{"mv":7820,"percent":64}` 차 컨테이너의 `car.battery_mqtt_node`가 바퀴 보드 전압(ROS `/ros_robot_controller/battery`, mV)을 최근 10번 평균 내 **10초**마다 보낸다(QoS 0, retained 아님). 8.4V = 100%, 6.8V = 0%(`car/battery.py`, 대략 값). OLED는 60초 넘게 안 오면 모르는 것으로 본다. 폰은 아직 쓰지 않는다 |
 | `watchout/cars/{id}/video/auth` | 폰 → 차 | `{"token":"<custom token>","api_key":...,"bucket":...,"db_url":...,"patient":"<환자 uid>","alert":"<알림 id>","ts":(낙상 의심 ts)}` 쓰러짐이 확정되고 알림을 저장하면 환자 폰이 보낸다(retained 아님). 차의 `cloud` 모듈이 그 환자·그 알림 영상 칸에만 쓸 수 있는 토큰으로 출동 영상을 올리고 실시간 영상을 보낸다. 토큰은 메모리에만, 받은 지 24시간 뒤 버린다. 서버 규칙도 차가 그 토큰으로 로그인한 때(`auth_time`)부터 **24시간**까지만 받고, 새 토큰을 만들 때 앞 토큰의 새로 고침을 끊는다 (#200·#258, [docs/guardian-video.md](docs/guardian-video.md)) |
 
 - **명령(`cmd`)**: `stop` · `approach` (`target:"user"`. 옛 `follow`는 차가 아직 다가가기와 똑같이 받지만 폰·워치·펫 채팅은 보내지 않는다, 2026-12-15 사용자 결정) · `approach` + `target:"object"` + `x_cm`·`y_cm`(차 중심 기준 물건 위치, 앞·왼쪽 +. 가져오기 2단계라 차 쪽 도구만 보내고 폰은 보내지 않는다, #169) · `move` (`dist_cm`, 앞 +) · `turn` (`angle_deg`, 왼쪽 +) · `strafe` (`dist_cm`, 옆걸음 왼쪽 +, #122) · `grab` (`target`: `phone`·`medicine`·`remote`·`glasses`·`cup`) · `go_home` · `retry`(🔁 다시 하기, 아래 #269) · `drive` (`vx`·`vy`·`wz`: 앞 +·왼쪽 +·왼쪽 돌기 +, m/s·rad/s. 폰 🕹 조이스틱이 손가락이 닿아 있는 동안 보내고 차는 한 번에 **0.5초**만 간다, #205) · `show` (`name`: `dance`(재롱 1) · `dance2`(재롱 2). 없으면 `dance`, 예전 `trick`(묘기)은 `dance2`로 받음, #252)
@@ -166,6 +167,10 @@
 - OLED 128×64 흑백(SSD1306·SH1106·SSD1309, 팀 실물은 2.42인치 SSD1309 7핀 SPI)을 차 본체 파이 5에 단다. 소리 안내처럼 **차 본체(도커 밖)**에서 `status`·`online`을 따로 듣고 화면만 바꾼다(`oled.mqtt_face`, 아이디·비밀번호는 `~/shared/mqtt.env`). 주행 코드는 건드리지 않는다.
 - 우리 차는 파이 위아래 보드가 **GPIO10(SPI0 MOSI)**을 3.3V로 붙잡고 있어 하드웨어 SPI를 못 쓴다(2026-12-15 실물). 그래서 기본은 `--bus bitbang`(프로그램이 GPIO를 직접 켜고 꺼서 SPI 신호를 만듦): SCK **GPIO26**(37번), SDA **GPIO6**(31번), CS **GPIO5**(29번), DC **GPIO16**(36번), RST **GPIO25**(22번), VCC **5V**, GND. 앰프(GPIO18·19·21)와 겹치지 않는다. **낱개 점퍼선**으로 꽂는다(납작 케이블은 접촉 불량으로 안 됐음).
 - 다른 차는 `--bus spi`(SCLK GPIO11, MOSI GPIO10, CS GPIO8, DC GPIO24, RST GPIO25) 또는 `--bus i2c`(SCL GPIO3, SDA GPIO2, 주소 **0x3C**, VCC 3.3V)도 된다.
+- 우리 차는 화면을 거꾸로 달아 자동 실행 crontab에 `WATCHOUT_OLED_ROTATE=2`(180도 돌려 그리기)를 넣었다(2026-12-15 실물).
+- 재롱잔치(`show`)는 글자 없이 하트 눈 ↔ 웃는 눈 + 음표를 **1.6초**(재롱 음악 150BPM 4박 = 1마디)마다 번갈아 보인다(2026-12-15 사용자 결정).
+- bitbang 신호가 튀면 칩 설정이 바뀌어 위아래가 뒤집히고 절반쯤 밀려 보였다(2026-12-15 실물). 그래서 그림마다 방향·줄 설정(`oled/display.py` `SETUP_COMMANDS`)을 다시 보내고, 그림이 그대로여도 **5초**마다 다시 그린다.
+- 오른쪽 위 구석에 배터리 그림(남은 %만큼 채움, **20%** 이하면 깜빡임, 위 `battery` 토픽). 도커 안 `car.battery_mqtt_node`가 있어야 나오고, OLED 자동 켜기(`oled/scripts/autostart_oled.sh`)가 `car/scripts/autostart_battery.sh`로 같이 켠다(차만 켜면 나옴, 2026-12-15 사용자).
 - 상태별 표정·글자는 `oled/face.py`의 `STATE_LOOKS`가 기준이다(상태 이름은 `voice/announcer.py`와 같다). 연결 끊김·차 꺼짐이 상태보다 먼저 보인다. 화면 글자에 119를 쓰지 않는다.
 
 ### 팔 서비스 (#123, `arm/arm_service.py` · `arm/scripts/30_arm_service.py`)

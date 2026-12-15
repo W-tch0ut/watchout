@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 from enum import Enum
 
@@ -24,6 +25,7 @@ BLACK = 0  # 꺼진 점 (흰 도형 일부를 지울 때)
 BLINK_EVERY_S = 4.0  # 몇 초마다 눈을 깜빡일지
 BLINK_FOR_S = 0.15  # 눈을 감고 있는 시간
 LOOK_EVERY_S = 1.5  # 바쁠 때 눈동자를 좌우로 옮기는 간격
+SHOW_SWAP_S = 1.6  # 재롱잔치 표정 바꾸는 간격: 재롱 음악 150BPM 4박 = 1마디 (car/show.py SHOW_BPM)
 
 
 class Mood(Enum):
@@ -34,6 +36,7 @@ class Mood(Enum):
     WORRIED = "worried"  # 낙상 확인·알림: 눈썹이 안쪽으로 올라감
     SAD = "sad"  # 못 찾음: 처진 반쯤 감은 눈
     SLEEPY = "sleepy"  # 연결 끊김·차 프로그램 꺼짐: 감은 눈 - -
+    SHOW = "show"  # 재롱잔치: 하트 눈 ↔ 웃는 눈 + 음표를 박자에 맞춰 번갈아
 
 
 @dataclass(frozen=True)
@@ -49,18 +52,20 @@ class Look:
 # 나머지는 voice/announcer.py STATE_PHRASES에 미리 정해 둔 이름이다.
 STATE_LOOKS: dict[str, Look] = {
     "idle": Look(Mood.NORMAL, "쉬는 중", "idle"),
-    "moving": Look(Mood.BUSY, "가는 중", "moving"),
-    "approaching": Look(Mood.BUSY, "다가가는 중", "approaching"),
+    "moving": Look(Mood.NORMAL, "가는 중", "moving"),
+    "approaching": Look(Mood.NORMAL, "다가가는 중", "approaching"),
     "searching": Look(Mood.BUSY, "찾는 중", "searching"),
-    "following": Look(Mood.BUSY, "따라가는 중", "following"),
+    "following": Look(Mood.NORMAL, "따라가는 중", "following"),
     "grabbing": Look(Mood.BUSY, "집는 중", "grabbing"),
-    "delivering": Look(Mood.BUSY, "가져가는 중", "delivering"),
+    "delivering": Look(Mood.NORMAL, "가져가는 중", "delivering"),
     "arrived": Look(Mood.HAPPY, "도착!", "arrived"),
     "not_found": Look(Mood.SAD, "못 찾았어요", "not found"),
     "stopped": Look(Mood.SURPRISED, "멈춤", "stopped"),
     "checking": Look(Mood.WORRIED, "괜찮으세요?", "are you ok?"),
     # 119는 실제로 연락하지 않는다. 글자도 가족 알림만 말한다.
     "alert_sent": Look(Mood.WORRIED, "가족에게 알림", "family alerted"),
+    "show": Look(Mood.SHOW, "", ""),  # 재롱 1·2 (#252): 글자 없이 표정만 (2026-12-15 사용자)
+    "hello_watchout": Look(Mood.NORMAL, "hello WatchOut", "hello WatchOut"),  # 인사·시연용
 }
 
 WAITING = Look(Mood.NORMAL, "기다리는 중", "waiting")  # 아직 상태를 못 받음
@@ -77,7 +82,9 @@ def look_for(state: str | None, connected: bool, car_online: bool | None) -> Loo
     if car_online is False:
         return CAR_OFF
     if state is None:
-        return WAITING
+        # 상태는 retained가 아니라서 화면을 켠 뒤 차가 다음 일을 할 때까지 안 온다.
+        # 차가 켜져 있다고(retained online) 알면 쉬는 중으로 본다 (2026-12-15 실물)
+        return STATE_LOOKS["idle"] if car_online else WAITING
     if state in STATE_LOOKS:
         return STATE_LOOKS[state]
     short = state[:MAX_LABEL_CHARS]
@@ -90,6 +97,7 @@ class Shape:
 
     - "ellipse"·"rect": xy = (왼쪽, 위, 오른쪽, 아래), filled면 속을 칠한다
     - "line": xy = (x1, y1, x2, y2, ...) 꺾은선, width는 굵기
+    - "polygon": xy = (x1, y1, x2, y2, ...) 꼭짓점들, 속을 칠한다
     """
 
     kind: str
@@ -139,11 +147,46 @@ def look_offset(t: float) -> int:
     return (-4, 0, 4, 0)[step]
 
 
+def _heart(x: int) -> list[Shape]:
+    """눈 자리(왼쪽 끝 x)에 하트: 위쪽 동그라미 둘 + 아래로 뾰족한 세모."""
+    r = EYE_W // 4  # 6
+    top = EYE_Y + 2
+    return [
+        Shape("ellipse", (x, top, x + 2 * r, top + 2 * r)),
+        Shape("ellipse", (x + 2 * r, top, x + 4 * r, top + 2 * r)),
+        Shape("polygon", (x, top + r + 1, x + 4 * r, top + r + 1, x + 2 * r, top + EYE_W)),
+    ]
+
+
+def _note(x: int, y: int) -> list[Shape]:
+    """음표 ♪ 하나: 머리(타원) + 기둥 + 꼬리. (x, y)는 기둥 꼭대기 왼쪽."""
+    return [
+        Shape("ellipse", (x, y + 8, x + 6, y + 13)),
+        Shape("line", (x + 6, y, x + 6, y + 11), width=2),
+        Shape("line", (x + 6, y, x + 10, y + 3), width=2),
+    ]
+
+
+def show_shapes(t: float) -> list[Shape]:
+    """재롱잔치: SHOW_SWAP_S마다 하트 눈 ↔ 웃는 눈 + 음표 (2026-12-15 사용자가 후보 A·F 고름)."""
+    if int(t // SHOW_SWAP_S) % 2 == 0:
+        return _heart(LEFT_EYE_X) + _heart(RIGHT_EYE_X)
+    bottom, top = EYE_Y + EYE_H - 6, EYE_Y + 6
+    shapes = [
+        Shape("line", (x, bottom, x + EYE_W // 2, top, x + EYE_W, bottom), width=3)
+        for x in (LEFT_EYE_X, RIGHT_EYE_X)
+    ]
+    return shapes + _note(8, 14) + _note(108, 24)
+
+
 def _eyes(mood: Mood, t: float) -> list[Shape]:
     xs = (LEFT_EYE_X, RIGHT_EYE_X)
 
     if mood is Mood.SLEEPY:
         return [_closed_eye(x) for x in xs]
+
+    if mood is Mood.SHOW:  # 박자에 맞춰 바뀌니 따로 깜빡이지 않는다
+        return show_shapes(t)
 
     if mood is Mood.HAPPY:  # ^ ^ : 깜빡이지 않는다
         bottom = EYE_Y + EYE_H - 6
@@ -197,9 +240,37 @@ def _eyes(mood: Mood, t: float) -> list[Shape]:
     return [Shape("ellipse", _eye_box(x)) for x in xs]  # NORMAL
 
 
-def make_frame(look: Look, t: float) -> Frame:
-    """모습 + 시각(초) → 화면 한 장. 같은 모습이라도 t에 따라 깜빡임·둘러보기가 바뀐다."""
-    return Frame(tuple(_eyes(look.mood, t)), look.ko, look.en)
+# 오른쪽 위 배터리 그림 (눈 위쪽 10줄 안): 몸통 16×8 + 오른쪽 꼭지 2×4
+BATTERY_BOX = (108, 0, 123, 7)
+BATTERY_NUB = (124, 2, 125, 5)
+BATTERY_FILL_X = (110, 121)  # 안쪽 칸 가로 범위 (12칸)
+BATTERY_FILL_Y = (2, 5)
+BATTERY_LOW = 20  # 이 % 이하면 1초마다 깜빡여 충전하라고 알린다
+BATTERY_STALE_S = 60.0  # 이만큼 새 값이 없으면 모르는 것으로 보고 그리지 않는다
+
+
+def battery_shapes(percent: int, t: float) -> list[Shape]:
+    """배터리 그림. 남은 %만큼 안쪽을 채운다. 낮으면 1초마다 껐다 켰다."""
+    if percent <= BATTERY_LOW and int(t) % 2 == 1:
+        return []
+    shapes = [Shape("rect", BATTERY_BOX, filled=False), Shape("rect", BATTERY_NUB)]
+    left, right = BATTERY_FILL_X
+    cells = round((right - left + 1) * max(0, min(100, percent)) / 100)
+    if cells > 0:
+        top, bottom = BATTERY_FILL_Y
+        shapes.append(Shape("rect", (left, top, left + cells - 1, bottom)))
+    return shapes
+
+
+def make_frame(look: Look, t: float, battery: int | None = None) -> Frame:
+    """모습 + 시각(초) → 화면 한 장. 같은 모습이라도 t에 따라 깜빡임·둘러보기가 바뀐다.
+
+    battery(0~100%)가 있으면 오른쪽 위에 배터리 그림을 더한다.
+    """
+    shapes = _eyes(look.mood, t)
+    if battery is not None:
+        shapes = shapes + battery_shapes(battery, t)
+    return Frame(tuple(shapes), look.ko, look.en)
 
 
 class FaceModel:
@@ -208,7 +279,10 @@ class FaceModel:
     MQTT 콜백(다른 스레드)이 on_*()를 부르고, 화면 루프가 frame()을 부르므로 잠금을 쓴다.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self._battery: int | None = None
+        self._battery_at = 0.0
         self._lock = threading.Lock()
         self._state: str | None = None
         self._connected = False
@@ -228,9 +302,23 @@ class FaceModel:
             if not online:
                 self._state = None  # 차가 꺼졌으면 마지막 상태는 지난 이야기다
 
+    def on_battery(self, percent: int) -> None:
+        with self._lock:
+            self._battery = percent
+            self._battery_at = self._clock()
+
+    def battery(self) -> int | None:
+        """지금 보여 줄 배터리 %. 받은 적 없거나 오래됐거나 MQTT가 끊겼으면 None."""
+        with self._lock:
+            if self._battery is None or not self._connected:
+                return None
+            if self._clock() - self._battery_at > BATTERY_STALE_S:
+                return None
+            return self._battery
+
     def look(self) -> Look:
         with self._lock:
             return look_for(self._state, self._connected, self._car_online)
 
     def frame(self, t: float) -> Frame:
-        return make_frame(self.look(), t)
+        return make_frame(self.look(), t, self.battery())

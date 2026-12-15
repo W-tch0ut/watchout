@@ -13,6 +13,7 @@ package "로직 (기기·Pillow 없이 pytest)" {
         WORRIED
         SAD
         SLEEPY
+        SHOW
     }
 
     class Look <<dataclass>> {
@@ -44,7 +45,12 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + look_for(state: str | None, connected: bool, car_online: bool | None): Look
         + is_blinking(t: float): bool
         + look_offset(t: float): int
-        + make_frame(look: Look, t: float): Frame
+        + BATTERY_LOW: int
+        + BATTERY_STALE_S: float
+        + battery_shapes(percent: int, t: float): list[Shape]
+        + SHOW_SWAP_S: float
+        + show_shapes(t: float): list[Shape]
+        + make_frame(look: Look, t: float, battery: int | None): Frame
     }
 
     class FaceModel {
@@ -52,9 +58,14 @@ package "로직 (기기·Pillow 없이 pytest)" {
         - _state: str | None
         - _connected: bool
         - _car_online: bool | None
+        - _battery: int | None
+        - _battery_at: float
+        - _clock: Callable[[], float]
         + on_connected(connected: bool): None
         + on_state(state: str): None
         + on_online(online: bool): None
+        + on_battery(percent: int): None
+        + battery(): int | None
         + look(): Look
         + frame(t: float): Frame
     }
@@ -100,6 +111,8 @@ package "기기 (OLED, bitbang·SPI·I2C, luma.oled)" {
         + default_dc(bus: str, dc: int | None): int
         + to_pages(pixels: Iterable[int], width: int, height: int): bytearray
         + page_mode_commands(page: int, colstart: int): tuple[int, ...]
+        + SETUP_COMMANDS: tuple[int, ...]
+        + REDRAW_EVERY_S: float
         + page_mode(base: type): type
         + prepare_i2c_pins(gpio: RPi.GPIO, rst: int | None, dc: int | None, sleep: Callable): None
     }
@@ -107,6 +120,8 @@ package "기기 (OLED, bitbang·SPI·I2C, luma.oled)" {
     class OledScreen {
         - _device: luma device
         - _canvas: Callable
+        - _clock: Callable[[], float]
+        - _drawn_at: float
         - _font: Font
         - _last: Frame | None
         + has_korean: bool
@@ -116,10 +131,31 @@ package "기기 (OLED, bitbang·SPI·I2C, luma.oled)" {
     }
 }
 
+package "차 컨테이너 안 (ROS2)" {
+    class battery <<module>> {
+        + FULL_MV: int
+        + EMPTY_MV: int
+        + battery_percent(mv: float): int
+    }
+    class BatteryReporter {
+        - _recent: deque[float]
+        - _last_sent: float | None
+        + on_voltage(mv: float): bool
+        + due(now: float): tuple[int, int] | None
+    }
+    class BatteryMqttNode {
+        + _on_battery(msg: UInt16): None
+        + _on_timer(): None
+    }
+}
+
 class "demo.protocol" as protocol <<module>> {
     + status_topic(car_id: str): str
     + online_topic(car_id: str): str
     + parse_online(payload: bytes | str): bool | None
+    + battery_topic(car_id: str): str
+    + battery(mv: int, percent: int): str
+    + parse_battery(payload: bytes | str): int | None
     + use_mqtt_login(client: Client, env: Mapping | None): bool
     + connect_failed(reason_code): bool
     + login_refused(reason_code): bool
@@ -137,6 +173,9 @@ mqtt_face --> protocol
 OledScreen --> draw : draw_frame()
 OledScreen --> display : default_dc() / ssd1309면 page_mode() / I2C면 prepare_i2c_pins()
 preview --> draw : draw_frame()
+BatteryMqttNode *-- BatteryReporter
+BatteryReporter --> battery : battery_percent()
+BatteryMqttNode --> protocol : battery()
 preview --> face
 draw --> Frame
 @enduml
@@ -159,7 +198,7 @@ L -> MQ : 접속 (~/shared/mqtt.env 아이디·비밀번호)
 alt 거절 (Not authorized)
     L -> M : (연결 안 됨) 화면은 계속 "연결 끊김"
 end
-L -> MQ : 구독 status, online (qos 1)
+L -> MQ : 구독 status, online (qos 1), battery (qos 0)
 MQ -> L : online {"online": true} (retained라 바로 옴)
 L -> M : on_connected(True), on_online(True)
 CAR -> MQ : status {"state":"moving"}
@@ -167,7 +206,7 @@ MQ -> L : 상태
 L -> M : on_state("moving")
 loop 0.1초마다
     R -> M : frame(t)
-    M --> R : Frame(집중한 눈, "가는 중")
+    M --> R : Frame(동그란 눈, "가는 중")
     R -> S : show(frame)
     note right of S : 지난 그림과 같으면 보내지 않는다.
 깜빡임·둘러보기로 바뀔 때만 다시 그림
@@ -176,6 +215,14 @@ CAR -> MQ : status {"state":"arrived"}
 MQ -> L : 상태
 L -> M : on_state("arrived")
 R -> S : show(웃는 눈 ^ ^, "도착!")
+
+== 배터리 (10초마다, car.battery_mqtt_node) ==
+CAR -> MQ : battery {"mv":7820,"percent":64}
+MQ -> L : 배터리
+L -> M : on_battery(64)
+R -> S : show(... + 오른쪽 위 배터리 그림)
+note right of M : 60초 넘게 안 오거나 MQTT가 끊기면
+배터리 그림을 지운다
 
 == 차 노드가 죽음 ==
 MQ -> L : online {"online": false} (유언)

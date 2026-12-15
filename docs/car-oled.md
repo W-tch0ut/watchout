@@ -7,16 +7,21 @@
 ## 무엇을 보여 주나
 | 차 상태 (`watchout/cars/{id}/status`의 `state`) | 표정 | 글자 |
 |---|---|---|
-| `idle` | 동그란 눈 (4초마다 깜빡) | 쉬는 중 |
-| `moving` / `approaching` / `searching` / `following` / `grabbing` / `delivering` | 윗부분이 평평한 집중한 눈, 좌우로 둘러봄 | 가는 중 / 다가가는 중 / 찾는 중 / 따라가는 중 / 집는 중 / 가져가는 중 |
+| `searching` / `grabbing` | 윗부분이 평평한 집중한 눈, 1.5초마다 왼쪽·가운데·오른쪽으로 두리번 | 찾는 중 / 집는 중 |
+| `idle` / `moving` / `approaching` / `following` / `delivering` / `hello_watchout` | 동그란 눈 (4초마다 깜빡) | 쉬는 중 / 가는 중 / 다가가는 중 / 따라가는 중 / 가져가는 중 / hello WatchOut |
 | `arrived` | 웃는 눈 ^ ^ | 도착! |
+| `show` (재롱 1·2) | 하트 눈 ♥ ♥ ↔ 웃는 눈 ^ ^ + 음표 ♪, 1.6초(재롱 음악 150BPM 4박 = 1마디)마다 번갈아 | (글자 없음) |
 | `stopped` | 크게 뜬 눈 | 멈춤 |
 | `checking` / `alert_sent` | 걱정하는 눈썹 | 괜찮으세요? / 가족에게 알림 |
 | `not_found` | 처진 눈 | 못 찾았어요 |
-| (상태를 아직 못 받음) | 동그란 눈 | 기다리는 중 |
+| (상태를 아직 못 받음) | 동그란 눈 | 차가 켜져 있으면(`online`) 쉬는 중, 모르면 기다리는 중 |
 | MQTT 방송국과 끊김 | 감은 눈 - - | 연결 끊김 |
 | 차 노드 꺼짐 (`watchout/cars/{id}/online`이 `false`) | 감은 눈 - - | 차 꺼짐 |
 
+- **오른쪽 위 구석에 배터리 그림**: 안쪽 12칸을 남은 %만큼 채운다. **20% 이하**면 1초마다 깜빡인다.
+  배터리 값은 도커 안 `car.battery_mqtt_node`가 바퀴 보드의 전압(ROS `/ros_robot_controller/battery`,
+  mV)을 10초마다 `watchout/cars/{id}/battery`(`{"mv":7820,"percent":64}`)로 보낸다. 8.4V = 100%,
+  6.8V = 0%로 곧게 나눈 대략 값이다(`car/battery.py`). 60초 넘게 안 오면 그림을 지운다.
 - 연결 문제가 상태보다 먼저 보인다. 끊겼으면 마지막 상태는 믿을 수 없기 때문이다.
 - 모르는 상태 이름은 보통 눈 + 이름 그대로(16글자까지) 보여 준다.
 - 119는 실제로 연락하지 않으므로 글자도 "가족에게 알림"까지만 쓴다.
@@ -102,7 +107,14 @@ sudo reboot
 ```
 scp -r oled wo@<차 IP>:~/shared/watchout/
 scp demo/__init__.py demo/protocol.py wo@<차 IP>:~/shared/watchout/demo/
+scp car/battery.py car/battery_mqtt_node.py wo@<차 IP>:~/shared/watchout/car/
+scp car/scripts/autostart_battery.sh wo@<차 IP>:~/shared/watchout/car/scripts/
 ```
+
+배터리 표시는 도커 안 다리(`car.battery_mqtt_node`)가 있어야 나온다. OLED 자동 켜기 스크립트가
+`car/scripts/autostart_battery.sh`를 같이 켜므로, OLED crontab 한 줄이면 차만 켜도 배터리가 나온다.
+값은 바퀴 보드 프로그램(controller 런치, 차 노드 자동 실행이 켬)이 켜진 뒤부터 온다.
+배터리 토픽 이름이 다르면 `docker exec h1-car zsh -ic "ros2 topic list"`로 찾아 `--topic`으로 준다.
 
 ### 4. 라이브러리 설치
 소리 안내와 같은 `.venv`에 넣는다 (없으면 car-voice.md 3번처럼 먼저 만든다).
@@ -131,6 +143,7 @@ cd ~/shared/watchout
 
 | 증상 | 할 일 |
 |---|---|
+| 쓰다가 글자가 위아래로 뒤집히고 화면이 절반쯤 밀려 눈이 잘림 | bitbang 신호가 튀어 칩 방향·줄 설정이 바뀐 것. 프로그램이 그림마다 설정(`SETUP_COMMANDS`)을 다시 보내고 5초마다 다시 그려 저절로 바로잡는다. 계속되면 선을 꾹 눌러 확인 |
 | 화면이 아예 안 켜짐 | 배선(VCC 5V·GND), 납작 케이블이면 낱개 선으로, 모듈 뒷면이 SPI 모드인지 |
 | 자글자글한 점만 가득 (그림 안 나옴) | 켜기 명령만 들어가고 그림이 안 들어간 것(점은 화면 메모리에 원래 있던 값). 선 하나가 덜 닿음 → 낱개 선으로 다시 꽂기 |
 | 배선은 맞는데 깜깜함 | 1번처럼 핀이 따라오는지 확인. `--bus spi`면 `--spi-hz 1000000`으로 속도 낮추기 |

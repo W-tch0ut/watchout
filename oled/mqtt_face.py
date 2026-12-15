@@ -3,7 +3,8 @@
     python -m oled.mqtt_face            # 우리 차: 2.42인치 SSD1309, bitbang 핀
 
 voice/mqtt_listener.py와 같은 방식이다. 차 노드(도커 안)가 보내는 상태(watchout/cars/{id}/status)와
-살아 있음(.../online)을 따로 듣고 화면만 바꾼다. 그래서
+살아 있음(.../online), 배터리(.../battery, car/battery_mqtt_node.py)를 따로 듣고 화면만
+바꾼다. 그래서
 - 주행 코드를 고치지 않고, 도커에 SPI·GPIO 장치를 넘기지 않아도 된다.
 - 이 프로그램이 멈추거나 화면이 고장 나도 주행에는 영향이 없다.
 
@@ -24,11 +25,14 @@ from oled.face import FaceModel
 
 FPS = 10  # 화면을 확인하는 횟수(초당). 바뀐 때만 실제로 그린다.
 
-Event = tuple[str, object]  # ("state", "moving") 또는 ("online", True)
+Event = tuple[str, object]  # ("state", "moving"), ("online", True), ("battery", 64)
 
 
 def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
     """MQTT 메시지 하나 → 사건. 다른 차, 깨진 JSON, 모르는 토픽은 None."""
+    if topic == protocol.battery_topic(car_id):
+        percent = protocol.parse_battery(payload)
+        return None if percent is None else ("battery", percent)
     if topic == protocol.online_topic(car_id):
         online = protocol.parse_online(payload)
         return None if online is None else ("online", online)
@@ -51,11 +55,20 @@ def apply(model: FaceModel, event: Event | None) -> None:
         model.on_state(str(value))
     elif kind == "online":
         model.on_online(bool(value))
+    elif kind == "battery" and isinstance(value, int):
+        model.on_battery(value)
 
 
 def topics(car_id: str) -> list[tuple[str, int]]:
-    """구독할 토픽 (qos 1). online은 retained라서 접속하자마자 차가 켜져 있는지 안다."""
-    return [(protocol.status_topic(car_id), 1), (protocol.online_topic(car_id), 1)]
+    """구독할 토픽. online은 retained라서 접속하자마자 차가 켜져 있는지 안다.
+
+    배터리는 10초마다 새로 오므로 qos 0 (car/battery_mqtt_node.py).
+    """
+    return [
+        (protocol.status_topic(car_id), 1),
+        (protocol.online_topic(car_id), 1),
+        (protocol.battery_topic(car_id), 0),
+    ]
 
 
 def report_callback_error(error: BaseException) -> None:

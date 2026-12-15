@@ -48,8 +48,26 @@ def test_ignored_messages(topic, payload):
     assert parse_message(topic, payload, CAR) is None
 
 
-def test_subscribes_to_status_and_online_only():
-    assert topics(CAR) == [(protocol.status_topic(CAR), 1), (protocol.online_topic(CAR), 1)]
+def test_subscribes_to_status_online_and_battery_only():
+    assert topics(CAR) == [
+        (protocol.status_topic(CAR), 1),
+        (protocol.online_topic(CAR), 1),
+        (protocol.battery_topic(CAR), 0),
+    ]
+
+
+def test_battery_message():
+    payload = protocol.battery(7820, 64).encode()
+    assert parse_message(protocol.battery_topic(CAR), payload, CAR) == ("battery", 64)
+    assert parse_message(protocol.battery_topic(CAR), b'{"percent":"x"}', CAR) is None
+    assert parse_message(protocol.battery_topic("other"), payload, CAR) is None
+
+
+def test_apply_battery():
+    model = FaceModel()
+    model.on_connected(True)
+    apply(model, ("battery", 64))
+    assert model.battery() == 64
 
 
 def test_apply_updates_model():

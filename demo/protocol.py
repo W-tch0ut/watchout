@@ -136,6 +136,11 @@ def parse_ping_every_s(payload: bytes | str) -> float | None:
     return value / 1000.0
 
 
+def battery_topic(car_id: str) -> str:
+    """차 배터리 (차 → OLED 등). 10초마다, retained 아님: 안 오면 모르는 것으로 본다."""
+    return f"watchout/cars/{car_id}/battery"
+
+
 def speaker_topic(car_id: str) -> str:
     """폰 → 차 소리 안내: 앱 🔊/🔇 버튼 (QoS 1, retained). {"on": true/false}."""
     return f"watchout/cars/{car_id}/speaker"
@@ -473,6 +478,24 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+# ── 배터리 (OLED 얼굴) ──────────────────────────
+
+
+def battery(mv: int, percent: int) -> str:
+    return json.dumps({"mv": int(mv), "percent": int(percent)})
+
+
+def parse_battery(payload: bytes | str) -> int | None:
+    """{"percent": 0~100} → 퍼센트(0~100으로 자름). 형식이 틀리면 None."""
+    data = _load(payload)
+    if data is None:
+        return None
+    value = finite_float(data.get("percent"))
+    if value is None:
+        return None
+    return max(0, min(100, round(value)))
 
 
 # 앱 🔊 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리(voice/audio.py MAX_VOLUME 0.8)의

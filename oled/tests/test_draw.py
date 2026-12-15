@@ -26,6 +26,9 @@ class FakeDraw:
     def rectangle(self, xy, **kw):
         self.calls.append(("rect", xy, kw))
 
+    def polygon(self, xy, **kw):
+        self.calls.append(("polygon", xy, kw))
+
     def text(self, xy, text, **kw):
         self.calls.append(("text", xy, text, kw))
 
@@ -40,13 +43,13 @@ def test_find_font_none_when_missing():
 
 
 def test_draw_frame_draws_shapes_then_label():
-    frame = make_frame(STATE_LOOKS["moving"], 1.0)  # 눈 2개 + 검은 눈꺼풀 2개
+    frame = make_frame(STATE_LOOKS["searching"], 1.0)  # 눈 2개 + 검은 눈꺼풀 2개
     draw = FakeDraw()
     draw_frame(draw, frame, font="F", has_korean=True)
     kinds = [c[0] for c in draw.calls]
     assert kinds == ["ellipse", "rect", "ellipse", "rect", "text"]
     _, xy, text, kw = draw.calls[-1]
-    assert (xy, text, kw["anchor"], kw["font"]) == (LABEL_CENTER, "가는 중", "mm", "F")
+    assert (xy, text, kw["anchor"], kw["font"]) == (LABEL_CENTER, "찾는 중", "mm", "F")
 
 
 def test_english_label_without_korean_font():
@@ -57,7 +60,7 @@ def test_english_label_without_korean_font():
 
 def test_black_shape_erases():
     draw = FakeDraw()
-    frame = make_frame(STATE_LOOKS["moving"], 1.0)
+    frame = make_frame(STATE_LOOKS["searching"], 1.0)
     draw_frame(draw, frame, font=None, has_korean=False)
     rect = next(c for c in draw.calls if c[0] == "rect")
     assert rect[2]["fill"] == "black"
@@ -287,9 +290,50 @@ def test_page_mode_writes_each_page_separately():
     dev = display.page_mode(RecordingBase)()
     dev.display(FakeImage([1] * 4 + [0] * 60))  # 맨 윗줄(y=0)만 흰색
     assert dev.sent == [
+        ("cmd", display.SETUP_COMMANDS),  # 방향·줄 설정을 매번 다시 (튄 설정 바로잡기)
         ("cmd", (0x20, 0x02)),  # 한 줄씩 쓰기
         ("cmd", (0xB0, 0x00, 0x10)),
         ("data", [0x01] * 4),
         ("cmd", (0xB1, 0x00, 0x10)),
         ("data", [0x00] * 4),
     ]
+
+
+def test_setup_commands_fix_orientation_and_offset():
+    cmds = display.SETUP_COMMANDS
+    assert 0xC8 in cmds and 0xA1 in cmds  # 위아래·좌우 방향 (luma 켤 때와 같음)
+    assert cmds[cmds.index(0xD3) + 1] == 0x00  # 세로 밀기 0
+    assert 0x40 in cmds and cmds[-1] == 0xAF  # 시작 줄 0, 화면 켜기
+
+
+def test_same_frame_redrawn_every_few_seconds():
+    now = [0.0]
+    opened = []
+
+    class Canvas:
+        def __init__(self, device):
+            opened.append(device)
+
+        def __enter__(self):
+            return FakeDraw()
+
+        def __exit__(self, *exc):
+            return False
+
+    screen = display.OledScreen(object(), canvas=Canvas, clock=lambda: now[0])
+    frame = make_frame(STATE_LOOKS["stopped"], 1.0)
+    assert screen.show(frame) is True
+    now[0] = display.REDRAW_EVERY_S - 0.1
+    assert screen.show(frame) is False
+    now[0] = display.REDRAW_EVERY_S + 0.1
+    assert screen.show(frame) is True  # 그대로여도 다시 보내 화면을 바로잡는다
+    assert len(opened) == 2
+
+
+def test_polygon_is_filled():
+    from oled.draw import draw_shape
+    from oled.face import Shape
+
+    draw = FakeDraw()
+    draw_shape(draw, Shape("polygon", (0, 0, 4, 0, 2, 4)))
+    assert draw.calls == [("polygon", (0, 0, 4, 0, 2, 4), {"fill": "white"})]

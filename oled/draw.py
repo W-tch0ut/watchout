@@ -58,6 +58,8 @@ def draw_shape(draw, shape: Shape) -> None:
     elif shape.kind == "ellipse":
         fill = color if shape.filled else None
         draw.ellipse(shape.xy, fill=fill, outline=color, width=shape.width)
+    elif shape.kind == "polygon":
+        draw.polygon(shape.xy, fill=color)
     elif shape.kind == "rect":
         fill = color if shape.filled else None
         draw.rectangle(shape.xy, fill=fill, outline=color, width=shape.width)
