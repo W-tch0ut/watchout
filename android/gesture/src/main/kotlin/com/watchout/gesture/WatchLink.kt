@@ -251,6 +251,7 @@ object WatchLink {
             "count" to state.count,
             "seconds" to state.secondsLeft,
             "msg" to state.message,
+            "note" to state.note,
         ),
     )
 
@@ -263,6 +264,7 @@ object WatchLink {
             count = (m["count"] as? Number)?.toInt() ?: 0,
             secondsLeft = (m["seconds"] as? Number)?.toInt() ?: 0,
             message = m["msg"] as? String ?: "",
+            note = m["note"] as? String ?: "",
         )
     }
 }
@@ -337,6 +339,8 @@ data class RegState(
     /** COUNTDOWN일 때 남은 초 */
     val secondsLeft: Int = 0,
     val message: String = "",
+    /** 등록 품질 몇 줄 ([RegQuality.summary], #291). 시연을 더했을 때·저장했을 때. 옛 워치 앱은 안 보냄 */
+    val note: String = "",
 ) {
     val canSave: Boolean get() = count >= WatchLink.MIN_SAMPLES && phase != RegPhase.SAVED && phase != RegPhase.CANCELLED
     val busy: Boolean get() = phase == RegPhase.COUNTDOWN || phase == RegPhase.RECORDING
@@ -344,19 +348,42 @@ data class RegState(
 
 // ── 제스처 이름 후보 ──
 
-/** 제스처 이름 후보(워치·폰에서 글자 입력 없이 고른다) → 추천 명령 */
+/**
+ * 제스처 이름 후보(워치·폰에서 글자 입력 없이 고른다) → 명령. [CarCommand] 하나마다 후보가 하나씩 있다(테스트가 확인).
+ * 2026-12-15 사용자: 후보가 몇 개뿐이라 집으로·옆걸음·다른 물건 가져오기를 제스처로 못 만들었고, "내 제스처 1·2"는
+ * 무슨 명령인지 이름만 봐서는 몰랐다. 그래서 모든 명령을 묶음으로 보이고 이름에 명령을 그대로 쓴다.
+ * 예전에 "내 제스처 1·2"로 등록한 제스처는 이름만 남고 명령(앞으로·뒤로)은 그대로다.
+ */
 object GesturePresets {
-    val ALL: List<Pair<String, CarCommand>> = listOf(
-        "부르기 (이리 와 손짓)" to CarCommand.APPROACH,
-        "멈춰" to CarCommand.STOP,
-        "왼쪽으로" to CarCommand.TURN_LEFT,
-        "오른쪽으로" to CarCommand.TURN_RIGHT,
-        // 지금 차가 찾을 수 있는 물건은 리모컨이라 후보도 리모컨으로 (2026-12-15 사용자. 다른 물건은 버튼·음성으로)
-        "리모컨 가져와" to CarCommand.GRAB_REMOTE,
-        "내 제스처 1" to CarCommand.FORWARD,
-        "내 제스처 2" to CarCommand.BACKWARD,
+    /** (묶음 이름, 그 묶음의 후보들). 화면은 이 순서로 묶어 보인다 */
+    val GROUPS: List<Pair<String, List<Pair<String, CarCommand>>>> = listOf(
+        "부르기·멈추기" to listOf(
+            "부르기 (이리 와 손짓)" to CarCommand.APPROACH,
+            "멈춰" to CarCommand.STOP,
+            "집으로" to CarCommand.GO_HOME,
+        ),
+        "움직이기" to listOf(
+            "앞으로" to CarCommand.FORWARD,
+            "뒤로" to CarCommand.BACKWARD,
+            "왼쪽으로 돌기" to CarCommand.TURN_LEFT,
+            "오른쪽으로 돌기" to CarCommand.TURN_RIGHT,
+            "왼쪽 옆걸음" to CarCommand.STRAFE_LEFT,
+            "오른쪽 옆걸음" to CarCommand.STRAFE_RIGHT,
+        ),
+        "가져오기" to listOf(
+            "리모컨 가져와" to CarCommand.GRAB_REMOTE,
+            "휴대폰 가져와" to CarCommand.GRAB_PHONE,
+            "약 가져와" to CarCommand.GRAB_MEDICINE,
+            "안경 가져와" to CarCommand.GRAB_GLASSES,
+            "컵 가져와" to CarCommand.GRAB_CUP,
+        ),
         // 재롱잔치 (#252, 2026-12-15 사용자: 폰·워치 제스처 등록에서 재롱 1·2를 고를 수 있게)
-        "재롱 1 (춤)" to CarCommand.SHOW_DANCE,
-        "재롱 2 (춤)" to CarCommand.SHOW_DANCE2,
+        "재롱" to listOf(
+            "재롱 1 (춤)" to CarCommand.SHOW_DANCE,
+            "재롱 2 (춤)" to CarCommand.SHOW_DANCE2,
+        ),
     )
+
+    /** 모든 후보 (묶음 순서대로) */
+    val ALL: List<Pair<String, CarCommand>> = GROUPS.flatMap { it.second }
 }

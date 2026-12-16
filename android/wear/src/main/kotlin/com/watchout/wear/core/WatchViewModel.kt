@@ -17,6 +17,7 @@ import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.GesturePresets
+import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.TapCounter
 import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.Job
@@ -148,12 +149,19 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     var regPhase by mutableStateOf<RegPhase>(RegPhase.Ready)
         private set
     val regShapes = mutableStateListOf<FloatArray>()
+    private val regMetas = mutableListOf<MotionMeta?>()
+
+    /** 등록 품질 몇 줄 (#291, 시연을 더할 때마다 다시 셈) */
+    var regNote by mutableStateOf("")
+        private set
     private val capture = GestureCapture(app)
     private var regJob: Job? = null
 
     fun beginRegistration() {
         WatchState.setRegistering(this, true)
         regShapes.clear()
+        regMetas.clear()
+        regNote = ""
         regPhase = RegPhase.Ready
         capture.start()
     }
@@ -179,7 +187,9 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
                     regPhase = RegPhase.Failed(RemoteRegistrar.WEAK_MESSAGE)
                 } else {
                     regShapes.add(r.shape)
+                    regMetas.add(r.meta)
                     regPhase = RegPhase.Added(regShapes.size)
+                    regNote = RemoteRegistrar.qualityNote(getApplication(), regShapes.toList(), regMetas.toList(), "")
                 }
             }
         }
@@ -187,7 +197,8 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveGesture(name: String, command: CarCommand) {
         if (regShapes.size < WatchLink.MIN_SAMPLES) return
-        val gesture: CustomGesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, regShapes.toList())
+        val gesture: CustomGesture =
+            DtwMatcher.register("g" + System.currentTimeMillis(), name, command, regShapes.toList(), regMetas.toList())
         store.add(gesture)
         reloadGestures()
         PhoneLink.publishGestures(getApplication())

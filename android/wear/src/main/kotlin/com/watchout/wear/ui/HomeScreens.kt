@@ -36,6 +36,7 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
+import com.watchout.gesture.GesturePresets
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegState
 import com.watchout.gesture.WatchLink
@@ -204,14 +205,17 @@ fun GesturesScreen(vm: WatchViewModel, onNew: () -> Unit) {
 fun NewGestureScreen(onPick: (name: String, command: CarCommand) -> Unit) {
     ListScreen {
         item { Text("어떤 제스처인가요?", style = MaterialTheme.typography.caption1) }
-        WatchViewModel.NAME_PRESETS.forEach { (name, cmd) ->
-            item {
-                Chip(
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(name) },
-                    secondaryLabel = { Text("→ ${cmd.label}") },
-                    onClick = { onPick(name, cmd) },
-                )
+        GesturePresets.GROUPS.forEach { (group, presets) ->
+            item { Text(group, style = MaterialTheme.typography.caption2, color = Color.Gray) }
+            presets.forEach { (name, cmd) ->
+                item {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(name) },
+                        secondaryLabel = { Text("→ ${cmd.label}") },
+                        onClick = { onPick(name, cmd) },
+                    )
+                }
             }
         }
     }
@@ -254,6 +258,10 @@ fun RegisterGestureScreen(vm: WatchViewModel, name: String, command: CarCommand,
                 else -> ""
             }
             Text(msg, style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
+        }
+        // 등록 품질 (#291): 예상 인식·비슷한 제스처·광센서 흔들림
+        if (vm.regNote.isNotEmpty() && phase !is LocalRegPhase.Countdown && phase != LocalRegPhase.Recording) {
+            item { Text(vm.regNote, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center) }
         }
         if (count >= WatchLink.MIN_SAMPLES && phase != LocalRegPhase.Saved) {
             item {
@@ -304,6 +312,10 @@ fun RemoteRegOverlay(reg: RegState) {
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
+            // 등록 품질 (#291). 자세한 것은 폰 화면에
+            if (reg.note.isNotEmpty() && !reg.busy) {
+                Text(reg.note, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center)
+            }
         }
     }
 }

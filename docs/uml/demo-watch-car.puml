@@ -154,6 +154,10 @@ package "com.watchout.wear.core" {
         + stop(): Unit
         + record(): Result
     }
+    note bottom of GestureCapture
+    Result.Shape(shape, meta: MotionMeta?)
+    시연마다 시작 자세·길이도 같이 (#291)
+    end note
     class MainThread <<file>> {
         + onMain(block: () -> Unit): Unit
     }
@@ -184,6 +188,8 @@ package "com.watchout.wear.core" {
         - timeoutJob: Job?
         + handle(context: Context, req: RegRequest): Unit
         - restartTimeout(app: Context): Unit
+        - metas: List<MotionMeta?>
+        + qualityNote(app: Context, shapes: List<FloatArray>, metas: List<MotionMeta?>, name: String): String
     }
     class SamsungFallSim <<object>> {
         + {static} WAIT_MS: Long
@@ -220,6 +226,8 @@ package "com.watchout.wear.core" {
         + refreshGestures(): Unit
         + delete(id: String): Unit
         - capture: GestureCapture
+        - regMetas: List<MotionMeta?>
+        + regNote: String
         + beginRegistration(): Unit
         + endRegistration(): Unit
         + recordSample(): Unit
@@ -380,10 +388,10 @@ package "com.watchout.gesture (:gesture)" {
         + {static} isWeakDemo(shape: FloatArray, earlier: List<FloatArray>): Boolean
         + {static} shape(frames: List<MotionFrame>): FloatArray
         + {static} distance(a: FloatArray, b: FloatArray, usePpg: Boolean): Float
-        + {static} register(id: String, name: String, command: CarCommand, demos: List<FloatArray>): CustomGesture
-        + {static} match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): CustomMatch?
+        + {static} register(id: String, name: String, command: CarCommand, demos: List<FloatArray>, metas: List<MotionMeta?>): CustomGesture
+        + {static} match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float, meta: MotionMeta?): CustomMatch?
         + {static} effectiveThreshold(g: CustomGesture, slack: Float): Float
-        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): String?
+        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float, meta: MotionMeta?): String?
         + {static} stillDistance(shape: FloatArray, usePpg: Boolean): Float
         + {static} peakGyro(shape: FloatArray): Float
         + {static} peakPpg(shape: FloatArray): Float
@@ -517,8 +525,53 @@ package "com.watchout.gesture (:gesture)" {
         + command: CarCommand
         + templates: List<FloatArray>
         + threshold: Float
+        + metas: List<MotionMeta>
         + usePpg: Boolean
+        + hasMeta: Boolean
     }
+    class MotionMeta <<data>> {
+        + downX: Float
+        + downY: Float
+        + downZ: Float
+        + durationMs: Long
+        + {static} of(frames: List<MotionFrame>): MotionMeta?
+    }
+    class GestureFit <<object>> {
+        + {static} POSTURE_MIN_DEG: Float = 35
+        + {static} POSTURE_FACTOR: Float = 1.5
+        + {static} POSTURE_MAX_DEG: Float = 70
+        + {static} DURATION_LOW: Float = 0.6
+        + {static} DURATION_HIGH: Float = 1.7
+        + {static} DURATION_PAD_MS: Long = 100
+        + {static} angleDeg(a: MotionMeta, b: MotionMeta): Float
+        + {static} postureLimitDeg(metas: List<MotionMeta>): Float
+        + {static} durationRange(metas: List<MotionMeta>): LongRange
+        + {static} misfit(meta: MotionMeta?, g: CustomGesture): String?
+        + {static} describe(g: CustomGesture): String
+    }
+    note bottom of GestureFit
+    #291 DTW 앞에서 거름: 시작 자세(중력 방향)가
+    시연들과 허용 각도보다 다르거나 길이가 범위 밖이면 비교 안 함.
+    예전 제스처(metas 없음)·자세 모르는 동작은 건너뜀
+    end note
+    class GestureQuality <<object>> {
+        + {static} MIN_DEMOS_FOR_ESTIMATE: Int = 3
+        + {static} GOOD_RATIO: Float = 0.8
+        + {static} check(demos: List<FloatArray>, metas: List<MotionMeta?>, others: List<CustomGesture>, slack: Float): RegQuality
+    }
+    class RegQuality <<data>> {
+        + hits: Int
+        + total: Int
+        + similar: List<String>
+        + ppgNoisy: Boolean
+        + low: Boolean
+        + summary: String
+    }
+    note bottom of GestureQuality
+    #291 등록 품질: 시연 하나씩 빼고 나머지로 만든 제스처가 맞히나(예상 인식),
+    다른 제스처와 서로 알아듣나(비슷함), 광센서 흔들림.
+    시연을 더할 때·저장할 때 RegState.note로 폰·워치 화면에
+    end note
 }
 
 PipelineListener <|.. WatchOutService
@@ -619,6 +672,13 @@ WatchViewModel --> WatchOutService
 WatchViewModel *-- TapCounter
 CustomGestureStore --> CustomGesture
 CustomGesture --> CarCommand
+CustomGesture *-- MotionMeta : 시연마다
+DtwMatcher --> GestureFit
+GestureFit --> MotionMeta
+GestureQuality --> DtwMatcher
+GestureQuality --> RegQuality
+RemoteRegistrar --> GestureQuality
+WatchViewModel --> RemoteRegistrar : qualityNote
 CarCommand --> RobotCommand : 이름표가 든 명령 (#215)
 @enduml
 

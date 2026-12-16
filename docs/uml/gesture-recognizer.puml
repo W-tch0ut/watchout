@@ -133,6 +133,9 @@ class MotionFrame <<data>> {
     + gy: Float
     + gz: Float
     + ppg: Float
+    + downX: Float
+    + downY: Float
+    + downZ: Float
     + linearMagnitude: Float
     + gyroMagnitude: Float
 }

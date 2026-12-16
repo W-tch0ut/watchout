@@ -176,48 +176,65 @@ object DtwMatcher {
      * 기준 거리 = (시연끼리 서로 가장 가까운 거리 중 가장 먼 값) × 1.5
      * 시연끼리 들쭉날쭉하면 기준이 넓어지고, 일정하면 좁아진다.
      * 다른 시연보다 훨씬 약한 시연([weakDemos])은 뺀다.
+     *
+     * @param metas 시연마다 시작 자세·길이 ([demos]와 같은 순서, #291). 하나라도 모르면(null) 자세·길이 확인 없이 만든다
      */
-    fun register(id: String, name: String, command: CarCommand, demos: List<FloatArray>): CustomGesture {
+    fun register(
+        id: String,
+        name: String,
+        command: CarCommand,
+        demos: List<FloatArray>,
+        metas: List<MotionMeta?> = emptyList(),
+    ): CustomGesture {
         require(demos.size >= 2) { "두 번 이상 시연해야 해요" }
         // 약한 시연은 빼고 만든다 (기준 거리 상한이 가장 약한 시연에 맞춰져 너무 좁아지지 않게). 둘은 남긴다
         val weak = weakDemos(demos)
-        val shapes = if (demos.size - weak.size >= 2) demos.filterIndexed { i, _ -> i !in weak } else demos
+        val keep = if (demos.size - weak.size >= 2) demos.indices.filter { it !in weak } else demos.indices.toList()
+        val shapes = keep.map { demos[it] }
+        val keptMetas = if (metas.size == demos.size && metas.all { it != null }) keep.map { metas[it]!! } else emptyList()
         // 비교할 때와 같은 채널로 기준을 정한다 (광센서가 잡음이면 빼고)
         val usePpg = ppgHelps(shapes)
         val nearest = shapes.indices.map { i ->
             shapes.indices.filter { it != i }.minOf { j -> distance(shapes[i], shapes[j], usePpg) }
         }
         val threshold = max(MIN_THRESHOLD, nearest.max() * THRESHOLD_FACTOR)
-        return CustomGesture(id, name, command, shapes, min(threshold, stillCap(shapes, usePpg)))
+        return CustomGesture(id, name, command, shapes, min(threshold, stillCap(shapes, usePpg)), keptMetas)
     }
 
     /**
      * 가장 닮은 제스처. 어느 제스처의 기준 거리 안에도 안 들어오면 null.
      *
-     * 오인식을 막는 두 가지 검사를 거친다.
+     * 오인식을 막는 세 가지 검사를 거친다.
      * 1. 세기: 새 동작이 시연보다 훨씬 약하면(타자, 손목 살짝 돌림) 비교하지 않는다.
-     * 2. 기준 거리 상한: 예전에 저장된 넓은 기준 거리도 [effectiveThreshold]로 줄여서 쓴다.
+     * 2. 시작 자세·길이: 시연들과 손목 자세가 많이 다르거나 길이가 많이 다르면 비교하지 않는다 ([GestureFit], #291).
+     * 3. 기준 거리 상한: 예전에 저장된 넓은 기준 거리도 [effectiveThreshold]로 줄여서 쓴다.
      *
      * @param slack 기준 거리를 이만큼 넓힌다. 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서
      *   [SCREEN_ON_SLACK]을 쓴다 (#141). 그래도 "가만히 있음"까지 거리보다는 늘 가깝게 둔다.
+     * @param meta 새 동작의 시작 자세·길이 ([MotionMeta.of]). null이면 2번을 건너뛴다
      */
-    fun match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): CustomMatch? =
+    fun match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f, meta: MotionMeta? = null): CustomMatch? =
         gestures
-            .filter { isStrongEnough(shape, it) }
+            .filter { isStrongEnough(shape, it) && GestureFit.misfit(meta, it) == null }
             .map { g -> CustomMatch(g, nearest(shape, g)) }
             .filter { it.distance <= effectiveThreshold(it.gesture, slack) }
             .minByOrNull { it.distance / effectiveThreshold(it.gesture, slack) }
 
     /**
      * 제스처마다 거리/기준과 그 이유를 가까운(거리/기준이 작은) 순서로 늘어놓는다. 기준을 맞출 때(개발자 모드) 쓴다.
-     * 예) "부르기 2.8/3.3 ✓ · 가져와 4.1/3.7 · 재롱 1 약함". 전에는 가장 가까운 하나만 보여 줘서, 기준이 아주 넓은 제스처가
+     * 예) "부르기 2.8/3.3 ✓ · 가져와 4.1/3.7 · 이리 와 2.1/3.0 자세 52°/35° · 재롱 1 약함". 전에는 가장 가까운 하나만 보여 줘서, 기준이 아주 넓은 제스처가
      * 늘 뽑혀 다른 제스처가 얼마나 가까웠는지 안 보였다 (2026-12-15 R935N: 재롱 1 기준 13.1)
      */
-    fun explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): String? {
+    fun explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f, meta: MotionMeta? = null): String? {
         if (gestures.isEmpty()) return null
         return gestures
             .map { g ->
                 if (!isStrongEnough(shape, g)) return@map Float.MAX_VALUE to "${g.name} 약함"
+                // 자세·길이가 안 맞으면 거리도 같이 보여 준다 (기준을 맞출 때 "자세만 아니면 맞았나"를 보려고)
+                GestureFit.misfit(meta, g)?.let { why ->
+                    val d = nearest(shape, g)
+                    return@map Float.MAX_VALUE / 2 to "${g.name} %.1f/%.1f %s".format(d, effectiveThreshold(g, slack), why)
+                }
                 val d = nearest(shape, g)
                 val t = effectiveThreshold(g, slack)
                 d / t to "${g.name} %.1f/%.1f%s".format(d, t, if (d <= t) " ✓" else "")
