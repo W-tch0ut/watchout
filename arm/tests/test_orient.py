@@ -11,9 +11,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from vision.color_find import find_color
-
 import arm_skills
+from vision.color_find import find_color
 from vision.orient import add_angles, mean_axis, roll_target, rotate_J, wrap90
 
 
