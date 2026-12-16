@@ -2,6 +2,7 @@
 package com.watchout.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -112,6 +113,10 @@ class DtwMatcherTest {
         assertTrue(DtwMatcher.explain(shapeOf(beckon(3, seed = 42)), listOf(g))!!.endsWith("✓"))
         assertEquals("부르기 약함", DtwMatcher.explain(templates[0].map { it * 0.2f }.toFloatArray(), listOf(g)))
         assertNull(DtwMatcher.explain(templates[0], emptyList()))
+        // 제스처가 여럿이면 모두, 가까운 순서로
+        val other = DtwMatcher.register("g2", "밀기", CarCommand.FORWARD, (1..3).map { shapeOf(push(it)) })
+        val both = DtwMatcher.explain(shapeOf(beckon(3, seed = 42)), listOf(other, g))!!
+        assertTrue(both.startsWith("부르기 ") && both.contains(" · 밀기 "), both)
     }
 
     @Test
@@ -120,6 +125,72 @@ class DtwMatcherTest {
         val g = DtwMatcher.register("g", "같은 것만", CarCommand.STOP, listOf(s, s.copyOf()))
 
         assertTrue(g.threshold >= 0.6f)
+    }
+
+    @Test
+    fun `광센서 없이 등록한 제스처는 광센서 값을 빼고 비교한다`() {
+        fun withPpg(v: Float) = shapeOf(beckon(3, seed = 1)).also { s -> for (k in 0 until DtwMatcher.LENGTH) s[k * 7 + 6] = v }
+        val g = DtwMatcher.register("g", "부르기", CarCommand.APPROACH, (1..3).map { withPpg(0f) })
+        val live = withPpg(10f)
+
+        assertFalse(DtwMatcher.hasPpg(g.templates[0]))
+        assertTrue(DtwMatcher.hasPpg(live))
+        // 광센서가 10만큼 달라도 광센서 없는 동작과 같은 거리
+        assertEquals(DtwMatcher.nearest(withPpg(0f), g), DtwMatcher.nearest(live, g), 1e-5f)
+        assertNotNull(DtwMatcher.match(live, listOf(g)))
+        // 광센서를 넣어 등록한 제스처는 광센서도 비교한다
+        val withFinger = DtwMatcher.register("f", "손가락", CarCommand.STOP, (1..3).map { withPpg(2f) })
+        assertTrue(DtwMatcher.nearest(live, withFinger) > 7f)
+    }
+
+    @Test
+    fun `광센서가 시연마다 들쭉날쭉한 제스처는 광센서를 빼고 비교한다`() {
+        // 같은 손목 동작에 광센서만 시연마다 크게 다르다 (2026-12-15 R935N "가져와": 광센서 4~10)
+        fun demo(seed: Int, ppg: Float) =
+            shapeOf(beckon(3, seed = seed)).also { s -> for (k in 0 until DtwMatcher.LENGTH) s[k * 7 + 6] = ppg * kotlin.math.sin(k / 6f) }
+        val noisy = listOf(demo(1, 4f), demo(2, 10f), demo(3, -7f), demo(4, 1f))
+        val steady = listOf(demo(1, 3f), demo(2, 3f), demo(3, 3f), demo(4, 3f)) // 손가락 제스처처럼 광센서가 고름
+
+        assertFalse(DtwMatcher.ppgHelps(noisy))
+        assertTrue(DtwMatcher.ppgHelps(steady))
+        val g = DtwMatcher.register("g", "가져와", CarCommand.GRAB_REMOTE, noisy)
+        assertFalse(g.usePpg)
+        // 광센서가 크게 달라도 손목 동작이 같으면 알아듣는다
+        assertNotNull(DtwMatcher.match(demo(5, -9f), listOf(g)))
+    }
+
+    @Test
+    fun `훨씬 약한 시연 하나는 빼고 등록해 기준이 좁아지지 않는다`() {
+        val strong = (1..5).map { shapeOf(beckon(3, seed = it)) }
+        val weak = shapeOf(beckon(3, amp = 2f, seed = 9))
+        val all = listOf(weak) + strong
+
+        assertEquals(setOf(0), DtwMatcher.weakDemos(all))
+        val g = DtwMatcher.register("g1", "부르기", CarCommand.APPROACH, all)
+        assertEquals(5, g.templates.size)
+        assertEquals(DtwMatcher.register("g2", "부르기", CarCommand.APPROACH, strong).threshold, g.threshold, 1e-4f)
+    }
+
+    @Test
+    fun `비슷한 세기의 시연은 하나도 빼지 않는다`() {
+        val demos = (1..5).map { shapeOf(beckon(3, amp = 4f + it * 0.4f, seed = it)) }
+        assertTrue(DtwMatcher.weakDemos(demos).isEmpty())
+    }
+
+    @Test
+    fun `시연이 둘이면 약한지 따지지 않는다`() {
+        val two = listOf(shapeOf(beckon(3, amp = 2f, seed = 1)), shapeOf(beckon(3, seed = 2)))
+        assertTrue(DtwMatcher.weakDemos(two).isEmpty())
+        assertEquals(2, DtwMatcher.register("g", "부르기", CarCommand.APPROACH, two).templates.size)
+    }
+
+    @Test
+    fun `등록 중 새 시연이 앞 시연보다 훨씬 약하면 다시 하라고 한다`() {
+        val earlier = (1..2).map { shapeOf(beckon(3, seed = it)) }
+        assertTrue(DtwMatcher.isWeakDemo(shapeOf(beckon(3, amp = 2f, seed = 7)), earlier))
+        assertFalse(DtwMatcher.isWeakDemo(shapeOf(beckon(3, seed = 7)), earlier))
+        // 앞 시연이 하나뿐이면 아직 모른다
+        assertFalse(DtwMatcher.isWeakDemo(shapeOf(beckon(3, amp = 2f, seed = 7)), earlier.take(1)))
     }
 
     @Test

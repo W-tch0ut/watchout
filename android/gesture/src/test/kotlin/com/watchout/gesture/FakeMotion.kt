@@ -34,6 +34,12 @@ class FakeMotion(private val noise: Float = 0.05f, seed: Int = 1) {
 
     fun rest(ms: Long): FakeMotion = motion(ms) { _ -> FloatArray(6) }
 
+    /** 손목을 [deg]만큼 기울인 자세로 바꾼다 (그다음 값부터). 0이면 화면이 하늘, 90이면 중력이 Y축 (#291) */
+    fun tilted(deg: Double): FakeMotion {
+        tilt = Math.toRadians(deg)
+        return this
+    }
+
     /**
      * 갔다가 돌아오는 동작 하나. 한 주기 사인파라서 앞 절반은 [axis] 방향(+ 이면 양수), 뒤 절반은 반대다.
      * @param axis 0~2 = 가속도 X/Y/Z, 3~5 = 자이로 X/Y/Z

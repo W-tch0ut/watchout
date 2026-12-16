@@ -95,7 +95,7 @@ class ChatEngine(
         const val NOT_SENT = "(로봇카에 명령을 보내지 못했어요. 🚗 로봇카 탭 최근 일에서 까닭을 볼 수 있어요)"
 
         const val OFFLINE = "인터넷 연결을 확인해 주세요. 지금은 '이리 와', '멈춰' 같은 말만 알아들어요"
-        const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '휴대폰 가져와'처럼 말해 주세요."
+        const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '리모컨 가져와', '집으로 가'처럼 말해 주세요."
 
         /** 명령을 화면에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등, [RobotCommand.label]) */
         fun label(c: RobotCommand): String = c.label

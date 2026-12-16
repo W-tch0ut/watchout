@@ -42,6 +42,9 @@ package "com.watchout.wear.core" {
         + onGesture(gesture: CustomGesture): Unit
         + onTwistDismiss(): Unit
     }
+    class BootReceiver {
+        + onReceive(context: Context, intent: Intent): Unit
+    }
     class DetectionPipeline {
         - streamer: SensorStreamer
         - sensorThread: HandlerThread?
@@ -57,6 +60,9 @@ package "com.watchout.wear.core" {
         - lastHitMs: Long
         - wasCollectPaused: Boolean
         - segmenterIdle: Boolean
+        - screen: ScreenGrace
+        - screenOnNow(): Boolean
+        - screenSeen(): Boolean
         + running: Boolean
         + start(): Unit
         + stop(): Unit
@@ -148,6 +154,10 @@ package "com.watchout.wear.core" {
         + stop(): Unit
         + record(): Result
     }
+    note bottom of GestureCapture
+    Result.Shape(shape, meta: MotionMeta?)
+    시연마다 시작 자세·길이도 같이 (#291)
+    end note
     class MainThread <<file>> {
         + onMain(block: () -> Unit): Unit
     }
@@ -178,6 +188,8 @@ package "com.watchout.wear.core" {
         - timeoutJob: Job?
         + handle(context: Context, req: RegRequest): Unit
         - restartTimeout(app: Context): Unit
+        - metas: List<MotionMeta?>
+        + qualityNote(app: Context, shapes: List<FloatArray>, metas: List<MotionMeta?>, name: String): String
     }
     class SamsungFallSim <<object>> {
         + {static} WAIT_MS: Long
@@ -214,6 +226,8 @@ package "com.watchout.wear.core" {
         + refreshGestures(): Unit
         + delete(id: String): Unit
         - capture: GestureCapture
+        - regMetas: List<MotionMeta?>
+        + regNote: String
         + beginRegistration(): Unit
         + endRegistration(): Unit
         + recordSample(): Unit
@@ -350,6 +364,14 @@ package "com.watchout.gesture (:gesture)" {
         + tick(nowMs: Long): Phase
         + secondsLeft(nowMs: Long): Int
     }
+    class ScreenGrace {
+        - graceMs: Long
+        - on: Boolean?
+        - offAtMs: Long
+        + onScreen(screenOn: Boolean, nowMs: Long): Unit
+        + seen(nowMs: Long): Boolean
+        + {static} GRACE_MS: Long = 3000
+    }
     class DtwMatcher <<object>> {
         + {static} CHANNELS: Int = 7
         + {static} PPG_SCALE: Float
@@ -357,13 +379,20 @@ package "com.watchout.gesture (:gesture)" {
         + {static} MIN_ENERGY_RATIO: Float
         + {static} SCREEN_ON_SLACK: Float = 1.4
         + {static} SLACK_STILL_LIMIT: Float = 0.95
+        + {static} WEAK_RATIO: Float = 0.5
+        + {static} PPG_NOISE_LIMIT: Float = 1.3
+        + {static} ppgHelps(templates: List<FloatArray>): Boolean
+        + {static} weakDemos(shapes: List<FloatArray>): Set<Int>
+        + {static} nearest(shape: FloatArray, g: CustomGesture): Float
+        + {static} hasPpg(shape: FloatArray): Boolean
+        + {static} isWeakDemo(shape: FloatArray, earlier: List<FloatArray>): Boolean
         + {static} shape(frames: List<MotionFrame>): FloatArray
-        + {static} distance(a: FloatArray, b: FloatArray): Float
-        + {static} register(id: String, name: String, command: CarCommand, shapes: List<FloatArray>): CustomGesture
-        + {static} match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): CustomMatch?
+        + {static} distance(a: FloatArray, b: FloatArray, usePpg: Boolean): Float
+        + {static} register(id: String, name: String, command: CarCommand, demos: List<FloatArray>, metas: List<MotionMeta?>): CustomGesture
+        + {static} match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float, meta: MotionMeta?): CustomMatch?
         + {static} effectiveThreshold(g: CustomGesture, slack: Float): Float
-        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float): String?
-        + {static} stillDistance(shape: FloatArray): Float
+        + {static} explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float, meta: MotionMeta?): String?
+        + {static} stillDistance(shape: FloatArray, usePpg: Boolean): Float
         + {static} peakGyro(shape: FloatArray): Float
         + {static} peakPpg(shape: FloatArray): Float
         + {static} channelsOf(shape: FloatArray): Int
@@ -496,11 +525,58 @@ package "com.watchout.gesture (:gesture)" {
         + command: CarCommand
         + templates: List<FloatArray>
         + threshold: Float
+        + metas: List<MotionMeta>
+        + usePpg: Boolean
+        + hasMeta: Boolean
     }
+    class MotionMeta <<data>> {
+        + downX: Float
+        + downY: Float
+        + downZ: Float
+        + durationMs: Long
+        + {static} of(frames: List<MotionFrame>): MotionMeta?
+    }
+    class GestureFit <<object>> {
+        + {static} POSTURE_MIN_DEG: Float = 35
+        + {static} POSTURE_FACTOR: Float = 1.5
+        + {static} POSTURE_MAX_DEG: Float = 70
+        + {static} DURATION_LOW: Float = 0.6
+        + {static} DURATION_HIGH: Float = 1.7
+        + {static} DURATION_PAD_MS: Long = 100
+        + {static} angleDeg(a: MotionMeta, b: MotionMeta): Float
+        + {static} postureLimitDeg(metas: List<MotionMeta>): Float
+        + {static} durationRange(metas: List<MotionMeta>): LongRange
+        + {static} misfit(meta: MotionMeta?, g: CustomGesture): String?
+        + {static} describe(g: CustomGesture): String
+    }
+    note bottom of GestureFit
+    #291 DTW 앞에서 거름: 시작 자세(중력 방향)가
+    시연들과 허용 각도보다 다르거나 길이가 범위 밖이면 비교 안 함.
+    예전 제스처(metas 없음)·자세 모르는 동작은 건너뜀
+    end note
+    class GestureQuality <<object>> {
+        + {static} MIN_DEMOS_FOR_ESTIMATE: Int = 3
+        + {static} GOOD_RATIO: Float = 0.8
+        + {static} check(demos: List<FloatArray>, metas: List<MotionMeta?>, others: List<CustomGesture>, slack: Float): RegQuality
+    }
+    class RegQuality <<data>> {
+        + hits: Int
+        + total: Int
+        + similar: List<String>
+        + ppgNoisy: Boolean
+        + low: Boolean
+        + summary: String
+    }
+    note bottom of GestureQuality
+    #291 등록 품질: 시연 하나씩 빼고 나머지로 만든 제스처가 맞히나(예상 인식),
+    다른 제스처와 서로 알아듣나(비슷함), 광센서 흔들림.
+    시연을 더할 때·저장할 때 RegState.note로 폰·워치 화면에
+    end note
 }
 
 PipelineListener <|.. WatchOutService
 WatchOutService *-- DetectionPipeline : 센서 스레드
+BootReceiver --> WatchOutService : 워치 켜짐·앱 업데이트 뒤 sync
 WatchOutService *-- FallFlow : 메인 스레드
 WatchOutService *-- ServiceNotifications
 WatchOutService *-- DetectionSettings
@@ -528,6 +604,7 @@ DetectionPipeline --> DtwMatcher : 7채널(가속도·자이로·심박광)
 DetectionPipeline --> CustomGestureStore
 DetectionPipeline --> FallGate : 묻는 중·화면 떠 있음 (센서 스레드에서 읽기만)
 DetectionPipeline --> ScreenEvents
+DetectionPipeline *-- ScreenGrace : 화면 볼 때만: 꺼진 지 3초는 본 것으로
 DetectionPipeline --> DetectionSettings : 데이터 모으는 중이면 감지기에 안 넣음 (#236)
 DetectionSettings --> CollectPause : 저장값 restore
 CollectPauseReceiver --> CollectPauseStore : 쉬기·다시 켜기
@@ -540,6 +617,8 @@ FallGate <|.. FallFlow
 note right of DetectionPipeline
 개발자 모드: 큰 충격마다 ImpactProbe 요약(WatchOutImpact),
 1초마다 MotionProbe 움직임 요약(WatchOutMotion, #141)을 logcat에. 원본 값은 남기지 않음
+화면 볼 때만: 켜짐 방송 + 디스플레이 STATE_ON(손목 들어 막 켠 도즈 화면 포함, AOD는 아님).
+손짓 도중 "손목 내리면 화면 끄기"로 꺼져도 3초는 비교한다(ScreenGrace)
 end note
 SensorStreamer --> Ppg : 심박 원시 값 풀기
 FallFlow *-- FallCoordinator : 판단 (순수 Kotlin, #215)
@@ -593,6 +672,13 @@ WatchViewModel --> WatchOutService
 WatchViewModel *-- TapCounter
 CustomGestureStore --> CustomGesture
 CustomGesture --> CarCommand
+CustomGesture *-- MotionMeta : 시연마다
+DtwMatcher --> GestureFit
+GestureFit --> MotionMeta
+GestureQuality --> DtwMatcher
+GestureQuality --> RegQuality
+RemoteRegistrar --> GestureQuality
+WatchViewModel --> RemoteRegistrar : qualityNote
 CarCommand --> RobotCommand : 이름표가 든 명령 (#215)
 @enduml
 

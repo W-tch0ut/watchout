@@ -58,6 +58,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + count: Int
         + secondsLeft: Int
         + message: String
+        + note: String
         + canSave: Boolean
         + busy: Boolean
     }
