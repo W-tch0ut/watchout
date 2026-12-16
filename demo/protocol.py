@@ -357,8 +357,12 @@ class ArmStatus:
     state: str
     """working(잡는 중) · done(끝남)"""
     result: str
-    """done일 때 결과 (picked, failed, released, holding, stopped …). 없으면 빈 문자열."""
+    """done일 때 결과 (picked, failed, released, holding, stopped, measured …). 없으면 빈 문자열."""
     cmd_id: str | None
+    angle_deg: float | None = None
+    """손목 카메라로 잰 물건 돌아감 (도, 차 위에서 보아 반시계 +, #305). 못 쟀으면 None."""
+    offset_cm: tuple[float, float] | None = None
+    """가르친 집기 자리 기준 [앞 +, 왼쪽 +] cm (#305). 못 쟀으면 None. 0은 잰 값이다."""
 
 
 def arm_stop() -> str:
@@ -395,7 +399,27 @@ def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
         state=data["state"],
         result=_as_str(data.get("result")),
         cmd_id=cmd_id if isinstance(cmd_id, str) else None,
+        angle_deg=_opt_float(data.get("angle")),
+        offset_cm=_opt_pair(data.get("offset_cm")),
     )
+
+
+def _opt_float(value: object) -> float | None:
+    """있으면 실수, 없거나 이상하면 None (선택 항목: 0은 잰 값이라 그대로 둔다)."""
+    if value is None:
+        return None
+    number = _as_float(value, math.nan)
+    return number if math.isfinite(number) else None
+
+
+def _opt_pair(value: object) -> tuple[float, float] | None:
+    """[앞, 왼] 두 숫자면 튜플, 아니면 None."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    first, second = _opt_float(value[0]), _opt_float(value[1])
+    if first is None or second is None:
+        return None
+    return first, second
 
 
 # ── 낙상 (폰 → 차 → 폰) ──────────────────────────────

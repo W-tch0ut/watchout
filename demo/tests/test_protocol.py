@@ -142,6 +142,42 @@ def test_parse_arm_status_from_arm_program():
     assert done.result == "picked"
     assert protocol.parse_arm_status('{"id":"g1"}') is None
     assert protocol.parse_arm_status(b"not json") is None
+    assert working.angle_deg is None and working.offset_cm is None
+
+
+def test_parse_arm_status_reads_wrist_measure():
+    measured = protocol.parse_arm_status(
+        '{"id":"m1","state":"done","result":"measured","angle":-25.0,"offset_cm":[8.5,6.4]}'
+    )
+    assert measured.angle_deg == -25.0
+    assert measured.offset_cm == (8.5, 6.4)
+    zero = protocol.parse_arm_status(
+        '{"state":"done","result":"measured","angle":0,"offset_cm":[0,0]}'
+    )
+    assert zero.angle_deg == 0.0  # 0은 잰 값
+    assert zero.offset_cm == (0.0, 0.0)
+    angle_only = protocol.parse_arm_status(
+        '{"state":"done","result":"failed","reason":"turned","angle":40}'
+    )
+    assert angle_only.angle_deg == 40.0
+    assert angle_only.offset_cm is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '"angle":null,"offset_cm":null',
+        '"angle":true,"offset_cm":[1]',
+        '"angle":"x","offset_cm":[1,"y"]',
+        '"angle":1e999,"offset_cm":{"a":1}',
+    ],
+)
+def test_parse_arm_status_ignores_odd_measure(extra):
+    status = protocol.parse_arm_status('{"state":"done","result":"failed",' + extra + "}")
+
+    assert status is not None  # 예외 없이 읽는다
+    assert status.angle_deg is None
+    assert status.offset_cm is None
 
 
 # ── 낙상 ────────────────────────────────────────────

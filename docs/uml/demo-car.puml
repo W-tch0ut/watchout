@@ -15,6 +15,8 @@ package "demo" {
         + guard_callback(handler, on_error): Callable
         - _as_int(value: object, default: int): int
         - _as_float(value: object, default: float): float
+        - _opt_float(value: object): float | None
+        - _opt_pair(value: object): tuple[float, float] | None
         - _load(payload: bytes | str): dict | None
     }
     class Command <<dataclass>> {
