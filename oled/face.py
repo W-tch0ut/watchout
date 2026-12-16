@@ -29,6 +29,27 @@ LOOK_EVERY_S = 1.5  # 바쁠 때 눈동자를 좌우로 옮기는 간격
 # 그래서 OLED만의 상태 DOCKED로 받아 "도착!"을 잠깐 보인 뒤 쉬는 중으로 바꾼다 (2026-12-15 사용자)
 DOCKED = "docked"
 DOCKED_HAPPY_S = 3.0
+# 물어와 건네기 (#304): 팔 서비스는 release를 받으면 사람 쪽으로 천천히 다 뻗고(약 10.5초,
+# #304 실물) 4초 뒤 집게를 연다. 다 뻗었다는 소식은 따로 오지 않아서, OLED가 차 → 팔 release를
+# 들은 때부터 시간을 재어 다 뻗을 무렵 "잡아 주세요"를 띄운다(집게가 열리기 전에 보이게,
+# 2026-12-16 사용자: 소리 대신 화면으로). 팔이 끝났다고 답하거나(done) 멈춤이 오면 내린다.
+HANDOVER_ASK_AFTER_S = 10.0  # release부터 이만큼 뒤 "잡아 주세요" (다 뻗기 10.5초보다 조금 앞)
+HANDOVER_MAX_S = 60.0  # 답을 놓쳐도 이만큼 지나면 내린다 (팔 서비스 release 최대 시간 60초)
+HANDOVER_BOB_S = 0.5  # 잡아 주세요 눈이 위아래로 통통 튀는 간격
+# 건네기 답 (arm/arm_service.py _do_release): id를 몰라도 이 답이면 건네기가 끝난 것이다
+HANDOVER_RESULTS = ("released", "holding")
+GRAB_RESULTS = ("picked",)  # 집기 답: 잡았어요 (실패는 그 명령 id의 done으로 내린다)
+GRAB_MAX_S = 90.0  # 집는 중: 답을 놓쳐도 이만큼 뒤 내린다 (팔 서비스 grab 최대 시간 90초)
+# 멈춘 까닭 표정을 보이는 시간. 그 뒤엔 쉬는 중 (폰 "다시 하기" 카드도 60초, #269 RETRY_VALID_S)
+REASON_SHOW_S = 60.0
+BATTERY_CHARGE = 10  # 이 % 이하인데 쉬는 중이면 "충전해 주세요"
+DRIVE_FRESH_S = 0.6  # 조이스틱 drive가 이보다 오래되면 눈을 가운데로 (폰은 0.15초마다 보냄)
+DRIVE_EYE_DX = 6  # 조종 중 눈을 옆으로 옮기는 양
+DRIVE_EYE_DY = 3  # 조종 중 눈을 위(앞)·아래(뒤)로 옮기는 양
+# 출동 영상 녹화 (#199): 낙상 신호부터 최대 5분 (car/dispatch_recorder.py CLIP_S) + 여유
+RECORD_MAX_S = 310.0
+RECORD_AFTER_FALL_S = 10.0  # 낙상 신호 뒤 이 안에 손목 카메라가 켜지면 녹화로 본다
+WATCH_MAX_S = 600.0  # 보호자 보는 중 표시: 카메라 끄기를 놓쳐도 이만큼 뒤 지운다
 SHOW_SWAP_S = 1.6  # 재롱잔치 표정 바꾸는 간격: 재롱 음악 150BPM 4박 = 1마디 (car/show.py SHOW_BPM)
 
 
@@ -41,6 +62,10 @@ class Mood(Enum):
     SAD = "sad"  # 못 찾음: 처진 반쯤 감은 눈
     SLEEPY = "sleepy"  # 연결 끊김·차 프로그램 꺼짐: 감은 눈 - -
     SHOW = "show"  # 재롱잔치: 하트 눈 ↔ 웃는 눈 + 음표를 박자에 맞춰 번갈아
+    OFFER = "offer"  # 건네기: 웃는 눈 ^ ^ 이 위아래로 통통
+    ESTOP = "estop"  # 강제 정지: X X 눈
+    HOME = "home"  # 집에 가는 중: 동그란 눈 + 왼쪽 위 집 그림
+    DRIVE = "drive"  # 조이스틱 조종 중: 가는 쪽으로 눈이 쏠림
 
 
 @dataclass(frozen=True)
@@ -75,6 +100,37 @@ STATE_LOOKS: dict[str, Look] = {
 WAITING = Look(Mood.NORMAL, "기다리는 중", "waiting")  # 아직 상태를 못 받음
 NO_BROKER = Look(Mood.SLEEPY, "연결 끊김", "no mqtt")  # MQTT 방송국과 끊김
 CAR_OFF = Look(Mood.SLEEPY, "차 꺼짐", "car off")  # 차 노드가 {"online": false}
+HANDOVER = Look(Mood.OFFER, "잡아 주세요", "take it")  # 팔이 물건을 다 내밀었을 때
+GRABBING = STATE_LOOKS["grabbing"]  # 팔이 물건을 잡는 동안 (차 → 팔 grab)
+GOING_HOME = Look(Mood.HOME, "집에 가는 중", "going home")
+DRIVING = Look(Mood.DRIVE, "조종 중", "driving")
+CHARGE = Look(Mood.SLEEPY, "충전해 주세요", "charge me")
+WATCHED_LABEL = ("보호자가 보는 중", "guardian watching")  # 보호자 실시간 영상 (#200)
+
+# 멈춘 까닭 (#269 status의 reason, demo/protocol.py STOP_REASONS) → 모습.
+# fall_check는 낙상 확인(checking) 표정을 그대로 쓴다.
+REASON_LOOKS: dict[str, Look] = {
+    "obstacle": Look(Mood.SURPRISED, "앞이 막혔어요", "blocked"),
+    "wheel_stuck": Look(Mood.SURPRISED, "바퀴가 막혔어요", "wheel stuck"),
+    "lost_person": Look(Mood.SAD, "주인을 놓쳤어요", "lost owner"),
+    "beacon_not_found": Look(Mood.SAD, "빛을 못 찾았어요", "no light"),
+    "lost_object": Look(Mood.SAD, "물건을 못 찾았어요", "no object"),
+    "grab_failed": Look(Mood.SAD, "못 잡았어요", "grab failed"),
+    "out_of_reach": Look(Mood.SAD, "팔이 안 닿아요", "out of reach"),
+    "marker_not_found": Look(Mood.SAD, "집을 못 찾았어요", "no home"),
+    "timeout": Look(Mood.SAD, "시간이 다 됐어요", "timeout"),
+    "estop": Look(Mood.ESTOP, "강제 정지", "e-stop"),
+    "link_lost": Look(Mood.SLEEPY, "폰 연결 끊김", "phone lost"),
+    # wifi_lost는 OLED만의 이름이다 (link_lost 중 차 와이파이 wlan0이 내려감)
+    "wifi_lost": Look(Mood.SLEEPY, "와이파이 끊김", "wifi lost"),
+    "arm_no_reply": Look(Mood.WORRIED, "팔 응답 없음", "arm no reply"),
+    "stop_unconfirmed": Look(Mood.WORRIED, "팔 멈춤 확인 필요", "arm stop?"),
+    "sensor_unavailable": Look(Mood.WORRIED, "센서를 못 써요", "sensor error"),
+}
+REASON_PREFIX = "reason:"  # FaceModel 안의 상태 이름: "reason:obstacle"
+# OLED만의 상태 이름 (mqtt_face가 차 status의 msg를 보고 고른다)
+DRIVING_STATE = "driving"  # msg가 "🎮 조종 중" (car/motion.py DRIVE_LABEL)
+HOME_STATE = "going_home"  # 집 가기 중 ("집으로 돌아가요", "집 앞으로 가는 중" 등)
 
 MAX_LABEL_CHARS = 16  # 모르는 상태 이름을 그대로 쓸 때 화면 폭에 맞춰 자르는 길이
 
@@ -183,7 +239,48 @@ def show_shapes(t: float) -> list[Shape]:
     return shapes + _note(8, 14) + _note(108, 24)
 
 
-def _eyes(mood: Mood, t: float) -> list[Shape]:
+def offer_shapes(t: float) -> list[Shape]:
+    """건네기: 웃는 눈 ^ ^ 이 HANDOVER_BOB_S마다 2줄 위아래로 통통 (2026-12-16 사용자: ▼는 뺌)."""
+    dy = -2 if int(t // HANDOVER_BOB_S) % 2 == 0 else 0
+    bottom, top = EYE_Y + EYE_H - 6 + dy, EYE_Y + 6 + dy
+    return [
+        Shape("line", (x, bottom, x + EYE_W // 2, top, x + EYE_W, bottom), width=3)
+        for x in (LEFT_EYE_X, RIGHT_EYE_X)
+    ]
+
+
+def estop_shapes() -> list[Shape]:
+    """강제 정지: 눈 자리에 X X."""
+    shapes = []
+    for x in (LEFT_EYE_X, RIGHT_EYE_X):
+        top, bottom = EYE_Y + 4, EYE_Y + EYE_H - 4
+        shapes.append(Shape("line", (x + 2, top, x + EYE_W - 2, bottom), width=3))
+        shapes.append(Shape("line", (x + 2, bottom, x + EYE_W - 2, top), width=3))
+    return shapes
+
+
+def house_icon() -> list[Shape]:
+    """왼쪽 위 작은 집: 지붕 세모 + 몸통 네모."""
+    return [
+        Shape("polygon", (4, 5, 10, 0, 16, 5)),
+        Shape("rect", (6, 5, 14, 10), filled=False),
+    ]
+
+
+def camera_icon() -> list[Shape]:
+    """왼쪽 위 작은 카메라 (보호자 실시간 영상): 몸통 + 오른쪽 렌즈 나팔."""
+    return [
+        Shape("rect", (4, 2, 14, 8), filled=False),
+        Shape("polygon", (15, 4, 19, 2, 19, 8, 15, 6)),
+    ]
+
+
+def rec_dot(t: float) -> list[Shape]:
+    """왼쪽 위 녹화 표시 ●: 1초마다 껐다 켰다."""
+    return [Shape("ellipse", (4, 1, 11, 8))] if int(t) % 2 == 0 else []
+
+
+def _eyes(mood: Mood, t: float, drive: tuple[int, int] = (0, 0)) -> list[Shape]:
     xs = (LEFT_EYE_X, RIGHT_EYE_X)
 
     if mood is Mood.SLEEPY:
@@ -191,6 +288,12 @@ def _eyes(mood: Mood, t: float) -> list[Shape]:
 
     if mood is Mood.SHOW:  # 박자에 맞춰 바뀌니 따로 깜빡이지 않는다
         return show_shapes(t)
+
+    if mood is Mood.OFFER:  # 통통 튀니 따로 깜빡이지 않는다
+        return offer_shapes(t)
+
+    if mood is Mood.ESTOP:
+        return estop_shapes()
 
     if mood is Mood.HAPPY:  # ^ ^ : 깜빡이지 않는다
         bottom = EYE_Y + EYE_H - 6
@@ -204,6 +307,14 @@ def _eyes(mood: Mood, t: float) -> list[Shape]:
         return [_closed_eye(x) for x in xs]
 
     shapes: list[Shape] = []
+
+    if mood is Mood.HOME:  # 동그란 눈 + 집 그림
+        return [Shape("ellipse", _eye_box(x)) for x in xs] + house_icon()
+
+    if mood is Mood.DRIVE:  # 조종하는 쪽으로 눈이 쏠린다 (dx: 오른쪽 +, dy: 아래 +)
+        dx, dy = drive
+        top = EYE_Y + dy
+        return [Shape("ellipse", (x + dx, top, x + dx + EYE_W, top + EYE_H)) for x in xs]
 
     if mood is Mood.SURPRISED:  # 테두리만 있는 큰 눈 + 작은 눈동자
         for x in xs:
@@ -266,21 +377,41 @@ def battery_shapes(percent: int, t: float) -> list[Shape]:
     return shapes
 
 
-def make_frame(look: Look, t: float, battery: int | None = None) -> Frame:
+def make_frame(
+    look: Look,
+    t: float,
+    battery: int | None = None,
+    *,
+    drive: tuple[int, int] = (0, 0),
+    recording: bool = False,
+    watched: bool = False,
+) -> Frame:
     """모습 + 시각(초) → 화면 한 장. 같은 모습이라도 t에 따라 깜빡임·둘러보기가 바뀐다.
 
     battery(0~100%)가 있으면 오른쪽 위에 배터리 그림을 더한다.
+    drive: 조종 중 눈을 옮길 양. recording: 왼쪽 위 녹화 ●. watched: 왼쪽 위 카메라 그림 +
+    글자 "보호자가 보는 중" (카메라가 켜진 것을 사람이 알 수 있게, #199·#200).
     """
-    shapes = _eyes(look.mood, t)
+    shapes = _eyes(look.mood, t, drive)
+    ko, en = look.ko, look.en
+    if recording:
+        shapes = shapes + rec_dot(t)
+    elif watched:
+        shapes = shapes + camera_icon()
+        ko, en = WATCHED_LABEL
     if battery is not None:
         shapes = shapes + battery_shapes(battery, t)
-    return Frame(tuple(shapes), look.ko, look.en)
+    return Frame(tuple(shapes), ko, en)
 
 
 class FaceModel:
     """MQTT로 받은 소식을 모아 두고, 지금 그릴 화면을 만든다.
 
     MQTT 콜백(다른 스레드)이 on_*()를 부르고, 화면 루프가 frame()을 부르므로 잠금을 쓴다.
+
+    보여 줄 차례: 연결 끊김·차 꺼짐 → 건네기 "잡아 주세요" → 집는 중 → 차 상태(멈춘 까닭은
+    REASON_SHOW_S 동안, 집 도착은 DOCKED_HAPPY_S 동안) → 쉬는 중인데 배터리가 낮으면 충전해 주세요.
+    녹화 ●·보호자 카메라 그림은 어떤 표정 위에도 얹는다.
     """
 
     def __init__(self, clock=time.monotonic) -> None:
@@ -289,9 +420,21 @@ class FaceModel:
         self._battery_at = 0.0
         self._lock = threading.Lock()
         self._state: str | None = None
-        self._state_at = 0.0  # 지금 상태를 받은 때 (집 도착 → 쉬는 중 바꾸기용)
+        self._state_at = 0.0  # 지금 상태를 받은 때 (집 도착·멈춘 까닭을 잠깐만 보이기)
         self._connected = False
         self._car_online: bool | None = None
+        # 팔이 하는 일 (차 → 팔 명령으로 앎): "release"(건네기)·"grab"(집기) 또는 None
+        self._arm_task: str | None = None
+        self._arm_task_id: str | None = None
+        self._arm_task_at = 0.0
+        self._drive: tuple[float, float, float] = (0.0, 0.0, 0.0)  # 마지막 조이스틱 vx·vy·wz
+        self._drive_at: float | None = None
+        self._fall_at: float | None = None  # 마지막 낙상 신호를 들은 때
+        self._camera_on = False  # 차가 손목 카메라를 켜 두었나 (빛 찾기 켜기는 빼고)
+        self._camera_at = 0.0
+        self._record_until: float | None = None  # 출동 영상 녹화로 보는 끝 시각
+
+    # ---------- 연결·상태 ----------
 
     def on_connected(self, connected: bool) -> None:
         with self._lock:
@@ -307,28 +450,169 @@ class FaceModel:
             self._car_online = online
             if not online:
                 self._state = None  # 차가 꺼졌으면 마지막 상태는 지난 이야기다
+                self._arm_task = None
+                self._camera_on = False
+                self._record_until = None
+
+    # ---------- 팔 (건네기·집기) ----------
+
+    def on_handover(self, cmd_id: str | None) -> None:
+        """차가 팔에 release(건네기)를 보냈다 → 시간을 재기 시작한다."""
+        self._start_arm_task("release", cmd_id)
+
+    def on_grab(self, cmd_id: str | None) -> None:
+        """차가 팔에 grab(집기)을 보냈다 → 팔이 끝낼 때까지 집는 중."""
+        self._start_arm_task("grab", cmd_id)
+
+    def _start_arm_task(self, task: str, cmd_id: str | None) -> None:
+        with self._lock:
+            self._arm_task = task
+            self._arm_task_id = cmd_id
+            self._arm_task_at = self._clock()
+
+    def on_arm_done(self, cmd_id: str | None, result: str | None = None) -> None:
+        """팔이 일을 끝냈다고 답했다. 하던 그 명령의 답이거나 건네기·집기 답이면 내린다.
+
+        상황판이 몇 초마다 보내는 camera 켜기 같은 다른 명령의 done(id "dashboard")은 무시한다.
+        """
+        with self._lock:
+            same = self._arm_task_id is not None and cmd_id == self._arm_task_id
+            if same or result in HANDOVER_RESULTS or result in GRAB_RESULTS:
+                self._arm_task = None
+
+    def on_arm_stop(self) -> None:
+        """팔에 멈춤이 갔다: 놓지 않고 멈추므로 "잡아 주세요"·"집는 중"을 내린다."""
+        with self._lock:
+            self._arm_task = None
+
+    def _arm_look(self) -> Look | None:
+        """팔이 하는 일의 모습 (잠금 안에서 부른다). 없거나 아직 때가 아니면 None."""
+        if self._arm_task is None:
+            return None
+        elapsed = self._clock() - self._arm_task_at
+        if self._arm_task == "release":
+            if elapsed >= HANDOVER_MAX_S:
+                self._arm_task = None  # 답을 놓쳤다: 내린다
+                return None
+            return HANDOVER if elapsed >= HANDOVER_ASK_AFTER_S else None
+        if elapsed >= GRAB_MAX_S:
+            self._arm_task = None
+            return None
+        return GRABBING
+
+    # ---------- 조이스틱 ----------
+
+    def on_drive(self, vx: float, vy: float, wz: float) -> None:
+        """폰 조이스틱 drive (앞 +·왼쪽 +·왼쪽 돌기 +). 조종 중 눈이 이쪽으로 쏠린다."""
+        with self._lock:
+            self._drive = (vx, vy, wz)
+            self._drive_at = self._clock()
+
+    def _drive_offset(self) -> tuple[int, int]:
+        """조종 중 눈을 옮길 양 (오른쪽 +, 아래 +). 오래됐으면 가운데."""
+        if self._drive_at is None or self._clock() - self._drive_at > DRIVE_FRESH_S:
+            return (0, 0)
+        vx, vy, wz = self._drive
+        dx = 0
+        if vy > 0.02 or wz > 0.1:  # 왼쪽으로 가거나 돈다
+            dx = -DRIVE_EYE_DX
+        elif vy < -0.02 or wz < -0.1:
+            dx = DRIVE_EYE_DX
+        dy = -DRIVE_EYE_DY if vx > 0.02 else (DRIVE_EYE_DY if vx < -0.02 else 0)
+        return (dx, dy)
+
+    # ---------- 손목 카메라 (녹화·보호자 실시간) ----------
+
+    def on_fall(self) -> None:
+        """폰 → 차 낙상 신호. 곧 손목 카메라가 켜지면 출동 영상 녹화다 (#199)."""
+        with self._lock:
+            self._fall_at = self._clock()
+
+    def on_camera(self, on: bool) -> None:
+        """차가 손목 카메라를 켰다·껐다 (빛 찾기의 어두운 노출 켜기는 부르지 않는다)."""
+        with self._lock:
+            now = self._clock()
+            if not on:
+                self._camera_on = False
+                self._record_until = None
+                return
+            just_fell = self._fall_at is not None and now - self._fall_at <= RECORD_AFTER_FALL_S
+            if just_fell and self._record_until is None:
+                self._record_until = self._fall_at + RECORD_MAX_S
+            if not self._camera_on:
+                self._camera_at = now
+            self._camera_on = True
+
+    def _camera_marks(self) -> tuple[bool, bool]:
+        """(녹화 중, 보호자 보는 중). 녹화가 끝났는데 카메라가 켜져 있으면 보호자가 보는 중이다."""
+        if not self._camera_on:
+            return (False, False)
+        now = self._clock()
+        if self._record_until is not None:
+            if now < self._record_until:
+                return (True, False)
+            self._record_until = None
+            self._camera_at = now  # 여기서부터 보호자가 보는 시간
+        if now - self._camera_at > WATCH_MAX_S:
+            self._camera_on = False  # 끄기를 놓쳤다: 지운다
+            return (False, False)
+        return (False, True)
+
+    # ---------- 배터리 ----------
 
     def on_battery(self, percent: int) -> None:
         with self._lock:
             self._battery = percent
             self._battery_at = self._clock()
 
+    def _battery_now(self) -> int | None:
+        if self._battery is None or not self._connected:
+            return None
+        if self._clock() - self._battery_at > BATTERY_STALE_S:
+            return None
+        return self._battery
+
     def battery(self) -> int | None:
         """지금 보여 줄 배터리 %. 받은 적 없거나 오래됐거나 MQTT가 끊겼으면 None."""
         with self._lock:
-            if self._battery is None or not self._connected:
-                return None
-            if self._clock() - self._battery_at > BATTERY_STALE_S:
-                return None
-            return self._battery
+            return self._battery_now()
+
+    # ---------- 화면 ----------
+
+    def _look(self) -> Look:
+        """잠금 안에서: 지금 보여 줄 모습."""
+        if not self._connected or self._car_online is False:
+            return look_for(self._state, self._connected, self._car_online)  # 연결 문제가 먼저
+        arm = self._arm_look()
+        if arm is not None:
+            return arm
+        state = self._state
+        elapsed = self._clock() - self._state_at
+        if state == DOCKED:  # 집 도착: 잠깐 "도착!", 그다음 쉬는 중
+            state = "arrived" if elapsed < DOCKED_HAPPY_S else "idle"
+        elif state == DRIVING_STATE:
+            return DRIVING
+        elif state == HOME_STATE:
+            return GOING_HOME
+        elif state is not None and state.startswith(REASON_PREFIX):
+            reason = state[len(REASON_PREFIX) :]
+            if elapsed < REASON_SHOW_S and reason in REASON_LOOKS:
+                return REASON_LOOKS[reason]
+            state = "idle"  # 까닭은 잠깐만, 그다음 쉬는 중
+        look = look_for(state, self._connected, self._car_online)
+        battery = self._battery_now()
+        if look is STATE_LOOKS["idle"] and battery is not None and battery <= BATTERY_CHARGE:
+            return CHARGE
+        return look
 
     def look(self) -> Look:
         with self._lock:
-            state = self._state
-            if state == DOCKED:  # 집 도착: 잠깐 "도착!", 그다음 쉬는 중
-                happy = self._clock() - self._state_at < DOCKED_HAPPY_S
-                state = "arrived" if happy else "idle"
-            return look_for(state, self._connected, self._car_online)
+            return self._look()
 
     def frame(self, t: float) -> Frame:
-        return make_frame(self.look(), t, self.battery())
+        with self._lock:
+            look = self._look()
+            recording, watched = self._camera_marks()
+            drive = self._drive_offset() if look is DRIVING else (0, 0)
+            battery = self._battery_now()
+        return make_frame(look, t, battery, drive=drive, recording=recording, watched=watched)

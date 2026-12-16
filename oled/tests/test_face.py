@@ -9,6 +9,7 @@ from oled.face import (
     BLACK,
     BLINK_EVERY_S,
     CAR_OFF,
+    FACE_HEIGHT,
     HEIGHT,
     MAX_LABEL_CHARS,
     NO_BROKER,
@@ -108,9 +109,24 @@ def test_frame_carries_labels():
 @pytest.mark.parametrize("mood", list(Mood))
 @pytest.mark.parametrize("t", [0.05, 1.0, 2.0, 3.5])
 def test_shapes_stay_on_screen(mood, t):
-    look = next((v for v in [*STATE_LOOKS.values(), NO_BROKER] if v.mood is mood), None)
+    looks = [
+        *STATE_LOOKS.values(),
+        *face.REASON_LOOKS.values(),
+        NO_BROKER,
+        face.HANDOVER,
+        face.GOING_HOME,
+        face.DRIVING,
+    ]
+    look = next((v for v in looks if v.mood is mood), None)
     assert look is not None, f"{mood} 표정을 쓰는 상태가 없다"
-    for shape in make_frame(look, t).shapes:
+    dx, dy = face.DRIVE_EYE_DX, face.DRIVE_EYE_DY
+    drives = [(0, 0), (-dx, -dy), (dx, dy)]
+    frames = [
+        make_frame(look, t, 5, drive=d, recording=r, watched=w)
+        for d in drives
+        for r, w in ((False, False), (True, False), (False, True))
+    ]
+    for shape in (s for f in frames for s in f.shapes):
         xs, ys = shape.xy[0::2], shape.xy[1::2]
         assert min(xs) >= 0 and max(xs) < WIDTH
         assert min(ys) >= 0 and max(ys) < HEIGHT - 16  # 아래 16줄은 글자 자리
@@ -229,3 +245,214 @@ def test_docked_shows_arrived_then_idle():
     assert model.look() is STATE_LOOKS["idle"]  # 그다음 쉬는 중
     model.on_state("moving")  # 다시 일하면 그 상태
     assert model.look() is STATE_LOOKS["moving"]
+
+
+def _handover_model():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("moving")
+    return model, now
+
+
+def test_handover_asks_after_arm_reaches_out():
+    model, now = _handover_model()
+    model.on_handover("r1")
+    now[0] = face.HANDOVER_ASK_AFTER_S - 0.1
+    assert model.look() is STATE_LOOKS["moving"]  # 아직 뻗는 중: 차 상태 그대로
+    now[0] = face.HANDOVER_ASK_AFTER_S
+    look = model.look()
+    assert look is face.HANDOVER
+    assert look.ko == "잡아 주세요"
+    model.on_state("idle")  # 차 상태가 와도 건네는 동안은 잡아 주세요
+    assert model.look() is face.HANDOVER
+
+
+def test_handover_ends_on_done_stop_or_timeout():
+    model, now = _handover_model()
+    model.on_handover("r1")
+    now[0] = face.HANDOVER_ASK_AFTER_S
+    model.on_arm_done("other", "camera_on")  # 다른 명령 답은 무시
+    assert model.look() is face.HANDOVER
+    model.on_arm_done("r1", "released")
+    assert model.look() is STATE_LOOKS["moving"]
+
+    model.on_handover(None)  # id 없이 온 release는 건네기 답(released·holding)으로 끝
+    now[0] += face.HANDOVER_ASK_AFTER_S
+    model.on_arm_done(None, "camera_on")
+    assert model.look() is face.HANDOVER
+    model.on_arm_done(None, "holding")
+    assert model.look() is not face.HANDOVER
+
+    model.on_handover("r2")
+    now[0] += face.HANDOVER_ASK_AFTER_S
+    model.on_arm_stop()  # 멈춤: 놓지 않으니 내린다
+    assert model.look() is not face.HANDOVER
+
+    model.on_handover("r3")
+    now[0] += face.HANDOVER_MAX_S  # 답을 놓쳐도 내린다
+    assert model.look() is not face.HANDOVER
+
+
+def test_connection_problems_come_before_handover():
+    model, now = _handover_model()
+    model.on_handover("r1")
+    now[0] = face.HANDOVER_ASK_AFTER_S
+    model.on_connected(False)
+    assert model.look() is NO_BROKER
+
+
+def test_offer_face_bobs_and_stays_on_screen():
+    a = make_frame(face.HANDOVER, 0.0)
+    b = make_frame(face.HANDOVER, face.HANDOVER_BOB_S)
+    assert a.shapes != b.shapes  # 통통 튄다
+    for frame in (a, b):
+        assert frame.label_ko == "잡아 주세요"
+        for shape in frame.shapes:
+            xs, ys = shape.xy[0::2], shape.xy[1::2]
+            assert min(xs) >= 0 and max(xs) < WIDTH
+            assert min(ys) >= 0 and max(ys) < FACE_HEIGHT
+
+
+# ---------- #308: 멈춘 까닭·집·조종·집기·녹화·보호자·충전 ----------
+
+
+def _ready_model(clock):
+    model = FaceModel(clock=clock)
+    model.on_connected(True)
+    model.on_online(True)
+    return model
+
+
+def test_reason_shows_for_a_while_then_idle():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state(face.REASON_PREFIX + "beacon_not_found")
+    assert model.look() is face.REASON_LOOKS["beacon_not_found"]
+    assert model.look().ko == "빛을 못 찾았어요"
+    now[0] = face.REASON_SHOW_S - 0.1
+    assert model.look() is face.REASON_LOOKS["beacon_not_found"]
+    now[0] = face.REASON_SHOW_S + 0.1
+    assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_unknown_reason_falls_back_to_idle():
+    model = _ready_model(lambda: 0.0)
+    model.on_state(face.REASON_PREFIX + "something_new")
+    assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_estop_has_x_eyes():
+    look = face.REASON_LOOKS["estop"]
+    assert look.mood is Mood.ESTOP and look.ko == "강제 정지"
+    shapes = make_frame(look, 0.05).shapes  # 깜빡일 때도 X 눈 그대로
+    assert len(shapes) == 4 and all(s.kind == "line" for s in shapes)
+
+
+def test_every_stop_reason_has_a_look_except_fall_check():
+    from demo.protocol import STOP_REASONS
+
+    for reason in STOP_REASONS:
+        if reason == "fall_check":
+            continue  # 낙상 확인은 checking 표정 그대로
+        assert reason in face.REASON_LOOKS, reason
+
+
+def test_going_home_and_driving_states():
+    model = _ready_model(lambda: 0.0)
+    model.on_state(face.HOME_STATE)
+    assert model.look() is face.GOING_HOME
+    frame = model.frame(1.0)
+    assert frame.label_ko == "집에 가는 중"
+    assert any(s.kind == "polygon" for s in frame.shapes)  # 집 지붕
+    model.on_state(face.DRIVING_STATE)
+    assert model.look() is face.DRIVING
+
+
+def test_driving_eyes_lean_toward_the_stick():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state(face.DRIVING_STATE)
+    centre = model.frame(1.0).shapes[0].xy
+
+    model.on_drive(0.2, 0.1, 0.0)  # 앞 + 왼쪽
+    left_up = model.frame(1.0).shapes[0].xy
+    assert left_up[0] == centre[0] - face.DRIVE_EYE_DX
+    assert left_up[1] == centre[1] - face.DRIVE_EYE_DY
+
+    model.on_drive(-0.1, 0.0, -0.5)  # 뒤 + 오른쪽 돌기
+    right_down = model.frame(1.0).shapes[0].xy
+    assert right_down[0] == centre[0] + face.DRIVE_EYE_DX
+    assert right_down[1] == centre[1] + face.DRIVE_EYE_DY
+
+    now[0] += face.DRIVE_FRESH_S + 0.1  # 손을 뗐다: 가운데로
+    assert model.frame(1.0).shapes[0].xy == centre
+
+
+def test_grab_shows_busy_until_arm_answers():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state("idle")
+    model.on_grab("g1")
+    assert model.look() is face.GRABBING
+    model.on_arm_done("dashboard", "camera_on")  # 상황판 답은 무시
+    assert model.look() is face.GRABBING
+    model.on_arm_done("g1", "failed")
+    assert model.look() is STATE_LOOKS["idle"]
+
+    model.on_grab(None)
+    model.on_arm_done(None, "picked")
+    assert model.look() is STATE_LOOKS["idle"]
+
+    model.on_grab("g2")
+    now[0] = face.GRAB_MAX_S + 1
+    assert model.look() is STATE_LOOKS["idle"]  # 답을 놓쳐도 내린다
+
+
+def test_camera_after_fall_is_recording_then_guardian_watching():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state("checking")
+    model.on_fall()
+    now[0] = 1.0
+    model.on_camera(True)
+    frame = model.frame(0.2)  # 짝수 초: ● 보임
+    assert frame.label_ko == "괜찮으세요?"  # 녹화는 글자를 바꾸지 않는다
+    assert any(s.xy == (4, 1, 11, 8) for s in frame.shapes)
+
+    now[0] = face.RECORD_MAX_S + 1  # 녹화 끝났는데 카메라가 켜져 있다 → 보호자가 보는 중
+    model.on_state("idle")
+    frame = model.frame(0.2)
+    assert frame.label_ko == "보호자가 보는 중"
+    assert not any(s.xy == (4, 1, 11, 8) for s in frame.shapes)
+
+    model.on_camera(False)
+    assert model.frame(0.2).label_ko == "쉬는 중"
+
+
+def test_camera_without_fall_is_guardian_watching():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state("idle")
+    model.on_camera(True)
+    assert model.frame(1.0).label_ko == "보호자가 보는 중"
+    now[0] = face.WATCH_MAX_S + 1  # 끄기를 놓쳤다
+    assert model.frame(1.0).label_ko == "쉬는 중"
+
+
+def test_charge_me_only_when_idle_and_low():
+    model = _ready_model(lambda: 0.0)
+    model.on_state("idle")
+    model.on_battery(face.BATTERY_CHARGE + 1)
+    assert model.look() is STATE_LOOKS["idle"]
+    model.on_battery(face.BATTERY_CHARGE)
+    assert model.look() is face.CHARGE
+    model.on_state("moving")  # 일하는 중에는 하던 일을 보인다 (배터리 그림은 깜빡임)
+    assert model.look() is STATE_LOOKS["moving"]
+
+
+def test_handover_face_has_no_arrow():
+    for t in (0.2, 0.7):
+        shapes = make_frame(face.HANDOVER, t).shapes
+        assert all(s.kind == "line" for s in shapes)  # 눈 두 개뿐, ▼ 없음 (2026-12-16 사용자)

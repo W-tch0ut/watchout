@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from demo import protocol
+from oled import face
 from oled.face import CAR_OFF, STATE_LOOKS, FaceModel
 from oled.mqtt_face import apply, parse_message, run_screen, topics
 
@@ -36,7 +37,9 @@ def test_moving_while_searching_shows_searching(text):
         {"state": "moving", "msg": "사용자에게 가는 중"},
         {"state": "moving", "msg": None},
         {"state": "moving"},
-        {"state": "idle", "msg": "빛을 못 찾았어요"},  # 서 있으면 찾는 중이 아니다
+        {"state": "idle", "msg": "대기 중"},
+        {"state": "idle", "msg": "멈췄어요"},  # 사람이 멈춤: 까닭 없음
+        {"state": "checking", "msg": "앞이 막혀요"},  # 낙상 확인은 까닭으로 바꾸지 않는다
     ],
 )
 def test_other_messages_keep_state(obj):
@@ -79,12 +82,53 @@ def test_ignored_messages(topic, payload):
     assert parse_message(topic, payload, CAR) is None
 
 
-def test_subscribes_to_status_online_and_battery_only():
+def test_subscribes_to_status_online_battery_and_arm():
     assert topics(CAR) == [
         (protocol.status_topic(CAR), 1),
         (protocol.online_topic(CAR), 1),
         (protocol.battery_topic(CAR), 0),
+        (protocol.arm_cmd_topic(CAR), 1),
+        (protocol.arm_status_topic(CAR), 1),
+        (protocol.fall_topic(CAR), 1),
+        (protocol.cmd_topic(CAR), 0),
     ]
+
+
+def test_arm_release_and_stop_messages():
+    arm_cmd = protocol.arm_cmd_topic(CAR)
+    release = msg({"cmd": "release", "id": "fetch-3"})
+    assert parse_message(arm_cmd, release, CAR) == ("handover", "fetch-3")
+    assert parse_message(arm_cmd, msg({"cmd": "release"}), CAR) == ("handover", None)
+    assert parse_message(arm_cmd, msg({"cmd": "stop"}), CAR) == ("arm_stop", None)
+    camera = msg({"cmd": "camera", "on": True, "id": "dashboard"})
+    assert parse_message(arm_cmd, camera, CAR) is None  # 다른 팔 명령은 안 본다
+    assert parse_message(arm_cmd, b"{broken", CAR) is None
+
+
+def test_arm_status_done_only():
+    arm_status = protocol.arm_status_topic(CAR)
+    done = msg({"id": "fetch-3", "state": "done", "result": "released"})
+    assert parse_message(arm_status, done, CAR) == ("arm_done", ("fetch-3", "released"))
+    working = msg({"id": "fetch-3", "state": "working"})
+    assert parse_message(arm_status, working, CAR) is None
+
+
+def test_handover_flow_through_messages():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    release = msg({"cmd": "release", "id": "r1"})
+    apply(model, parse_message(protocol.arm_cmd_topic(CAR), release, CAR))
+    now[0] = face.HANDOVER_ASK_AFTER_S
+    assert model.look() is face.HANDOVER
+    # 상황판 camera 답(다른 id)은 건네기를 끝내지 않는다
+    camera_done = msg({"id": "dashboard", "state": "done", "result": "camera_on"})
+    apply(model, parse_message(protocol.arm_status_topic(CAR), camera_done, CAR))
+    assert model.look() is face.HANDOVER
+    done = msg({"id": "r1", "state": "done", "result": "released"})
+    apply(model, parse_message(protocol.arm_status_topic(CAR), done, CAR))
+    assert model.look() is not face.HANDOVER
 
 
 def test_battery_message():
@@ -134,3 +178,95 @@ def test_run_screen_until_stopped():
     run_screen(model, screen, stop, clock=lambda: next(ticks))
     assert len(screen.frames) == 3
     assert screen.frames[0].label_ko == "쉬는 중"
+
+
+# ---------- #308 ----------
+
+
+@pytest.mark.parametrize(
+    ("obj", "reason"),
+    [
+        ({"state": "idle", "msg": "빛을 못 찾았어요. 다시 불러 주세요"}, "beacon_not_found"),
+        ({"state": "idle", "msg": "주인을 놓쳐 멈췄어요"}, "lost_person"),
+        ({"state": "stopped", "msg": "앞이 막혀 주인한테 못 갔어요"}, "obstacle"),
+        ({"state": "stopped", "msg": "🚧 앞에 장애물이 있어 앞으로 못 가요"}, "obstacle"),
+        ({"state": "idle", "msg": "🛑 강제 정지했어요"}, "estop"),
+        ({"state": "idle", "msg": "폰과 연결이 끊겨 스스로 멈췄어요"}, "link_lost"),
+        ({"state": "idle", "msg": "로봇카 와이파이가 끊겨 스스로 멈췄어요"}, "wifi_lost"),
+        ({"state": "idle", "msg": "팔 응답이 없어 멈췄어요"}, "arm_no_reply"),
+        ({"state": "idle", "msg": "집 마커를 놓쳐서 멈췄어요"}, "marker_not_found"),
+        ({"state": "idle", "msg": "물건 위치를 놓쳐 멈췄어요"}, "lost_object"),
+        ({"state": "idle", "msg": "시간이 다 돼 멈췄어요"}, "timeout"),
+        # 차가 reason을 보내면 글자보다 먼저 쓴다 (#269)
+        ({"state": "stopped", "msg": "멈췄어요", "reason": "estop", "retry": False}, "estop"),
+        ({"state": "idle", "msg": "앞이 막혀", "reason": "grab_failed"}, "grab_failed"),
+    ],
+)
+def test_stop_reason_from_reason_or_words(obj, reason):
+    got = parse_message(protocol.status_topic(CAR), msg(obj), CAR)
+    assert got == ("state", face.REASON_PREFIX + reason)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "집으로 돌아가요",
+        "일이 끝나서 집으로 돌아가요",
+        "집 앞으로 가는 중",
+        "마커를 보며 집에 다가가는 중",
+    ],
+)
+def test_going_home_messages(text):
+    got = parse_message(protocol.status_topic(CAR), msg({"state": "moving", "msg": text}), CAR)
+    assert got == ("state", face.HOME_STATE)
+
+
+def test_home_marker_search_is_searching():
+    body = msg({"state": "moving", "msg": "집 마커를 찾으며 도는 중"})
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", "searching")
+
+
+def test_drive_status_and_speeds():
+    body = msg({"state": "moving", "msg": "🎮 조종 중"})
+    assert parse_message(protocol.status_topic(CAR), body, CAR) == ("state", face.DRIVING_STATE)
+    cmd = protocol.cmd_topic(CAR)
+    drive = msg({"cmd": "drive", "vx": 0.2, "vy": -0.1, "wz": 0, "source": "button"})
+    assert parse_message(cmd, drive, CAR) == ("drive", (0.2, -0.1, 0.0))
+    odd = msg({"cmd": "drive", "vx": "fast", "vy": None, "wz": True})
+    assert parse_message(cmd, odd, CAR) == ("drive", (0.0, 0.0, 0.0))  # 이상한 값은 0
+    assert parse_message(cmd, msg({"cmd": "approach"}), CAR) is None
+    assert parse_message(cmd, b"{broken", CAR) is None
+
+
+def test_arm_grab_and_camera_messages():
+    arm_cmd = protocol.arm_cmd_topic(CAR)
+    grab = msg({"cmd": "grab", "target": "remote", "id": "g1"})
+    assert parse_message(arm_cmd, grab, CAR) == ("grab", "g1")
+    record = protocol.arm_camera(True).encode()
+    assert parse_message(arm_cmd, record, CAR) == ("camera", True)
+    beacon = protocol.arm_camera(True, protocol.ARM_BEACON_EXPOSURE).encode()
+    assert parse_message(arm_cmd, beacon, CAR) is None  # 빛 찾기: 녹화 아님
+    assert parse_message(arm_cmd, protocol.arm_camera(False).encode(), CAR) == ("camera", False)
+    dashboard = msg({"cmd": "camera", "on": True, "id": "dashboard"})
+    assert parse_message(arm_cmd, dashboard, CAR) is None
+
+
+def test_fall_message():
+    fall = protocol.fall_topic(CAR)
+    body = msg({"event": "fall_suspected", "ts": 1, "impact_g": 3.1, "source": "sensor"})
+    assert parse_message(fall, body, CAR) == ("fall", None)
+    assert parse_message(fall, b"nope", CAR) is None
+
+
+def test_recording_flow_through_messages():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    apply(model, ("online", True))
+    fall = msg({"event": "fall_suspected", "ts": 1, "impact_g": 3.1, "source": "sensor"})
+    apply(model, parse_message(protocol.fall_topic(CAR), fall, CAR))
+    arm_cmd = protocol.arm_cmd_topic(CAR)
+    apply(model, parse_message(arm_cmd, protocol.arm_camera(True).encode(), CAR))
+    assert any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)  # 녹화 ●
+    apply(model, parse_message(arm_cmd, protocol.arm_camera(False).encode(), CAR))
+    assert not any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)
