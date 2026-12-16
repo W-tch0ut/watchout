@@ -7,12 +7,6 @@ import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
-import com.watchout.command.RobotCommand
-import com.watchout.command.fromWire
-import com.watchout.gesture.CarButtons
-import com.watchout.gesture.CarCommand
-import com.watchout.gesture.CarProtocol
-import com.watchout.gesture.Json
 import com.watchout.gesture.WatchLink
 import com.watchout.mobile.chat.ChatHub
 
@@ -39,7 +33,7 @@ class WatchMessageListener : WearableListenerService() {
                     ForwardResult.CAR_BUSY -> " (로봇카가 하던 일이 있어 보내지 않음)"
                     ForwardResult.FALL_ALARM -> " (낙상 화면 중이라 보내지 않음: 상황 종료·직접 신고로 끝내 주세요)"
                 }
-                CarHub.log(describeCommand(text) + note)
+                CarHub.log(WatchCommandLog.describe(text) + note)
             }
             // 기록·폰 알림·못 보냈을 때 워치에 돌려주기는 forwardFall이 한다. 서비스가 꺼져 있어도 (#216)
             WatchLink.MSG_FALL -> CarConnectionService.forwardFall(applicationContext, text, fromWatch = true)
@@ -58,26 +52,6 @@ class WatchMessageListener : WearableListenerService() {
             if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != WatchLink.PATH_GESTURES) continue
             val text = DataMapItem.fromDataItem(e.dataItem).dataMap.getString(WatchLink.KEY_JSON).orEmpty()
             CarHub.gestures.value = WatchLink.parseGestureList(text)
-        }
-    }
-
-    // ── 내부 도움 함수 ──
-
-    /** "✋ 부르기 → 이리 와 (다가오기)" 처럼 기록할 한 줄 */
-    private fun describeCommand(json: String): String {
-        val m = runCatching { Json.parseFlat(json) }.getOrNull() ?: return "명령"
-        val gesture = m["gesture"] as? String
-        // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
-        val robot = RobotCommand.fromWire(m)
-        val label = when {
-            CarProtocol.isFetchGame(json) -> CarButtons.FETCH_GAME.title // 워치 🐶 물어와 (리모컨 가져오기와 같은 grab)
-            robot != null -> CarCommand.of(robot)?.label ?: robot.label
-            else -> m["cmd"] as? String ?: "?"
-        }
-        return when {
-            gesture != null -> "✋ $gesture → $label"
-            m["source"] == CarProtocol.SOURCE_VOICE -> "🎤 $label" // 워치 음성 명령 (#71)
-            else -> "▶ $label"
         }
     }
 }

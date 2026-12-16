@@ -373,6 +373,9 @@ package "com.watchout.mobile (폰)" {
         NO_REPLY
         CAR_OFFLINE
     }
+    class WatchCommandLog <<object>> {
+        + describe(json: String): String
+    }
     class WatchMessageListener {
         + onMessageReceived(event: MessageEvent): Unit
         + onDataChanged(events: DataEventBuffer): Unit
@@ -600,6 +603,7 @@ CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
 note right of CarConnectionService : 쓰러짐 확정 → RobotFallHandler (#78)\n클래스는 mobile-guardian.puml
 WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로\n(서비스가 없으면 forwardFall이 resume하고 못 보냄으로 처리)
 WatchMessageListener --> CarHub
+WatchMessageListener --> WatchCommandLog : 기록 한 줄 "⌚ 워치 손짓·음성·버튼 → 명령" (#295)
 WatchRepository <|.. DataLayerWatchRepository
 DataLayerWatchRepository --> CarHub
 DataLayerWatchRepository --> WatchBridge
