@@ -28,6 +28,7 @@ package "car (하드웨어 없이 테스트)" {
         + linear_y: float
         + obstacle_check: bool
         + angle_rad: float
+        + distance_m: float
         + uses_obstacle_check: bool
         + continuous: bool
     }
@@ -46,7 +47,10 @@ package "car (하드웨어 없이 테스트)" {
         - _motion: Motion | None
         - _blocked_since: float | None
         - _turned: float
+        - _driven: float
+        - _closest: float | None
         + turned_rad: float
+        + closest_m: float | None
         + start(motion: Motion, now: float): None
         + renew(motion: Motion, now: float): None
         + stop(): Motion | None

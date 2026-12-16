@@ -51,6 +51,7 @@ def test_move_forward_time_from_distance():
     m = plan_motion(cmd('{"cmd": "move", "dist_cm": 30}'), LIM)
     assert m.kind is MotionKind.FORWARD
     assert m.duration_s == pytest.approx(0.3 / 0.2)
+    assert m.distance_m == pytest.approx(0.3)  # 시간이 아니라 간 거리로 끝낸다 (2026-12-16)
 
 
 def test_move_forward_capped():
@@ -64,6 +65,7 @@ def test_move_backward_no_obstacle_check_and_short():
     assert m.linear_x < 0
     assert not m.uses_obstacle_check
     assert m.duration_s == pytest.approx(MAX_BACKWARD_CM / 100 / 0.2)
+    assert m.distance_m == 0.0
 
 
 def test_turn_left_positive_right_negative():
@@ -138,6 +140,7 @@ def test_skip_obstacle_check_only_for_short_moves():
     long = plan_motion(cmd('{"cmd": "move", "dist_cm": 30}'), LIM, skip_obstacle_check=True)
     assert not short.uses_obstacle_check
     assert long.uses_obstacle_check  # 길게 갈 때는 팔 부탁이어도 장애물을 본다
+    assert short.distance_m == 0.0  # 장애물 판단 없이 가면 늘 제 속도라 시간으로 끝낸다
 
 
 def test_strafe_left_positive_right_negative():
