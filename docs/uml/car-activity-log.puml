@@ -1,0 +1,99 @@
+' 로봇카 활동 기록 (#302): 환자 폰이 보낸 명령을 보호자 앱이 본다
+@startuml
+title 로봇카 활동 기록 (#302) — 클래스
+
+package "com.watchout.mobile.activity (:mobile)" {
+    enum ActivityOrigin {
+        WATCH
+        PHONE
+        CHAT
+        + firestoreValue: String
+        + {static} fromFirestore(value: String?): ActivityOrigin
+    }
+    class NewActivity <<data>> {
+        + text: String
+        + origin: ActivityOrigin
+        + ok: Boolean
+    }
+    class CarActivity <<data>> {
+        + id: String
+        + text: String
+        + origin: ActivityOrigin
+        + ok: Boolean
+        + createdAtMillis: Long?
+    }
+    class ActivityText <<object>> {
+        + MAX_TEXT: Int = 120
+        + clean(text: String): String
+    }
+    interface ActivityRepository {
+        + observe(patientUid: String, limit: Long): Flow<List<CarActivity>>
+        + add(patientUid: String, activity: NewActivity): Unit
+    }
+    class FirestoreActivityRepository {
+        - db: FirebaseFirestore
+    }
+    class ActivityRecorder {
+        - repo: ActivityRepository
+        - currentUid: () -> String?
+        - scope: CoroutineScope
+        - recent: ArrayDeque<Long>
+        + record(origin: ActivityOrigin, text: String, ok: Boolean): Boolean
+        + MAX_PER_MINUTE: Int = 20
+    }
+    class ActivityLog <<object>> {
+        + record(context: Context, origin: ActivityOrigin, text: String, ok: Boolean): Unit
+    }
+    class ActivityFormat <<object>> {
+        + time(millis: Long?, nowMillis: Long, zone: ZoneId): String
+        + line(a: CarActivity, nowMillis: Long, zone: ZoneId): String
+    }
+}
+
+package "com.watchout.mobile (:mobile)" {
+    class ServiceCarSession
+    class WatchMessageListener
+    class ChatHub <<object>>
+    class GuardianHomeViewModel {
+        - activityRepo: ActivityRepository?
+        - observeActivity(): Unit
+    }
+    class GuardianHomeUiState <<data>> {
+        + activity: Map<String, List<CarActivity>>
+    }
+}
+
+ActivityRepository <|.. FirestoreActivityRepository
+ActivityRecorder --> ActivityRepository
+ActivityRecorder --> ActivityText
+ActivityLog --> ActivityRecorder : 앱 부품 보관함
+ServiceCarSession --> ActivityLog : PHONE (버튼·강제 정지·풀기·다시 하기)
+WatchMessageListener --> ActivityLog : WATCH (손짓·버튼·음성)
+ChatHub --> ActivityLog : CHAT
+GuardianHomeViewModel --> ActivityRepository : observe
+GuardianHomeViewModel --> GuardianHomeUiState
+ActivityFormat --> CarActivity
+note bottom of FirestoreActivityRepository
+Firestore users/{환자}/activity: text(1~120자)·origin·ok·createdAt(서버 시각)만.
+만들기·지우기는 환자 본인, 읽기는 본인 + 연결된 보호자 (firestore.rules isValidActivity).
+받아쓴 말·센서 값은 넣지 않는다 (글은 🚗 최근 일과 같은 명령 이름표·막힌 까닭)
+end note
+@enduml
+
+@startuml
+title 로봇카 활동 기록 (#302) — 흐름
+participant "워치" as watch
+participant "WatchMessageListener" as listener
+participant "CarConnectionService\n(CarBusyGate)" as svc
+participant "ActivityRecorder" as rec
+database "Firestore\nusers/{환자}/activity" as fs
+participant "보호자 앱\nGuardianHomeViewModel" as guardian
+
+watch -> listener : MSG_CMD (손짓 '부르기' → approach)
+listener -> svc : forwardCommand
+svc --> listener : ForwardResult (SENT / FETCH_BUSY …)
+listener -> rec : record(WATCH, "⌚ 워치 손짓 '부르기' → 이리 와 (…)", ok)
+rec -> fs : add (1분 20개까지, 기다리지 않음)
+fs --> guardian : 스냅샷 (최근 30개)
+guardian -> guardian : 🚗 로봇카 최근 활동 카드 (5줄, 더 보기)
+@enduml

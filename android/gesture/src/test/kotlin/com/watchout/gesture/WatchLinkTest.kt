@@ -234,4 +234,22 @@ class WatchLinkTest {
         val fields = WatchLink.chatFields(ChatMessage(ChatRole.USER, "가나다라", 5L), maxText = 2)
         assertEquals(linkedMapOf<String, Any?>("r" to "u", "t" to "가나", "ts" to 5L, "c" to null, "w" to false), fields)
     }
+
+    // ── 폰이 막은 워치 명령 (#300) ──
+
+    @Test
+    fun `막힌 명령 알림은 명령 이름과 까닭만 담고 되읽힌다`() {
+        val cmd = """{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":1}"""
+        val notice = WatchLink.cmdBlocked(cmd, "물어와 중이라 안 보냈어요")!!
+        assertEquals("""{"cmd":"approach","why":"물어와 중이라 안 보냈어요"}""", notice)
+        assertEquals(WatchLink.CmdBlocked("approach", "물어와 중이라 안 보냈어요"), WatchLink.parseCmdBlocked(notice))
+    }
+
+    @Test
+    fun `막힌 명령 알림 형식이 틀리면 null`() {
+        assertNull(WatchLink.cmdBlocked("not json", "x"))
+        assertNull(WatchLink.parseCmdBlocked("not json"))
+        assertNull(WatchLink.parseCmdBlocked("""{"why":"x"}"""))
+        assertEquals(WatchLink.CmdBlocked("turn", ""), WatchLink.parseCmdBlocked("""{"cmd":"turn"}"""))
+    }
 }

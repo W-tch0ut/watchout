@@ -3,6 +3,9 @@
 
 package com.watchout.mobile
 
+import com.watchout.mobile.activity.FirestoreActivityRepository
+import com.watchout.mobile.activity.ActivityRepository
+import com.watchout.mobile.activity.ActivityRecorder
 import android.app.Application
 import android.content.Context
 import android.util.Log
@@ -94,6 +97,16 @@ class AppContainer(context: Context) {
     }
     val linkRepository: LinkRepository by lazy { FirestoreLinkRepository(FirebaseFirestore.getInstance()) }
     val alertRepository: AlertRepository by lazy { FirestoreAlertRepository(FirebaseFirestore.getInstance()) }
+
+    /** 로봇카 활동 기록 (#302): 환자 폰이 보낸 명령을 보호자가 본다 */
+    val activityRepository: ActivityRepository by lazy { FirestoreActivityRepository(FirebaseFirestore.getInstance()) }
+    val activityRecorder: ActivityRecorder by lazy {
+        ActivityRecorder(
+            repo = activityRepository,
+            currentUid = { authRepository.currentUser.value?.uid },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
     val googleSignIn: GoogleSignInHelper by lazy { GoogleSignInHelper(context.applicationContext) }
 
     // ── 로봇카 · 워치 ──

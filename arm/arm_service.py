@@ -34,7 +34,7 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
                                      / failed (reason not_seen · sag · not_ready · not_reached).
                                      잰 뒤 팔은 재는 자세 2cm 위에 들어 두고 도착을 확인한 뒤 done.
                                      다음 measure 는 접었다 펴지 않고 바로 잰다 (#305)
-  {"cmd":"release"}                  사람이 잡아당기면 놓기   → done released / holding
+  {"cmd":"release"}                  뻗고 4초 뒤 놓기 (#304)  → done released / holding
   {"cmd":"place","where":"back"}     든 물건을 바닥에 내려놓고 접기 → done placed / failed(reason)
   {"cmd":"place","where":"side","dir":"left"}   (낙상 신호 때 차가 보냄, 아래 PLACE_*)
                                      back = 방금 집은 자리(잡기 단계), side = 차 옆 바닥(dir 필수)

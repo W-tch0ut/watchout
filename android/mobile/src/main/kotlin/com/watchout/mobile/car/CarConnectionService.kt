@@ -450,7 +450,14 @@ class CarConnectionService : Service(), CarLink.Listener {
             val service = instance ?: return false
             val c = service.car ?: return false
             if (CarHub.link.value.state != LinkState.CONNECTED) return false
-            return service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
+            val sent = service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
+            if (sent) releasesEstop(json) // 조이스틱도 사람이 새로 시킨 것: 차가 강제 정지를 푼다 (#301)
+            return sent
+        }
+
+        /** 사람이 새로 시킨 명령을 보냈으면 강제 정지가 풀렸다고 본다 (#301, [EstopLatch]) */
+        private fun releasesEstop(json: String) {
+            if (CarHub.estopped.value && EstopLatch.releasedBy(json)) CarHub.estopped.value = false
         }
 
         /**
@@ -479,6 +486,10 @@ class CarConnectionService : Service(), CarLink.Listener {
             val c = service.car ?: return false
             val sent = service.link?.send(CarProtocol.cmdTopic(c.id), json) ?: false
             service.link?.send(CarProtocol.armCmdTopic(c.id), CarProtocol.ARM_STOP)
+            if (sent) {
+                service.busyGate.onSent(json) // 물어와 중이었으면 끝난 것으로 (#300)
+                CarHub.estopped.value = true // 🛑 강제 정지 중 띠 (#301)
+            }
             return sent
         }
 
@@ -489,12 +500,19 @@ class CarConnectionService : Service(), CarLink.Listener {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
             // 🆘 낙상 화면이 떠 있으면 멈춤 말고는 보내지 않는다: 상황 종료·직접 신고로만 끝낸다 (2026-12-15 사용자 결정)
             if (service.container.fallAlarm.blocks(json)) return ForwardResult.FALL_ALARM
-            // 로봇카가 일하는 중이면 멈춤·조이스틱·팔 접고 집으로 말고는 보내지 않는다 (2026-12-15 사용자 결정)
-            if (service.busyGate.blocks(json)) {
-                CarHub.log(CarBusyGate.BLOCKED_LOG)
-                return ForwardResult.CAR_BUSY
+            // 로봇카가 일하는 중·물어와 중·방금 같은 명령이면 멈춤·조이스틱·팔 접고 집으로 말고는 보내지 않는다 (2026-12-15, #300).
+            // 기록은 부른 쪽이 [ForwardResult.note]로 남긴다 (누가 보낸 명령인지와 한 줄로)
+            when (service.busyGate.check(json)) {
+                BusyBlock.CAR_BUSY -> return ForwardResult.CAR_BUSY
+                BusyBlock.FETCH -> return ForwardResult.FETCH_BUSY
+                BusyBlock.REPEAT -> return ForwardResult.REPEAT
+                null -> Unit
             }
             val sent = service.send(CarProtocol::cmdTopic, json)
+            if (sent) {
+                service.busyGate.onSent(json)
+                releasesEstop(json)
+            }
             // 사람이 다른 일을 시켰으면 "확인 끝나면 집으로"를 잊는다 (#275)
             if (sent && runCatching { Json.parseFlat(json)["cmd"] }.getOrNull() != GO_HOME_CMD) service.container.goHomeAfterCheck.cancel()
             return if (sent) ForwardResult.SENT else ForwardResult.NOT_CONNECTED
@@ -549,4 +567,39 @@ enum class ForwardResult {
 
     /** 로봇카가 일하는 중이라 보내지 않았다 ([CarBusyGate]) */
     CAR_BUSY,
+
+    /** 🐶 물어와 중이라 보내지 않았다 ([BusyBlock.FETCH], #300) */
+    FETCH_BUSY,
+
+    /** 같은 명령을 방금 보내서 또 보내지 않았다 ([BusyBlock.REPEAT], #300) */
+    REPEAT,
+    ;
+
+    /**
+     * 기록 줄 뒤에 붙일 까닭 (보냈으면 빈 글). 폰 버튼·워치·채팅이 같은 말을 쓴다 (#300:
+     * 전에는 폰 버튼이 막혀도 "로봇카 연결 안 됨"으로 남았다).
+     */
+    val note: String
+        get() = when (this) {
+            SENT -> ""
+            NOT_CONNECTED -> " (로봇카 연결 안 됨)"
+            BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
+            CAR_BUSY -> " (⏳ 로봇카가 하던 일이 있어 보내지 않음 · 멈춤만 받아요)"
+            FETCH_BUSY -> " (⏳ 🐶 물어와 중이라 보내지 않음 · 끝났는데도 막히면 ✋ 멈춰)"
+            REPEAT -> " (방금 같은 명령을 보내서 한 번만 보냄)"
+            FALL_ALARM -> " (낙상 화면 중이라 보내지 않음: 상황 종료·직접 신고로 끝내 주세요)"
+        }
+
+    /**
+     * 폰이 일부러 막았을 때 워치에 보여 줄 까닭 ([WatchLink.cmdBlocked], #300). 보냈거나 연결 문제면 null.
+     * 워치는 이 명령으로 켜거나 끈 빛 신호를 되돌린다.
+     */
+    val watchWhy: String?
+        get() = when (this) {
+            CAR_BUSY -> "로봇카가 하던 일이 있어 안 보냈어요"
+            FETCH_BUSY -> "물어와 중이라 안 보냈어요"
+            REPEAT -> "방금 같은 명령을 보냈어요"
+            FALL_ALARM -> "낙상 화면 중이라 안 보냈어요"
+            SENT, NOT_CONNECTED, BUSY -> null
+        }
 }

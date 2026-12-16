@@ -135,6 +135,7 @@ package "com.watchout.mobile (폰)" {
         + gestureExport: MutableStateFlow<String?>
         + log(message: String): Unit
         + driving: Boolean
+        + estopped: MutableStateFlow<Boolean>
         + quietWhileDriving(state: String?): Boolean
         + logCarStatus(message: String, state: String?): Boolean
         + resetCarStatus(): Unit
@@ -174,6 +175,49 @@ package "com.watchout.mobile (폰)" {
     #260: 앱을 열면(MainActivity.onStart) resume. 연결·끊김마다 FallRouter.onCarGone
     (지난 moving으로 보러 오기를 2분 기다리지 않게). send는 응답 없음이어도
     MQTT가 붙어 있으면 stop만은 보내 보고 결과는 false로 알린다
+    end note
+    class CarBusyGate {
+        - state: String?
+        - fetchAt: Long?
+        - fetchSawWork: Boolean
+        - fetchFreeSince: Long?
+        - lastKey: Map<String, Any?>?
+        + onCarState(carState: String?): Unit
+        + reset(): Unit
+        + onSent(commandJson: String): Unit
+        + busy(): Boolean
+        + fetching(): Boolean
+        + check(commandJson: String): BusyBlock?
+        + blocks(commandJson: String): Boolean
+        .. companion ..
+        + STALE_MS: Long = 300_000
+        + FETCH_MAX_MS: Long = 180_000
+        + FETCH_QUIET_MS: Long = 40_000
+        + REPEAT_MS: Long = 5_000
+    }
+    enum BusyBlock {
+        CAR_BUSY
+        FETCH
+        REPEAT
+    }
+    enum ForwardResult {
+        SENT
+        NOT_CONNECTED
+        BUSY
+        FALL_ALARM
+        CAR_BUSY
+        FETCH_BUSY
+        REPEAT
+        + note: String
+        + watchWhy: String?
+    }
+    CarConnectionService *-- CarBusyGate : busyGate
+    CarBusyGate --> BusyBlock
+    CarConnectionService --> ForwardResult
+    note bottom of CarBusyGate
+    #300: 물어와(grab)를 보낸 뒤 멈춤·움직인 뒤 40초 서 있음·3분까지 막는다
+    (차 노드는 grab을 거절하며 idle). 같은 명령 5초 안 되풀이는 버린다.
+    stop·drive·go_home+fold_arm은 늘 보낸다
     end note
     class BusyWakeHold {
         - acquire: (Long) -> Unit
@@ -410,7 +454,19 @@ package "com.watchout.mobile (폰)" {
         + setDriveMode(on: Boolean, line: String?): Unit
         + carStatus: Flow<CarStatus>
         + sendRetry(): Boolean
+        + emergencyStop(): Boolean
+        + estopped: StateFlow<Boolean>
+        + releaseEstop(): Boolean
     }
+    class EstopLatch <<object>> {
+        + releasedBy(commandJson: String): Boolean
+    }
+    note bottom of EstopLatch
+    #301: 강제 정지 뒤 사람이 새로 시킨 명령(멈춤 아님, 출처가 팔·보호자 아님)을
+    보내면 CarHub.estopped = false (차 노드 _estopped와 같은 규칙).
+    🔓 풀기 = drive 0·0·0 (source button). 차가 resume을 알면 바꿈 (#299)
+    end note
+    CarConnectionService --> EstopLatch
     class ServiceCarSession
     interface CarFinder {
         + scan(): List<CarInfo>
@@ -425,6 +481,8 @@ package "com.watchout.mobile (폰)" {
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit
+        + emergencyStop(): Unit
+        + releaseEstop(): Unit
         + savedLoginUser(): String
         + submitLogin(user: String, password: String): Boolean
         + dismissLogin(): Unit
@@ -613,6 +671,7 @@ ServiceCarSession --> CarConnectionService
 ServiceCarSession --> PhoneCarCommands : 📣 이리 와 · ✋ 멈춰 버튼 (#124)
 PhoneCarCommands --> CarConnectionService : forwardCommand
 PhoneCarCommands --> WatchBridge : MSG_BEACON (#125)
+WatchMessageListener --> WatchBridge : MSG_CMD_BLOCKED (#300)
 PhoneCarCommands --> WatchLink : beaconNotice
 PhoneCarCommands --> PhoneBeacon : 워치가 못 받으면 폰이 깜빡 (#148)
 CarConnectionService --> PhoneBeacon : 로봇카 state → 도착하면 끔

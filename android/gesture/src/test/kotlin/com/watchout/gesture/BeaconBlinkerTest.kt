@@ -298,4 +298,33 @@ class BeaconBlinkerTest {
         assertEquals(BeaconBlinker.Light.OFF, b.tick(t0 + 1_000))
         assertFalse(b.onScreenOff(), "이미 꺼져 있으면 false")
     }
+
+    // ── 되풀이·폰이 막은 명령 (#300) ──
+
+    @Test
+    fun `이미 깜빡이는 중에 또 이리 와면 처음부터 다시 세지 않는다`() {
+        assertEquals(BeaconBlinker.WatchSend.KEEP, BeaconBlinker.forWatchCommand("approach", carConnected = true, blinking = true))
+        assertEquals(BeaconBlinker.WatchSend.NOT_CONNECTED, BeaconBlinker.forWatchCommand("approach", carConnected = false, blinking = true))
+        assertEquals(BeaconBlinker.WatchSend.STOP, BeaconBlinker.forWatchCommand("stop", carConnected = true, blinking = true))
+    }
+
+    @Test
+    fun `폰이 막은 명령으로 켠 빛은 끄고 끈 빛은 다시 켠다`() {
+        val start = BeaconBlinker.WatchSend.START
+        val stop = BeaconBlinker.WatchSend.STOP
+        assertEquals(BeaconBlinker.BlockedUndo.STOP, BeaconBlinker.undoForBlocked(start, "approach", false, "approach", 300))
+        assertEquals(BeaconBlinker.BlockedUndo.RESTART, BeaconBlinker.undoForBlocked(stop, "turn", true, "turn", 300))
+    }
+
+    @Test
+    fun `폰이 막아도 다른 명령이거나 오래됐거나 바꾼 게 없으면 그대로`() {
+        val start = BeaconBlinker.WatchSend.START
+        val stop = BeaconBlinker.WatchSend.STOP
+        val none = BeaconBlinker.BlockedUndo.NONE
+        assertEquals(none, BeaconBlinker.undoForBlocked(start, "approach", false, "turn", 300))
+        assertEquals(none, BeaconBlinker.undoForBlocked(start, "approach", false, "approach", BeaconBlinker.UNDO_WINDOW_MS + 1))
+        assertEquals(none, BeaconBlinker.undoForBlocked(stop, "turn", false, "turn", 300), "꺼져 있던 빛은 켜지 않는다")
+        assertEquals(none, BeaconBlinker.undoForBlocked(BeaconBlinker.WatchSend.KEEP, "approach", true, "approach", 300))
+        assertEquals(none, BeaconBlinker.undoForBlocked(null, null, false, "approach", 300))
+    }
 }

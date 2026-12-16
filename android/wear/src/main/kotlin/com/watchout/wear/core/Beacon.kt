@@ -39,6 +39,12 @@ object Beacon {
     /** 화면 켜 두기([holdScreen])에 쓰는 앱 context. 처음 켤 때 받아 둔다 */
     private var appContext: Context? = null
 
+    // 워치 명령이 빛을 어떻게 바꿨나: 폰이 그 명령을 막으면 되돌린다 (#300, [onPhoneBlocked])
+    private var lastSend: BeaconBlinker.WatchSend? = null
+    private var lastCmd: String? = null
+    private var lastWasBlinking = false
+    private var lastAtMs = 0L
+
     // ── 켜기·끄기 ──
 
     /**
@@ -50,14 +56,21 @@ object Beacon {
         val app = context.applicationContext
         main.post {
             val connected = WatchState.connection == WatchState.Connection.CONNECTED
-            when (BeaconBlinker.forWatchCommand(wireCmd, connected)) {
+            val blinking = blinker.active && !test
+            val send = BeaconBlinker.forWatchCommand(wireCmd, connected, blinking)
+            lastSend = send
+            lastCmd = wireCmd
+            lastWasBlinking = blinking
+            lastAtMs = System.currentTimeMillis()
+            when (send) {
                 BeaconBlinker.WatchSend.START -> start(app, test = false)
                 BeaconBlinker.WatchSend.STOP -> stop(app)
                 BeaconBlinker.WatchSend.NOT_CONNECTED -> {
                     Haptics.pulse(app, longArrayOf(0, 300))
                     WatchState.log("💡 로봇카에 연결되어 있지 않아 빛 신호를 켜지 않았어요")
                 }
-                BeaconBlinker.WatchSend.NONE -> Unit
+                // 이미 깜빡이는 중: 처음부터 다시 세지 않는다 (#300)
+                BeaconBlinker.WatchSend.KEEP, BeaconBlinker.WatchSend.NONE -> Unit
             }
         }
     }
@@ -67,9 +80,33 @@ object Beacon {
      * 폰은 "이리 와"를 로봇카에 실제로 보냈을 때만 알리므로 연결 상태를 다시 보지 않고 켠다. 다른 명령이면 끈다.
      */
     fun onPhoneCommand(context: Context, wireCmd: String?) {
-        when {
-            BeaconBlinker.startsFor(wireCmd) -> start(context, test = false)
-            BeaconBlinker.stopsFor(wireCmd) -> stop(context)
+        val app = context.applicationContext
+        main.post {
+            when {
+                // 이미 깜빡이는 중이면 처음부터 다시 세지 않는다 (#300)
+                BeaconBlinker.startsFor(wireCmd) -> if (!(blinker.active && !test)) start(app, test = false)
+                BeaconBlinker.stopsFor(wireCmd) -> stop(app)
+            }
+        }
+    }
+
+    /**
+     * 폰이 워치 명령 [wireCmd]를 로봇카로 보내지 않았다 ([com.watchout.gesture.WatchLink.MSG_CMD_BLOCKED], #300).
+     * 보내면서 먼저 바꾼 빛을 되돌린다 ([BeaconBlinker.undoForBlocked]): 켰으면 끄고, 깜빡이던 것을 껐으면 다시 켠다.
+     */
+    fun onPhoneBlocked(context: Context, wireCmd: String) {
+        val app = context.applicationContext
+        main.post {
+            val since = System.currentTimeMillis() - lastAtMs
+            when (BeaconBlinker.undoForBlocked(lastSend, lastCmd, lastWasBlinking, wireCmd, since)) {
+                BeaconBlinker.BlockedUndo.STOP -> if (blinker.stop()) {
+                    PhoneLink.cancelNotification(app, Notifications.ID_BEACON)
+                    finish("💡 로봇카로 안 보내져 빛 신호 끔")
+                }
+                BeaconBlinker.BlockedUndo.RESTART -> if (!blinker.active) start(app, test = false)
+                BeaconBlinker.BlockedUndo.NONE -> Unit
+            }
+            lastSend = null // 한 번만 되돌린다
         }
     }
 
