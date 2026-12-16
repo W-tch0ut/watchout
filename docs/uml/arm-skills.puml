@@ -158,7 +158,31 @@ title 건네기 — handover(wait_s)
 
 start
 :handover 자세로 천천히 뻗기;
-:0.5초 기다린 뒤 손목·그리퍼 부하를 기준으로 저장;
+:0.5초 기다림;
+if (HANDOVER_MODE = "time" 이고 실물 팔? (기본, #304)) then (예)
+    :"받아 주세요 — N초 뒤 놓아요"\nN = HANDOVER_HOLD_S(4초), wait_s - 1초 넘지 않게;
+    :1초씩 세기 (0.05초마다 멈춤 확인);
+    if (비상정지?) then (예)
+        :놓지 않고 그 자리에 멈춤 → Stopped;
+        stop
+    endif
+    :그리퍼 열기 (팔은 그대로);
+    if (집게가 15%p 넘게 벌어짐?) then (예)
+        :1초 기다림 (사람이 가져감);
+        :carry 자세로 천천히 물러남;
+        :True (건넴);
+        stop
+    else (아니요)
+        :carry 자세로 (물건은 계속 듦);
+        :False (안 벌어짐);
+        stop
+    endif
+endif
+note right
+  "pull" · 가상 세계는 아래 예전 방식
+  (실측: 당김 부하 0~60 이라 120 은 안 넘음)
+end note
+:손목·그리퍼 부하를 기준으로 저장;
 :"받아 주세요";
 while (wait_s 초 안?) is (예)
     if (비상정지?) then (예)

@@ -3,7 +3,7 @@
     skills = ArmSkills(bot, is_unsafe=..., should_quit=...)
     skills.pick_at((0.22, 0.03, 0.02))     # 카메라가 찾은 물체 위치 (m, 팔 받침 기준) → 집기
     skills.carry()                         # 물건을 든 채 몸 쪽으로 (차가 움직일 수 있는 자세)
-    skills.handover()                      # 사람 쪽으로 뻗고 → 사람이 당기면 놓기
+    skills.handover()                      # 사람 쪽으로 뻗고 → 4초 뒤 놓기 (#304, 예전: 사람이 당기면 놓기)
     skills.fold()                          # 기본 자세: 팔은 작게 접고 그리퍼(카메라)는 앞을 봄
 
 가르치는 고정 자세는 3개 (04_teach_poses.py): carry · look · handover. 기본 자세(접기)는 계산.
@@ -50,6 +50,14 @@ ALIGN_MAX = 0.06  # 처음 위치에서 이보다 많이 고쳐야 하면 = 엉�
 ALIGN_SETTLE = 0.3  # 움직인 뒤 이 초 기다렸다 보기 (흔들린 사진은 위치가 틀림)
 PULL_LOAD = 120  # 건네기: 부하가 기준보다 이만큼 바뀌면 '사람이 당긴다' (실물로 조정!)
 PULL_HOLD = 0.3  # 그 상태가 이 초 동안 이어져야 인정 (흔들림에 속지 않게)
+# 2026-12-16 (#304): 실측 45회(집게를 열지 않고 부하·관절 위치 기록)에서 당김이 부하 0~60·위치 0.1~0.4°로
+# 가만·스침과 겹쳐 당김으로는 못 가름 (120 이면 한 번도 안 열림). 발표(12/18)는 '뻗고 N초 뒤 놓기'.
+# "pull" 로 두면 예전 당김 방식 (발표 뒤 모터를 덜 꽉 잡게 바꾼 다음 다시 시험할 때)
+HANDOVER_MODE = os.environ.get("MOBILE_ARM_HANDOVER_MODE", "time")
+# 다 뻗은 뒤 놓기까지 (받는 사람이 잡을 시간)
+HANDOVER_HOLD_S = float(os.environ.get("MOBILE_ARM_HANDOVER_HOLD_S", "4"))
+HANDOVER_OPEN_MIN = 15.0  # 놓은 뒤 집게가 이 %p 넘게 벌어져야 '놓았다' (안 벌어지면 든 채 물러남)
+HANDOVER_LET_GO_S = 1.0  # 벌린 뒤 사람이 가져갈 시간. 그다음 천천히 물러남
 # 내려놓기: 손끝이 목표 높이보다 이만큼(m) 넘게 위에서 멈췄으면 = 바닥 말고 다른 것(손·발 등)에 막힘
 # → 놓지 않는다. 잡을 때와 같은 높이로 내리니 물건 바닥은 목표 높이에서 바닥에 닿는다 (계산 오차 1cm 안)
 PLACE_BLOCKED = 0.025
@@ -426,10 +434,13 @@ class ArmSkills:
         self.pose("look")
 
     def handover(self, wait_s=20.0):
-        """사람에게 건네기: 천천히 뻗고 → 사람이 당기면(부하 변화) 놓기 → 몸 쪽으로.
-        반환: True = 건넴, False = 시간 안에 안 가져감 (물건은 계속 들고 있음)"""
+        """사람에게 건네기: 천천히 뻗고 → (기본 "time") HANDOVER_HOLD_S 초 뒤 놓기
+        / ("pull" · 가상 세계) 사람이 당기면(부하 변화) 놓기 → 몸 쪽으로.
+        반환: True = 건넴, False = 안 놓음 (시간 안에 안 가져감 · 집게가 안 벌어짐, 물건은 계속 들고 있음)"""
         self.pose("handover", SLOW)  # 사람 쪽으로 천천히
         self._sleep(0.5)  # 흔들림이 멎을 때까지
+        if HANDOVER_MODE == "time" and not self.sim:
+            return self._handover_timed(wait_s)
         base = {sid: self._load(sid) for sid in (4, 6)}  # 기준 부하 (손목 · 그리퍼)
         self.log("  🤝 받아 주세요 (물건을 살짝 당기면 놓습니다)")
         t0, pulled_since = time.time(), None
@@ -455,6 +466,32 @@ class ArmSkills:
         self.log("  … 시간 안에 안 가져갔습니다 (계속 들고 있음)")
         self.pose("carry", SLOW)
         return False
+
+    def _handover_timed(self, wait_s):
+        """다 뻗은 뒤 HANDOVER_HOLD_S 초 세고 → 집게를 벌려 놓기 → 벌어졌는지 확인 → 천천히 물러남.
+        멈춤(stop)이 오면 세는 도중이라도 놓지 않고 그 자리에 멈춘다 (_sleep · grip 이 확인)."""
+        hold = max(0.0, min(HANDOVER_HOLD_S, wait_s - 1.0))  # 서비스 시간 제한 안에서
+        self.log(f"  🤝 받아 주세요 — {hold:.0f}초 뒤 놓아요")
+        left = hold
+        while left > 0:  # 1초마다 남은 시간 (화면 · 기록용)
+            step = min(1.0, left)
+            self._sleep(step)
+            left -= step
+            if left > 0:
+                self.log(f"     {left:.0f}…")
+        before = self.bot.gripper_percent()
+        before = 0.0 if before is None else before
+        self.grip(OPEN)  # 놓기 (팔은 움직이지 않음)
+        now = self.bot.gripper_percent()
+        if now is None or now - before < HANDOVER_OPEN_MIN:
+            self.log(f"  ✗ 집게가 안 벌어짐 ({before:.0f}% → {now}) → 든 채로 물러남")
+            self.pose("carry", SLOW)
+            return False
+        self.holding = False
+        self.log("  ✓ 놓았습니다")
+        self._sleep(HANDOVER_LET_GO_S)  # 사람이 가져갈 시간
+        self.pose("carry", SLOW)  # 사람 손에서 천천히 물러남
+        return True
 
     def missing_poses(self):
         have = self.bot.poses()
