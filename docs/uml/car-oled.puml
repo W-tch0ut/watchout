@@ -64,6 +64,8 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + GRAB_MAX_S: float
         + RECORD_MAX_S: float
         + WATCH_MAX_S: float
+        + IDLE_HOLD_S: float
+        + FETCH_MAX_S: float
         + estop_shapes(): list[Shape]
         + house_icon(): list[Shape]
         + camera_icon(): list[Shape]
@@ -97,6 +99,9 @@ package "로직 (기기·Pillow 없이 pytest)" {
         - _fall_at: float | None
         - _camera_on: bool
         - _record_until: float | None
+        - _busy_state: str | None
+        - _idle_since: float | None
+        - _fetch_until: float | None
         - _clock: Callable[[], float]
         + on_connected(connected: bool): None
         + on_state(state: str): None
@@ -106,6 +111,9 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + on_arm_done(cmd_id: str | None, result: str | None): None
         + on_arm_stop(): None
         + on_grab(cmd_id: str | None): None
+        + on_command(cmd: str): None
+        - _end_task(): None
+        - _hold_busy(): bool
         + on_drive(vx: float, vy: float, wz: float): None
         + on_fall(): None
         + on_camera(on: bool): None
@@ -300,6 +308,16 @@ MQ -> L : 팔 명령
 L -> M : on_camera(True)
 R -> S : show(… + 왼쪽 위 ● 깜빡)
 note right of M : 낙상 신호 없이 켜졌거나 녹화 시간이 지났는데\n켜져 있으면 카메라 그림 + "보호자가 보는 중"
+
+== 일하던 중 잠깐 선 idle 가리기 ==
+CAR -> MQ : status {"state":"moving",…}
+MQ -> L : 상태
+L -> M : on_state("moving") (일하던 상태로 기억)
+CAR -> MQ : status {"state":"idle","msg":"대기 중"}
+MQ -> L : 상태
+L -> M : on_state("idle")
+R -> S : show(앞 모습 "가는 중" 그대로)
+note right of M : 6초 안에 다음 일이 오면 쉬는 중을 안 보인다.\n물어와(grab)·팔 일 중이면 끝까지 가린다.\ncmd stop·멈춘 까닭·집 도착은 바로 보인다
 
 == 차 노드가 죽음 ==
 MQ -> L : online {"online": false} (유언)

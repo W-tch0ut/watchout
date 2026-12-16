@@ -70,7 +70,7 @@ def test_online_message(online):
     "topic, payload",
     [
         (protocol.status_topic("other-car"), msg({"state": "moving"})),  # 다른 차
-        (protocol.cmd_topic(CAR), msg({"cmd": "approach"})),  # 명령은 듣지 않는다
+        (protocol.cmd_topic(CAR), msg({"go": "approach"})),  # cmd가 없는 명령
         (protocol.status_topic(CAR), b"{not json"),  # 깨진 JSON
         (protocol.status_topic(CAR), b"\xff\xfe"),  # 깨진 글자
         (protocol.status_topic(CAR), msg(["moving"])),  # dict가 아님
@@ -234,7 +234,7 @@ def test_drive_status_and_speeds():
     assert parse_message(cmd, drive, CAR) == ("drive", (0.2, -0.1, 0.0))
     odd = msg({"cmd": "drive", "vx": "fast", "vy": None, "wz": True})
     assert parse_message(cmd, odd, CAR) == ("drive", (0.0, 0.0, 0.0))  # 이상한 값은 0
-    assert parse_message(cmd, msg({"cmd": "approach"}), CAR) is None
+    assert parse_message(cmd, msg({"cmd": "approach"}), CAR) == ("command", "approach")
     assert parse_message(cmd, b"{broken", CAR) is None
 
 
@@ -270,3 +270,17 @@ def test_recording_flow_through_messages():
     assert any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)  # 녹화 ●
     apply(model, parse_message(arm_cmd, protocol.arm_camera(False).encode(), CAR))
     assert not any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)
+
+
+def test_commands_reach_the_model():
+    cmd = protocol.cmd_topic(CAR)
+    assert parse_message(cmd, msg({"cmd": "stop", "ts": None}), CAR) == ("command", "stop")
+    grab = msg({"cmd": "grab", "target": "remote", "source": "button"})
+    assert parse_message(cmd, grab, CAR) == ("command", "grab")
+    model = FaceModel(clock=lambda: 0.0)
+    model.on_connected(True)
+    apply(model, ("online", True))
+    apply(model, ("state", "moving"))
+    apply(model, parse_message(cmd, msg({"cmd": "stop"}), CAR))
+    apply(model, ("state", "idle"))
+    assert model.look() is STATE_LOOKS["idle"]

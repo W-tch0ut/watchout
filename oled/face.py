@@ -50,6 +50,12 @@ DRIVE_EYE_DY = 3  # 조종 중 눈을 위(앞)·아래(뒤)로 옮기는 양
 RECORD_MAX_S = 310.0
 RECORD_AFTER_FALL_S = 10.0  # 낙상 신호 뒤 이 안에 손목 카메라가 켜지면 녹화로 본다
 WATCH_MAX_S = 600.0  # 보호자 보는 중 표시: 카메라 끄기를 놓쳐도 이만큼 뒤 지운다
+# 일하는 중 잠깐 서면 차는 idle("대기 중" 등)을 보낸다: 물어와는 차 쪽 도구가 명령을 하나씩 보내
+# 단계마다 idle이 오고, 그때마다 "쉬는 중"이 깜빡였다 (2026-12-16 사용자). 그래서 일하던 중의
+# 까닭 없는 idle은 이만큼 앞 모습을 그대로 두고, 그 안에 다음 일이 오면 쉬는 중을 보이지 않는다.
+IDLE_HOLD_S = 6.0
+# 물어와 (폰 → 차 grab): 끝(팔 건네기 답·멈춤)까지 쉬는 중을 보이지 않는다. 폰 FETCH_MAX_MS와 같음
+FETCH_MAX_S = 180.0
 SHOW_SWAP_S = 1.6  # 재롱잔치 표정 바꾸는 간격: 재롱 음악 150BPM 4박 = 1마디 (car/show.py SHOW_BPM)
 
 
@@ -433,6 +439,10 @@ class FaceModel:
         self._camera_on = False  # 차가 손목 카메라를 켜 두었나 (빛 찾기 켜기는 빼고)
         self._camera_at = 0.0
         self._record_until: float | None = None  # 출동 영상 녹화로 보는 끝 시각
+        # 일하던 중 잠깐 쉰 것을 가리기: 마지막으로 일하던 상태, 쉬기 시작한 때, 물어와 끝 시각
+        self._busy_state: str | None = None
+        self._idle_since: float | None = None
+        self._fetch_until: float | None = None
 
     # ---------- 연결·상태 ----------
 
@@ -442,14 +452,52 @@ class FaceModel:
 
     def on_state(self, state: str) -> None:
         with self._lock:
+            now = self._clock()
+            if state == "idle":
+                if self._state != "idle":
+                    self._idle_since = now  # 여기서부터 IDLE_HOLD_S 동안 앞 모습을 둔다
+            elif state == DOCKED or state.startswith(REASON_PREFIX):
+                self._end_task()  # 일이 끝났다 (집 도착·멈춘 까닭): 그대로 보인다
+            else:
+                self._busy_state = state
+                self._idle_since = None
             self._state = state
-            self._state_at = self._clock()
+            self._state_at = now
+
+    def on_command(self, cmd: str) -> None:
+        """폰(또는 차 쪽 도구) → 차 명령. 멈춤이면 쉬는 중을 바로 보이고, grab(물어와)이면
+        끝날 때까지 쉬는 중을 가린다. drive는 on_drive가 맡는다."""
+        with self._lock:
+            if cmd == "stop":
+                self._end_task()
+            elif cmd == "grab":
+                self._fetch_until = self._clock() + FETCH_MAX_S
+
+    def _end_task(self) -> None:
+        """잠금 안에서: 일하던 기억을 지운다 (멈춤·끝). 다음 idle은 바로 쉬는 중이다."""
+        self._busy_state = None
+        self._idle_since = None
+        self._fetch_until = None
+
+    def _hold_busy(self) -> bool:
+        """잠금 안에서: 지금 온 idle을 가리고 앞 모습을 둘까."""
+        if self._busy_state is None:
+            return False
+        now = self._clock()
+        if self._arm_task is not None:
+            return True  # 팔이 잡거나 건네는 중
+        if self._fetch_until is not None:
+            if now < self._fetch_until:
+                return True  # 물어와 중
+            self._fetch_until = None
+        return self._idle_since is not None and now - self._idle_since < IDLE_HOLD_S
 
     def on_online(self, online: bool) -> None:
         with self._lock:
             self._car_online = online
             if not online:
                 self._state = None  # 차가 꺼졌으면 마지막 상태는 지난 이야기다
+                self._end_task()
                 self._arm_task = None
                 self._camera_on = False
                 self._record_until = None
@@ -469,6 +517,8 @@ class FaceModel:
             self._arm_task = task
             self._arm_task_id = cmd_id
             self._arm_task_at = self._clock()
+            if self._busy_state is None and task == "release":
+                self._busy_state = "arrived"  # 건네기 10초 전까지 idle이 와도 "도착!"을 둔다
 
     def on_arm_done(self, cmd_id: str | None, result: str | None = None) -> None:
         """팔이 일을 끝냈다고 답했다. 하던 그 명령의 답이거나 건네기·집기 답이면 내린다.
@@ -479,11 +529,15 @@ class FaceModel:
             same = self._arm_task_id is not None and cmd_id == self._arm_task_id
             if same or result in HANDOVER_RESULTS or result in GRAB_RESULTS:
                 self._arm_task = None
+                self._idle_since = self._clock()  # 팔이 끝난 뒤에도 잠깐은 앞 모습
+            if result in HANDOVER_RESULTS:
+                self._fetch_until = None  # 건네기까지 끝: 물어와 끝
 
     def on_arm_stop(self) -> None:
         """팔에 멈춤이 갔다: 놓지 않고 멈추므로 "잡아 주세요"·"집는 중"을 내린다."""
         with self._lock:
             self._arm_task = None
+            self._end_task()
 
     def _arm_look(self) -> Look | None:
         """팔이 하는 일의 모습 (잠금 안에서 부른다). 없거나 아직 때가 아니면 None."""
@@ -588,6 +642,8 @@ class FaceModel:
             return arm
         state = self._state
         elapsed = self._clock() - self._state_at
+        if state == "idle" and self._hold_busy():
+            state = self._busy_state  # 일하던 중 잠깐 쉼: 앞 모습 그대로
         if state == DOCKED:  # 집 도착: 잠깐 "도착!", 그다음 쉬는 중
             state = "arrived" if elapsed < DOCKED_HAPPY_S else "idle"
         elif state == DRIVING_STATE:

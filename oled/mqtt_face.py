@@ -12,7 +12,9 @@ voice/mqtt_listener.py와 같은 방식이다. 차 노드(도커 안)가 보내�
 - 차 → 팔 명령(arm/cmd)의 release·grab·stop·camera와 팔 답(arm/status)의 done: 팔이 물건을
   다 내밀었다는 소식이 따로 없어서 release부터 시간을 재어 "잡아 주세요"를 띄우고, grab 동안
   "집는 중", 차가 손목 카메라를 켜 둔 동안 녹화 ●·보호자 카메라 그림을 얹는다.
-- 폰 명령(cmd)은 조이스틱 drive의 속도만: 조종 중 눈이 가는 쪽으로 쏠린다.
+- 폰 명령(cmd): 조이스틱 drive의 속도(조종 중 눈이 가는 쪽으로 쏠림)와 명령 이름. 일하던 중
+  잠깐 온 idle은 앞 모습을 두는데(FaceModel IDLE_HOLD_S), stop이면 바로 쉬는 중, grab(물어와)이면
+  건네기가 끝날 때까지 쉬는 중을 가린다.
 - 낙상 신호(fall): 곧 켜지는 손목 카메라가 출동 영상 녹화인지 가른다.
 받은 메시지 내용은 로그에 출력하지 않는다.
 """
@@ -32,7 +34,7 @@ FPS = 10  # 화면을 확인하는 횟수(초당). 바뀐 때만 실제로 그�
 
 # ("state", "moving"), ("online", True), ("battery", 64),
 # ("handover", "id"), ("grab", "id"), ("arm_done", ("id", "released")), ("arm_stop", None),
-# ("camera", True), ("fall", None), ("drive", (vx, vy, wz))
+# ("camera", True), ("fall", None), ("drive", (vx, vy, wz)), ("command", "stop")
 Event = tuple[str, object]
 
 # 차 노드는 이리 와·물어와의 주인 찾기, 집 마커 찾기 동안에도 state를 "moving"으로 보내고
@@ -85,7 +87,7 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
     if topic == protocol.arm_cmd_topic(car_id):
         return _parse_arm_cmd(payload)
     if topic == protocol.cmd_topic(car_id):
-        return _parse_drive(payload)
+        return _parse_command(payload)
     if topic == protocol.fall_topic(car_id):
         return None if protocol.parse_fall(payload) is None else ("fall", None)
     if topic == protocol.arm_status_topic(car_id):
@@ -130,11 +132,13 @@ def stop_reason(reason: object, text: str) -> str | None:
     return None
 
 
-def _parse_drive(payload: bytes) -> Event | None:
-    """폰 명령 중 조이스틱 drive의 속도만 본다 (앞 +·왼쪽 +·왼쪽 돌기 +). 나머지는 None."""
+def _parse_command(payload: bytes) -> Event | None:
+    """폰(또는 차 쪽 도구) → 차 명령. drive는 속도(앞 +·왼쪽 +·왼쪽 돌기 +), 나머지는 이름만."""
     command = protocol.parse_command(payload)
-    if command is None or command.cmd != "drive":
+    if command is None:
         return None
+    if command.cmd != "drive":
+        return ("command", command.cmd)  # stop: 쉬는 중을 바로, grab: 물어와 중 쉬는 중 가림
     speeds = []
     for key in ("vx", "vy", "wz"):
         value = command.args.get(key, 0.0)
@@ -203,6 +207,8 @@ def apply(model: FaceModel, event: Event | None) -> None:
         model.on_camera(bool(value))
     elif kind == "fall":
         model.on_fall()
+    elif kind == "command":
+        model.on_command(str(value))
     elif kind == "drive" and isinstance(value, tuple) and len(value) == 3:
         model.on_drive(*value)
 
@@ -219,7 +225,7 @@ def topics(car_id: str) -> list[tuple[str, int]]:
         (protocol.arm_cmd_topic(car_id), 1),  # 건네기·집기 시작, 멈춤, 손목 카메라
         (protocol.arm_status_topic(car_id), 1),  # 팔이 끝냄
         (protocol.fall_topic(car_id), 1),  # 낙상 신호 (녹화 가르기)
-        (protocol.cmd_topic(car_id), 0),  # 조이스틱 drive 속도 (0.15초마다 새로 옴)
+        (protocol.cmd_topic(car_id), 0),  # 명령 이름(멈춤·물어와)·조이스틱 drive 속도
     ]
 
 
