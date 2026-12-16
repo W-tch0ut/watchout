@@ -27,7 +27,7 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
                                      켜기가 빛 찾기의 어두운 노출을 되돌리지 않게. 끄면 자동으로 되돌린다
   {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
                                      → 잡는 동안 working(2초마다), done picked / failed
-  {"cmd":"release"}                  사람이 잡아당기면 놓기   → done released / holding
+  {"cmd":"release"}                  뻗고 4초 뒤 놓기 (#304)  → done released / holding
   {"cmd":"place","where":"back"}     든 물건을 바닥에 내려놓고 접기 → done placed / failed(reason)
   {"cmd":"place","where":"side","dir":"left"}   (낙상 신호 때 차가 보냄, 아래 PLACE_*)
                                      back = 방금 집은 자리(잡기 단계), side = 차 옆 바닥(dir 필수)
