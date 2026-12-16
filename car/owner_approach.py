@@ -81,6 +81,12 @@ DEFAULT_MISS_GRACE_S = 1.0
 # 앞으로 가는 속도를 1초에 이만큼씩만 올린다 (0 → 0.15m/s 약 0.5초). 멈출 때는 바로 0
 DEFAULT_ACCEL_MPS2 = 0.3
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
+# 차 깊이 카메라 값이 늦게 와도(0.5초 넘게) 마지막 값이 충분히 멀었으면 이만큼까지는 서지 않고
+# 간다. 2026-12-16 실물: 22초 다가가는 동안 깊이 값이 0.7~2초씩 6번 늦어 그때마다 서서 멈칫거림.
+# 마지막 앞 거리에서 그동안 간 거리(속도 × 늦은 시간)와 여유를 빼도 0.70m(close_arrive_m)보다
+# 멀 때만.
+DEFAULT_STALE_DEPTH_MAX_S = 2.0
+DEFAULT_STALE_DEPTH_MARGIN_M = 0.15
 DEFAULT_OBSTACLE_STOP_M = 0.40  # #80 멈춤 거리와 같음
 DEFAULT_MAX_RUN_S = 60.0  # 비켜 가기가 들어가 45초에서 늘림
 # 앞을 막은 것의 꼭대기가 이보다 낮으면 사람이 아니다 (바닥의 줄자·신발·책). 차 깊이 카메라는
@@ -151,6 +157,8 @@ class OwnerApproachConfig:
     miss_grace_s: float = DEFAULT_MISS_GRACE_S
     accel_mps2: float = DEFAULT_ACCEL_MPS2
     obstacle_max_age_s: float = DEFAULT_OBSTACLE_MAX_AGE_S
+    stale_depth_max_s: float = DEFAULT_STALE_DEPTH_MAX_S
+    stale_depth_margin_m: float = DEFAULT_STALE_DEPTH_MARGIN_M
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     max_run_s: float = DEFAULT_MAX_RUN_S
     min_person_top_m: float = DEFAULT_MIN_PERSON_TOP_M
@@ -188,6 +196,8 @@ class OwnerApproachConfig:
         )
         if any(v <= 0 for v in positives):
             raise ValueError("limits and times must be positive")
+        if self.stale_depth_max_s < self.obstacle_max_age_s or self.stale_depth_margin_m < 0:
+            raise ValueError("need stale_depth_max_s >= obstacle_max_age_s and margin >= 0")
 
 
 @dataclass(frozen=True)
@@ -338,7 +348,8 @@ class OwnerApproach:
             if coasting:
                 return self._hold("wait")  # 못 보는 채로 돌지는 않는다
             return self._hold("turn", self._turn_speed(bearing))
-        if obstacle is None or obstacle.age(now) > cfg.obstacle_max_age_s:
+        late = obstacle is not None and obstacle.age(now) > cfg.obstacle_max_age_s
+        if obstacle is None or (late and not self._late_depth_ok(obstacle, now)):
             return self._hold("no_data")  # 장애물 카메라가 끊겼으면 서서 기다린다
         if obstacle.center_m is not None and obstacle.center_m <= cfg.arrive_distance_m:
             if self.is_close(owner) and self.front_is_person():
@@ -354,7 +365,20 @@ class OwnerApproach:
         angular = 0.0 if aligned else self._turn_speed(bearing)
         linear = min(cfg.drive_mps, self._last_linear + cfg.accel_mps2 * dt)
         self._last_linear = linear
-        return OwnerApproachCommand(linear, angular, "coast" if coasting else "approach")
+        reason = "coast" if coasting else "depth_late" if late else "approach"
+        return OwnerApproachCommand(linear, angular, reason)
+
+    def _late_depth_ok(self, obstacle: ObstacleReading, now: float) -> bool:
+        """늦게 온 깊이 값이라도 그대로 가도 되나: 오래되지 않았고, 그동안 갔을 거리를 빼도 멀다."""
+        cfg = self._cfg
+        age = obstacle.age(now)
+        if age > cfg.stale_depth_max_s:
+            return False
+        moved = cfg.drive_mps * age + cfg.stale_depth_margin_m
+        if obstacle.center_m is not None and obstacle.center_m - moved < cfg.close_arrive_m:
+            return False
+        overhead = obstacle.overhead
+        return overhead is None or overhead.distance_m - moved > cfg.obstacle_stop_m
 
     # ---------- 화면 판단 ----------
 

@@ -458,3 +458,46 @@ def test_low_readings_after_the_window_are_not_a_person():
     flow.update(Sighting([CLOSE_OWNER], 0.7), clear(0.7, center=0.9), 0.7, LOW_FRONT)
 
     assert not flow.front_is_person()
+
+
+def test_late_depth_keeps_driving_when_last_reading_was_far():
+    flow = started()
+    flow.update(Sighting([FAR_OWNER], 0.1), clear(0.1, center=1.5), 0.1)
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.2), clear(0.1, center=1.5), 1.2)
+
+    assert not cmd.is_stop and cmd.reason == "depth_late"
+    assert cmd.linear_mps > 0
+
+
+def test_late_depth_with_nothing_ahead_keeps_driving():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1), 1.0)
+
+    assert cmd.reason == "depth_late"
+
+
+def test_late_depth_stops_when_last_reading_was_near():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1, center=0.9), 1.0)
+
+    assert cmd.is_stop and cmd.reason == "no_data"
+
+
+def test_depth_too_late_stops_even_when_far():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 2.5), clear(0.1, center=1.9), 2.5)
+
+    assert cmd.is_stop and cmd.reason == "no_data"
+
+
+def test_late_depth_respects_overhead_obstacle():
+    flow = started()
+    overhead = OverheadSighting(0.6, 0.1, -0.1, 2.0)
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1, overhead=overhead), 1.0)
+
+    assert cmd.is_stop and cmd.reason == "no_data"

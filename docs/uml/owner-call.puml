@@ -69,8 +69,10 @@ class OwnerApproachConfig <<data>> {
     + min_person_top_m: float = 0.15
     + sidestep: SidestepConfig = 0.10m/s
     + max_sidesteps: int = 2
-    + miss_grace_s: float = 0.5
+    + miss_grace_s: float = 1.0
     + accel_mps2: float = 0.3
+    + stale_depth_max_s: float = 2.0
+    + stale_depth_margin_m: float = 0.15
 }
 
 class FrontSolid <<data>> {
@@ -112,6 +114,7 @@ class OwnerApproach {
     + start(now: float): None
     + stop(): OwnerApproachCommand
     + update(sighting: Sighting | None, obstacle: ObstacleReading | None, now: float, front: FrontSolid | None): OwnerApproachCommand
+    - _late_depth_ok(obstacle: ObstacleReading, now: float): bool
     + front_is_person(): bool
     + pick(boxes: list[Box]): Box | None
     + bearing_deg(box: Box): float
