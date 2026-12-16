@@ -20,6 +20,7 @@ from arm_service import (  # noqa: E402
     ArmService,
     DanceFrame,
     GrabResult,
+    MeasureResult,
     PlaceResult,
     PoseNotReached,
     Stopped,
@@ -35,8 +36,13 @@ WAIT = 2.0
 class FakeActions:
     """부른 순서를 적어 두는 가짜 팔. hold=True면 stop이 올 때까지 동작이 끝나지 않는다."""
 
-    def __init__(self, grab_result=None, released=True, hold=False, place_result=None):
+    def __init__(
+        self, grab_result=None, released=True, hold=False, place_result=None, measure_result=None
+    ):
         self.calls = []
+        self.measure_result = measure_result or MeasureResult(
+            True, angle=0.0, offset_cm=(1.0, -0.5)
+        )
         self.place_result = place_result or PlaceResult(True)
         self.grab_result = grab_result or GrabResult(True)
         self.released = released
@@ -77,6 +83,11 @@ class FakeActions:
         self.calls.append(("grab", target, car_xy_m))
         self._work()
         return self.grab_result
+
+    def measure(self, target):
+        self.calls.append(("measure", target))
+        self._work()
+        return self.measure_result
 
     def release(self, wait_s):
         self.calls.append(("release", wait_s))
@@ -173,6 +184,75 @@ def test_grab_failure_carries_reason_and_retry():
     assert answer["result"] == "failed"
     assert answer["reason"] == "out_of_reach"
     assert answer["retry"] is True
+
+
+def test_grab_failure_carries_reading():
+    """#305 잡기 실패에 손목 카메라로 잰 값이 있으면 같이 싣는다 (차가 맞춰 서려고)"""
+    actions = FakeActions(
+        grab_result=GrabResult(False, "too_far", True, angle=-10.0, offset_cm=(5.1, 0.4))
+    )
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "grab", "target": "remote", "id": "g5"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "g5")[0]
+    assert (answer["reason"], answer["angle"], answer["offset_cm"]) == (
+        "too_far",
+        -10.0,
+        [5.1, 0.4],
+    )
+
+
+def test_grab_failure_without_reading_has_no_keys():
+    """못 잰 값은 키를 뺀다 (0이나 null로 보내면 차가 잰 값으로 오해)"""
+    actions = FakeActions(grab_result=GrabResult(False, "not_seen", True, angle=12.5))
+    service, _, sent = make(actions)
+
+    service.handle({"cmd": "grab", "target": "remote", "id": "g6"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "g6")[0]
+    assert answer["angle"] == 12.5 and "offset_cm" not in answer
+
+
+def test_measure_reports_reading():
+    service, actions, sent = make()
+
+    service.handle({"cmd": "measure", "target": "remote", "id": "m1"})
+    service.wait_idle(WAIT)
+
+    assert actions.calls == [("measure", "remote")]
+    answer = done(sent, "m1")[0]
+    assert (answer["result"], answer["angle"], answer["offset_cm"]) == (
+        "measured",
+        0.0,
+        [1.0, -0.5],
+    )
+
+
+def test_measure_failure_has_reason_and_no_reading():
+    service, _, sent = make(FakeActions(measure_result=MeasureResult(False, "not_seen")))
+
+    service.handle({"cmd": "measure", "target": "remote", "id": "m2"})
+    service.wait_idle(WAIT)
+
+    answer = done(sent, "m2")[0]
+    assert (answer["result"], answer["reason"]) == ("failed", "not_seen")
+    assert "angle" not in answer and "offset_cm" not in answer
+
+
+def test_measure_needs_target():
+    service, actions, sent = make()
+
+    service.handle({"cmd": "measure", "id": "m3"})
+
+    assert actions.calls == []
+    assert done(sent, "m3")[0]["reason"] == "bad_command"
+
+
+def test_measure_has_time_limit():
+    assert DEFAULT_TIME_LIMITS_S["measure"] == 60.0
 
 
 def test_grab_needs_target():

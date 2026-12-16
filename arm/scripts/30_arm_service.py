@@ -27,6 +27,7 @@ from arm_service import (  # noqa: E402
     POSE_FAIL_DEG,
     ArmService,
     GrabResult,
+    MeasureResult,
     PlaceResult,
     PoseNotReached,
     Stopped,
@@ -391,6 +392,11 @@ class RealActions:
             self.log(f"  → 팔 춤 ({len(frames)}칸)")
 
         self._act(go)
+
+    def measure(self, target):
+        # 재기만(#305)은 가르친 자세 + 기준 무늬로 재는 방법(taught_grab)이 있어야 한다. 지금은 차 판에만 있고
+        # dev 로 옮기는 일은 발표 뒤(#263 합의) → 팔을 움직이지 않고 not_ready 로 답한다
+        return MeasureResult(False, "not_ready")
 
     def grab(self, target, car_xy_m):
         if car_xy_m is None:
