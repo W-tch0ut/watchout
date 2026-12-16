@@ -8,6 +8,8 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.watchout.gesture.WatchLink
+import com.watchout.mobile.activity.ActivityLog
+import com.watchout.mobile.activity.ActivityOrigin
 import com.watchout.mobile.chat.ChatHub
 
 /**
@@ -27,7 +29,9 @@ class WatchMessageListener : WearableListenerService() {
         when (event.path) {
             WatchLink.MSG_CMD -> {
                 val result = CarConnectionService.forwardCommand(text)
-                CarHub.log(WatchCommandLog.describe(text) + result.note)
+                val line = WatchCommandLog.describe(text) + result.note
+                CarHub.log(line)
+                ActivityLog.record(applicationContext, ActivityOrigin.WATCH, line, result == ForwardResult.SENT) // 보호자도 본다 (#302)
                 // 폰이 일부러 막았으면 워치에 알려, 이 명령으로 켜거나 끈 빛 신호를 되돌리게 한다 (#300)
                 result.watchWhy?.let { why ->
                     WatchLink.cmdBlocked(text, why)?.let { notice ->

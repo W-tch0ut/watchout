@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.watchout.gesture.CarButton
+import com.watchout.mobile.activity.ActivityLog
+import com.watchout.mobile.activity.ActivityOrigin
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarInfo
@@ -111,7 +113,7 @@ class ServiceCarSession(context: Context) : CarSession {
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         val result = PhoneCarCommands.send(app, json)
-        CarHub.log("📱 ${cmd.label}" + result.note) // 막힌 까닭도 그대로 (#300)
+        record("📱 ${cmd.label}" + result.note, result == ForwardResult.SENT) // 막힌 까닭도 그대로 (#300)
         return result == ForwardResult.SENT
     }
 
@@ -119,7 +121,7 @@ class ServiceCarSession(context: Context) : CarSession {
         val json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis())
         val result = PhoneCarCommands.sendWithBeacon(app, json)
         val what = if (result == ForwardResult.SENT) " (빛으로 주인 찾고 인형 가져오기)" else result.note
-        CarHub.log("📱 ${CarButtons.FETCH_GAME.title}$what")
+        record("📱 ${CarButtons.FETCH_GAME.title}$what", result == ForwardResult.SENT)
         return result == ForwardResult.SENT
     }
 
@@ -144,7 +146,7 @@ class ServiceCarSession(context: Context) : CarSession {
         val result = CarConnectionService.forwardCommand(
             CarProtocol.drive(0.0, 0.0, 0.0, CarButtons.SOURCE, System.currentTimeMillis()),
         )
-        CarHub.log("📱 🔓 강제 정지 풀기" + result.note)
+        record("📱 🔓 강제 정지 풀기" + result.note, result == ForwardResult.SENT)
         return result == ForwardResult.SENT
     }
 
@@ -152,7 +154,7 @@ class ServiceCarSession(context: Context) : CarSession {
         val result = CarConnectionService.forwardCommand(
             CarProtocol.retry(CarButtons.SOURCE, System.currentTimeMillis()),
         )
-        CarHub.log("📱 🔁 다시 하기" + result.note)
+        record("📱 🔁 다시 하기" + result.note, result == ForwardResult.SENT)
         return result == ForwardResult.SENT
     }
 
@@ -160,8 +162,14 @@ class ServiceCarSession(context: Context) : CarSession {
         val json = CarProtocol.emergencyStop(CarButtons.SOURCE, System.currentTimeMillis())
         val sent = CarConnectionService.forwardEmergencyStop(json)
         PhoneCarCommands.stopBeacon(app) // 빛 신호도 끈다 (멈춤과 같게)
-        CarHub.log("🛑 강제 정지" + if (sent) "" else " (로봇카 연결 안 됨)")
+        record("📱 🛑 강제 정지" + if (sent) "" else " (로봇카 연결 안 됨)", sent)
         return sent
+    }
+
+    /** 🚗 최근 일에 남기고 보호자 활동 기록(#302)에도 남긴다 */
+    private fun record(line: String, sent: Boolean) {
+        CarHub.log(line)
+        ActivityLog.record(app, ActivityOrigin.PHONE, line, sent)
     }
 
     override fun speakerOn(car: CarInfo): Boolean = SpeakerPrefs.isOn(app, car.id)

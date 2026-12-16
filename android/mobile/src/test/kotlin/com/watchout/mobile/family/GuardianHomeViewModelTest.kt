@@ -7,6 +7,9 @@ import com.watchout.mobile.alert.AlertError
 import com.watchout.mobile.alert.AlertSource
 import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
+import com.watchout.mobile.activity.ActivityOrigin
+import com.watchout.mobile.activity.CarActivity
+import com.watchout.mobile.fakes.FakeActivityRepository
 import com.watchout.mobile.fakes.FakeAlertRepository
 import com.watchout.mobile.fakes.FakeLinkRepository
 import com.watchout.mobile.link.LinkError
@@ -28,7 +31,8 @@ class GuardianHomeViewModelTest {
     private val alerts = FakeAlertRepository()
 
     // lazy: 가짜 메인 디스패처를 끼운 뒤에 만든다
-    private val vm by lazy { GuardianHomeViewModel("guardian", { "김딸" }, links, alerts) }
+    private val activity = FakeActivityRepository()
+    private val vm by lazy { GuardianHomeViewModel("guardian", { "김딸" }, links, alerts, activity) }
 
     private fun alert(id: String, patientUid: String, at: Long?) = EmergencyAlert(
         id = id,
@@ -211,5 +215,21 @@ class GuardianHomeViewModelTest {
         links.failObservePatients = true
         assertEquals(LinkError.LOAD_FAILED.message, vm.state.value.errorMessage)
         assertFalse(vm.state.value.isLoading)
+    }
+
+    // ── 로봇카 활동 기록 (#302) ──
+
+    @Test
+    fun `연결된 가족의 로봇카 활동을 보여 주고 못 읽으면 빈 목록`() {
+        val line = CarActivity("a1", "⌚ 워치 손짓 '부르기' → 이리 와", ActivityOrigin.WATCH, ok = true, createdAtMillis = 1L)
+        activity.of("patient").value = listOf(line)
+        linkWith("patient", "홍길동", "123456")
+
+        assertEquals(listOf(line), vm.state.value.activity["patient"])
+
+        activity.unreadable += "patient"
+        activity.of("patient").value = listOf(line, line.copy(id = "a2"))
+        assertEquals(emptyList<CarActivity>(), vm.state.value.activity["patient"])
+        assertEquals(listOf(LinkedPatient("patient", "홍길동")), vm.state.value.patients, "알림 쪽은 그대로")
     }
 }

@@ -227,6 +227,7 @@
 - **서버 함수 하루 횟수** (#217, `firebase/functions/usage.js` `DAILY_LIMITS`): 사용자(uid)마다 한국 날짜 하루에 `petChat` **300**번, `transcribe` **100**번, `createInvite`·`redeemInvite` 각 **30**번. 넘으면 `resource-exhausted` + 한국어 안내(앱은 그 말을 그대로 보여 준다). 횟수는 Firestore `usage/{uid}`에 서버만 쓴다(규칙 없음 = 앱은 못 읽고 못 씀). 로그에는 uid를 남기지 않는다
 - **초대 코드는 서버만 만들고 쓴다** (#217, `createInvite`·`redeemInvite`, `firebase/functions/invite.js`): 폰은 `invites`를 만들 수 없고 자기가 만든 코드만 읽고 지운다(남의 코드는 있는지도 알 수 없다). 연결 문서(`links`·`patients`)도 서버만 만든다. 틀린 코드(없음·만료)는 사용자마다 처음 틀린 때부터 **10분**에 **5번**까지(`inviteAttempts/{uid}`, 서버만 씀), 넘으면 맞는 코드도 받지 않는다
 - **나중에 할 일**: App Check(진짜 우리 앱에서 온 요청만 받기)는 콘솔에서 Play Integrity를 등록해야 해서 아직 켜지 않았다. 켜면 `onCall` 옵션에 `enforceAppCheck: true`를 넣는다 (#217). 그 전까지는 로그인 + uid별 횟수로 막는다(계정을 여러 개 만들면 횟수가 늘어나는 한계가 있다)
+- **로봇카 활동 기록** (#302, [docs/uml/car-activity-log.puml](docs/uml/car-activity-log.puml)): 환자 폰이 로봇카에 명령을 보낼 때마다(워치 손짓·버튼·음성, 폰 버튼·🛑 강제 정지·🔓 풀기·🔁 다시 하기, 💬 채팅) Firestore `users/{환자}/activity`에 🚗 최근 일과 같은 한 줄(`text`, 1~120자)·`origin`(`watch`·`phone`·`chat`)·`ok`(보냈나)·`createdAt`(서버 시각)을 남기고(`ActivityRecorder`, 1분에 **20개**까지, 기다리지 않음), 보호자 앱 🔔 알림 탭 아래 "🚗 로봇카 최근 활동"에 최근 **30개**(처음 5줄)를 보인다. 만들기·지우기는 환자 본인, 읽기는 본인 + 연결된 보호자(`isValidActivity`). 받아쓴 말·채팅 글·센서 값은 넣지 않는다(명령 이름표와 막힌 까닭뿐). 조이스틱 `drive`는 남기지 않는다
 - 보호자 연락처는 Firestore `users/{uid}/guardians`에 저장한다. 서버 저장 암호화(Firestore 기본)와 HTTPS 전송을 쓰고, 보안 규칙(`firebase/firestore.rules`)으로 **본인만** 읽고 쓰게 한다.
   - 폰 안의 키(Android Keystore)로 한 번 더 암호화하지 않는다. 그러면 응급 알림을 보내는 서버(#50)가 번호를 읽을 수 없기 때문이다.
   - 연락처를 로그에 출력하지 않는다.

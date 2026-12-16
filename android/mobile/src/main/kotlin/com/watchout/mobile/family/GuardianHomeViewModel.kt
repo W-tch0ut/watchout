@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.watchout.mobile.activity.ActivityRepository
+import com.watchout.mobile.activity.CarActivity
 import com.watchout.mobile.alert.AlertError
 import com.watchout.mobile.alert.AlertRepository
 import com.watchout.mobile.alert.CloseReason
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
@@ -68,6 +71,8 @@ data class GuardianHomeUiState(
     // ── 안내 ──
     val message: String? = null,
     val errorMessage: String? = null,
+    /** 가족별 로봇카 최근 활동 (#302, 환자 uid → 새 것부터). 읽을 수 없으면 빈 목록 */
+    val activity: Map<String, List<CarActivity>> = emptyMap(),
 ) {
     /** 아직 아무도 확인하지 않은 알림 수 (화면 위 빨간 숫자) */
     val unacknowledgedCount: Int get() = alerts.count { !it.alert.isAcknowledged }
@@ -87,6 +92,7 @@ class GuardianHomeViewModel(
     private val guardianName: () -> String,
     private val linkRepo: LinkRepository,
     private val alertRepo: AlertRepository,
+    private val activityRepo: ActivityRepository? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(GuardianHomeUiState())
@@ -112,6 +118,27 @@ class GuardianHomeViewModel(
                     )
                 }
             }
+            .launchIn(viewModelScope)
+        observeActivity()
+    }
+
+    /**
+     * 가족별 로봇카 활동 기록 (#302). 가족 목록이 바뀔 때만 다시 구독한다.
+     * 한 명을 못 읽어도(연결 끊김·규칙 배포 전) 나머지는 보이고, 알림 화면은 그대로다.
+     */
+    private fun observeActivity() {
+        val repo = activityRepo ?: return
+        _state.map { s -> s.patients.map { it.uid } }
+            .distinctUntilChanged()
+            .flatMapLatest { uids ->
+                if (uids.isEmpty()) {
+                    flowOf(emptyMap())
+                } else {
+                    val flows = uids.map { id -> repo.observe(id).map { id to it }.catch { emit(id to emptyList()) } }
+                    combine(flows) { it.toMap() }
+                }
+            }
+            .onEach { map -> _state.update { it.copy(activity = map) } }
             .launchIn(viewModelScope)
     }
 
@@ -224,8 +251,9 @@ class GuardianHomeViewModel(
             guardianName: () -> String,
             linkRepo: LinkRepository,
             alertRepo: AlertRepository,
+            activityRepo: ActivityRepository? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { GuardianHomeViewModel(uid, guardianName, linkRepo, alertRepo) }
+            initializer { GuardianHomeViewModel(uid, guardianName, linkRepo, alertRepo, activityRepo) }
         }
     }
 }
