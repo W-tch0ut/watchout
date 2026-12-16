@@ -133,6 +133,23 @@ class "fall_track" as track <<module>> {
 }
 note right of track : 확정 뒤 팔 든 채 받침·손목만 돌림 (차는 안 움직임)\n보호자 조종 → 따라 보기 끝, 팔 든 채 느리게 (2026-12-15 팀 합의)
 
+class "fall_putdown" as putdown <<module>> {
+    + PLACE_COMMAND: dict
+    + PLACE_TIMEOUT_S: float
+    + put_down(call: Callable, stop_arm: Callable, sleep: Callable, now: Callable, log: Callable): str | None
+}
+note right of putdown : 낙상 신호 때 팔을 멈추고 든 물건을 차 옆 바닥에 내려놓음\n(물어와 도중 낙상). 안 들었으면 팔이 바로 placed
+
+class "fall_view" as fallview <<module>> {
+    + SKELETON: tuple[tuple[int, int], ...]
+    + visible_joints(keypoints: ndarray | None, min_conf: float): list[tuple[int, int, int]]
+    + skeleton_segments(keypoints: ndarray | None, min_conf: float): list[tuple[Point, Point]]
+    + posture_label(reading: PostureReading): str
+    + draw_fall_view(bgr: ndarray, people: list[PoseObservation], status: str, config: FallJudgeConfig | None): ndarray
+    + encode_fall_view_jpeg(bgr: ndarray, quality: int): bytes
+}
+note right of fallview : 손목 사진에 사람 네모(자세 색)·관절 점·뼈대를 그림.\n차 노드가 낙상 확인·따라 보기 동안 새 손목 사진마다 그려\nJPEG으로 /watchout/fall_view/image/compressed에 보냄\n(보는 사람 있을 때만, 저장 안 함)
+
 class CameraSwitch {
     - _recording: bool
     - _watching: bool
@@ -164,4 +181,6 @@ track --> TrackStep : 만듦
 class FallFlow
 class FallApproach
 class FallJudge
+putdown ..> runner : 내려놓은 뒤 run_pose_fall
+fallview --> FallJudge : read_posture로 네모 색
 @enduml
