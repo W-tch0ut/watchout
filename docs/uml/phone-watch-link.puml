@@ -272,10 +272,8 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeacon {
         - now: () -> Long
         - blinker: BeaconBlinker
-        - test: Boolean
         + active: StateFlow<Boolean>
         + onCommandSent(wireCmd: String?, watchGotIt: Boolean): Boolean
-        + startTest(): Unit
         + onCarState(state: String?): Boolean
         + stop(): Boolean
         + frame(): PhoneBeaconFrame?
@@ -284,7 +282,6 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeaconFrame <<data>> {
         + bright: Boolean
         + msUntilChange: Long
-        + test: Boolean
     }
     class PhoneBeaconOverlay <<Composable>> {
         + PhoneBeaconOverlay(beacon: PhoneBeacon): Unit
@@ -402,9 +399,7 @@ package "com.watchout.mobile (폰)" {
         + events: StateFlow<List<String>>
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
-        + testFall(): Boolean
         + sendCommand(cmd: CarCommand): Boolean
-        + simulateSamsungFall(answerOk: Boolean): Boolean
         + savedLogin(car: CarInfo): CarLogin?
         + saveLogin(car: CarInfo, login: CarLogin): Unit
         + sendDrive(speed: DriveSpeed): Boolean
@@ -424,8 +419,6 @@ package "com.watchout.mobile (폰)" {
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
         + retry(): Unit
-        + testFall(): Unit
-        + simulateSamsungFall(answerOk: Boolean): Unit
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit
@@ -623,7 +616,6 @@ PhoneBeacon *-- BeaconBlinker
 PhoneBeacon --> PhoneBeaconFrame
 PhoneBeaconOverlay --> PhoneBeacon : active·frame
 PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop (테스트는 안 보냄)
-CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드 🛠 개발용 창, #153·#254)
 note bottom of PhoneBeacon
 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
 깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker

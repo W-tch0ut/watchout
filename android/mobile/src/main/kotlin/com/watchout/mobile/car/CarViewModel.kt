@@ -16,7 +16,6 @@ import com.watchout.gesture.CarInfo
 import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.CarStatus
 import com.watchout.gesture.LinkState
-import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,13 +40,6 @@ interface CarSession {
     fun disconnect()
 
     /**
-     * 개발용 낙상 테스트 (#78): 워치 없이 폰에서 낙상 의심을 로봇카로 보낸다.
-     * 워치가 보내는 것과 같은 메시지라서, 그 뒤 흐름(로봇카 확인 → 폰이 알림·문자)이 진짜와 같다.
-     * 로봇카에 연결돼 있지 않으면 false.
-     */
-    fun testFall(): Boolean
-
-    /**
      * 폰 버튼으로 로봇카에 명령 (#124, 📣 이리 와 · ✋ 멈춰). 메시지 형식(#34)은 그대로, `source:"button"`.
      * 워치 빛 신호도 함께 맞춘다 (#125). 로봇카로 보냈으면 true.
      */
@@ -59,12 +51,6 @@ interface CarSession {
      * 기본은 그냥 명령만 보낸다 (시험용 가짜).
      */
     fun sendFetchGame(): Boolean = sendCommand(CarButtons.FETCH_GAME.command)
-
-    /**
-     * 개발용 갤럭시 낙상 알림 흉내 (#141): 워치에 삼성 "넘어지셨나요?" 알림이 뜬 것처럼 시킨다.
-     * 워치가 받았으면 true (워치가 없으면 false).
-     */
-    suspend fun simulateSamsungFall(answerOk: Boolean): Boolean = false
 
     /** 이 로봇카에 저장한 MQTT 아이디·비밀번호 (#189). 없으면 null */
     fun savedLogin(car: CarInfo): CarLogin?
@@ -113,13 +99,6 @@ class ServiceCarSession(context: Context) : CarSession {
     override val events: StateFlow<List<String>> = CarHub.events
     override fun connect(car: CarInfo) = CarConnectionService.connect(app, car)
     override fun disconnect() = CarConnectionService.disconnect(app)
-    // 기록·폰 알림은 forwardFall(FallRouter)이 남긴다. 폰에서 보낸 것이라 워치에는 결과를 돌려주지 않는다 (#216)
-    override fun testFall(): Boolean = CarConnectionService.forwardFall(
-        app,
-        CarProtocol.fallSuspected(System.currentTimeMillis(), TEST_IMPACT_G, TEST_SOURCE),
-        fromWatch = false,
-    ) == ForwardResult.SENT
-
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         val sent = PhoneCarCommands.send(app, json) == ForwardResult.SENT
@@ -175,17 +154,6 @@ class ServiceCarSession(context: Context) : CarSession {
         CarHub.log(what + if (sent) "" else " (연결되면 보내요)")
         return sent
     }
-
-    override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
-        val got = WatchBridge.send(app, WatchLink.MSG_SAMSUNG_SIM, WatchLink.samsungSim(answerOk))
-        CarHub.log("🧪 갤럭시 낙상 알림 흉내 (" + (if (answerOk) "괜찮아요" else "응답 없음") + ")" + if (got) "" else " — 워치 없음")
-        return got
-    }
-
-    private companion object {
-        const val TEST_IMPACT_G = 3.0f
-        const val TEST_SOURCE = CarProtocol.SOURCE_PHONE_TEST
-    }
 }
 
 // ── 화면 상태와 두뇌 ──
@@ -214,10 +182,6 @@ data class CarUiState(
     val link: CarLinkState = CarLinkState(),
     /** 최근 일 (워치 제스처 → 명령, 낙상 등) */
     val events: List<String> = emptyList(),
-    /** 개발용 낙상 테스트를 누른 결과 안내 (#78). 누르기 전에는 null */
-    val testFallMessage: String? = null,
-    /** 갤럭시 낙상 알림 흉내를 누른 결과 안내 (#141). 누르기 전에는 null */
-    val samsungSimMessage: String? = null,
     /** 로봇카 명령 버튼(📣 이리 와 · ✋ 멈춰 #124, 🎮 다른 명령)을 누른 결과 안내. 누르기 전에는 null */
     val commandMessage: String? = null,
     /** [commandMessage]를 정할 때마다 1씩 는다. 같은 안내가 다시 와도 화면이 또 띄울 수 있게 (#254) */
@@ -360,31 +324,6 @@ class CarViewModel(
 
     /** 팝업의 [나중에]: 닫기만 한다. [다시 시도]를 눌러 차가 또 거절하면 다시 뜬다 */
     fun dismissLogin() = _state.update { it.copy(loginDismissed = true, loginError = null) }
-
-    // ── 개발용 시험 (개발자 모드에서만 보임) ──
-
-    /** 개발용 낙상 테스트 (#78). 로봇카에 연결돼 있을 때만 보낸다 */
-    fun testFall() {
-        val message = when {
-            _state.value.link.state != LinkState.CONNECTED -> "로봇카에 연결된 뒤에 눌러 주세요"
-            session.testFall() -> "🆘 낙상 의심을 보냈어요. 화면을 꺼도 돼요. 로봇카가 확인하면 폰이 보호자에게 알려요"
-            else -> "보내지 못했어요. 로봇카 연결을 확인해 주세요"
-        }
-        _state.update { it.copy(testFallMessage = message) }
-    }
-
-    /** 개발용 갤럭시 낙상 알림 흉내 (#141). 로봇카가 연결돼 있어야 그 뒤 흐름(보러 오기·카메라 확인)까지 본다 */
-    fun simulateSamsungFall(answerOk: Boolean) {
-        viewModelScope.launch {
-            val got = session.simulateSamsungFall(answerOk)
-            val message = when {
-                !got -> "워치가 연결돼 있지 않아요. 워치 앱을 켜 주세요"
-                answerOk -> "⌚ 흉내 알림을 띄우고 2초 뒤 '괜찮아요'를 눌렀어요. 로봇카는 보러 오고, 쓰러진 모습이 보일 때만 알려요"
-                else -> "⌚ 흉내 알림을 띄웠어요. 로봇카가 바로 보러 오고, 5초 뒤 응답 없음으로 낙상 의심을 보내요"
-            }
-            _state.update { it.copy(samsungSimMessage = message) }
-        }
-    }
 
     // ── 명령 버튼 ──
 
