@@ -309,7 +309,9 @@ class DemoCar:
             state = "checking" if reason == "fall_check" else "stopped"
             self._status(state, STOP_REASON_MSG.get(reason, reason), reason=reason, retry=retry)
             return
-        self._status("idle", "대기 중")
+        # 재롱잔치는 실제 차(watchout_car_node)처럼 "재롱잔치 끝!"으로 끝낸다 (#252)
+        done = task is not None and task.cmd == protocol.SHOW_CMD
+        self._status("idle", protocol.SHOW_DONE_MSG if done else "대기 중")
 
     # ---------- 낙상 ----------
 

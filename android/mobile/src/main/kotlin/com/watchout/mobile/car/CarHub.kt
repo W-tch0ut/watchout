@@ -92,13 +92,36 @@ object CarHub {
     private var lastCarStatus: String? = null
 
     /**
+     * 🕹 조이스틱 조종 중인가 (#281). 화면([CarViewModel])이 조종 시작·끝에 바꾸고, 통신 스레드가 읽는다.
+     * 조종 중에는 손을 대고 뗄 때마다 로봇카가 "🎮 조종 중"·멈춤 답을 보내 기록이 그것으로 덮인다
+     * (2026-12-15 사용자: 조종은 시작·끝·장애물만 남겨 달라).
+     */
+    @Volatile
+    var driving: Boolean = false
+
+    /**
+     * 🛑 강제 정지 뒤 아직 안 풀렸다고 보나 (#301). 강제 정지를 보내면 true, 폰을 거쳐 사람이 새 명령(멈춤이 아닌 것,
+     * 출처가 팔·보호자가 아닌 것)을 보내면 false. 차 노드도 같은 규칙으로 잠금을 푼다(`_estopped`).
+     * 차가 아직 강제 정지 상태를 알려 주지 않아(#299) 폰이 보낸 것으로 어림한다.
+     */
+    val estopped = MutableStateFlow(false)
+
+    /**
+     * 조종 중 기록에서 뺄 로봇카 상태 (#281): 움직이는 중(`moving`)과 멈춤 답(`idle`).
+     * 장애물로 막힘(`stopped`), 낙상 확인(`checking`) 같은 나머지는 조종 중에도 남긴다.
+     */
+    fun quietWhileDriving(state: String?): Boolean = state == STATE_MOVING || state == STATE_IDLE
+
+    /**
      * 로봇카가 status로 보낸 문구도 기록에 남긴다 (#142).
      * 위쪽 연결 줄은 새 문구로 덮어써서 지나간 단계(예: "집 앞으로 가는 중" → "뒤로 주차하는 중")가 안 보이기 때문.
-     * 빈 문구와 바로 전과 같은 문구는 건너뛴다. 남겼으면 true.
+     * 빈 문구와 바로 전과 같은 문구는 건너뛴다. 조이스틱 조종 중에는 [quietWhileDriving] 상태도 건너뛴다
+     * (그때는 "바로 전 문구"도 바꾸지 않아서, 장애물 알림이 되풀이돼도 한 번만 남는다). 남겼으면 true.
      */
     @Synchronized
-    fun logCarStatus(message: String): Boolean {
+    fun logCarStatus(message: String, state: String? = null): Boolean {
         val text = message.trim()
+        if (driving && quietWhileDriving(state)) return false
         if (text.isEmpty() || text == lastCarStatus) return false
         lastCarStatus = text
         log("🚗 $text")
@@ -113,4 +136,7 @@ object CarHub {
 
     // 집 가기 한 번에 단계 문구가 7~8개라, 다른 기록이 바로 밀려나지 않게 넉넉히
     private const val MAX_EVENTS = 20
+
+    private const val STATE_MOVING = "moving"
+    private const val STATE_IDLE = "idle"
 }

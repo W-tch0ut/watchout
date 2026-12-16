@@ -586,3 +586,40 @@ def test_show_names_match_car_show_runner():
 
     assert set(SHOWS) == set(protocol.SHOW_NAMES)
     assert all(SHOWS[n][0] == label for n, label in protocol.SHOW_NAMES.items())  # 화면 이름도 같다
+
+
+def test_battery_round_trip():
+    assert protocol.battery_topic("wo-pi") == "watchout/cars/wo-pi/battery"
+    assert json.loads(protocol.battery(7820, 64)) == {"mv": 7820, "percent": 64}
+    assert protocol.parse_battery(protocol.battery(7820, 64)) == 64
+
+
+@pytest.mark.parametrize(
+    "payload, expected",
+    [
+        ('{"percent": 150}', 100),
+        ('{"percent": -3}', 0),
+        ('{"percent": 63.6}', 64),
+        ('{"percent": true}', None),
+        ('{"percent": null}', None),
+        ('{"mv": 7800}', None),
+        ("not json", None),
+        ('{"percent": 1' + "0" * 400 + "}", None),
+    ],
+)
+def test_parse_battery_odd_values(payload, expected):
+    assert protocol.parse_battery(payload) == expected
+
+
+def test_fold_arm_go_home_only_when_true():
+    """보호자 상황 종료(#275): go_home + fold_arm true일 때만 팔을 접고 집으로."""
+    folded = protocol.parse_command('{"cmd":"go_home","fold_arm":true,"source":"guardian","ts":1}')
+    assert protocol.wants_fold_arm(folded)
+    assert folded.source == "guardian"
+    for raw in (
+        '{"cmd":"go_home"}',
+        '{"cmd":"go_home","fold_arm":"yes"}',
+        '{"cmd":"go_home","fold_arm":1}',
+        '{"cmd":"stop","fold_arm":true}',
+    ):
+        assert not protocol.wants_fold_arm(protocol.parse_command(raw))

@@ -3,12 +3,18 @@
 
 package com.watchout.mobile
 
+import com.watchout.mobile.activity.FirestoreActivityRepository
+import com.watchout.mobile.activity.ActivityRepository
+import com.watchout.mobile.activity.ActivityRecorder
 import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
+import com.watchout.command.RobotCommand
+import com.watchout.gesture.CarButtons
+import com.watchout.gesture.CarProtocol
 import com.watchout.gesture.LinkState
 import com.watchout.mobile.alert.AlertRepository
 import com.watchout.mobile.alert.FirestoreAlertRepository
@@ -18,9 +24,11 @@ import com.watchout.mobile.auth.GoogleSignInHelper
 import com.watchout.mobile.backup.BackupManager
 import com.watchout.mobile.backup.WatchGestureTransfer
 import com.watchout.mobile.car.CarFinder
+import com.watchout.mobile.car.CarConnectionService
 import com.watchout.mobile.car.CarHub
 import com.watchout.mobile.car.CarSession
 import com.watchout.mobile.car.DataLayerWatchRepository
+import com.watchout.mobile.car.ForwardResult
 import com.watchout.mobile.car.LastCarStore
 import com.watchout.mobile.car.PrefsLastCarStore
 import com.watchout.mobile.car.ServiceCarSession
@@ -36,9 +44,12 @@ import com.watchout.mobile.chat.FirestoreGuardianChats
 import com.watchout.mobile.chat.GuardianRelay
 import com.watchout.mobile.chat.StatusReport
 import com.watchout.mobile.chat.VoiceRecorder
-import com.watchout.mobile.dev.DevMode
+import com.watchout.mobile.emergency.FallAlarm
+import com.watchout.mobile.emergency.FallAlarmActions
+import com.watchout.mobile.emergency.GoHomeAfterCheck
 import com.watchout.mobile.emergency.FallRouter
 import com.watchout.mobile.emergency.RobotFallHandler
+import com.watchout.mobile.emergency.SituationCloseWatch
 import com.watchout.mobile.guardian.FirestoreGuardianRepository
 import com.watchout.mobile.guardian.GuardianRepository
 import com.watchout.mobile.link.FirestoreLinkRepository
@@ -86,6 +97,16 @@ class AppContainer(context: Context) {
     }
     val linkRepository: LinkRepository by lazy { FirestoreLinkRepository(FirebaseFirestore.getInstance()) }
     val alertRepository: AlertRepository by lazy { FirestoreAlertRepository(FirebaseFirestore.getInstance()) }
+
+    /** 로봇카 활동 기록 (#302): 환자 폰이 보낸 명령을 보호자가 본다 */
+    val activityRepository: ActivityRepository by lazy { FirestoreActivityRepository(FirebaseFirestore.getInstance()) }
+    val activityRecorder: ActivityRecorder by lazy {
+        ActivityRecorder(
+            repo = activityRepository,
+            currentUid = { authRepository.currentUser.value?.uid },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
     val googleSignIn: GoogleSignInHelper by lazy { GoogleSignInHelper(context.applicationContext) }
 
     // ── 로봇카 · 워치 ──
@@ -138,6 +159,41 @@ class AppContainer(context: Context) {
 
     // 낙상 의심·결과의 길잡이: 보러 오기 기다리기, 폰 알림·워치 결과 문구 (#141·#216). 서비스가 꺼져 있어도 쓴다
     val fallRouter: FallRouter by lazy { FallRouter(robotFallHandler) }
+
+    /** 보호자 [상황 종료]·[직접 신고]를 로봇카에 한 번만 전한다 (#275). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
+    val situationCloseWatch: SituationCloseWatch by lazy { SituationCloseWatch() }
+
+    /** 🆘 환자 폰의 빨간 낙상 화면 상태 (#275). 낙상 의심을 보낼 때 열고, 결과로 글을 바꾼다 */
+    val fallAlarm: FallAlarm by lazy { FallAlarm() }
+
+    /** 🆘 낙상 화면의 [상황 종료]·[직접 신고] (#275). 실제 119에는 연락하지 않는다 */
+    /** 낙상 확인 중이라 거절된 "팔 접고 집으로"를 확인이 끝난 뒤 다시 보낸다 (#275) */
+    val goHomeAfterCheck: GoHomeAfterCheck by lazy { GoHomeAfterCheck(send = ::sendGoHomeFoldArm) }
+
+    private fun sendGoHomeFoldArm(): Boolean {
+        val json = CarProtocol.command(RobotCommand.GoHomeFoldArm, CarButtons.SOURCE, null, System.currentTimeMillis())
+        return CarConnectionService.forwardCommand(json) == ForwardResult.SENT
+    }
+
+    val fallAlarmActions: FallAlarmActions by lazy {
+        FallAlarmActions(
+            alarm = fallAlarm,
+            handler = robotFallHandler,
+            closeWatch = situationCloseWatch,
+            sendGoHome = { sendGoHomeFoldArm().also { if (it) goHomeAfterCheck.start() } },
+            closeAlert = { alertId, reason ->
+                val me = authRepository.currentUser.value
+                if (me == null) {
+                    false
+                } else {
+                    val name = nameStore.get(me.uid) ?: me.displayName ?: "본인"
+                    alertRepository.close(me.uid, alertId, me.uid, name, reason)
+                    true
+                }
+            },
+            log = CarHub::log,
+        )
+    }
 
     // ── 펫 채팅 · 보호자 질문 (#113) ──
     // 서버 저장·서버 함수·보호자 질문 저장소는 약속(인터페이스)으로 넣는다 (#216, 시험은 가짜)
@@ -200,7 +256,6 @@ class WatchOutApp : Application() {
         // 로그인해 있던 계정의 펫 채팅 대화·로봇카 이름과 사진을 열고, 모드에 따라 보호자 질문 받기 등을 켠다 (#113, #216).
         // 로그인·로그아웃·모드 바꾸기도 이 세션이 계속 따라간다
         container.accountSession.start()
-        DevMode.load(this) // 개발자 모드 켜짐 여부 (#139)
         VoiceRecorder.deleteLeftovers(this) // 지난번에 지우지 못한 녹음 임시 파일 (#216)
     }
 }

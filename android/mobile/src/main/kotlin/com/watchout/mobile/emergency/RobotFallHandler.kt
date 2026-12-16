@@ -141,6 +141,17 @@ class RobotFallHandler(
         }
     }
 
+    /**
+     * 환자가 🆘 낙상 화면에서 [상황 종료]·[직접 신고]를 눌렀다 (#275): 기다리던 낙상 의심을 모두 잊는다.
+     * 그 뒤 로봇카 결과가 와도 "보내지 않은 결과"로 버려져 보호자에게 알리지 않는다 (워치 [괜찮아요]와 같은 뜻).
+     * @return 잊은 개수
+     */
+    fun cancelPending(): Int = synchronized(lock) {
+        val n = pending.size
+        pending.clear()
+        n
+    }
+
     /** 시각 [ts]의 낙상 의심이 어디서 왔나 ("sensor", "samsung", "check"…). 기다리는 것이 아니면 null */
     fun pendingSource(ts: Long?): String? = synchronized(lock) { ts?.let { pending[it] }?.suspected?.source }
 

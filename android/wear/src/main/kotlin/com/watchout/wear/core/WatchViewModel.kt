@@ -11,10 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.watchout.gesture.CarButton
+import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.GesturePresets
+import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.TapCounter
 import com.watchout.gesture.WatchLink
 import kotlinx.coroutines.Job
@@ -35,6 +38,11 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     // ── 로봇카 (연결은 폰 앱이 한다. 개발자 모드 버튼 명령만 폰을 거쳐 보낸다) ──
 
     fun send(cmd: CarCommand) = WatchOutService.send(getApplication(), cmd)
+
+    /** 워치 🚗 화면 버튼 하나. 🐶 물어와는 grab remote에 빛 신호까지 켜는 따로 길 */
+    fun press(button: CarButton) {
+        if (button === CarButtons.FETCH_GAME) WatchOutService.fetchGame(getApplication()) else send(button.command)
+    }
 
     // ── 낙상 ──
 
@@ -141,12 +149,19 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     var regPhase by mutableStateOf<RegPhase>(RegPhase.Ready)
         private set
     val regShapes = mutableStateListOf<FloatArray>()
+    private val regMetas = mutableListOf<MotionMeta?>()
+
+    /** 등록 품질 몇 줄 (#291, 시연을 더할 때마다 다시 셈) */
+    var regNote by mutableStateOf("")
+        private set
     private val capture = GestureCapture(app)
     private var regJob: Job? = null
 
     fun beginRegistration() {
         WatchState.setRegistering(this, true)
         regShapes.clear()
+        regMetas.clear()
+        regNote = ""
         regPhase = RegPhase.Ready
         capture.start()
     }
@@ -168,9 +183,13 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
             regPhase = RegPhase.Recording
             when (val r = capture.record()) {
                 is GestureCapture.Result.NoSegment -> regPhase = RegPhase.Failed("동작이 안 잡혔어요\n${r.why}")
-                is GestureCapture.Result.Shape -> {
+                is GestureCapture.Result.Shape -> if (DtwMatcher.isWeakDemo(r.shape, regShapes)) {
+                    regPhase = RegPhase.Failed(RemoteRegistrar.WEAK_MESSAGE)
+                } else {
                     regShapes.add(r.shape)
+                    regMetas.add(r.meta)
                     regPhase = RegPhase.Added(regShapes.size)
+                    regNote = RemoteRegistrar.qualityNote(getApplication(), regShapes.toList(), regMetas.toList(), "")
                 }
             }
         }
@@ -178,7 +197,8 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveGesture(name: String, command: CarCommand) {
         if (regShapes.size < WatchLink.MIN_SAMPLES) return
-        val gesture: CustomGesture = DtwMatcher.register("g" + System.currentTimeMillis(), name, command, regShapes.toList())
+        val gesture: CustomGesture =
+            DtwMatcher.register("g" + System.currentTimeMillis(), name, command, regShapes.toList(), regMetas.toList())
         store.add(gesture)
         reloadGestures()
         PhoneLink.publishGestures(getApplication())

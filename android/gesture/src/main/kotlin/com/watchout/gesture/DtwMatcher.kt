@@ -62,6 +62,16 @@ object DtwMatcher {
     /** 새 동작의 세기(최대 회전 속도, 평균 움직임)가 시연 중 가장 약한 것의 이 비율은 넘어야 비교한다 */
     const val MIN_ENERGY_RATIO = 0.4f
 
+    /**
+     * 시연 하나의 세기(가장 빠른 회전, 평균 움직임)가 시연들 가운데값의 이 비율보다 작으면 "약한 시연"으로 본다.
+     * 2026-12-15 R935N: 12번 중 첫 번째만 회전 3.3rad/s(나머지 8.0~16.2, 가운데값 약 12)로 거의 안 움직였는데,
+     * 기준 거리 상한이 가장 약한 시연에 맞춰져 2.65로 묶여 실제 손짓(3.1~3.7)이 늘 빠졌다. 보통 시연은 가운데값의 0.67배 이상
+     */
+    const val WEAK_RATIO = 0.5f
+
+    /** 광센서를 넣어 시연끼리 거리가 이 배수를 넘게 벌어지면 그 제스처는 광센서를 안 쓴다 ([ppgHelps]) */
+    const val PPG_NOISE_LIMIT = 1.3f
+
     /** 녹화 바로 앞 이 시간은 warmup에 넣지 않는다 ([extract]) */
     private const val WARMUP_GAP_MS = 500L
 
@@ -90,8 +100,10 @@ object DtwMatcher {
     }
 
     /** 두 모양 사이의 DTW 거리 (프레임당 평균 거리) */
-    fun distance(a: FloatArray, b: FloatArray): Float {
+    fun distance(a: FloatArray, b: FloatArray, usePpg: Boolean = true): Float {
         val n = LENGTH
+        // 예전(6채널) 모양과 비교하거나 광센서를 안 쓰면 움직임 6채널만 본다
+        val channels = if (usePpg) minOf(channelsOf(a), channelsOf(b)) else MOTION_CHANNELS
         val inf = Float.MAX_VALUE / 4
         var prev = FloatArray(n + 1) { inf }
         var cur = FloatArray(n + 1) { inf }
@@ -101,7 +113,7 @@ object DtwMatcher {
             val from = max(1, i - BAND)
             val to = min(n, i + BAND)
             for (j in from..to) {
-                val cost = frameDistance(a, i - 1, b, j - 1)
+                val cost = frameDistance(a, i - 1, b, j - 1, channels)
                 cur[j] = cost + min(prev[j], min(cur[j - 1], prev[j - 1]))
             }
             val t = prev; prev = cur; cur = t
@@ -112,12 +124,45 @@ object DtwMatcher {
     /** 모양 하나의 채널 수 (예전 6, 지금 7) */
     fun channelsOf(shape: FloatArray): Int = shape.size / LENGTH
 
-    private fun frameDistance(a: FloatArray, i: Int, b: FloatArray, j: Int): Float {
+    /**
+     * 새 동작과 제스처의 시연들 중 가장 가까운 거리. 시연이 **모두** 광센서 값이 없으면(등록할 때 광센서가 안 들어옴)
+     * 움직임 6채널만 비교한다. 2026-12-15 R935N: 광센서 없이 등록한 "부르기"에 재부팅 뒤 광센서가 들어오자
+     * 같은 손짓이 3.9~4.2 → 6~10으로 멀어져 거의 안 잡혔다. 시연 하나만 보면 손가락을 안 움직인 녹화(광센서 변화 0)와
+     * 구분이 안 되므로 제스처 전체로 정한다
+     */
+    fun nearest(shape: FloatArray, g: CustomGesture): Float = g.templates.minOf { distance(shape, it, g.usePpg) }
+
+    /**
+     * 시연들을 비교할 때 심박 광센서도 쓸지. 시연이 모두 광센서 값이 없으면 안 쓴다.
+     * 광센서를 넣었을 때 시연끼리 평균 거리가 움직임만일 때의 [PPG_NOISE_LIMIT]배를 넘으면 광센서가 잡음이라 안 쓴다.
+     * 2026-12-15 R935N(꽉 차고 등록): "부르기" 3.43 → 3.97(+16%)이라 쓰고, 손을 뻗었다 당기는 "가져와" 3.67 → 6.55(+78%)는
+     * 팔 근육 때문에 광센서가 시연마다 4~10으로 들쭉날쭉해 안 쓴다. 손가락 제스처처럼 광센서가 고르면 그대로 쓴다
+     */
+    fun ppgHelps(templates: List<FloatArray>): Boolean {
+        if (templates.none { hasPpg(it) }) return false
+        if (templates.size < 2) return true
+        var withPpg = 0f
+        var motionOnly = 0f
+        for (i in templates.indices) for (j in i + 1 until templates.size) {
+            withPpg += distance(templates[i], templates[j], usePpg = true)
+            motionOnly += distance(templates[i], templates[j], usePpg = false)
+        }
+        return withPpg <= PPG_NOISE_LIMIT * motionOnly
+    }
+
+    /** 심박 광센서 채널에 값이 하나라도 있나 (6채널 옛 모양, 광센서가 안 들어온 녹화는 false) */
+    fun hasPpg(shape: FloatArray): Boolean {
+        val c = channelsOf(shape)
+        if (c <= MOTION_CHANNELS) return false
+        return (0 until LENGTH).any { shape[it * c + MOTION_CHANNELS] != 0f }
+    }
+
+    /** 프레임 하나의 거리. [channels]는 앞에서부터 비교할 채널 수 (예전 6채널 모양·광센서 없는 모양과는 앞 6채널만) */
+    private fun frameDistance(a: FloatArray, i: Int, b: FloatArray, j: Int, channels: Int): Float {
         val ca = channelsOf(a)
         val cb = channelsOf(b)
         var sum = 0f
-        // 예전(6채널) 모양과 비교하면 공통인 앞 6채널만 본다
-        for (c in 0 until minOf(ca, cb)) {
+        for (c in 0 until channels) {
             val d = a[i * ca + c] - b[j * cb + c]
             sum += d * d
         }
@@ -130,43 +175,72 @@ object DtwMatcher {
      * 시연 여러 개로 제스처를 만든다.
      * 기준 거리 = (시연끼리 서로 가장 가까운 거리 중 가장 먼 값) × 1.5
      * 시연끼리 들쭉날쭉하면 기준이 넓어지고, 일정하면 좁아진다.
+     * 다른 시연보다 훨씬 약한 시연([weakDemos])은 뺀다.
+     *
+     * @param metas 시연마다 시작 자세·길이 ([demos]와 같은 순서, #291). 하나라도 모르면(null) 자세·길이 확인 없이 만든다
      */
-    fun register(id: String, name: String, command: CarCommand, shapes: List<FloatArray>): CustomGesture {
-        require(shapes.size >= 2) { "두 번 이상 시연해야 해요" }
+    fun register(
+        id: String,
+        name: String,
+        command: CarCommand,
+        demos: List<FloatArray>,
+        metas: List<MotionMeta?> = emptyList(),
+    ): CustomGesture {
+        require(demos.size >= 2) { "두 번 이상 시연해야 해요" }
+        // 약한 시연은 빼고 만든다 (기준 거리 상한이 가장 약한 시연에 맞춰져 너무 좁아지지 않게). 둘은 남긴다
+        val weak = weakDemos(demos)
+        val keep = if (demos.size - weak.size >= 2) demos.indices.filter { it !in weak } else demos.indices.toList()
+        val shapes = keep.map { demos[it] }
+        val keptMetas = if (metas.size == demos.size && metas.all { it != null }) keep.map { metas[it]!! } else emptyList()
+        // 비교할 때와 같은 채널로 기준을 정한다 (광센서가 잡음이면 빼고)
+        val usePpg = ppgHelps(shapes)
         val nearest = shapes.indices.map { i ->
-            shapes.indices.filter { it != i }.minOf { j -> distance(shapes[i], shapes[j]) }
+            shapes.indices.filter { it != i }.minOf { j -> distance(shapes[i], shapes[j], usePpg) }
         }
         val threshold = max(MIN_THRESHOLD, nearest.max() * THRESHOLD_FACTOR)
-        return CustomGesture(id, name, command, shapes, min(threshold, stillCap(shapes)))
+        return CustomGesture(id, name, command, shapes, min(threshold, stillCap(shapes, usePpg)), keptMetas)
     }
 
     /**
      * 가장 닮은 제스처. 어느 제스처의 기준 거리 안에도 안 들어오면 null.
      *
-     * 오인식을 막는 두 가지 검사를 거친다.
+     * 오인식을 막는 세 가지 검사를 거친다.
      * 1. 세기: 새 동작이 시연보다 훨씬 약하면(타자, 손목 살짝 돌림) 비교하지 않는다.
-     * 2. 기준 거리 상한: 예전에 저장된 넓은 기준 거리도 [effectiveThreshold]로 줄여서 쓴다.
+     * 2. 시작 자세·길이: 시연들과 손목 자세가 많이 다르거나 길이가 많이 다르면 비교하지 않는다 ([GestureFit], #291).
+     * 3. 기준 거리 상한: 예전에 저장된 넓은 기준 거리도 [effectiveThreshold]로 줄여서 쓴다.
      *
      * @param slack 기준 거리를 이만큼 넓힌다. 화면을 볼 때만 비교하면 평소 손짓이 들어올 일이 적어서
      *   [SCREEN_ON_SLACK]을 쓴다 (#141). 그래도 "가만히 있음"까지 거리보다는 늘 가깝게 둔다.
+     * @param meta 새 동작의 시작 자세·길이 ([MotionMeta.of]). null이면 2번을 건너뛴다
      */
-    fun match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): CustomMatch? =
+    fun match(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f, meta: MotionMeta? = null): CustomMatch? =
         gestures
-            .filter { isStrongEnough(shape, it) }
-            .map { g -> CustomMatch(g, g.templates.minOf { distance(shape, it) }) }
+            .filter { isStrongEnough(shape, it) && GestureFit.misfit(meta, it) == null }
+            .map { g -> CustomMatch(g, nearest(shape, g)) }
             .filter { it.distance <= effectiveThreshold(it.gesture, slack) }
             .minByOrNull { it.distance / effectiveThreshold(it.gesture, slack) }
 
     /**
-     * 기준과 상관없이 가장 가까운 제스처와 그 이유. 기준을 맞출 때(개발자 모드) 화면에 보여주려고 쓴다.
-     * 예) "부르기 2.8/3.3 ✓", "부르기 4.1/3.3", "부르기 약함"
+     * 제스처마다 거리/기준과 그 이유를 가까운(거리/기준이 작은) 순서로 늘어놓는다. 기준을 맞출 때(개발자 모드) 쓴다.
+     * 예) "부르기 2.8/3.3 ✓ · 가져와 4.1/3.7 · 이리 와 2.1/3.0 자세 52°/35° · 재롱 1 약함". 전에는 가장 가까운 하나만 보여 줘서, 기준이 아주 넓은 제스처가
+     * 늘 뽑혀 다른 제스처가 얼마나 가까웠는지 안 보였다 (2026-12-15 R935N: 재롱 1 기준 13.1)
      */
-    fun explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f): String? {
-        val g = gestures.minByOrNull { g -> g.templates.minOf { distance(shape, it) } / effectiveThreshold(g, slack) } ?: return null
-        if (!isStrongEnough(shape, g)) return "${g.name} 약함"
-        val d = g.templates.minOf { distance(shape, it) }
-        val t = effectiveThreshold(g, slack)
-        return "${g.name} %.1f/%.1f%s".format(d, t, if (d <= t) " ✓" else "")
+    fun explain(shape: FloatArray, gestures: List<CustomGesture>, slack: Float = 1f, meta: MotionMeta? = null): String? {
+        if (gestures.isEmpty()) return null
+        return gestures
+            .map { g ->
+                if (!isStrongEnough(shape, g)) return@map Float.MAX_VALUE to "${g.name} 약함"
+                // 자세·길이가 안 맞으면 거리도 같이 보여 준다 (기준을 맞출 때 "자세만 아니면 맞았나"를 보려고)
+                GestureFit.misfit(meta, g)?.let { why ->
+                    val d = nearest(shape, g)
+                    return@map Float.MAX_VALUE / 2 to "${g.name} %.1f/%.1f %s".format(d, effectiveThreshold(g, slack), why)
+                }
+                val d = nearest(shape, g)
+                val t = effectiveThreshold(g, slack)
+                d / t to "${g.name} %.1f/%.1f%s".format(d, t, if (d <= t) " ✓" else "")
+            }
+            .sortedBy { it.first }
+            .joinToString(" · ") { it.second }
     }
 
     /**
@@ -174,17 +248,40 @@ object DtwMatcher {
      * 넓혀도 "가만히 있음"까지 거리의 [SLACK_STILL_LIMIT]은 넘지 않는다 (안 움직였는데 알아듣지 않게).
      */
     fun effectiveThreshold(g: CustomGesture, slack: Float = 1f): Float {
-        val base = min(g.threshold, stillCap(g.templates))
+        val base = min(g.threshold, stillCap(g.templates, g.usePpg))
         if (slack <= 1f) return base
-        return min(base * slack, SLACK_STILL_LIMIT * g.templates.minOf { stillDistance(it) })
+        return min(base * slack, SLACK_STILL_LIMIT * g.templates.minOf { stillDistance(it, g.usePpg) })
     }
 
     // ── 모양의 세기 ──
 
-    /** 모양이 "가만히 있음"(모든 값 0)에서 떨어진 거리 = 프레임마다 크기의 평균 */
-    fun stillDistance(shape: FloatArray): Float {
+    /**
+     * 다른 시연보다 훨씬 약한 시연의 번호들. 가장 빠른 회전이나 평균 움직임이 시연들 가운데값의 [WEAK_RATIO]보다 작은 것.
+     * 가운데값을 믿을 수 있게 시연이 3개 이상일 때만 고른다. 손가락만 까딱하는 제스처처럼 모두 약하면 아무것도 안 고른다
+     */
+    fun weakDemos(shapes: List<FloatArray>): Set<Int> {
+        if (shapes.size < 3) return emptySet()
+        val gyroMid = median(shapes.map { peakGyro(it) })
+        val stillMid = median(shapes.map { stillDistance(it) })
+        return shapes.indices.filter { i ->
+            peakGyro(shapes[i]) < WEAK_RATIO * gyroMid || stillDistance(shapes[i]) < WEAK_RATIO * stillMid
+        }.toSet()
+    }
+
+    /** 새 시연이 이미 한 시연들보다 훨씬 약한가 (등록 중 "다시 해 주세요"). 앞 시연이 2개 이상일 때만 본다 */
+    fun isWeakDemo(shape: FloatArray, earlier: List<FloatArray>): Boolean =
+        earlier.size >= 2 && earlier.size in weakDemos(earlier + listOf(shape))
+
+    private fun median(v: List<Float>): Float {
+        val s = v.sorted()
+        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+    }
+
+    /** 모양이 "가만히 있음"(모든 값 0)에서 떨어진 거리 = 프레임마다 크기의 평균. [usePpg]가 false면 움직임 6채널만 */
+    fun stillDistance(shape: FloatArray, usePpg: Boolean = true): Float {
         var sum = 0f
-        for (k in 0 until LENGTH) sum += frameNorm(shape, k, 0)
+        val until = if (usePpg) channelsOf(shape) else MOTION_CHANNELS
+        for (k in 0 until LENGTH) sum += frameNorm(shape, k, 0, until)
         return sum / LENGTH
     }
 
@@ -198,11 +295,12 @@ object DtwMatcher {
         return (0 until LENGTH).maxOf { abs(shape[it * c + MOTION_CHANNELS]) }
     }
 
-    private fun stillCap(templates: List<FloatArray>): Float = STILL_RATIO * templates.minOf { stillDistance(it) }
+    private fun stillCap(templates: List<FloatArray>, usePpg: Boolean): Float =
+        STILL_RATIO * templates.minOf { stillDistance(it, usePpg) }
 
     private fun isStrongEnough(shape: FloatArray, g: CustomGesture): Boolean =
         peakGyro(shape) >= MIN_ENERGY_RATIO * g.templates.minOf { peakGyro(it) } &&
-            stillDistance(shape) >= MIN_ENERGY_RATIO * g.templates.minOf { stillDistance(it) }
+            stillDistance(shape, g.usePpg) >= MIN_ENERGY_RATIO * g.templates.minOf { stillDistance(it, g.usePpg) }
 
     /** 프레임 [k]의 [from]~[until] 채널 크기. 기본은 모든 채널, (3, 6)이면 자이로만 */
     private fun frameNorm(shape: FloatArray, k: Int, from: Int, until: Int = channelsOf(shape)): Float {

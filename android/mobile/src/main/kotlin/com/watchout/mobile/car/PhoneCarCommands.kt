@@ -39,6 +39,24 @@ object PhoneCarCommands {
         }
     }
 
+    /**
+     * 🐶 물어와처럼 이리 와가 아닌 명령이지만 차가 빛으로 주인을 찾을 때: [json]을 보내고, 보냈으면 이리 와와 같은 빛 신호를 켠다.
+     * 빛은 이리 와처럼 로봇카가 움직였다가 서면(주인 앞 도착) 꺼진다.
+     */
+    fun sendWithBeacon(context: Context, json: String): ForwardResult {
+        val result = CarConnectionService.forwardCommand(json)
+        if (result != ForwardResult.SENT) return result
+        val call = CarProtocol.command(CarCommand.APPROACH, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
+        WatchLink.beaconNotice(call, sentToCar = true)?.let { notice ->
+            val app = context.applicationContext
+            scope.launch {
+                val watchGotIt = WatchBridge.send(app, WatchLink.MSG_BEACON, notice)
+                PhoneBeacon.shared.onCommandSent(WatchLink.parseBeaconNotice(notice), watchGotIt)
+            }
+        }
+        return result
+    }
+
     /** [json] 명령을 로봇카로 보내고 워치 빛 신호를 맞춘다. 결과는 로봇카로 보냈는지 */
     fun send(context: Context, json: String): ForwardResult {
         val result = CarConnectionService.forwardCommand(json)

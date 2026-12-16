@@ -1,5 +1,6 @@
 // 📹 보호자 실시간 영상 화면 (#200): 로봇팔 손목 카메라를 지금 본다. 최대 3분, 녹화·저장 없음.
 // 보는 동안 영상 위에 반투명 🕹 조이스틱이 떠서 로봇카를 움직여 살펴볼 수 있다 (#205, GuardianDrive).
+// 아래 [✅ 상황 종료]·[🚑 직접 신고]를 누르면 영상을 끄고 로봇카는 팔을 접고 집으로 간다 (#275).
 package com.watchout.mobile.ui
 
 import android.graphics.BitmapFactory
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.car.DriveUiState
 import com.watchout.mobile.car.DriveUnlock
 import com.watchout.mobile.family.FamilyAlert
@@ -64,6 +66,8 @@ fun LiveViewScreen(
     item: FamilyAlert,
     name: String,
     onClose: () -> Unit,
+    closing: Boolean = false,
+    onCloseSituation: (CloseReason) -> Unit = {},
     api: LiveViewApi = FirebaseLiveViewApi,
     driveApi: GuardianDriveApi = FirebaseGuardianDriveApi,
 ) {
@@ -92,6 +96,13 @@ fun LiveViewScreen(
         if (s.closed) {
             drive.release()
             onClose()
+        }
+    }
+    // 이 알림이 마무리되면(이 화면이든 다른 보호자든) 영상과 조종을 끈다 (#275)
+    LaunchedEffect(a.isClosed) {
+        if (a.isClosed) {
+            drive.release()
+            session.close()
         }
     }
     BackHandler { session.close() }
@@ -166,6 +177,15 @@ fun LiveViewScreen(
                     modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.6f)).padding(8.dp),
                 )
             }
+        }
+        if (a.canClose(System.currentTimeMillis())) {
+            SituationButtons(
+                name = name,
+                busy = closing,
+                onConfirm = onCloseSituation,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                dark = true,
+            )
         }
         Button(onClick = session::close, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("끄기") }
     }

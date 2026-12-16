@@ -20,7 +20,7 @@ package "로직 (기기 없이 pytest)" {
 
     interface Speaker <<Protocol>> {
         + say(phrase: Phrase): None
-        + music(on: bool): None
+        + music(on: bool, ending: bool = False): None
     }
 
     class Announcer {
@@ -32,7 +32,7 @@ package "로직 (기기 없이 pytest)" {
         - _joystick_at: float | None
         + muted: bool
         - _music: bool
-        - _set_music(on: bool): None
+        - _set_music(on: bool, ending: bool = False): None
         + set_volume_percent(percent: int): None
         - _joystick_quiet(): bool
         + on_command(command: Mapping[str, object]): Phrase | None
@@ -72,14 +72,17 @@ package "기기 (스피커)" {
         - _mixer: Mixer
         - _music_on: bool
         - _music_cache: dict[tuple[Path, float], bytes]
+        - _music_end: bytes | None
+        - _music_ending: bool
         + busy: bool
         + volume: float
         + music_volume: float
         + set_volume_percent(percent: float): None
         + say(phrase: Phrase): None
-        + music(on: bool): None
+        + music(on: bool, ending: bool = False): None
         - _start_music(): None
-        - _music_data(): bytes | None
+        - _music_data(clip_id: str = MUSIC_ID): bytes | None
+        - _music_end_data(): bytes | None
         - _load(phrase: Phrase): bytes | None
         - _play(phrase: Phrase): None
         - _open_output(): RawOutputStream
@@ -93,11 +96,13 @@ package "기기 (스피커)" {
         - _lock: Lock
         + play(name: str, pcm: bytes, loop: bool = False, until_frames: int | None = None): None
         + stop(name: str): None
+        + finish(name: str, bar_frames: int, then: bytes = b""): None
         + clear(): None
         + playing(name: str): bool
         + busy: bool
         + read(frames: int): bytes
         - _take(name: str, track: _Track, frames: int): array
+        - _next(name: str, track: _Track): _Track | None
     }
 
     class audio <<module>> {
@@ -108,6 +113,8 @@ package "기기 (스피커)" {
         + MUSIC_VOLUME: float = MAX_VOLUME (0.8, --volume과 상관없음)
         + MUSIC_FULL_AT_PERCENT: int = 50 (앱 소리 이 % 밑이면 음악도 줄임, #254)
         + MUSIC_MAX_S: float = 40.0
+        + MUSIC_END_ID: str = "music_show_end"
+        + MUSIC_BAR_S: float = 1.6 (4박, 끝맺기 단위)
         + clamp_volume(volume: float): float
         + scale_pcm16(data: bytes, volume: float): bytes
         + convert_pcm16(data: bytes, rate: int, channels: int, out_rate: int, out_channels: int): bytes

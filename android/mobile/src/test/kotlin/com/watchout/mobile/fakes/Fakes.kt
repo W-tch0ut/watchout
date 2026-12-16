@@ -2,7 +2,11 @@
 
 package com.watchout.mobile.fakes
 
+import com.watchout.mobile.activity.ActivityRepository
+import com.watchout.mobile.activity.CarActivity
+import com.watchout.mobile.activity.NewActivity
 import com.watchout.mobile.alert.AlertRepository
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
 import com.watchout.mobile.alert.NewAlert
 import com.watchout.mobile.link.LinkError
@@ -107,12 +111,16 @@ class FakeAlertRepository : AlertRepository {
     val unreadable = mutableSetOf<String>()
     var failCreate = false
     var failAck = false
+    var failClose = false
 
     /** 저장이 끝나지 않는다 (인터넷이 없을 때 Firestore 쓰기처럼 기다리기만 함, #257) */
     var hangCreate = false
     private var nextId = 1
 
     private fun of(uid: String) = alerts.getOrPut(uid) { MutableStateFlow(emptyList()) }
+
+    /** 지금 들어 있는 알림 (시험에서 바로 읽기) */
+    fun observeNow(uid: String): List<EmergencyAlert> = of(uid).value
 
     override fun observe(patientUid: String): Flow<List<EmergencyAlert>> = of(patientUid).map { list ->
         if (patientUid in unreadable) error("permission denied")
@@ -143,8 +151,39 @@ class FakeAlertRepository : AlertRepository {
         }
     }
 
+    override suspend fun close(patientUid: String, alertId: String, guardianUid: String, guardianName: String, reason: CloseReason) {
+        if (failClose) error("network")
+        // 규칙처럼 한 번만: 이미 마무리된 알림은 거절
+        if (of(patientUid).value.any { it.id == alertId && it.isClosed }) error("permission denied")
+        of(patientUid).value = of(patientUid).value.map {
+            if (it.id == alertId) it.copy(closedByName = guardianName, closedReason = reason, closedAtMillis = 9_000L) else it
+        }
+    }
+
     /** 테스트 준비용: 알림을 바로 넣기 */
     fun put(alert: EmergencyAlert) {
         of(alert.patientUid).value += alert
+    }
+}
+
+/** 로봇카 활동 기록 가짜 (#302): 쓴 것을 기억하고, 환자마다 목록을 흘려보낸다 */
+class FakeActivityRepository : ActivityRepository {
+    private val lists = mutableMapOf<String, MutableStateFlow<List<CarActivity>>>()
+    val added = mutableListOf<Pair<String, NewActivity>>()
+
+    /** 이 환자의 기록은 읽을 수 없다 (연결 끊김·규칙 배포 전) */
+    val unreadable = mutableSetOf<String>()
+    var failAdd = false
+
+    fun of(uid: String) = lists.getOrPut(uid) { MutableStateFlow(emptyList()) }
+
+    override fun observe(patientUid: String, limit: Long): Flow<List<CarActivity>> = of(patientUid).map { list ->
+        if (patientUid in unreadable) error("permission denied")
+        list.take(limit.toInt())
+    }
+
+    override suspend fun add(patientUid: String, activity: NewActivity) {
+        if (failAdd) error("offline")
+        added += patientUid to activity
     }
 }

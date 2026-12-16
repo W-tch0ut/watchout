@@ -124,7 +124,7 @@ class WatchLinkTest {
 
     @Test
     fun `등록 진행 상황을 주고받고 저장 가능 여부를 안다`() {
-        val s = RegState(RegPhase.ADDED, "부르기", count = 3, message = "3번째 ✓")
+        val s = RegState(RegPhase.ADDED, "부르기", count = 3, message = "3번째 ✓", note = "예상 인식 3/3\n⚠ 비슷한 제스처: 재롱 1")
 
         assertEquals(s, WatchLink.parseRegState(WatchLink.regState(s)))
         assertTrue(s.canSave)
@@ -132,12 +132,32 @@ class WatchLinkTest {
         assertFalse(s.copy(phase = RegPhase.SAVED).canSave)
         assertTrue(RegState(RegPhase.COUNTDOWN, secondsLeft = 2).busy)
         assertNull(WatchLink.parseRegState("""{"phase":"sleeping"}"""))
+        // 옛 워치 앱은 등록 품질(note)을 안 보낸다 (#291)
+        assertEquals("", WatchLink.parseRegState("""{"phase":"added","count":3}""")!!.note)
     }
 
     @Test
     fun `제스처 이름 후보는 모두 다른 이름이다`() {
         val names = GesturePresets.ALL.map { it.first }
         assertEquals(names.size, names.toSet().size)
+    }
+
+    @Test
+    fun `모든 명령마다 제스처 이름 후보가 하나씩 있고 이름에 명령이 드러난다`() {
+        // 2026-12-15 사용자: 집으로·옆걸음·약·안경·컵을 제스처로 못 만들었고 "내 제스처 1·2"는 무슨 명령인지 몰랐다
+        val commands = GesturePresets.ALL.map { it.second }
+        assertEquals(CarCommand.entries.toSet(), commands.toSet())
+        assertEquals(commands.size, commands.toSet().size)
+        assertTrue(GesturePresets.ALL.none { it.first.startsWith("내 제스처") })
+        assertEquals(GesturePresets.ALL, GesturePresets.GROUPS.flatMap { it.second })
+    }
+
+    @Test
+    fun `제스처 이름 후보로 재롱 1·2를 고를 수 있다`() {
+        // 2026-12-15 사용자: 폰·워치 제스처 등록에 재롱잔치가 없었음 (#252)
+        val commands = GesturePresets.ALL.map { it.second }
+        assertTrue(CarCommand.SHOW_DANCE in commands)
+        assertTrue(CarCommand.SHOW_DANCE2 in commands)
     }
 
     @Test
@@ -213,5 +233,23 @@ class WatchLinkTest {
         assertEquals(ChatMessage(ChatRole.PET, "안녕", 77L), m)
         val fields = WatchLink.chatFields(ChatMessage(ChatRole.USER, "가나다라", 5L), maxText = 2)
         assertEquals(linkedMapOf<String, Any?>("r" to "u", "t" to "가나", "ts" to 5L, "c" to null, "w" to false), fields)
+    }
+
+    // ── 폰이 막은 워치 명령 (#300) ──
+
+    @Test
+    fun `막힌 명령 알림은 명령 이름과 까닭만 담고 되읽힌다`() {
+        val cmd = """{"cmd":"approach","target":"user","source":"gesture","gesture":"부르기","ts":1}"""
+        val notice = WatchLink.cmdBlocked(cmd, "물어와 중이라 안 보냈어요")!!
+        assertEquals("""{"cmd":"approach","why":"물어와 중이라 안 보냈어요"}""", notice)
+        assertEquals(WatchLink.CmdBlocked("approach", "물어와 중이라 안 보냈어요"), WatchLink.parseCmdBlocked(notice))
+    }
+
+    @Test
+    fun `막힌 명령 알림 형식이 틀리면 null`() {
+        assertNull(WatchLink.cmdBlocked("not json", "x"))
+        assertNull(WatchLink.parseCmdBlocked("not json"))
+        assertNull(WatchLink.parseCmdBlocked("""{"why":"x"}"""))
+        assertEquals(WatchLink.CmdBlocked("turn", ""), WatchLink.parseCmdBlocked("""{"cmd":"turn"}"""))
     }
 }

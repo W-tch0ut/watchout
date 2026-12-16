@@ -136,6 +136,11 @@ def parse_ping_every_s(payload: bytes | str) -> float | None:
     return value / 1000.0
 
 
+def battery_topic(car_id: str) -> str:
+    """차 배터리 (차 → OLED 등). 10초마다, retained 아님: 안 오면 모르는 것으로 본다."""
+    return f"watchout/cars/{car_id}/battery"
+
+
 def speaker_topic(car_id: str) -> str:
     """폰 → 차 소리 안내: 앱 🔊/🔇 버튼 (QoS 1, retained). {"on": true/false}."""
     return f"watchout/cars/{car_id}/speaker"
@@ -198,6 +203,16 @@ def emergency_stop(source: str = "button", ts: int = 0) -> str:
 
 def is_emergency_stop(cmd: Command) -> bool:
     return cmd.cmd == "stop" and cmd.args.get(EMERGENCY_FIELD) is True
+
+
+# 보호자 상황 종료·직접 신고(#275): go_home에 붙이면 팔을 접은 뒤에만 집으로 간다.
+# 폰 RobotCommand.GoHomeFoldArm과 같은 모양. 모르는 차는 그냥 집으로 간다 (모르는 필드 무시)
+FOLD_ARM_FIELD = "fold_arm"
+
+
+def wants_fold_arm(cmd: Command) -> bool:
+    """팔을 접고 집으로 가라는 go_home인가. 값이 true가 아니면(없음·"yes" 등) 보통 집 가기."""
+    return cmd.cmd == "go_home" and cmd.args.get(FOLD_ARM_FIELD) is True
 
 
 DRIVE_CMD = "drive"
@@ -497,6 +512,24 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+# ── 배터리 (OLED 얼굴) ──────────────────────────
+
+
+def battery(mv: int, percent: int) -> str:
+    return json.dumps({"mv": int(mv), "percent": int(percent)})
+
+
+def parse_battery(payload: bytes | str) -> int | None:
+    """{"percent": 0~100} → 퍼센트(0~100으로 자름). 형식이 틀리면 None."""
+    data = _load(payload)
+    if data is None:
+        return None
+    value = finite_float(data.get("percent"))
+    if value is None:
+        return None
+    return max(0, min(100, round(value)))
 
 
 # 앱 🔊 소리 크기 (#254): 차가 낼 수 있는 가장 큰 소리(voice/audio.py MAX_VOLUME 0.8)의

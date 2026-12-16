@@ -8,8 +8,9 @@ class FakeSpeaker:
         self.said = []
         self.music_calls = []
 
-    def music(self, on):
+    def music(self, on, *, ending=False):
         self.music_calls.append(on)
+        self.endings = [*getattr(self, "endings", []), ending]
 
     def say(self, phrase):
         self.said.append(phrase.text)
@@ -293,3 +294,17 @@ def test_mute_stops_music_and_no_music_while_muted():
     assert speaker.music_calls == [True, False]
     announcer.on_state("show")
     assert speaker.music_calls == [True, False]
+
+
+def test_show_end_finishes_the_music_but_stop_and_mute_cut_it():
+    # 2026-12-15 사용자: 끝날 때 뚝 끊기지 않게. 재롱이 끝난 상태면 박자에 맞춰 마무리,
+    # 멈춤 명령·🔇은 지금처럼 바로 끈다
+    announcer, speaker, _ = make()
+    announcer.on_state("show")
+    announcer.on_state("idle")
+    announcer.on_state("show")
+    announcer.on_command({"cmd": "stop"})
+    announcer.on_state("show")
+    announcer.muted = True
+    assert speaker.music_calls == [True, False, True, False, True, False]
+    assert speaker.endings == [False, True, False, False, False, False]

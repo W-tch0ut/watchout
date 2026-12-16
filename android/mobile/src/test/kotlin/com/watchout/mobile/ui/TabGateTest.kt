@@ -13,30 +13,24 @@ class TabGateTest {
 
     @Test
     fun `로봇카를 연결하지 않았으면 앱 전체를 막는다`() {
-        assertTrue(CarGate.blocks(LinkState.OFF, everConnected = false, devMode = false))
-    }
-
-    @Test
-    fun `개발자 모드면 로봇카 없이도 막지 않는다 (데모카)`() {
-        assertFalse(CarGate.blocks(LinkState.OFF, everConnected = false, devMode = true))
-        assertFalse(CarGate.blocks(LinkState.ERROR, everConnected = false, devMode = true))
+        assertTrue(CarGate.blocks(LinkState.OFF, everConnected = false))
     }
 
     @Test
     fun `연결되면 막지 않는다`() {
-        assertFalse(CarGate.blocks(LinkState.CONNECTED, everConnected = true, devMode = false))
+        assertFalse(CarGate.blocks(LinkState.CONNECTED, everConnected = true))
     }
 
     @Test
     fun `처음 연결 중이거나 처음 연결이 실패하면 계속 막는다`() {
-        assertTrue(CarGate.blocks(LinkState.CONNECTING, everConnected = false, devMode = false))
-        assertTrue(CarGate.blocks(LinkState.ERROR, everConnected = false, devMode = false))
+        assertTrue(CarGate.blocks(LinkState.CONNECTING, everConnected = false))
+        assertTrue(CarGate.blocks(LinkState.ERROR, everConnected = false))
     }
 
     @Test
     fun `한 번 연결된 뒤 잠깐 끊기면 막지 않는다`() {
-        assertFalse(CarGate.blocks(LinkState.ERROR, everConnected = true, devMode = false))
-        assertFalse(CarGate.blocks(LinkState.CONNECTING, everConnected = true, devMode = false))
+        assertFalse(CarGate.blocks(LinkState.ERROR, everConnected = true))
+        assertFalse(CarGate.blocks(LinkState.CONNECTING, everConnected = true))
     }
 
     @Test

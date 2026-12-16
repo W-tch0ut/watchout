@@ -37,15 +37,10 @@ private class FakeSession : CarSession {
         logins[car.id] = login
     }
 
-    var testFalls = 0
-    override fun testFall(): Boolean {
-        testFalls++
-        return true
-    }
-
     var emergencyStops = 0
     override fun emergencyStop(): Boolean {
         emergencyStops++
+        if (sendOk) estopped.value = true
         return sendOk
     }
 
@@ -75,6 +70,13 @@ private class FakeSession : CarSession {
         return sendOk
     }
 
+    /** 🐶 물어와를 몇 번 눌렀나 (빛 신호와 같이 보내는 길) */
+    var fetchGames = 0
+    override fun sendFetchGame(): Boolean {
+        fetchGames++
+        return sendOk
+    }
+
     /** 조이스틱으로 보낸 속도들과 손을 뗀 멈춤 수 (#205) */
     val drives = mutableListOf<DriveSpeed>()
     var driveStops = 0
@@ -82,6 +84,12 @@ private class FakeSession : CarSession {
         drives += speed
         return sendOk
     }
+    /** 조종 시작·끝 기록 (#281): (켜짐, 기록 줄) */
+    val driveModes = mutableListOf<Pair<Boolean, String?>>()
+    override fun setDriveMode(on: Boolean, line: String?) {
+        driveModes += on to line
+    }
+
     override fun sendDriveStop(): Boolean {
         driveStops++
         return true
@@ -95,12 +103,13 @@ private class FakeSession : CarSession {
         return sendOk
     }
 
-    /** 갤럭시 낙상 알림 흉내 요청들 (true = 괜찮아요). [watchOk]가 false면 워치가 없는 것처럼 */
-    val samsungSims = mutableListOf<Boolean>()
-    var watchOk = true
-    override suspend fun simulateSamsungFall(answerOk: Boolean): Boolean {
-        samsungSims += answerOk
-        return watchOk
+    /** 🛑 강제 정지 중 (#301): 실제는 CarHub.estopped. 가짜는 강제 정지로 켜고 풀기로 끈다 */
+    override val estopped = MutableStateFlow(false)
+    var releases = 0
+    override fun releaseEstop(): Boolean {
+        releases++
+        if (sendOk) estopped.value = false
+        return sendOk
     }
 }
 
@@ -174,19 +183,6 @@ class CarViewModelTest {
     fun `최근 일을 보여준다`() {
         session.events.value = listOf("✋ 부르기 → 이리 와")
         assertEquals(listOf("✋ 부르기 → 이리 와"), vm.state.value.events)
-    }
-
-    @Test
-    fun `개발용 낙상 테스트는 로봇카에 연결됐을 때만 보낸다 (#78)`() {
-        vm.testFall()
-        assertEquals(0, session.testFalls)
-        assertEquals("로봇카에 연결된 뒤에 눌러 주세요", vm.state.value.testFallMessage)
-
-        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
-        vm.testFall()
-
-        assertEquals(1, session.testFalls)
-        assertTrue(vm.state.value.testFallMessage!!.startsWith("🆘 낙상 의심을 보냈어요"))
     }
 
     // ---------- 📣 이리 와 · ✋ 멈춰 버튼 (#124) ----------
@@ -277,6 +273,17 @@ class CarViewModelTest {
     }
 
     @Test
+    fun `물어와는 빛 신호 길로 보내고 리모컨 가져오기가 아니라 물어와로 알린다`() {
+        session.link.value = CarLinkState(LinkState.CONNECTED, car, "대기 중")
+
+        vm.press(CarButtons.FETCH_GAME)
+
+        assertEquals(1, session.fetchGames)
+        assertTrue(session.commands.isEmpty())
+        assertEquals(CarViewModel.FETCH_GAME_SENT, vm.state.value.commandMessage)
+    }
+
+    @Test
     fun `연결 안 됐으면 다른 명령은 보내지 않는다`() {
         vm.press(CarButtons.of(CarCommand.FORWARD))
 
@@ -309,18 +316,6 @@ class CarViewModelTest {
         vm.press(CarButtons.of(CarCommand.BACKWARD))
 
         assertEquals(CarViewModel.SEND_FAILED, vm.state.value.commandMessage)
-    }
-
-    @Test
-    fun `갤럭시 낙상 알림 흉내를 워치에 보내고 결과를 알려 준다`() {
-        vm.simulateSamsungFall(answerOk = false)
-        assertEquals(listOf(false), session.samsungSims)
-        assertTrue(vm.state.value.samsungSimMessage!!.contains("5초"))
-
-        session.watchOk = false
-        vm.simulateSamsungFall(answerOk = true)
-        assertEquals(listOf(false, true), session.samsungSims)
-        assertTrue(vm.state.value.samsungSimMessage!!.contains("워치가 연결돼 있지 않아요"))
     }
 
     // ── 로봇카 비밀번호 (#189) ──
@@ -418,6 +413,34 @@ class CarViewModelTest {
         driveVm.setDriveInput(DriveInput())
         assertEquals(1, session.driveStops)
         assertTrue(session.commands.isEmpty()) // 버튼 명령 길(기록·빛 신호)은 쓰지 않는다
+    }
+
+    @Test
+    fun `조종은 시작과 끝만 기록한다 - 밀고 떼는 것은 기록하지 않는다`() {
+        connect()
+        driveVm.startDriving()
+        driveVm.startDriving() // 열려 있을 때 또 눌러도 한 번만
+        repeat(3) {
+            driveVm.setDriveInput(DriveInput(y = 1f))
+            driveVm.setDriveInput(DriveInput())
+        }
+        driveVm.endDriving()
+        driveVm.endDriving() // 이미 잠겼으면 또 남기지 않는다
+
+        assertEquals(
+            listOf(true to CarViewModel.DRIVE_STARTED_LOG, false to CarViewModel.DRIVE_ENDED_LOG),
+            session.driveModes,
+        )
+    }
+
+    @Test
+    fun `연결이 끊겨 잠기면 조종 끝에 까닭을 붙인다`() {
+        connect()
+        driveVm.startDriving()
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+
+        assertEquals(false to "🔒 조종 끝 (연결 끊김)", session.driveModes.last())
+        assertEquals("🔒 조종 끝 (1분 동안 안 만짐)", CarViewModel.driveEndedLog(CarViewModel.AUTO_LOCKED))
     }
 
     @Test
@@ -640,5 +663,32 @@ class CarViewModelTest {
         assertFalse(notice.retryable)
         session.carStatus.tryEmit(CarStatus("checking", "카메라로 확인 중"))
         assertEquals(notice, vm.state.value.stopNotice) // 확인 안내가 더 와도 그대로
+    }
+
+    // ── 🛑 강제 정지 띠와 풀기 (#301) ──
+
+    @Test
+    fun `강제 정지하면 띠가 뜨고 풀기를 누르면 사라진다`() {
+        connect()
+        vm.emergencyStop()
+        assertTrue(vm.state.value.estopped)
+
+        vm.releaseEstop()
+
+        assertEquals(1, session.releases)
+        assertFalse(vm.state.value.estopped)
+        assertEquals("🔓 강제 정지를 풀었어요", vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `연결이 안 돼 있으면 풀기를 보내지 않는다`() {
+        session.estopped.value = true
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+
+        vm.releaseEstop()
+
+        assertEquals(0, session.releases)
+        assertTrue(vm.state.value.estopped)
+        assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
     }
 }

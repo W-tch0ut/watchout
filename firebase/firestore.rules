@@ -156,6 +156,39 @@ service cloud.firestore {
         && request.resource.data.ackedBy == request.auth.uid
         && isShortName(request.resource.data.ackedByName)
         && request.resource.data.ackedAt == request.time;
+      // [상황 종료]·[직접 신고] (#275): 마무리 필드만, 아직 아무도 마무리하지 않았을 때 한 번만.
+      // 환자 폰이 이것을 보고 로봇카에 "팔 접고 집으로"를 보낸다. 119는 시뮬레이션(기록만)
+      allow update: if isLinkedGuardian(patientUid)
+        && !('closedBy' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closedBy', 'closedByName', 'closedAt', 'closedReason'])
+        && request.resource.data.closedBy == request.auth.uid
+        && isShortName(request.resource.data.closedByName)
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.closedReason in ['ended', 'reported'];
+      // 환자 본인도 🆘 낙상 화면에서 [상황 종료]·[직접 신고]로 같은 마무리를 한 번 남길 수 있다 (#275). 규칙은 보호자와 같다
+      allow update: if isOwner(patientUid)
+        && !('closedBy' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closedBy', 'closedByName', 'closedAt', 'closedReason'])
+        && request.resource.data.closedBy == request.auth.uid
+        && isShortName(request.resource.data.closedByName)
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.closedReason in ['ended', 'reported'];
+    }
+
+    // 로봇카 활동 기록 (#302): 환자 폰이 로봇카에 보낸 명령(워치 손짓·버튼·음성, 폰 버튼, 채팅)과 보냈는지.
+    // 보호자가 본다. 받아쓴 말·센서 값은 넣지 않는다(글은 명령 이름표와 막힌 까닭뿐). 고치지 않고 본인만 지울 수 있다
+    match /users/{patientUid}/activity/{activityId} {
+      allow read: if isOwner(patientUid) || isLinkedGuardian(patientUid);
+      allow create: if isOwner(patientUid) && isValidActivity(request.resource.data);
+      allow delete: if isOwner(patientUid);
+    }
+
+    function isValidActivity(d) {
+      return d.keys().hasOnly(['text', 'origin', 'ok', 'createdAt'])
+        && d.text is string && d.text.size() >= 1 && d.text.size() <= 120
+        && d.origin in ['watch', 'phone', 'chat']
+        && d.ok is bool
+        && d.createdAt == request.time;
     }
 
     function isValidAlert(d) {

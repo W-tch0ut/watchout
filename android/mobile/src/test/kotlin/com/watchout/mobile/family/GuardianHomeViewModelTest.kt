@@ -5,7 +5,11 @@ package com.watchout.mobile.family
 import com.watchout.mobile.MainDispatcherExtension
 import com.watchout.mobile.alert.AlertError
 import com.watchout.mobile.alert.AlertSource
+import com.watchout.mobile.alert.CloseReason
 import com.watchout.mobile.alert.EmergencyAlert
+import com.watchout.mobile.activity.ActivityOrigin
+import com.watchout.mobile.activity.CarActivity
+import com.watchout.mobile.fakes.FakeActivityRepository
 import com.watchout.mobile.fakes.FakeAlertRepository
 import com.watchout.mobile.fakes.FakeLinkRepository
 import com.watchout.mobile.link.LinkError
@@ -27,7 +31,8 @@ class GuardianHomeViewModelTest {
     private val alerts = FakeAlertRepository()
 
     // lazy: 가짜 메인 디스패처를 끼운 뒤에 만든다
-    private val vm by lazy { GuardianHomeViewModel("guardian", { "김딸" }, links, alerts) }
+    private val activity = FakeActivityRepository()
+    private val vm by lazy { GuardianHomeViewModel("guardian", { "김딸" }, links, alerts, activity) }
 
     private fun alert(id: String, patientUid: String, at: Long?) = EmergencyAlert(
         id = id,
@@ -128,6 +133,49 @@ class GuardianHomeViewModelTest {
     }
 
     @Test
+    fun `상황 종료를 누르면 내 이름으로 한 번만 기록된다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.ENDED)
+
+        val a = vm.state.value.alerts.single().alert
+        assertEquals("김딸", a.closedByName)
+        assertEquals(CloseReason.ENDED, a.closedReason)
+        assertTrue(vm.state.value.closing.isEmpty())
+        assertTrue(vm.state.value.message!!.contains("집으로"))
+
+        // 이미 마무리한 알림은 다시 보내지 않는다 (가짜 저장소는 두 번째면 오류를 낸다)
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.REPORTED)
+        assertNull(vm.state.value.errorMessage)
+        assertEquals(CloseReason.ENDED, vm.state.value.alerts.single().alert.closedReason)
+    }
+
+    @Test
+    fun `직접 신고는 시뮬레이션이라고 알려 준다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.REPORTED)
+
+        assertEquals(CloseReason.REPORTED, vm.state.value.alerts.single().alert.closedReason)
+        assertTrue(vm.state.value.message!!.contains("시뮬레이션"))
+    }
+
+    @Test
+    fun `상황 종료가 실패하면 안내하고 다시 누를 수 있다 (#275)`() {
+        linkWith("mom", "엄마", "100000")
+        alerts.put(alert("a1", "mom", at = 1_000))
+        alerts.failClose = true
+
+        vm.closeSituation(vm.state.value.alerts.single(), CloseReason.ENDED)
+
+        assertEquals(AlertError.CLOSE_FAILED.message, vm.state.value.errorMessage)
+        assertFalse(vm.state.value.alerts.single().alert.isClosed)
+        assertTrue(vm.state.value.closing.isEmpty())
+    }
+
+    @Test
     fun `확인 표시가 실패하면 안내한다`() {
         linkWith("mom", "엄마", "100000")
         alerts.put(alert("a1", "mom", at = 1_000))
@@ -167,5 +215,21 @@ class GuardianHomeViewModelTest {
         links.failObservePatients = true
         assertEquals(LinkError.LOAD_FAILED.message, vm.state.value.errorMessage)
         assertFalse(vm.state.value.isLoading)
+    }
+
+    // ── 로봇카 활동 기록 (#302) ──
+
+    @Test
+    fun `연결된 가족의 로봇카 활동을 보여 주고 못 읽으면 빈 목록`() {
+        val line = CarActivity("a1", "⌚ 워치 손짓 '부르기' → 이리 와", ActivityOrigin.WATCH, ok = true, createdAtMillis = 1L)
+        activity.of("patient").value = listOf(line)
+        linkWith("patient", "홍길동", "123456")
+
+        assertEquals(listOf(line), vm.state.value.activity["patient"])
+
+        activity.unreadable += "patient"
+        activity.of("patient").value = listOf(line, line.copy(id = "a2"))
+        assertEquals(emptyList<CarActivity>(), vm.state.value.activity["patient"])
+        assertEquals(listOf(LinkedPatient("patient", "홍길동")), vm.state.value.patients, "알림 쪽은 그대로")
     }
 }

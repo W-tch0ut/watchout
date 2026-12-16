@@ -9,6 +9,8 @@ import kotlin.math.sqrt
 /**
  * 중력을 뺀 가속도(lx, ly, lz)와 자이로(gx, gy, gz) 한 프레임.
  * [ppg]는 심박 광센서 값이 평소(기준선)보다 얼마나 변했는지. 광센서가 없으면 0.
+ * [downX]·[downY]·[downZ]는 그때 추정한 중력(m/s², 동작 중에는 시작할 때 값으로 고정). 손목 자세를 보려고 쓴다(#291).
+ * 모르면 0(직접 만든 프레임).
  */
 data class MotionFrame(
     val timestampMs: Long,
@@ -19,6 +21,9 @@ data class MotionFrame(
     val gy: Float,
     val gz: Float,
     val ppg: Float = 0f,
+    val downX: Float = 0f,
+    val downY: Float = 0f,
+    val downZ: Float = 0f,
 ) {
     val linearMagnitude: Float get() = sqrt(lx * lx + ly * ly + lz * lz)
     val gyroMagnitude: Float get() = sqrt(gx * gx + gy * gy + gz * gz)
@@ -113,6 +118,9 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
     private var ppgBase: Float? = null
     /** 가만히 있을 때 PPG 변화의 평균 크기 (맥박) */
     private var ppgNoise = 0f
+
+    /** 가만히 있을 때 [SegmenterConfig.ppgDeltaMs] 사이 PPG가 바뀌는 평균 크기(맥박, 원시 값). 아직 모르면 0 */
+    val ppgPulse: Float get() = ppgNoise
     private var ppgSinceMs: Long? = null
     /** 최근 [SegmenterConfig.ppgDeltaMs] 동안의 PPG 원시 값 (시각, 값) */
     private val ppgRecent = ArrayDeque<Pair<Long, Float>>()
@@ -291,7 +299,7 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
             }
             s.ppg - base
         }
-        return MotionFrame(s.timestampMs, s.ax - g[0], s.ay - g[1], s.az - g[2], s.gx, s.gy, s.gz, ppg)
+        return MotionFrame(s.timestampMs, s.ax - g[0], s.ay - g[1], s.az - g[2], s.gx, s.gy, s.gz, ppg, g[0], g[1], g[2])
     }
 
     companion object {

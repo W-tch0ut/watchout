@@ -41,7 +41,8 @@ fun interface PetBrain {
  * 2. 못 알아들은 말만 [PetBrain](서버의 AI)에 묻는다. "핸드폰 어디 있지? 좀 갖다줄래" 같은 자연스러운 말.
  * 3. AI가 준 명령도 [RobotCommand.fromWire]로 **한 번 더 검사**한다 (정해진 명령·물건만, 숫자 범위 제한).
  *
- * @param send 로봇카로 명령을 보낸다. 보냈으면 true, 로봇카가 연결돼 있지 않으면 false
+ * @param send 로봇카로 명령을 보낸다. 보냈으면 true, 못 보냈으면 false (연결 안 됨, 또는 일하는 중·같은 명령이라 폰이 막음 #300.
+ *   까닭은 부른 쪽이 🚗 최근 일에 남긴다)
  */
 class ChatEngine(
     private val brain: PetBrain?,
@@ -70,7 +71,7 @@ class ChatEngine(
         }
         val label = answer.command?.let(::label)
         val sent = answer.command?.let(send) ?: true
-        val reply = if (sent) answer.reply else "${answer.reply}\n(로봇카가 연결돼 있지 않아서 움직이지 못했어요)"
+        val reply = if (sent) answer.reply else "${answer.reply}\n$NOT_SENT"
         return listOf(user.copy(commandLabel = label), ChatMessage(ChatRole.PET, reply, now(), label))
     }
 
@@ -90,8 +91,11 @@ class ChatEngine(
     companion object {
         /** AI에 함께 보내는 앞 대화 줄 수 */
         const val HISTORY = 6
+        /** 명령을 못 보냈을 때 펫 답 끝에 붙인다. 연결 안 됨인지 막힘인지는 🚗 최근 일에 남는다 (#300) */
+        const val NOT_SENT = "(로봇카에 명령을 보내지 못했어요. 🚗 로봇카 탭 최근 일에서 까닭을 볼 수 있어요)"
+
         const val OFFLINE = "인터넷 연결을 확인해 주세요. 지금은 '이리 와', '멈춰' 같은 말만 알아들어요"
-        const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '휴대폰 가져와'처럼 말해 주세요."
+        const val NOT_UNDERSTOOD = "잘 못 알아들었어요. '이리 와', '멈춰', '리모컨 가져와', '집으로 가'처럼 말해 주세요."
 
         /** 명령을 화면에 보일 짧은 이름 ("이리 와", "휴대폰 가져오기" 등, [RobotCommand.label]) */
         fun label(c: RobotCommand): String = c.label

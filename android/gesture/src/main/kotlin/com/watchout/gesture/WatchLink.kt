@@ -28,6 +28,7 @@ import com.watchout.command.ChatRole
  * | [MSG_REG] | 메시지 | 폰 → 워치 | 제스처 등록 조작 ([regStart], [regAction], [regDelete]) |
  * | [MSG_REG_STATE] | 메시지 | 워치 → 폰 | 제스처 등록 진행 상황 ([regState]) |
  * | [MSG_BEACON] | 메시지 | 폰 → 워치 | 폰(채팅·버튼)이 로봇카에 보낸 명령 이름 `{"cmd":"approach"}` → 워치 빛 신호 켜기/끄기 ([beaconNotice], #125) |
+ * | [MSG_CMD_BLOCKED] | 메시지 | 폰 → 워치 | 워치 명령을 폰이 막음 `{"cmd":"approach","why":"…"}` → 워치가 빛 신호를 되돌리고 까닭을 보임 ([cmdBlocked], #300) |
  * | [MSG_SAMSUNG_SIM] | 메시지 | 폰 → 워치 | 개발자 모드: 갤럭시 낙상 알림 흉내 `{"answer":"none"}`·`{"answer":"ok"}` ([samsungSim], #141) |
  *
  * 데이터 항목은 내용이 같으면 다시 전달되지 않는다. 그래서 상태에는 매번 ts를 넣는다.
@@ -46,6 +47,9 @@ object WatchLink {
 
     /** 폰 → 워치: 폰에서 로봇카로 명령을 보냈다 (빛 신호 켜기/끄기, #125). 내용은 [beaconNotice] */
     const val MSG_BEACON = "/watchout/msg/beacon"
+
+    /** 폰 → 워치: 워치가 보낸 명령을 폰이 막았다 (#300). 내용은 [cmdBlocked] */
+    const val MSG_CMD_BLOCKED = "/watchout/msg/cmd_blocked"
 
     /** 폰 → 워치: 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 내용은 [samsungSim] */
     const val MSG_SAMSUNG_SIM = "/watchout/msg/samsung_sim"
@@ -149,6 +153,27 @@ object WatchLink {
     /** 워치: [MSG_BEACON] 내용에서 명령 이름을 꺼낸다. 형식이 틀리면 null → 아무것도 안 한다 */
     fun parseBeaconNotice(text: String): String? = BeaconBlinker.wireCmdOf(text)
 
+    // ── 폰이 막은 워치 명령 (폰 → 워치, #300) ──
+
+    /** 폰이 막은 워치 명령 하나: 명령 이름과 보여 줄 까닭 */
+    data class CmdBlocked(val cmd: String, val why: String)
+
+    /**
+     * 폰: 워치가 보낸 [commandJson]을 로봇카로 보내지 않았다고 알릴 내용 (#300). 명령 형식이 아니면 null.
+     * 명령 이름과 까닭만 담는다 (제스처 이름·시각은 워치가 안다).
+     */
+    fun cmdBlocked(commandJson: String, why: String): String? {
+        val wireCmd = BeaconBlinker.wireCmdOf(commandJson) ?: return null
+        return Json.obj(linkedMapOf("cmd" to wireCmd, "why" to why))
+    }
+
+    /** 워치: [MSG_CMD_BLOCKED] 내용을 읽는다. 형식이 틀리면 null */
+    fun parseCmdBlocked(text: String): CmdBlocked? {
+        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
+        val cmd = m["cmd"] as? String ?: return null
+        return CmdBlocked(cmd, m["why"] as? String ?: "")
+    }
+
     // ── 갤럭시 낙상 알림 흉내 (폰 → 워치, 개발자 모드 #141) ──
 
     /**
@@ -251,6 +276,7 @@ object WatchLink {
             "count" to state.count,
             "seconds" to state.secondsLeft,
             "msg" to state.message,
+            "note" to state.note,
         ),
     )
 
@@ -263,6 +289,7 @@ object WatchLink {
             count = (m["count"] as? Number)?.toInt() ?: 0,
             secondsLeft = (m["seconds"] as? Number)?.toInt() ?: 0,
             message = m["msg"] as? String ?: "",
+            note = m["note"] as? String ?: "",
         )
     }
 }
@@ -337,6 +364,8 @@ data class RegState(
     /** COUNTDOWN일 때 남은 초 */
     val secondsLeft: Int = 0,
     val message: String = "",
+    /** 등록 품질 몇 줄 ([RegQuality.summary], #291). 시연을 더했을 때·저장했을 때. 옛 워치 앱은 안 보냄 */
+    val note: String = "",
 ) {
     val canSave: Boolean get() = count >= WatchLink.MIN_SAMPLES && phase != RegPhase.SAVED && phase != RegPhase.CANCELLED
     val busy: Boolean get() = phase == RegPhase.COUNTDOWN || phase == RegPhase.RECORDING
@@ -344,15 +373,42 @@ data class RegState(
 
 // ── 제스처 이름 후보 ──
 
-/** 제스처 이름 후보(워치·폰에서 글자 입력 없이 고른다) → 추천 명령 */
+/**
+ * 제스처 이름 후보(워치·폰에서 글자 입력 없이 고른다) → 명령. [CarCommand] 하나마다 후보가 하나씩 있다(테스트가 확인).
+ * 2026-12-15 사용자: 후보가 몇 개뿐이라 집으로·옆걸음·다른 물건 가져오기를 제스처로 못 만들었고, "내 제스처 1·2"는
+ * 무슨 명령인지 이름만 봐서는 몰랐다. 그래서 모든 명령을 묶음으로 보이고 이름에 명령을 그대로 쓴다.
+ * 예전에 "내 제스처 1·2"로 등록한 제스처는 이름만 남고 명령(앞으로·뒤로)은 그대로다.
+ */
 object GesturePresets {
-    val ALL: List<Pair<String, CarCommand>> = listOf(
-        "부르기 (이리 와 손짓)" to CarCommand.APPROACH,
-        "멈춰" to CarCommand.STOP,
-        "왼쪽으로" to CarCommand.TURN_LEFT,
-        "오른쪽으로" to CarCommand.TURN_RIGHT,
-        "휴대폰 가져와" to CarCommand.GRAB_PHONE,
-        "내 제스처 1" to CarCommand.FORWARD,
-        "내 제스처 2" to CarCommand.BACKWARD,
+    /** (묶음 이름, 그 묶음의 후보들). 화면은 이 순서로 묶어 보인다 */
+    val GROUPS: List<Pair<String, List<Pair<String, CarCommand>>>> = listOf(
+        "부르기·멈추기" to listOf(
+            "부르기 (이리 와 손짓)" to CarCommand.APPROACH,
+            "멈춰" to CarCommand.STOP,
+            "집으로" to CarCommand.GO_HOME,
+        ),
+        "움직이기" to listOf(
+            "앞으로" to CarCommand.FORWARD,
+            "뒤로" to CarCommand.BACKWARD,
+            "왼쪽으로 돌기" to CarCommand.TURN_LEFT,
+            "오른쪽으로 돌기" to CarCommand.TURN_RIGHT,
+            "왼쪽 옆걸음" to CarCommand.STRAFE_LEFT,
+            "오른쪽 옆걸음" to CarCommand.STRAFE_RIGHT,
+        ),
+        "가져오기" to listOf(
+            "리모컨 가져와" to CarCommand.GRAB_REMOTE,
+            "휴대폰 가져와" to CarCommand.GRAB_PHONE,
+            "약 가져와" to CarCommand.GRAB_MEDICINE,
+            "안경 가져와" to CarCommand.GRAB_GLASSES,
+            "컵 가져와" to CarCommand.GRAB_CUP,
+        ),
+        // 재롱잔치 (#252, 2026-12-15 사용자: 폰·워치 제스처 등록에서 재롱 1·2를 고를 수 있게)
+        "재롱" to listOf(
+            "재롱 1 (춤)" to CarCommand.SHOW_DANCE,
+            "재롱 2 (춤)" to CarCommand.SHOW_DANCE2,
+        ),
     )
+
+    /** 모든 후보 (묶음 순서대로) */
+    val ALL: List<Pair<String, CarCommand>> = GROUPS.flatMap { it.second }
 }

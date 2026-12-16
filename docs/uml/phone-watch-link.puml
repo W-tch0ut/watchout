@@ -58,6 +58,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + count: Int
         + secondsLeft: Int
         + message: String
+        + note: String
         + canSave: Boolean
         + busy: Boolean
     }
@@ -133,7 +134,10 @@ package "com.watchout.mobile (폰)" {
         + reg: MutableStateFlow<RegState?>
         + gestureExport: MutableStateFlow<String?>
         + log(message: String): Unit
-        + logCarStatus(message: String): Boolean
+        + driving: Boolean
+        + estopped: MutableStateFlow<Boolean>
+        + quietWhileDriving(state: String?): Boolean
+        + logCarStatus(message: String, state: String?): Boolean
         + resetCarStatus(): Unit
         + carStatus: MutableSharedFlow<CarStatus>
     }
@@ -171,6 +175,49 @@ package "com.watchout.mobile (폰)" {
     #260: 앱을 열면(MainActivity.onStart) resume. 연결·끊김마다 FallRouter.onCarGone
     (지난 moving으로 보러 오기를 2분 기다리지 않게). send는 응답 없음이어도
     MQTT가 붙어 있으면 stop만은 보내 보고 결과는 false로 알린다
+    end note
+    class CarBusyGate {
+        - state: String?
+        - fetchAt: Long?
+        - fetchSawWork: Boolean
+        - fetchFreeSince: Long?
+        - lastKey: Map<String, Any?>?
+        + onCarState(carState: String?): Unit
+        + reset(): Unit
+        + onSent(commandJson: String): Unit
+        + busy(): Boolean
+        + fetching(): Boolean
+        + check(commandJson: String): BusyBlock?
+        + blocks(commandJson: String): Boolean
+        .. companion ..
+        + STALE_MS: Long = 300_000
+        + FETCH_MAX_MS: Long = 180_000
+        + FETCH_QUIET_MS: Long = 40_000
+        + REPEAT_MS: Long = 5_000
+    }
+    enum BusyBlock {
+        CAR_BUSY
+        FETCH
+        REPEAT
+    }
+    enum ForwardResult {
+        SENT
+        NOT_CONNECTED
+        BUSY
+        FALL_ALARM
+        CAR_BUSY
+        FETCH_BUSY
+        REPEAT
+        + note: String
+        + watchWhy: String?
+    }
+    CarConnectionService *-- CarBusyGate : busyGate
+    CarBusyGate --> BusyBlock
+    CarConnectionService --> ForwardResult
+    note bottom of CarBusyGate
+    #300: 물어와(grab)를 보낸 뒤 멈춤·움직인 뒤 40초 서 있음·3분까지 막는다
+    (차 노드는 grab을 거절하며 idle). 같은 명령 5초 안 되풀이는 버린다.
+    stop·drive·go_home+fold_arm은 늘 보낸다
     end note
     class BusyWakeHold {
         - acquire: (Long) -> Unit
@@ -269,10 +316,8 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeacon {
         - now: () -> Long
         - blinker: BeaconBlinker
-        - test: Boolean
         + active: StateFlow<Boolean>
         + onCommandSent(wireCmd: String?, watchGotIt: Boolean): Boolean
-        + startTest(): Unit
         + onCarState(state: String?): Boolean
         + stop(): Boolean
         + frame(): PhoneBeaconFrame?
@@ -281,7 +326,6 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeaconFrame <<data>> {
         + bright: Boolean
         + msUntilChange: Long
-        + test: Boolean
     }
     class PhoneBeaconOverlay <<Composable>> {
         + PhoneBeaconOverlay(beacon: PhoneBeacon): Unit
@@ -374,6 +418,9 @@ package "com.watchout.mobile (폰)" {
         NO_REPLY
         CAR_OFFLINE
     }
+    class WatchCommandLog <<object>> {
+        + describe(json: String): String
+    }
     class WatchMessageListener {
         + onMessageReceived(event: MessageEvent): Unit
         + onDataChanged(events: DataEventBuffer): Unit
@@ -399,16 +446,27 @@ package "com.watchout.mobile (폰)" {
         + events: StateFlow<List<String>>
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
-        + testFall(): Boolean
         + sendCommand(cmd: CarCommand): Boolean
-        + simulateSamsungFall(answerOk: Boolean): Boolean
         + savedLogin(car: CarInfo): CarLogin?
         + saveLogin(car: CarInfo, login: CarLogin): Unit
         + sendDrive(speed: DriveSpeed): Boolean
         + sendDriveStop(): Boolean
+        + setDriveMode(on: Boolean, line: String?): Unit
         + carStatus: Flow<CarStatus>
         + sendRetry(): Boolean
+        + emergencyStop(): Boolean
+        + estopped: StateFlow<Boolean>
+        + releaseEstop(): Boolean
     }
+    class EstopLatch <<object>> {
+        + releasedBy(commandJson: String): Boolean
+    }
+    note bottom of EstopLatch
+    #301: 강제 정지 뒤 사람이 새로 시킨 명령(멈춤 아님, 출처가 팔·보호자 아님)을
+    보내면 CarHub.estopped = false (차 노드 _estopped와 같은 규칙).
+    🔓 풀기 = drive 0·0·0 (source button). 차가 resume을 알면 바꿈 (#299)
+    end note
+    CarConnectionService --> EstopLatch
     class ServiceCarSession
     interface CarFinder {
         + scan(): List<CarInfo>
@@ -420,11 +478,11 @@ package "com.watchout.mobile (폰)" {
         + connect(car: CarInfo): Unit
         + disconnect(): Unit
         + retry(): Unit
-        + testFall(): Unit
-        + simulateSamsungFall(answerOk: Boolean): Unit
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit
+        + emergencyStop(): Unit
+        + releaseEstop(): Unit
         + savedLoginUser(): String
         + submitLogin(user: String, password: String): Boolean
         + dismissLogin(): Unit
@@ -604,6 +662,7 @@ CarConnectionService --> WatchBridge : 상태·낙상 결과를 워치로
 note right of CarConnectionService : 쓰러짐 확정 → RobotFallHandler (#78)\n클래스는 mobile-guardian.puml
 WatchMessageListener --> CarConnectionService : 명령·낙상을 로봇카로\n(서비스가 없으면 forwardFall이 resume하고 못 보냄으로 처리)
 WatchMessageListener --> CarHub
+WatchMessageListener --> WatchCommandLog : 기록 한 줄 "⌚ 워치 손짓·음성·버튼 → 명령" (#295)
 WatchRepository <|.. DataLayerWatchRepository
 DataLayerWatchRepository --> CarHub
 DataLayerWatchRepository --> WatchBridge
@@ -612,6 +671,7 @@ ServiceCarSession --> CarConnectionService
 ServiceCarSession --> PhoneCarCommands : 📣 이리 와 · ✋ 멈춰 버튼 (#124)
 PhoneCarCommands --> CarConnectionService : forwardCommand
 PhoneCarCommands --> WatchBridge : MSG_BEACON (#125)
+WatchMessageListener --> WatchBridge : MSG_CMD_BLOCKED (#300)
 PhoneCarCommands --> WatchLink : beaconNotice
 PhoneCarCommands --> PhoneBeacon : 워치가 못 받으면 폰이 깜빡 (#148)
 CarConnectionService --> PhoneBeacon : 로봇카 state → 도착하면 끔
@@ -619,7 +679,6 @@ PhoneBeacon *-- BeaconBlinker
 PhoneBeacon --> PhoneBeaconFrame
 PhoneBeaconOverlay --> PhoneBeacon : active·frame
 PhoneBeaconOverlay --> PhoneCarCommands : 누르면 stop (테스트는 안 보냄)
-CarScreen --> PhoneBeacon : 💡 빛 신호 테스트 startTest (개발자 모드 🛠 개발용 창, #153·#254)
 note bottom of PhoneBeacon
 워치 없는 사용자용 폰 빛 신호 (#148).\n시간으로 꺼지지 않음(#157, 워치도 #172부터): 누름·로봇카 도착·다른 명령으로만 꺼짐.
 깜빡임 규격·끄는 규칙은 워치와 같은 BeaconBlinker

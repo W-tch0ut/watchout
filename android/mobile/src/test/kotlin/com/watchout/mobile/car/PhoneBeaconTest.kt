@@ -91,41 +91,4 @@ class PhoneBeaconTest {
         // 밝음 한 번 + 어두움 한 번 = 한 번 깜빡임. 반 주기가 1000/(2*3)ms 이상이어야 한다
         assertTrue(frame.msUntilChange * 2 * BeaconBlinker.MAX_FLASHES_PER_SECOND >= 1000)
     }
-
-    // ---- 빛 신호 테스트 (#153): 로봇카 명령 없이 깜빡이기만 ----
-
-    @Test
-    fun `빛 신호 테스트는 테스트 표시가 붙고 시간이 지나도 꺼지지 않는다`() {
-        beacon.startTest()
-        assertTrue(beacon.active.value)
-        assertTrue(beacon.frame()!!.test)
-        clock += 10 * 60_000L // 10분
-        assertNotNull(beacon.frame())
-        assertTrue(beacon.active.value)
-    }
-
-    @Test
-    fun `빛 신호 테스트도 로봇카가 다가와 서면 꺼진다 (#157)`() {
-        beacon.startTest()
-        assertFalse(beacon.onCarState("idle")) // 아직 출발 전
-        beacon.onCarState("moving")
-        assertTrue(beacon.onCarState("arrived"))
-        assertFalse(beacon.active.value)
-    }
-
-    @Test
-    fun `빛 신호 테스트 중 이리 와를 보내면 보통 빛 신호로 바뀐다`() {
-        beacon.startTest()
-        beacon.onCommandSent("approach", watchGotIt = false)
-        assertFalse(beacon.frame()!!.test)
-    }
-
-    @Test
-    fun `빛 신호 테스트도 눌러서 끄거나 다른 명령으로 꺼진다`() {
-        beacon.startTest()
-        assertTrue(beacon.stop())
-        beacon.startTest()
-        beacon.onCommandSent("stop", watchGotIt = false)
-        assertFalse(beacon.active.value)
-    }
 }

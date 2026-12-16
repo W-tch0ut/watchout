@@ -36,6 +36,7 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
+import com.watchout.gesture.GesturePresets
 import com.watchout.gesture.RegPhase
 import com.watchout.gesture.RegState
 import com.watchout.gesture.WatchLink
@@ -110,16 +111,25 @@ fun CarScreen(vm: WatchViewModel) {
                 }
             }
         }
-        if (vm.devMode) {
-            // ----- 개발자 모드: 버튼으로 명령 보내기 (폰을 거쳐 로봇카로) -----
-            // 버튼 목록은 폰과 같은 [CarButtons]. 모든 명령을 보이려면 WATCH_QUICK 대신 GROUPS를 그리면 된다
-            CarButtons.WATCH_QUICK.forEach { b ->
+        // ----- 버튼으로 명령 보내기 (폰을 거쳐 로봇카로, 2026-12-15 사용자 결정: 모든 버튼, 늘 보임) -----
+        // 버튼 목록은 폰과 같은 [CarButtons]. 📣 이리 와 · ✋ 멈춰는 맨 위에 크게, 나머지는 묶음별로
+        val canSend = WatchState.connection == WatchState.Connection.CONNECTED
+        listOf(CarButtons.CALL, CarButtons.STOP).forEach { b ->
+            item {
+                Chip(
+                    onClick = { vm.press(b) },
+                    label = { Text(b.title, fontWeight = FontWeight.Bold) },
+                    colors = ChipDefaults.primaryChipColors(backgroundColor = if (b === CarButtons.STOP) Orange else Blue),
+                    enabled = canSend,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        CarButtons.WATCH_GROUPS.forEach { group ->
+            item { Text(group.title, style = MaterialTheme.typography.caption2, color = Color.Gray) }
+            group.buttons.forEach { b ->
                 item {
-                    CompactChip(
-                        onClick = { vm.send(b.command) },
-                        label = { Text(b.title) },
-                        enabled = WatchState.connection == WatchState.Connection.CONNECTED,
-                    )
+                    CompactChip(onClick = { vm.press(b) }, label = { Text(b.title) }, enabled = canSend)
                 }
             }
         }
@@ -195,14 +205,17 @@ fun GesturesScreen(vm: WatchViewModel, onNew: () -> Unit) {
 fun NewGestureScreen(onPick: (name: String, command: CarCommand) -> Unit) {
     ListScreen {
         item { Text("어떤 제스처인가요?", style = MaterialTheme.typography.caption1) }
-        WatchViewModel.NAME_PRESETS.forEach { (name, cmd) ->
-            item {
-                Chip(
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(name) },
-                    secondaryLabel = { Text("→ ${cmd.label}") },
-                    onClick = { onPick(name, cmd) },
-                )
+        GesturePresets.GROUPS.forEach { (group, presets) ->
+            item { Text(group, style = MaterialTheme.typography.caption2, color = Color.Gray) }
+            presets.forEach { (name, cmd) ->
+                item {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(name) },
+                        secondaryLabel = { Text("→ ${cmd.label}") },
+                        onClick = { onPick(name, cmd) },
+                    )
+                }
             }
         }
     }
@@ -245,6 +258,10 @@ fun RegisterGestureScreen(vm: WatchViewModel, name: String, command: CarCommand,
                 else -> ""
             }
             Text(msg, style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
+        }
+        // 등록 품질 (#291): 예상 인식·비슷한 제스처·광센서 흔들림
+        if (vm.regNote.isNotEmpty() && phase !is LocalRegPhase.Countdown && phase != LocalRegPhase.Recording) {
+            item { Text(vm.regNote, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center) }
         }
         if (count >= WatchLink.MIN_SAMPLES && phase != LocalRegPhase.Saved) {
             item {
@@ -295,6 +312,10 @@ fun RemoteRegOverlay(reg: RegState) {
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
+            // 등록 품질 (#291). 자세한 것은 폰 화면에
+            if (reg.note.isNotEmpty() && !reg.busy) {
+                Text(reg.note, style = MaterialTheme.typography.caption3, color = Color(0xFFFFD54F), textAlign = TextAlign.Center)
+            }
         }
     }
 }

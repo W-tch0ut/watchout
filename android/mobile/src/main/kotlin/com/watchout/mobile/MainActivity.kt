@@ -1,5 +1,5 @@
 // 폰 앱의 유일한 Activity. 로그인 여부를 보고 로그인 화면 또는 [SignedInApp]을 그린다.
-// 모든 화면 위에 빛 신호 화면(PhoneBeaconOverlay, #148)을 겹쳐 그린다.
+// 모든 화면 위에 🆘 낙상 화면(PatientFallAlarm, #275)과 빛 신호 화면(PhoneBeaconOverlay, #148)을 겹쳐 그린다.
 
 package com.watchout.mobile
 
@@ -21,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.watchout.mobile.auth.LoginViewModel
 import com.watchout.mobile.car.CarConnectionService
 import com.watchout.mobile.ui.LoginScreen
+import com.watchout.mobile.ui.PatientFallAlarm
 import com.watchout.mobile.ui.PhoneBeaconOverlay
 
 /**
@@ -65,6 +66,8 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         SignedInApp(container, this@MainActivity, current, sessionKey = "${current.uid}#$signOutCount")
+                        // 🆘 낙상이 의심되면 앱 화면 대신 빨간 낙상 화면 (#275). 열려 있을 때만 나타난다
+                        PatientFallAlarm(container)
                     }
                     // 가장 나중에 그려서 어느 화면 위에서든 맨 위에 보인다. 깜빡일 때만 나타난다 (#148)
                     PhoneBeaconOverlay()

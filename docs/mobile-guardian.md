@@ -41,8 +41,7 @@
    - 로봇카가 꺼져 있거나 연결이 안 돼 낙상 의심(워치 충격 감지·갤럭시 낙상)을 보내지 못하면 ① `source: "unchecked"` 알림(사진 없음, `moving`은 규칙 때문에 false지만 화면·푸시에 쓰지 않음) ② 문자 "[WatchOut] 낙상이 의심됩니다. 로봇카가 확인하지 못했어요."로 알린다 (#224). 보호자 화면·푸시 제목은 "⚠ ○○님 낙상 의심 (로봇카가 확인하지 못함)"
 5. 워치에는 사진을 빼고 결과만 보낸다.
 
-워치 없이 확인: PC에서 설치한(debug) 폰 앱의 🚗 로봇카 탭에서 로봇카에 연결하면 **🆘 낙상 테스트 (개발용)** 버튼이 보인다.
-워치와 같은 낙상 의심을 보내므로 2~5단계를 그대로 확인할 수 있다.
+시험: 워치 개발자 모드의 🆘 낙상 감지 데모 → 낙상 테스트로 2~5단계를 확인한다(폰 개발자 모드의 낙상 테스트 버튼은 #293에서 없앰).
 
 준비할 것: 폰은 **본인(환자) 모드로 로그인**돼 있어야 한다(보호자 번호를 읽으려고). **✉️ 문자 탭에서 문자 권한**을 허용해 둔다. 응급 때는 화면을 볼 수 없어서 미리 받아 둬야 한다.
 
@@ -57,6 +56,7 @@
 | `inviteAttempts/{uid}` | `failures`, `windowStartMs` | 틀린 초대 코드 횟수 (#217). 서버만 읽고 쓴다 |
 | `users/{uid}/pushTokens/{토큰}` | `token`, `platform`(`android`), `updatedAt` | 이 폰의 푸시 주소 (#77). 본인만 쓰고 지운다 |
 | `users/{환자}/alerts/{자동 ID}` | `kind`(`fall`), `source`(`test`/`robot`/`unchecked`), `moving`, `call119`(`simulated`), `photo`(선택, JPEG ≤ 500KB), `createdAt` | 응급 알림 |
+| `users/{환자}/activity/{자동 ID}` | `text`(1~120자), `origin`(`watch`/`phone`/`chat`), `ok`, `createdAt` | 로봇카 활동 기록 (#302). 환자 폰이 쓰고 보호자가 읽음 |
 | | `ackedBy`, `ackedByName`, `ackedAt` | 처음 [확인했어요]를 누른 보호자 |
 
 - 사진: 무료(Spark) 요금제에서는 Cloud Storage를 새로 만들 수 없어서, 작게 줄인 JPEG을 알림 문서 안에 넣는다(문서 하나 1MB 제한 → 500KB까지).
@@ -85,7 +85,7 @@
 순서를 바꾸면 그동안 초대·연결이 안 된다.
 
 1. **서버 함수 먼저**: `firebase deploy --only functions --project watchout-fa6fa` (`createInvite`·`redeemInvite`가 새로 생기고, `petChat`·`transcribe`에 하루 횟수가 붙는다). 이때 옛 규칙은 그대로라 옛 앱도 계속 된다.
-2. **새 폰 앱**을 환자·보호자 폰 모두에 설치한다 (`android/`에서 `.\gradlew :mobile:installUserDebug`). 새 앱은 서버 함수로 초대한다.
+2. **새 폰 앱**을 환자·보호자 폰 모두에 설치한다 (`android/`에서 `.\gradlew :mobile:installDebug`). 새 앱은 서버 함수로 초대한다.
 3. **규칙 게시**: `firebase deploy --only firestore:rules --project watchout-fa6fa` (또는 콘솔에 붙여넣기).
    - 이때부터 **옛 앱은 초대 코드 만들기·넣기가 "권한 없음"으로 실패한다**(폰이 직접 읽고 쓰던 길을 닫았기 때문). 이미 연결된 보호자·알림·푸시는 그대로 된다.
 
