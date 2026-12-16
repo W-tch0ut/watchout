@@ -120,6 +120,7 @@ from car.fall_check import (
 )
 from car.fall_check import run_fall_check as run_check
 from car.fall_flow import DEFAULT_SCAN, FallFlowConfig
+from car.fall_putdown import put_down
 from car.fall_runner import (
     FallPorts,
     FallRunResult,
@@ -128,6 +129,25 @@ from car.fall_runner import (
     run_pose_fall,
 )
 from car.fall_track import cap_arm_up_drive
+from car.fall_view import draw_fall_view, encode_fall_view_jpeg
+from car.fetch_runner import (
+    BUSY_MESSAGE as FETCH_BUSY_MESSAGE,
+)
+from car.fetch_runner import (
+    FETCH_SOURCE,
+    FETCH_TARGETS,
+    GAME_TARGET,
+    FetchRunner,
+    is_fetch_game,
+    keeps_fetch,
+    unknown_target_message,
+)
+from car.fetch_runner import (
+    finish_message as fetch_finish_message,
+)
+from car.fetch_runner import (
+    start_message as fetch_start_message,
+)
 from car.front_solid import FrontSolid, front_solid
 from car.gyro_yaw import GyroYaw
 from car.home_marker import (
@@ -151,7 +171,14 @@ from car.home_return import (
     finish_state,
     stage_message,
 )
-from car.link_guard import LinkGuard, lost_message, read_wifi_up
+from car.link_guard import (
+    HOME_AFTER_LOST_S,
+    LinkGuard,
+    LinkHomeTimer,
+    home_message,
+    lost_message,
+    read_wifi_up,
+)
 from car.motion import (
     DEFAULT_APPROACH_S,
     DEFAULT_LINEAR_SPEED_MPS,
@@ -207,11 +234,19 @@ IMU_TOPIC = "/imu"  # sensor_msgs/Imu (arm/config.py CAR_IMU_TOPIC와 같다)
 CONTROL_PERIOD_S = 0.1
 FINAL_STOP_REPEAT = 3
 LINK_CHECK_PERIOD_S = 1.0  # 폰 연결·와이파이 확인 간격
+# 끊긴 채 시간이 지나도 집에 가지 않는 경우: 응급 확정(곁에 남음)·강제 정지
+LINK_HOME_NEVER = ("emergency", "emergency_stop")
 # 강제 정지 뒤에는 이 출처의 명령을 사람이 새로 시킬 때까지 받지 않는다 (스스로 움직이는 것들)
 GUARDIAN_SOURCE = "guardian"
-ESTOP_HELD_SOURCES = frozenset({ARM_SOURCE, GUARDIAN_SOURCE})
+# 사람이 직접 시킨 게 아닌 명령: 강제 정지 뒤 거절, 폰 연결 표시로 안 씀, 가져오기를 안 끊음
+ESTOP_HELD_SOURCES = frozenset({ARM_SOURCE, GUARDIAN_SOURCE, FETCH_SOURCE})
+# 차에만 있는 가져오기 도구 (리포 밖, 차 ~/shared/watchout/fetch_run.py)
+FETCH_SCRIPT = Path(__file__).resolve().parent.parent / "fetch_run.py"
 POSE_VISION = "pose"  # --vision pose: 팔 손목 카메라 + 헤일로 자세 모델 (#46)
 FALL_STATUS_SCAN = "카메라로 둘러보며 찾는 중"
+# 낙상 확인 칩 열기: 물어와 도구(차 쪽 시험 도구)는 낙상 신호를 받으면 끝나며 칩을 놓는다
+POSE_CHIP_WAIT_S = 6.0
+POSE_CHIP_RETRY_S = 0.5
 TRACK_FOLD_WAIT_S = 40.0
 # 브로커 접속을 다시 시도하는 간격 (초)
 MQTT_RETRY_MIN_S = 1
@@ -239,6 +274,10 @@ OWNER_ARM_OK = "pose_ok"  # 팔 pose·pan·tilt 성공 답 (arm/arm_service.py)
 # 빛 찾기 화면 (car/owner_view.py): 상황판 "주인 찾기" 칸이 보는 토픽. 보는 사람이 있을 때만 그린다
 OWNER_VIEW_TOPIC = "/watchout/owner_view/image"
 OWNER_VIEW_PERIOD_S = 0.2
+# 낙상 확인 화면 (car/fall_view.py): 관절·자세를 그린 손목 사진(JPEG). 보는 사람이 있을 때만 그린다
+# 상황판·녹화는 영상 서버에 topic=/watchout/fall_view/image&type=ros_compressed 로 받는다
+FALL_VIEW_TOPIC = "/watchout/fall_view/image/compressed"
+FALL_VIEW_PERIOD_S = 0.05  # 손목 사진(약 9장/초)을 한 장도 빠뜨리지 않게
 OWNER_VEL_MAX_AGE_S = 0.3  # 팔 든 채 다가가기 속도가 이보다 오래되면 0을 보낸다
 BEACON_MARK_HOLD_S = 3.0  # 찾은 빛 원을 이만큼 화면에 남긴다
 GO_HOME = protocol.Command(cmd="go_home", source="", gesture=None, ts=0)
@@ -339,6 +378,13 @@ class WatchOutCarNode(Node):
         self._pose_seen_at = 0.0
         # 폰 연결 끊김 감시: 끊기면 하던 동작을 스스로 멈춘다 (2026-12-10)
         self._link = LinkGuard()
+        # 끊긴 채 10초 지나면 집으로 (2026-12-15). 응급 확정·강제 정지 뒤에는 가지 않는다
+        self._link_home = LinkHomeTimer()
+        self._link_reason = ""
+        self._link_homing = False  # 팔 접고 집으로 출발하는 중
+        # 폰·워치 가져와(grab) → 차의 가져오기 도구 (2026-12-15). 도구가 없으면 예전처럼 "못 함"
+        self._fetch = FetchRunner(fetch_script(args), self._on_fetch_finished)
+        self._fetch_cmd_id: str | None = None
         # 🛑 강제 정지 뒤: 사람이 새 명령을 줄 때까지 팔의 이동 부탁·보호자 조종을 받지 않는다
         self._estopped = False
         self._motion_done = threading.Event()
@@ -410,6 +456,13 @@ class WatchOutCarNode(Node):
         self._owner_view_pub = (
             self.create_publisher(Image, OWNER_VIEW_TOPIC, 2) if args.owner_view else None
         )
+        # 낙상 확인 화면 (#46): 자세 모델이 본 마지막 사진·사람들과 지금 단계 (그리기 스레드가 읽음)
+        self._fall_view_pub = (
+            self.create_publisher(CompressedImage, FALL_VIEW_TOPIC, 2) if args.fall_view else None
+        )
+        self._fall_view_shot: tuple[float, np.ndarray, list] | None = None
+        self._fall_view_status = ""
+        self._fall_view_running = threading.Lock()
         self._depth_mm: np.ndarray | None = None
         self._depth_info: CameraIntrinsics | None = None
         # 재롱잔치 (#252)
@@ -704,6 +757,7 @@ class WatchOutCarNode(Node):
             or self._show.active
             or self._fall_busy.locked()
             or self._owner_busy.locked()
+            or self._fetch.running
         )
 
     def _on_motion_finished(self, tick: Tick) -> None:
@@ -713,6 +767,11 @@ class WatchOutCarNode(Node):
         if tick.motion is not None and tick.motion.angle_rad:
             with self._lock:
                 turned = f", turned {math.degrees(self._driver.turned_rad):+.1f}°"
+        if tick.motion is not None and tick.motion.uses_obstacle_check:
+            with self._lock:
+                closest = self._driver.closest_m
+            if closest is not None:
+                turned += f", closest front {closest:.2f} m"  # 왜 느려졌나 (2026-12-16)
         log(self, f"motion finished: {tick.finished.value} ({tick.reason}{turned})")
         self._motion_done.set()
         if self._fall_busy.locked() or self._owner_busy.locked():
@@ -881,6 +940,17 @@ class WatchOutCarNode(Node):
 
     def _handle_command(self, cmd: protocol.Command) -> None:
         cmd_id = _cmd_id(cmd)
+        if cmd.source not in ESTOP_HELD_SOURCES and self._fetch.running:
+            if keeps_fetch(cmd.cmd, cmd.args.get("target")):
+                if (
+                    cmd.cmd != "grab"
+                ):  # 이리 와: 가져오기도 주인한테 가니 그대로 둔다 (가져와는 아래에서 답)
+                    log(self, f"{cmd.cmd} ({cmd.source or 'app'}) during fetch: keep fetching")
+                    self._status("moving", FETCH_BUSY_MESSAGE, cmd_id)
+                    return
+            elif self._fetch.cancel():
+                # 사람이 멈춤·다른 명령을 주면 가져오기는 그만 (도구가 차·팔에 멈춤을 보내고 끝남)
+                log(self, f"fetch cancelled by {cmd.cmd} ({cmd.source or 'app'})")
         if cmd.cmd == "stop":
             # 멈춤은 가장 먼저: 타이머를 기다리지 않고 바로 0을 보낸다.
             self.stop_now()
@@ -947,6 +1017,9 @@ class WatchOutCarNode(Node):
             self._auto_home.on_user_command(time.monotonic())
         if cmd.cmd == "go_home":
             self._start_home(cmd)
+            return
+        if cmd.cmd == "grab" and self._fetch.available:
+            self._start_fetch(cmd)
             return
         if cmd.cmd == protocol.SHOW_CMD:
             self._start_show(cmd)
@@ -1336,6 +1409,12 @@ class WatchOutCarNode(Node):
         ARM_FIRST_REPLY_S 안에 한마디도 없으면 팔 서비스가 꺼진 것으로 본다.
         멈춤이 들어오면(cancelled, 기본은 빛 찾기 멈춤) 바로 False.
         """
+        return self._arm_call(cmd, timeout_s, cancelled) == OWNER_ARM_OK
+
+    def _arm_call(
+        self, cmd: dict, timeout_s: float, cancelled: Callable[[], bool] | None = None
+    ) -> str | None:
+        """_owner_arm과 같되 팔의 끝 답(result)을 준다. 답이 없으면 None."""
         cancelled = cancelled or self._owner_cancel.is_set
         cmd_id = f"owner-{uuid.uuid4().hex[:8]}"
         payload = json.dumps({**cmd, "id": cmd_id, "source": "car"}, ensure_ascii=False)
@@ -1359,7 +1438,7 @@ class WatchOutCarNode(Node):
         done = waiter["done"]
         result = "no reply" if done is None else done.result
         log(self, f"owner call: arm {cmd} → {result}")
-        return done is not None and done.result == OWNER_ARM_OK
+        return None if done is None else done.result
 
     def _owner_turn(self, angle_deg: float, cancelled: Callable[[], bool] | None = None) -> bool:
         """제자리 회전 (자이로로 잰 각도, #237). 다 돌았으면 True."""
@@ -1540,6 +1619,58 @@ class WatchOutCarNode(Node):
                 self.get_logger().warn(f"owner view failed: {err}")
                 return
 
+    # ---------- 낙상 확인 화면 (상황판으로 보기, #46) ----------
+
+    def _set_fall_view_status(self, status: str) -> None:
+        with self._view_lock:
+            self._fall_view_status = status
+
+    def _start_fall_view(self, status: str) -> None:
+        if self._fall_view_pub is None:
+            return
+        with self._view_lock:
+            self._fall_view_shot, self._fall_view_status = None, status
+        if not self._fall_view_running.acquire(blocking=False):
+            return  # 이미 그리는 중 (새 낙상 신호로 다시 시작해도 하나만)
+        threading.Thread(target=self._fall_view_loop, daemon=True, name="fall-view").start()
+
+    def _fall_view_loop(self) -> None:
+        """손목 사진을 모으는 동안, 새 손목 사진마다 관절을 그려 보낸다. 저장하지 않는다.
+
+        낙상 확인은 팔·차가 도는 동안 사진을 보지 않아 그때 화면이 멈췄다. 확인이 본 사진은
+        그 결과를 쓰고, 안 본 사진은 여기서 자세 모델을 돌린다(한 장 약 15ms, 2026-12-16 실측).
+        """
+        pub = self._fall_view_pub
+        assert pub is not None
+        sent_at = None
+        try:
+            while self._fall_wrist:
+                time.sleep(FALL_VIEW_PERIOD_S)
+                if pub.get_subscription_count() == 0:
+                    continue  # 아무도 안 보면 그리지 않는다 (CPU)
+                with self._wrist_lock:
+                    newest = self._wrist_frames[-1][0] if self._wrist_frames else None
+                if newest is None or newest == sent_at:
+                    continue
+                view = self._fall_view_frame()
+                if view is None:
+                    continue
+                sent_at, bgr, people, status = view
+                try:
+                    out = draw_fall_view(bgr, people, f"{status} | people {len(people)}")
+                    msg = CompressedImage()
+                    msg.header.stamp = self.get_clock().now().to_msg()
+                    msg.format = "jpeg"
+                    msg.data = encode_fall_view_jpeg(out)
+                    pub.publish(msg)
+                except Exception as err:  # 화면이 망가져도 낙상 확인은 그대로 간다
+                    self.get_logger().warn(f"fall view failed: {err}")
+                    return
+        finally:
+            with self._view_lock:
+                self._fall_view_shot = None
+            self._fall_view_running.release()
+
     def _bgr_image(self, bgr: np.ndarray) -> Image:
         msg = Image()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -1648,7 +1779,7 @@ class WatchOutCarNode(Node):
         self._status("idle", "🛑 강제 정지했어요", _cmd_id(cmd))
 
     def _check_link(self) -> None:
-        """1초마다: 폰 연결·와이파이가 끊겼으면 하던 동작을 스스로 멈춘다.
+        """1초마다: 폰 연결·와이파이가 끊겼으면 하던 동작을 스스로 멈추고, 10초 지나면 집으로.
 
         우체국이 차 안에 있어 폰이 끊겨도 차 노드의 MQTT는 멀쩡하다 → 폰 확인 편지로 본다.
         낙상 확인 중이면 멈추지 않는다 (응급 확인은 폰이 없어도 끝까지 한다).
@@ -1664,12 +1795,22 @@ class WatchOutCarNode(Node):
                 or self._object.active
                 or self._show.active
             )
+            if event == "back":
+                self._link_home.clear()
+            elif event is not None:
+                self._link_home.on_lost(now)
+                self._link_reason = event
+            home_due = self._link_home.due(now)
+        if home_due:
+            self._try_link_home()
         if event is None:
             return
         if event == "back":
             log(self, "link back (phone or wifi)")
             return
         log(self, f"link lost ({event})")
+        if not self._fall_busy.locked() and self._fetch.cancel():
+            log(self, "link lost → fetch cancelled")
         if self._fall_busy.locked() or not busy:
             return
         self.stop_now()
@@ -1677,6 +1818,79 @@ class WatchOutCarNode(Node):
             self._auto_home.hold(f"link_{event}")  # 다시 이어져도 스스로 집에 가지 않는다
         self.get_logger().warn(f"link lost ({event}) → stopped")
         self._status("idle", lost_message(event))
+
+    def _start_fetch(self, cmd: protocol.Command) -> None:
+        """가져와: 연습한 가져오기(이리 와 → 찾기 → 잡기 → 돌아오기 → 건네기)를 도구로 켠다."""
+        cmd_id = _cmd_id(cmd)
+        # 🐶 물어와 버튼은 grab remote + "game":"fetch" (#286) → 연습한 인형 물어와
+        target = GAME_TARGET if is_fetch_game(cmd.args) else str(cmd.args.get("target") or "")
+        if target not in (*FETCH_TARGETS, GAME_TARGET):
+            log(self, f"grab {target!r} refused: not a fetch target")
+            self._status("idle", unknown_target_message(target), cmd_id)
+            return
+        if not self._fetch.start(target):
+            self._status("moving", FETCH_BUSY_MESSAGE, cmd_id)
+            return
+        self._fetch_cmd_id = cmd_id
+        log(self, f"grab ({cmd.source or 'app'}) → fetch {target} started")
+        self._status("moving", fetch_start_message(target), cmd_id)
+
+    def _on_fetch_finished(self, target: str, code: int, cancelled: bool) -> None:
+        log(self, f"fetch {target} finished: exit {code}{' (cancelled)' if cancelled else ''}")
+        cmd_id, self._fetch_cmd_id = self._fetch_cmd_id, None
+        msg = None if cancelled else fetch_finish_message(target, code)
+        if msg is not None:
+            self._status("idle", msg, cmd_id)
+
+    def _try_link_home(self) -> None:
+        """끊긴 채 10초가 지났다 → 팔을 접고 집으로 간다 (2026-12-15 사용자 결정).
+
+        응급 확정 뒤(곁에 남음)·강제 정지 뒤·이미 집이면 가지 않는다.
+        낙상 확인·빛 찾기·팔 잡기·따라 보기가 아직 끝나지 않았으면 다음 확인 때 다시 본다.
+        """
+        with self._lock:
+            if self._link_homing:
+                return
+            drop = (
+                self._marker is None
+                or self._estopped
+                or self._arm_up_hold
+                or self._auto_home.hold_reason in LINK_HOME_NEVER
+                or self._tracker.docked
+                or self._home.active
+            )
+            if drop:
+                self._link_home.clear()
+                return
+            if self._is_busy() or self._track_busy.locked():
+                return  # 하던 확인이 끝나면 간다
+            self._link_home.clear()
+            self._link_homing = True
+            reason = self._link_reason
+            gen = self._cmd_gen
+        threading.Thread(target=self._link_home_run, args=(reason, gen), daemon=True).start()
+
+    def _link_home_run(self, reason: str, gen: int) -> None:
+        """팔이 들려 있으면 집 가는 동안 부딪히니 먼저 접고, 접혔다는 답을 받은 뒤에만 출발한다."""
+        try:
+            folded = self._owner_arm(
+                {"cmd": "pose", "name": "fold"}, TRACK_FOLD_WAIT_S, cancelled=lambda: False
+            )
+            with self._lock:
+                came_back = not self._link.lost or self._cmd_gen != gen
+            if came_back:
+                log(self, "link home: link back or new command → not going home")
+                return
+            if not folded:
+                self.get_logger().warn("link home: arm did not fold → staying here")
+                self._status("idle", "팔이 대답하지 않아 집에 가지 않고 기다려요")
+                return
+            log(self, f"link home: lost {HOME_AFTER_LOST_S:.0f}s ({reason}) → go home")
+            self._start_home(None, auto=True)
+            self._status("moving", home_message(reason))
+        finally:
+            with self._lock:
+                self._link_homing = False
 
     def _stop_arm(self) -> None:
         """잡는 중인 팔에도 멈춤을 넘긴다 (팔은 stop을 언제든 가장 먼저 처리한다)."""
@@ -1761,13 +1975,22 @@ class WatchOutCarNode(Node):
         self._status("checking", FALL_STATUS_SCAN)
         self._start_dispatch_video()
         self._start_fall_eyes()
-        with self._person_lock:
-            chip = self._open_pose_detector()
+        # 물어와 도중이면 든 물건부터 내려놓는다 (안 들었으면 팔이 바로 답함). 실패해도 확인은 한다
+        put_down(
+            lambda cmd, timeout: self._arm_call(cmd, timeout, cancelled=lambda: False),
+            self._stop_arm,
+            time.sleep,
+            time.monotonic,
+            lambda line: log(self, line),
+        )
+        chip = self._open_pose_detector_waiting()
         if chip:
             result = run_pose_fall(self._fall_ports(), self._fall_config())
         else:
             result = FallRunResult(False, False, "no_pose_model")
         log(self, f"pose fall finished: {result.reason} (confirmed {result.confirmed})")
+        verdict = "CONFIRMED" if result.confirmed else "not fall"
+        self._set_fall_view_status(f"{verdict} {result.reason}")
         payload = protocol.fall_result(
             result.confirmed,
             fall_message(result),
@@ -1836,6 +2059,27 @@ class WatchOutCarNode(Node):
         bgr = cv2.imdecode(np.frombuffer(last[1], dtype=np.uint8), cv2.IMREAD_COLOR)
         return None if bgr is None else (last[0], bgr)
 
+    def _fall_view_frame(self) -> tuple[float, np.ndarray, list, str] | None:
+        """가장 새 손목 사진과 그 속 사람들. 낙상 확인이 이미 본 사진이면 그 결과를 쓴다."""
+        frame = self._latest_wrist()
+        if frame is None:
+            return None
+        at, bgr = frame
+        with self._view_lock:
+            shot, status = self._fall_view_shot, self._fall_view_status
+        if shot is not None and shot[0] == at:
+            return at, shot[1], shot[2], status
+        with self._person_lock:
+            detector = self._pose_detector
+            if detector is None:
+                return at, bgr, [], status
+            try:
+                people = detector.detect(bgr, at)
+            except Exception as err:  # 한 장 실패해도 다음 사진으로 계속한다
+                self.get_logger().warn(f"fall view pose skipped: {err}")
+                people = []
+        return at, bgr, people, status
+
     def _fall_people(self):
         """새로 온 손목 사진 속 사람들 (자세 모델). 새 사진이 없으면 None. 저장하지 않는다."""
         with self._wrist_lock:
@@ -1851,10 +2095,14 @@ class WatchOutCarNode(Node):
             if detector is None:
                 return at, []
             try:
-                return at, detector.detect(frame[1], at)
+                people = detector.detect(frame[1], at)
             except Exception as err:  # 한 장 실패해도 다음 사진으로 계속한다
                 self.get_logger().error(f"pose frame skipped: {err}")
                 return at, []
+        if self._fall_view_pub is not None:
+            with self._view_lock:
+                self._fall_view_shot = (at, frame[1], list(people))
+        return at, people
 
     def _fall_photo(self) -> bytes | None:
         frame = self._latest_wrist()
@@ -1876,6 +2124,17 @@ class WatchOutCarNode(Node):
         self._pose_detector = detector
         return True
 
+    def _open_pose_detector_waiting(self) -> bool:
+        """칩을 연다. 물어와 도구가 막 끝나며 칩을 놓는 중일 수 있어 잠시 다시 해 본다."""
+        end = time.monotonic() + POSE_CHIP_WAIT_S
+        while True:
+            with self._person_lock:
+                if self._open_pose_detector():
+                    return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(POSE_CHIP_RETRY_S)
+
     def _close_pose_detector(self) -> None:
         """_person_lock 안에서 부른다."""
         if self._pose_detector is not None:
@@ -1888,6 +2147,7 @@ class WatchOutCarNode(Node):
             self._fall_wrist = True
         self._camera.set_checking(True)
         self._arm_camera(True)  # 자동 밝기 (빛 찾기의 어두운 노출을 물려받지 않게)
+        self._start_fall_view("check")
 
     def _end_fall_eyes(self) -> None:
         """손목 사진 모으기·자세 모델을 놓는다. 녹화·보호자 실시간이 쓰면 카메라는 켜 둔다."""
@@ -1913,6 +2173,7 @@ class WatchOutCarNode(Node):
         threading.Thread(target=self._track_loop, daemon=True).start()
 
     def _track_loop(self) -> None:
+        self._set_fall_view_status("track")
         try:
             run_fall_track(self._fall_ports(), self._track_end.is_set)
         except Exception as err:  # 따라 보기가 죽어도 차는 서 있다 (바퀴를 쓰지 않음)
@@ -2128,6 +2389,14 @@ def _raise_interrupt(_signum: int, _frame: object) -> None:
     raise KeyboardInterrupt
 
 
+def fetch_script(args: argparse.Namespace) -> Path | None:
+    """가져오기 도구 경로. --no-fetch이거나 파일이 없으면 None (grab은 예전처럼 "못 함")."""
+    if not args.fetch:
+        return None
+    script = Path(args.fetch_script) if args.fetch_script else FETCH_SCRIPT
+    return script if script.is_file() else None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="WatchOut 실제 로봇카 노드 (#82)")
     p.add_argument("--id", default="wo-pi", help="MQTT 토픽에 쓰는 차 id")
@@ -2162,6 +2431,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_false",
         help="이리 와 빛 찾기 화면(사람 네모·빛 원, 상황판으로 보기)을 보내지 않기",
     )
+    p.add_argument(
+        "--no-fall-view",
+        dest="fall_view",
+        action="store_false",
+        help="낙상 확인 화면(관절 점·뼈대·자세, 상황판으로 보기)을 보내지 않기",
+    )
+    p.add_argument(
+        "--no-fetch",
+        dest="fetch",
+        action="store_false",
+        help="가져와(grab) 명령으로 차의 가져오기 도구(fetch_run.py)를 켜지 않기",
+    )
+    p.add_argument("--fetch-script", help="가져오기 도구 경로 (기본: 리포 옆 fetch_run.py)")
     p.add_argument(
         "--no-owner-call",
         dest="owner_call",
