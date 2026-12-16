@@ -13,7 +13,7 @@
   max_jump_px 안인 가장 가까운 사람 (fall_flow.pick_person과 같은 방식). 다른 사람이 화면에
   들어와도 그쪽으로 가지 않는다.
 - 천천히(0.15m/s) 간다. 팔이 35cm를 넘는 자세라 낙상 흐름과 이리 와에서만 허락된 움직임이다.
-  주인 상자 가운데가 10°보다 틀어지면 제자리에서 돌고, 3° 안이면 곧장 간다.
+  주인 상자 가운데가 25°보다 틀어지면 제자리에서 돌고, 그 안은 가면서 맞추고, 3° 안이면 곧장 간다.
 - 도착: 차 깊이 카메라로 잰 앞 거리가 arrive_distance_m 안이고, 주인 상자가 화면 높이의
   close_box_ratio 이상(가까이 있음)이고, 앞을 막은 것이 사람으로 보일 때(앞을 막은 것의 꼭대기가
   min_person_top_m 이상, 최근 0.5초 최고값)만 arrived. 2026-12-10 실물: 다른 물건 바로 뒤에
@@ -68,13 +68,16 @@ MAX_DRIVE_MPS = 0.20
 DEFAULT_MAX_DISTANCE_M = 4.0  # 한 공간(약 4m × 4m) 안
 DEFAULT_MAX_ANGULAR_RADPS = 0.3
 DEFAULT_TURN_GAIN = 1.0
-DEFAULT_TURN_IN_PLACE_DEG = 10.0
+# 이보다 틀어져야 서서 돈다. 그 안은 가면서 방향을 맞춘다. 10°는 주인이 조금만 움직여도 서고
+# 돌고 다시 출발해 멈췄다 갔다 했다 (2026-12-16 사용자 결정, 사람 다가가기 #84는 20°)
+DEFAULT_TURN_IN_PLACE_DEG = 25.0
 DEFAULT_ALIGNED_DEG = 3.0
 DEFAULT_SIGHTING_MAX_AGE_S = 0.5
 DEFAULT_LOST_TIMEOUT_S = 1.5
 # 주인을 이만큼 짧게 놓친 것은 서지 않고 마지막으로 본 쪽으로 곧장 간다. 2026-12-11 실물: 손목
-# 사진 두 장 중 한 장꼴로 사람을 놓쳐, 그때마다 서고 가기를 되풀이해 팔이 휘청거렸다
-DEFAULT_MISS_GRACE_S = 0.5
+# 사진 두 장 중 한 장꼴로 사람을 놓쳐, 그때마다 서고 가기를 되풀이해 팔이 휘청거렸다.
+# 2026-12-16 가까이서 더 오래 놓쳐 서기에 0.5초 → 1초 (사용자 결정, lost_timeout_s보다 짧아야 함)
+DEFAULT_MISS_GRACE_S = 1.0
 # 앞으로 가는 속도를 1초에 이만큼씩만 올린다 (0 → 0.15m/s 약 0.5초). 멈출 때는 바로 0
 DEFAULT_ACCEL_MPS2 = 0.3
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
