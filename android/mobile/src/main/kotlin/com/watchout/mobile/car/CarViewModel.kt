@@ -87,6 +87,15 @@ interface CarSession {
 
     /** 🔁 다시 하기 (#269): 로봇카가 멈춘 일을 처음부터 다시. 로봇카로 보냈으면 true */
     fun sendRetry(): Boolean = false
+
+    /** 🛑 강제 정지 뒤 아직 안 풀렸다고 보나 (#301, [CarHub.estopped]) */
+    val estopped: StateFlow<Boolean> get() = MutableStateFlow(false)
+
+    /**
+     * 🔓 강제 정지 풀기 (#301). 차는 사람이 새로 시킨 명령을 받으면 잠금을 푸니, 움직이지 않는 조이스틱 한 번
+     * (`drive` 0·0·0, `source:"button"`)을 보낸다. 차가 `resume`을 알게 되면(#299) 그것으로 바꾼다. 보냈으면 true
+     */
+    fun releaseEstop(): Boolean = false
 }
 
 /** [CarConnectionService]를 켜고 끄고, 상태는 [CarHub]에서 본다 */
@@ -128,6 +137,16 @@ class ServiceCarSession(context: Context) : CarSession {
     }
 
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
+
+    override val estopped: StateFlow<Boolean> = CarHub.estopped
+
+    override fun releaseEstop(): Boolean {
+        val result = CarConnectionService.forwardCommand(
+            CarProtocol.drive(0.0, 0.0, 0.0, CarButtons.SOURCE, System.currentTimeMillis()),
+        )
+        CarHub.log("📱 🔓 강제 정지 풀기" + result.note)
+        return result == ForwardResult.SENT
+    }
 
     override fun sendRetry(): Boolean {
         val result = CarConnectionService.forwardCommand(
@@ -199,6 +218,8 @@ data class CarUiState(
     val speakerVolume: Int = CarProtocol.SPEAKER_VOLUME_DEFAULT,
     /** 로봇카가 하던 일을 멈춘 까닭 + 🔁 다시 하기 카드 (#269). 없으면 null */
     val stopNotice: StopNotice? = null,
+    /** 🛑 강제 정지 뒤 아직 안 풀렸다고 보나 (#301): 빨간 띠와 [🔓 풀기] */
+    val estopped: Boolean = false,
 ) {
     /** 로봇카 비밀번호 팝업을 띄울까 (#189) */
     val showLogin: Boolean get() = link.loginPrompt != null && link.car != null && !loginDismissed
@@ -254,6 +275,7 @@ class CarViewModel(
             }
         }.launchIn(viewModelScope)
         session.events.onEach { e -> _state.update { it.copy(events = e) } }.launchIn(viewModelScope)
+        session.estopped.onEach { e -> _state.update { it.copy(estopped = e) } }.launchIn(viewModelScope)
         session.carStatus.onEach { s ->
             if (drive.onCarState(s.state, driving)) refreshDrive()
             val before = _state.value.stopNotice
@@ -360,9 +382,21 @@ class CarViewModel(
     fun emergencyStop() {
         if (drive.unlock != DriveUnlock.LOCKED) endDriving()
         val sent = session.emergencyStop()
-        val message = if (sent) "🛑 강제 정지했어요 · 다시 움직이려면 버튼으로 시켜 주세요" else ESTOP_FAILED
+        val message = if (sent) "🛑 강제 정지했어요 · 풀려면 [🔓 풀기]를 누르거나 버튼으로 새로 시켜 주세요" else ESTOP_FAILED
         // 사람이 멈췄으니 다시 하기 카드는 닫는다 (#269, 못 보냈어도: 멈추려는 사람에게 다시 하기를 내밀지 않음)
         tell(message, closeStopNotice = true)
+    }
+
+    /**
+     * 🔓 강제 정지 풀기 (#301). 강제 정지 뒤 차는 사람이 새로 시킬 때까지 보호자 조종·팔 이동 부탁·자동 집 복귀를 받지 않는다.
+     * 다른 명령을 보내도 풀리지만, 움직이지 않고 풀기만 하는 버튼이다. 풀리면 [CarHub.estopped]가 false가 돼 띠가 사라진다.
+     */
+    fun releaseEstop() {
+        if (!_state.value.canCommand) {
+            tell(NOT_CONNECTED)
+            return
+        }
+        tell(if (session.releaseEstop()) "🔓 강제 정지를 풀었어요" else SEND_FAILED)
     }
 
     /** 🔊/🔇 로봇카 소리 안내 켜기·끄기 */

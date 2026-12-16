@@ -134,6 +134,7 @@ package "com.watchout.mobile (폰)" {
         + gestureExport: MutableStateFlow<String?>
         + log(message: String): Unit
         + driving: Boolean
+        + estopped: MutableStateFlow<Boolean>
         + quietWhileDriving(state: String?): Boolean
         + logCarStatus(message: String, state: String?): Boolean
         + resetCarStatus(): Unit
@@ -452,7 +453,19 @@ package "com.watchout.mobile (폰)" {
         + setDriveMode(on: Boolean, line: String?): Unit
         + carStatus: Flow<CarStatus>
         + sendRetry(): Boolean
+        + emergencyStop(): Boolean
+        + estopped: StateFlow<Boolean>
+        + releaseEstop(): Boolean
     }
+    class EstopLatch <<object>> {
+        + releasedBy(commandJson: String): Boolean
+    }
+    note bottom of EstopLatch
+    #301: 강제 정지 뒤 사람이 새로 시킨 명령(멈춤 아님, 출처가 팔·보호자 아님)을
+    보내면 CarHub.estopped = false (차 노드 _estopped와 같은 규칙).
+    🔓 풀기 = drive 0·0·0 (source button). 차가 resume을 알면 바꿈 (#299)
+    end note
+    CarConnectionService --> EstopLatch
     class ServiceCarSession
     interface CarFinder {
         + scan(): List<CarInfo>
@@ -467,6 +480,8 @@ package "com.watchout.mobile (폰)" {
         + callCar(): Unit
         + stopCar(): Unit
         + press(button: CarButton): Unit
+        + emergencyStop(): Unit
+        + releaseEstop(): Unit
         + savedLoginUser(): String
         + submitLogin(user: String, password: String): Boolean
         + dismissLogin(): Unit

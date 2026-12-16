@@ -450,7 +450,14 @@ class CarConnectionService : Service(), CarLink.Listener {
             val service = instance ?: return false
             val c = service.car ?: return false
             if (CarHub.link.value.state != LinkState.CONNECTED) return false
-            return service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
+            val sent = service.link?.sendFast(CarProtocol.cmdTopic(c.id), json) ?: false
+            if (sent) releasesEstop(json) // 조이스틱도 사람이 새로 시킨 것: 차가 강제 정지를 푼다 (#301)
+            return sent
+        }
+
+        /** 사람이 새로 시킨 명령을 보냈으면 강제 정지가 풀렸다고 본다 (#301, [EstopLatch]) */
+        private fun releasesEstop(json: String) {
+            if (CarHub.estopped.value && EstopLatch.releasedBy(json)) CarHub.estopped.value = false
         }
 
         /**
@@ -479,7 +486,10 @@ class CarConnectionService : Service(), CarLink.Listener {
             val c = service.car ?: return false
             val sent = service.link?.send(CarProtocol.cmdTopic(c.id), json) ?: false
             service.link?.send(CarProtocol.armCmdTopic(c.id), CarProtocol.ARM_STOP)
-            if (sent) service.busyGate.onSent(json) // 물어와 중이었으면 끝난 것으로 (#300)
+            if (sent) {
+                service.busyGate.onSent(json) // 물어와 중이었으면 끝난 것으로 (#300)
+                CarHub.estopped.value = true // 🛑 강제 정지 중 띠 (#301)
+            }
             return sent
         }
 
@@ -499,7 +509,10 @@ class CarConnectionService : Service(), CarLink.Listener {
                 null -> Unit
             }
             val sent = service.send(CarProtocol::cmdTopic, json)
-            if (sent) service.busyGate.onSent(json)
+            if (sent) {
+                service.busyGate.onSent(json)
+                releasesEstop(json)
+            }
             // 사람이 다른 일을 시켰으면 "확인 끝나면 집으로"를 잊는다 (#275)
             if (sent && runCatching { Json.parseFlat(json)["cmd"] }.getOrNull() != GO_HOME_CMD) service.container.goHomeAfterCheck.cancel()
             return if (sent) ForwardResult.SENT else ForwardResult.NOT_CONNECTED

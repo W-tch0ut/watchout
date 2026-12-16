@@ -40,6 +40,7 @@ private class FakeSession : CarSession {
     var emergencyStops = 0
     override fun emergencyStop(): Boolean {
         emergencyStops++
+        if (sendOk) estopped.value = true
         return sendOk
     }
 
@@ -99,6 +100,15 @@ private class FakeSession : CarSession {
     var retries = 0
     override fun sendRetry(): Boolean {
         retries++
+        return sendOk
+    }
+
+    /** 🛑 강제 정지 중 (#301): 실제는 CarHub.estopped. 가짜는 강제 정지로 켜고 풀기로 끈다 */
+    override val estopped = MutableStateFlow(false)
+    var releases = 0
+    override fun releaseEstop(): Boolean {
+        releases++
+        if (sendOk) estopped.value = false
         return sendOk
     }
 }
@@ -653,5 +663,32 @@ class CarViewModelTest {
         assertFalse(notice.retryable)
         session.carStatus.tryEmit(CarStatus("checking", "카메라로 확인 중"))
         assertEquals(notice, vm.state.value.stopNotice) // 확인 안내가 더 와도 그대로
+    }
+
+    // ── 🛑 강제 정지 띠와 풀기 (#301) ──
+
+    @Test
+    fun `강제 정지하면 띠가 뜨고 풀기를 누르면 사라진다`() {
+        connect()
+        vm.emergencyStop()
+        assertTrue(vm.state.value.estopped)
+
+        vm.releaseEstop()
+
+        assertEquals(1, session.releases)
+        assertFalse(vm.state.value.estopped)
+        assertEquals("🔓 강제 정지를 풀었어요", vm.state.value.commandMessage)
+    }
+
+    @Test
+    fun `연결이 안 돼 있으면 풀기를 보내지 않는다`() {
+        session.estopped.value = true
+        session.link.value = CarLinkState(LinkState.ERROR, car, "끊김")
+
+        vm.releaseEstop()
+
+        assertEquals(0, session.releases)
+        assertTrue(vm.state.value.estopped)
+        assertEquals(CarViewModel.NOT_CONNECTED, vm.state.value.commandMessage)
     }
 }

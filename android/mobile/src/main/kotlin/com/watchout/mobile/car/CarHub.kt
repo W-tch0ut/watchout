@@ -100,6 +100,13 @@ object CarHub {
     var driving: Boolean = false
 
     /**
+     * 🛑 강제 정지 뒤 아직 안 풀렸다고 보나 (#301). 강제 정지를 보내면 true, 폰을 거쳐 사람이 새 명령(멈춤이 아닌 것,
+     * 출처가 팔·보호자가 아닌 것)을 보내면 false. 차 노드도 같은 규칙으로 잠금을 푼다(`_estopped`).
+     * 차가 아직 강제 정지 상태를 알려 주지 않아(#299) 폰이 보낸 것으로 어림한다.
+     */
+    val estopped = MutableStateFlow(false)
+
+    /**
      * 조종 중 기록에서 뺄 로봇카 상태 (#281): 움직이는 중(`moving`)과 멈춤 답(`idle`).
      * 장애물로 막힘(`stopped`), 낙상 확인(`checking`) 같은 나머지는 조종 중에도 남긴다.
      */
