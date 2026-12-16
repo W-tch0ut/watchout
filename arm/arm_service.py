@@ -27,6 +27,13 @@ ArmActions(scripts/30_arm_service.py가 성완님 ArmSkills로 만든 것)에 �
                                      켜기가 빛 찾기의 어두운 노출을 되돌리지 않게. 끄면 자동으로 되돌린다
   {"cmd":"grab","target":"cup","x_cm":30,"y_cm":-2}   (물건 위치: 차 중심 기준 앞·왼쪽)
                                      → 잡는 동안 working(2초마다), done picked / failed
+                                     failed 에 손목 카메라로 잰 값이 있으면 "angle"(도, 차 위에서 내려다봐
+                                     반시계 +)·"offset_cm":[앞+, 왼+](가르친 집는 자리 기준)도 넣는다.
+                                     못 잰 값은 키를 뺀다 (#305)
+  {"cmd":"measure","target":"remote"}  재기만 (집지 않음) → done measured (angle·offset_cm)
+                                     / failed (reason not_seen · sag · not_ready · not_reached).
+                                     잰 뒤 팔은 재는 자세 2cm 위에 들어 두고 도착을 확인한 뒤 done.
+                                     다음 measure 는 접었다 펴지 않고 바로 잰다 (#305)
   {"cmd":"release"}                  뻗고 4초 뒤 놓기 (#304)  → done released / holding
   {"cmd":"place","where":"back"}     든 물건을 바닥에 내려놓고 접기 → done placed / failed(reason)
   {"cmd":"place","where":"side","dir":"left"}   (낙상 신호 때 차가 보냄, 아래 PLACE_*)
@@ -101,6 +108,8 @@ DEFAULT_TIME_LIMITS_S = {
     "twist": 20.0,
     "dance": 90.0,  # 가장 긴 춤 64박을 가장 느린 60BPM으로 해도 64초 (차가 보내는 것은 약 10초)
     "grab": 90.0,  # 손목 카메라로 맞추며 잡기 + carry 자세
+    # 접힘 → 재는 자세 → 재기 → 들어 두기. 2026-12-16 차 실물: 접힌 데서 약 20초, 들어 둔 데서 9~15초
+    "measure": 60.0,
     # 놓을 자리 위 → 천천히 내리기 → 놓기 → 손 빼기 → 접기. 2026-12-10~11 실물 12번
     # (side 7번 14.4~16.0초, back 5자리 16.0~16.2초) 가장 느린 것 16.2초 → 여유 약 4초 두고 20초
     "place": 20.0,
@@ -121,6 +130,31 @@ class GrabResult:
     """실패 이유 (no_position, out_of_reach, not_found, empty, stopped …)."""
     retry: bool = False
     """다시 다가가서 요청하면 될 수도 있는 실패인가."""
+    angle: float | None = None
+    """손목 카메라로 잰 물건 돌아감 (도, 차 위에서 내려다봐 반시계 +). 못 쟀으면 None (답에서 키를 뺀다)."""
+    offset_cm: tuple[float, float] | None = None
+    """가르친 집는 자리보다 물건이 (앞 +, 왼 +) 몇 cm. 못 쟀으면 None (#305)."""
+
+
+@dataclass(frozen=True)
+class MeasureResult:
+    """measure 명령의 결과 (재기만, 집지 않음). 차가 돌기·옆걸음으로 맞춰 서려고 쓴다 (#305)."""
+
+    measured: bool
+    reason: str = ""
+    """못 잰 이유 (not_seen, sag: 재는 자리에 정확히 못 감, not_ready: 재는 방법이 없음)."""
+    angle: float | None = None
+    offset_cm: tuple[float, float] | None = None
+
+
+def _reading(angle: float | None, offset_cm: tuple[float, float] | None) -> dict:
+    """잰 값 → 답에 넣을 키 (잰 것만. 0° 는 잰 값이라 넣는다)."""
+    out: dict = {}
+    if angle is not None:
+        out["angle"] = float(angle)
+    if offset_cm is not None:
+        out["offset_cm"] = [float(offset_cm[0]), float(offset_cm[1])]
+    return out
 
 
 @dataclass(frozen=True)
@@ -156,6 +190,9 @@ class ArmActions(Protocol):
     def release(self, wait_s: float) -> bool: ...
 
     def place(self, where: str, side: str | None) -> PlaceResult: ...
+
+    # 재기만 (집지 않음). 잰 뒤 팔은 접지 않고 재는 자세 2cm 위에 들어 둔다 (차가 돌아도 안 닿게, #305)
+    def measure(self, target: str) -> MeasureResult: ...
 
     # 팔을 바로 멈춘다. False = 동작 쪽이 정해진 시간 안에 그만두지 않아 멈췄는지 확인 못 함
     def stop(self) -> bool | None: ...
@@ -364,6 +401,11 @@ class ArmService:
                 raise BadCommand("grab에는 target이 있어야 해요")
             xy = _car_xy(data)
             return lambda: self._do_grab(target, xy)
+        if cmd == "measure":
+            target = data.get("target")
+            if not isinstance(target, str) or not target:
+                raise BadCommand("measure에는 target이 있어야 해요")
+            return lambda: self._do_measure(target)
         if cmd == "release":
             return self._do_release
         if cmd == "place":
@@ -403,7 +445,19 @@ class ArmService:
         if result.picked:
             return "picked", f"{target} 집었어요", {}
         extra = {"reason": result.reason, "retry": result.retry}
+        extra.update(_reading(result.angle, result.offset_cm))  # 잰 값 (차가 맞춰 서려고, #305)
         return "failed", f"{target} 못 집었어요 ({result.reason})", extra
+
+    def _do_measure(self, target: str) -> tuple[str, str, dict]:
+        result = self._actions.measure(target)
+        extra = _reading(result.angle, result.offset_cm)
+        if result.measured:
+            return "measured", f"{target} 재었어요", extra
+        return (
+            "failed",
+            f"{target} 못 재었어요 ({result.reason})",
+            {"reason": result.reason, **extra},
+        )
 
     def _do_release(self) -> tuple[str, str, dict]:
         if self._actions.release(self._release_wait_s):

@@ -8,6 +8,15 @@ class GrabResult <<data>> {
     + picked: bool
     + reason: str
     + retry: bool
+    + angle: float | None
+    + offset_cm: tuple[float, float] | None
+}
+
+class MeasureResult <<data>> {
+    + measured: bool
+    + reason: str
+    + angle: float | None
+    + offset_cm: tuple[float, float] | None
 }
 
 class PlaceResult <<data>> {
@@ -27,6 +36,7 @@ interface ArmActions {
     + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
     + release(wait_s: float): bool
     + place(where: str, side: str | None): PlaceResult
+    + measure(target: str): MeasureResult
     + stop(): bool | None
     + camera(on: bool, exposure: int | str | None): None
 }
@@ -106,6 +116,7 @@ package "scripts/30_arm_service.py (차에서만)" {
         + grab(target: str, car_xy_m: tuple[float, float] | None): GrabResult
         + release(wait_s: float): bool
         + place(where: str, side: str | None): PlaceResult
+        + measure(target: str): MeasureResult
         + stop(): bool
         + camera(on: bool, exposure: int | str | None): None
         - _pick_xyz: tuple | None
@@ -139,6 +150,7 @@ package "성완님 코드 (고치지 않음)" {
 ArmActions <|.. RealActions
 ArmService o-- ArmActions
 ArmService --> GrabResult
+ArmService --> MeasureResult
 ArmService --> PlaceResult
 ArmService --> Stopped
 ArmService --> BadCommand
