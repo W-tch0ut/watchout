@@ -1,0 +1,53 @@
+@startuml
+' 폰·워치 가져와(grab) → 차의 가져오기 도구 켜고 끄기 (2026-12-15, car/fetch_runner.py, car/watchout_car_node.py)
+class FetchRunner {
+    - _script: Path | None
+    - _on_finish: Callable[[str, int, bool], None]
+    - _popen: Callable
+    - _proc: Popen | None
+    - _cancelled: bool
+    + available: bool
+    + running: bool
+    + start(target: str): bool
+    + cancel(): bool
+    - _watch(proc: Popen, target: str): None
+}
+class WatchOutCarNode {
+    - _fetch: FetchRunner
+    - _fetch_cmd_id: str | None
+    - _handle_command(cmd: Command): None
+    - _start_fetch(cmd: Command): None
+    - _on_fetch_finished(target: str, code: int, cancelled: bool): None
+    - _check_link(): None
+}
+class "fetch_run.py (차 전용, 리포 밖)" as FetchTool {
+    + main(): bool
+    + watch_fall(link): None
+}
+note right of FetchRunner
+  start: python3 fetch_run.py <target>
+  --call-node --return-to-spot --all-around --grab arm --release arm
+  (도구 폴더에서, 기록은 /tmp/fetch_run.log)
+  cancel: SIGINT (윈도우 시험은 terminate),
+  5초 안에 안 끝나면 kill.
+  끝나면 on_finish(target, 끝 번호, 우리가 껐나)
+end note
+note bottom of WatchOutCarNode
+  grab remote·phone·cup·glasses → _start_fetch → moving "가져오러 가요".
+  medicine → "아직 못 찾는 물건이에요" (성완님 모델에 없음).
+  🐶 물어와(grab + game:"fetch", #286) → teddy, 연습한 인형 물어와
+  (등지고 180° · 던질 시간 · 앞쪽만 찾기 · 잡기 · 건네기).
+  source가 arm·guardian·fetch가 아닌 명령(멈춤 포함, grab 빼고)
+  또는 연결 끊김 → _fetch.cancel().
+  도구가 끝 번호 0 → idle "가져왔어요", 2 → "끝내지 못했어요",
+  4(낙상) → 말 없음 (낙상 확인이 물건을 내려놓고 알림)
+end note
+note right of FetchTool
+  차 노드에 source "fetch"로 명령.
+  Ctrl+C → 차·팔에 stop 보내고 끝.
+  낙상 신호 → os._exit(4)
+end note
+WatchOutCarNode *-- FetchRunner
+FetchRunner ..> FetchTool : 자식 프로그램으로 켬
+FetchTool ..> WatchOutCarNode : MQTT cmd (source fetch)
+@enduml

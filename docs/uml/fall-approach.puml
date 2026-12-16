@@ -27,6 +27,8 @@ class FallApproachConfig <<data>> {
     + aligned_deg: float
     + sighting_max_age_s: float
     + lost_timeout_s: float
+    + miss_grace_s: float
+    + accel_mps2: float
     + obstacle_max_age_s: float
     + obstacle_stop_m: float
     + max_run_s: float
@@ -43,6 +45,8 @@ class FallApproach {
     - _cfg: FallApproachConfig
     - _state: FallApproachState
     - _driven_m: float
+    - _last_linear: float
+    - _person: PoseObservation | None
     + state: FallApproachState
     + finished: bool
     + driven_m: float
@@ -72,8 +76,12 @@ if (사람이 0.5초 안에 보였나?) then (아니오)
     :LOST, 멈춤;
     stop
   endif
-  :서서 기다림;
-  stop
+  if (0.5초 안으로 놓침 + 전에 본 사람 있음?) then (예)
+    :마지막으로 본 사람으로 계속 (coast);
+  else
+    :서서 기다림;
+    stop
+  endif
 endif
 if (머리(코·눈·귀) 보임?) then (예)
   :겨냥 = 머리;
@@ -81,7 +89,11 @@ else
   :겨냥 = 몸 상자 가운데;
 endif
 if (겨냥한 곳이 화면 가운데에서 10°보다 틀어짐?) then (예)
-  :제자리에서 돌기;
+  if (coast 중?) then (예)
+    :서서 기다림 (못 보는 채로 돌지 않음);
+  else
+    :제자리에서 돌기;
+  endif
   stop
 endif
 if (깊이 카메라 앞 거리 1m 안?) then (예)
@@ -94,6 +106,7 @@ elseif (보낸 속도 × 시간 3m?) then (예)
   :DISTANCE_LIMIT, 멈춤;
   stop
 endif
-:0.15m/s로 앞으로 (3°보다 틀어졌으면 돌면서);
+:앞으로: 속도를 1초에 0.3m/s씩 올려 0.15m/s까지
+(3°보다 틀어졌으면 돌면서, coast 중엔 곧장);
 stop
 @enduml

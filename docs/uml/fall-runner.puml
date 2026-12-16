@@ -1,0 +1,186 @@
+' 낙상: 손목 카메라 자세 모델로 찾고 확인하기를 실제로 돌리기 (#46, 차 노드 --vision pose)
+' 코드: car/fall_runner.py, car/fall_recheck.py, car/fall_track.py, car/camera_switch.py
+@startuml
+title 낙상 확인 실행 (#46 --vision pose)
+
+class FallPorts <<data>> {
+    + arm: Callable[[dict, float], bool]
+    + turn: Callable[[float], bool]
+    + velocity: Callable[[float, float, float], bool]
+    + halt: Callable[[], None]
+    + reading: Callable[[], ObstacleReading | None]
+    + people: Callable[[], tuple | None]
+    + photo: Callable[[], bytes | None]
+    + held: Callable[[], bool]
+    + now: Callable[[], float]
+    + sleep: Callable[[float], None]
+    + log: Callable[[str], None]
+}
+note right of FallPorts : 차 노드가 채우는 기본 일\nheld = 멈춤을 받음 → 차는 더 안 움직이고 보기만
+
+class FallRunResult <<data>> {
+    + confirmed: bool
+    + checked: bool
+    + reason: str
+    + moving: bool | None
+    + photo_jpeg: bytes | None
+}
+
+class "fall_runner" as runner <<module>> {
+    + run_pose_fall(ports: FallPorts, config: FallFlowConfig, recheck: RecheckConfig): FallRunResult
+    + run_fall_track(ports: FallPorts, should_end: Callable, cfg: TrackConfig): None
+    + fall_message(result: FallRunResult): str
+    - _do(action: Action, ports: FallPorts, eyes: _Eyes, config: FallFlowConfig): bool
+    - _approach_watching(ports: FallPorts, eyes: _Eyes): bool
+    - _look(ports: FallPorts, config: FallFlowConfig, seconds: float, label: str): Look
+    - _drive_to(ports: FallPorts, arrive_m: float, max_m: float): float | None
+}
+
+class _Eyes {
+    - _box: tuple | None
+    + forget(): None
+    + next(): tuple[bool, PoseObservation | None]
+}
+
+enum Seen {
+    CONFIRMED
+    UPRIGHT
+    UNKNOWN
+    NONE
+}
+
+enum Outcome {
+    CONFIRMED
+    NOT_FALLEN
+    UNCHECKED
+    FALSE_ALARM
+}
+
+class Look <<data>> {
+    + seen: Seen
+    + moving: bool | None
+}
+
+class Room <<data>> {
+    + front_m: float | None
+    + left_m: float | None
+    + right_m: float | None
+    + unknown_ratio: float
+}
+
+class RecheckConfig <<data>> {
+    + arrive_m: float
+    + max_drive_m: float
+    + look_front_s: float
+    + look_side_s: float
+    + side_step_m: float
+    + side_min_clear_m: float
+    + max_unknown_ratio: float
+    + backoff_if_ahead_m: float
+    + backoff_m: float
+    + body_beyond_m: float
+    + min_turn_deg: float
+}
+
+class RecheckPorts <<data>> {
+    + turn: Callable[[float], bool]
+    + drive_to: Callable[[float, float], float | None]
+    + look: Callable[[float, str], Look]
+    + room: Callable[[], Room | None]
+    + back: Callable[[float], bool]
+    + strafe: Callable[[float], bool]
+    + cancelled: Callable[[], bool]
+    + log: Callable[[str], None]
+}
+
+class RecheckResult <<data>> {
+    + outcome: Outcome
+    + moving: bool | None
+    + detail: str
+}
+
+class "fall_recheck" as recheck <<module>> {
+    + run_fall_recheck(bearing_deg: float, ports: RecheckPorts, cfg: RecheckConfig): RecheckResult
+    + choose_side(room: Room, cfg: RecheckConfig): float | None
+    + side_clearance(distance: float | None, unknown_ratio: float, cfg: RecheckConfig): float
+    + turn_back_deg(sign: float, ahead_m: float | None, cfg: RecheckConfig): float
+}
+note right of recheck : 앞에서 보고, 모르면 비었다고 잰 쪽으로 옆걸음해 옆에서 본다\n못 잰 쪽은 비지 않은 것으로 봄. 가까이서 아무도 없으면 FALSE_ALARM
+
+class TrackConfig <<data>> {
+    + hfov_deg: float
+    + deadband_deg: float
+    + step_max_deg: float
+    + pan_limit_deg: float
+    + tilt_up_limit_deg: float
+    + tilt_down_limit_deg: float
+    + look_s: float
+    + settle_s: float
+    + min_frames: int
+}
+
+class TrackStep <<data>> {
+    + left_deg: float
+    + up_deg: float
+    + pan_deg: float | None
+    + tilt_delta_deg: float | None
+}
+
+class "fall_track" as track <<module>> {
+    + track_step(centers: list, image_size: tuple, pan_deg: float, tilt_offset_deg: float, cfg: TrackConfig): TrackStep | None
+    + off_center_deg(pixel: float, size: float, hfov_deg: float, width: float): float
+    + cap_arm_up_drive(args: dict): dict
+}
+note right of track : 확정 뒤 팔 든 채 받침·손목만 돌림 (차는 안 움직임)\n보호자 조종 → 따라 보기 끝, 팔 든 채 느리게 (2026-12-15 팀 합의)
+
+class "fall_putdown" as putdown <<module>> {
+    + PLACE_COMMAND: dict
+    + PLACE_TIMEOUT_S: float
+    + put_down(call: Callable, stop_arm: Callable, sleep: Callable, now: Callable, log: Callable): str | None
+}
+note right of putdown : 낙상 신호 때 팔을 멈추고 든 물건을 차 옆 바닥에 내려놓음\n(물어와 도중 낙상). 안 들었으면 팔이 바로 placed
+
+class "fall_view" as fallview <<module>> {
+    + SKELETON: tuple[tuple[int, int], ...]
+    + visible_joints(keypoints: ndarray | None, min_conf: float): list[tuple[int, int, int]]
+    + skeleton_segments(keypoints: ndarray | None, min_conf: float): list[tuple[Point, Point]]
+    + posture_label(reading: PostureReading): str
+    + draw_fall_view(bgr: ndarray, people: list[PoseObservation], status: str, config: FallJudgeConfig | None): ndarray
+    + encode_fall_view_jpeg(bgr: ndarray, quality: int): bytes
+}
+note right of fallview : 손목 사진에 사람 네모(자세 색)·관절 점·뼈대를 그림.\n차 노드가 낙상 확인·따라 보기 동안 새 손목 사진마다 그려\nJPEG으로 /watchout/fall_view/image/compressed에 보냄\n(보는 사람 있을 때만, 저장 안 함)
+
+class CameraSwitch {
+    - _recording: bool
+    - _watching: bool
+    - _checking: bool
+    + on: bool
+    + set_recording(wanted: bool): bool | None
+    + set_watching(wanted: bool): bool | None
+    + set_checking(wanted: bool): bool | None
+}
+
+runner --> FallPorts
+runner --> FallRunResult : 만듦
+runner *-- _Eyes
+runner --> FallFlow : 둘러보기·다가가기·확인
+runner --> FallApproach : 팔 든 채 다가가기
+runner --> FallJudge : 다시 보기 판단
+runner --> recheck : 확정 못 함 + 후보·not_seen
+runner --> track : 확정 뒤 따라 보기
+recheck --> RecheckPorts
+recheck --> RecheckConfig
+recheck --> RecheckResult : 만듦
+RecheckResult --> Outcome
+Look --> Seen
+RecheckPorts --> Look
+RecheckPorts --> Room
+track --> TrackConfig
+track --> TrackStep : 만듦
+
+class FallFlow
+class FallApproach
+class FallJudge
+putdown ..> runner : 내려놓은 뒤 run_pose_fall
+fallview --> FallJudge : read_posture로 네모 색
+@enduml

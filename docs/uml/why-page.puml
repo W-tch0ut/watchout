@@ -1,0 +1,41 @@
+@startuml why-page
+title 왜 안 됐나 페이지 (car/why_page.py, 포트 8082)
+
+class Step <<data>> {
+    + name: str
+    + ok: bool
+    + seconds: int
+    + why: str
+}
+
+class FetchRun <<data>> {
+    + steps: list[Step]
+    + finished: bool
+    + total_s: int | None
+    + result_msg: str
+    + result_reason: str
+    + why: str
+    + ok: bool
+}
+
+class Event <<data>> {
+    + ts: float
+    + text: str
+    + bad: bool
+}
+
+class why_page <<module>> {
+    + split_runs(lines: Iterable[str]): list[list[str]]
+    + parse_run(lines: Sequence[str]): FetchRun
+    + car_events(lines: Iterable[str]): list[Event]
+    + phone_linked(events: Sequence[Event]): bool | None
+    + render(run: FetchRun | None, run_end: float | None, events: Sequence[Event], running: dict, now: float): str
+    + build_page(now: float | None): str
+    + main(): None
+}
+
+FetchRun *-- Step
+why_page --> FetchRun : 가져오기 기록 /tmp/fetch_run.log
+why_page --> Event : 차 노드 기록 /tmp/car_node.log
+note bottom of why_page : 기록 글자만 읽는다. 사진·영상·비밀번호 없음, 차·팔에 명령 안 보냄
+@enduml

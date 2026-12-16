@@ -11,6 +11,10 @@
 1. 어깨·엉덩이가 보이면 몸 기울기(어깨 가운데 → 엉덩이 가운데 선이 세로에서 몇 도)로 본다.
    60° 이상 누움, 30° 이하 서 있음/앉음, 그 사이는 모름.
 2. 안 보이면 사람 상자 모양으로 본다. 가로/세로 2.0 이상 누움, 0.8 이하 서 있음, 그 사이는 모름.
+   화면 위·아래 끝에 걸린 얇은 상자(보이는 높이 80px 미만)는 몸 일부라 모양을 믿지 않고
+   모름으로 본다
+   (image_height_px를 줄 때만. 2026-12-15 손목 카메라: 빈 곳 화면 맨 위 높이 44px 조각을 7초 동안
+   사람으로 봄. 상자 모양만으로는 누움 4.0).
 
 2026-12-02 손목 카메라 실물 시험(소파, high_wide): 앉으면 점수 0.93, 기울기 0~26°, 상자 1.1~1.3.
 하늘 보고 누우면 점수 0.36~0.64(0.5 아래가 많음), 상자 3.6~7.2, 잡히면 기울기 65~83°.
@@ -58,6 +62,9 @@ DEFAULT_GAP_S = 1.0
 # "서 있음"이 이만큼 이어져야 누움을 처음부터 다시 센다.
 DEFAULT_UPRIGHT_HOLD_S = 1.0
 DEFAULT_MOVE_WINDOW_S = 2.0
+# 화면 끝에 닿았다고 보는 거리(px)와, 끝에 닿은 상자의 모양을 믿는 최소 높이(px).
+DEFAULT_EDGE_PX = 4.0
+DEFAULT_EDGE_MIN_HEIGHT_PX = 80.0
 DEFAULT_MOVE_RATIO = 0.15
 
 
@@ -106,6 +113,10 @@ class FallJudgeConfig:
     upright_hold_s: float = DEFAULT_UPRIGHT_HOLD_S
     move_window_s: float = DEFAULT_MOVE_WINDOW_S
     move_ratio: float = DEFAULT_MOVE_RATIO
+    image_height_px: float | None = None
+    """사진 높이. 주면 화면 위·아래 끝에 걸린 얇은 상자를 상자 모양으로 판단하지 않는다."""
+    edge_px: float = DEFAULT_EDGE_PX
+    edge_min_height_px: float = DEFAULT_EDGE_MIN_HEIGHT_PX
 
     def __post_init__(self) -> None:
         if not 0 <= self.upright_tilt_deg < self.lying_tilt_deg <= 90:
@@ -123,13 +134,17 @@ class FallJudgeConfig:
         )
         if any(v <= 0 for v in positives) or self.move_ratio <= 0:
             raise ValueError("lengths, times and ratios must be positive")
+        if self.image_height_px is not None and self.image_height_px <= 0:
+            raise ValueError("image_height_px must be positive")
+        if self.edge_px < 0 or self.edge_min_height_px < 0:
+            raise ValueError("edge sizes must not be negative")
 
 
 @dataclass(frozen=True)
 class PostureReading:
     posture: Posture
     method: str
-    """tilt(몸 기울기) · box(상자 모양) · none"""
+    """tilt(몸 기울기) · box(상자 모양) · edge(화면 끝 조각이라 모양을 안 믿음) · none"""
     value: float | None
     """기울기(도) 또는 가로/세로."""
 
@@ -156,6 +171,15 @@ def torso_tilt_deg(keypoints: np.ndarray, min_keypoint: float, min_torso_px: flo
     return math.degrees(math.atan2(dx, dy))
 
 
+def clipped_sliver(obs: PoseObservation, config: FallJudgeConfig) -> bool:
+    """화면 위·아래 끝에 걸린 얇은 상자인가 (사진 높이를 모르면 False)."""
+    if config.image_height_px is None:
+        return False
+    x0, y0, x1, y1 = obs.box
+    touches = y0 <= config.edge_px or y1 >= config.image_height_px - config.edge_px
+    return touches and obs.height < config.edge_min_height_px
+
+
 def read_posture(obs: PoseObservation, config: FallJudgeConfig) -> PostureReading:
     """사진 한 장에서 누웠나. 몸 기울기를 먼저 보고, 못 재면 상자 모양으로 본다."""
     if obs.keypoints is not None:
@@ -170,6 +194,8 @@ def read_posture(obs: PoseObservation, config: FallJudgeConfig) -> PostureReadin
         return PostureReading(Posture.UNKNOWN, "none", None)
     aspect = obs.width / obs.height
     if aspect >= config.lying_aspect:
+        if clipped_sliver(obs, config):
+            return PostureReading(Posture.UNKNOWN, "edge", aspect)
         return PostureReading(Posture.LYING, "box", aspect)
     if aspect <= config.upright_aspect:
         return PostureReading(Posture.UPRIGHT, "box", aspect)
