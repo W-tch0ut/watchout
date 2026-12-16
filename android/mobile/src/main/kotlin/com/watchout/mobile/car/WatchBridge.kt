@@ -7,6 +7,10 @@ import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.watchout.gesture.WatchLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -15,6 +19,15 @@ import kotlinx.coroutines.tasks.await
  * - [putData]: 마지막 값을 남겨 두는 데이터 (워치가 꺼져 있어도 다음에 켜면 받는다)
  */
 object WatchBridge {
+    // 기다리지 않고 보낼 때 (리스너 서비스처럼 코루틴이 없는 곳)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** [send]를 기다리지 않고 보낸다 */
+    fun sendAsync(context: Context, path: String, text: String) {
+        val app = context.applicationContext
+        scope.launch { send(app, path, text) }
+    }
+
     /** 연결된 워치 모두에 메시지. 받은 워치가 하나라도 있으면 true */
     suspend fun send(context: Context, path: String, text: String): Boolean = runCatching {
         val nodes = Wearable.getNodeClient(context).connectedNodes.await()

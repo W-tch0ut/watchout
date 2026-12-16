@@ -125,7 +125,10 @@ object ChatHub {
     /** 폰 채팅(워치에서 한 말 포함)이 알아들은 명령을 로봇카로. 워치 빛 신호도 함께 맞춘다 (#125) */
     private fun sendToCar(context: Context, cmd: RobotCommand): Boolean {
         val json = CarProtocol.withSource(cmd.toJson(), CarProtocol.SOURCE_CHAT, System.currentTimeMillis())
-        return PhoneCarCommands.send(context, json) == ForwardResult.SENT
+        val result = PhoneCarCommands.send(context, json)
+        // 못 보냈으면 까닭을 남긴다 (#300: 막혔는데 "연결 안 됨"으로만 보였다)
+        if (result != ForwardResult.SENT) CarHub.log("💬 채팅 명령${result.note}")
+        return result == ForwardResult.SENT
     }
 
     /** 최근 대화를 워치에 보낸다. 워치가 꺼져 있어도 다음에 켜면 마지막 대화를 받는다 */

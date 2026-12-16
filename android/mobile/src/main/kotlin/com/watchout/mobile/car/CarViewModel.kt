@@ -101,16 +101,17 @@ class ServiceCarSession(context: Context) : CarSession {
     override fun disconnect() = CarConnectionService.disconnect(app)
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
-        val sent = PhoneCarCommands.send(app, json) == ForwardResult.SENT
-        CarHub.log("📱 ${cmd.label}" + if (sent) "" else " (로봇카 연결 안 됨)")
-        return sent
+        val result = PhoneCarCommands.send(app, json)
+        CarHub.log("📱 ${cmd.label}" + result.note) // 막힌 까닭도 그대로 (#300)
+        return result == ForwardResult.SENT
     }
 
     override fun sendFetchGame(): Boolean {
         val json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis())
-        val sent = PhoneCarCommands.sendWithBeacon(app, json) == ForwardResult.SENT
-        CarHub.log("📱 ${CarButtons.FETCH_GAME.title} (빛으로 주인 찾고 인형 가져오기)" + if (sent) "" else " (로봇카 연결 안 됨)")
-        return sent
+        val result = PhoneCarCommands.sendWithBeacon(app, json)
+        val what = if (result == ForwardResult.SENT) " (빛으로 주인 찾고 인형 가져오기)" else result.note
+        CarHub.log("📱 ${CarButtons.FETCH_GAME.title}$what")
+        return result == ForwardResult.SENT
     }
 
     override fun sendDrive(speed: DriveSpeed): Boolean = CarConnectionService.forwardDrive(
@@ -129,11 +130,11 @@ class ServiceCarSession(context: Context) : CarSession {
     override val carStatus: Flow<CarStatus> = CarHub.carStatus
 
     override fun sendRetry(): Boolean {
-        val sent = CarConnectionService.forwardCommand(
+        val result = CarConnectionService.forwardCommand(
             CarProtocol.retry(CarButtons.SOURCE, System.currentTimeMillis()),
-        ) == ForwardResult.SENT
-        CarHub.log("📱 🔁 다시 하기" + if (sent) "" else " (로봇카 연결 안 됨)")
-        return sent
+        )
+        CarHub.log("📱 🔁 다시 하기" + result.note)
+        return result == ForwardResult.SENT
     }
 
     override fun emergencyStop(): Boolean {

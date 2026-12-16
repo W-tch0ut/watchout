@@ -26,14 +26,14 @@ class WatchMessageListener : WearableListenerService() {
         val text = String(event.data, Charsets.UTF_8)
         when (event.path) {
             WatchLink.MSG_CMD -> {
-                val note = when (CarConnectionService.forwardCommand(text)) {
-                    ForwardResult.SENT -> ""
-                    ForwardResult.NOT_CONNECTED -> " (로봇카 연결 안 됨)"
-                    ForwardResult.BUSY -> " (로봇카가 하던 일이 있어 보러 가지 않음)"
-                    ForwardResult.CAR_BUSY -> " (로봇카가 하던 일이 있어 보내지 않음)"
-                    ForwardResult.FALL_ALARM -> " (낙상 화면 중이라 보내지 않음: 상황 종료·직접 신고로 끝내 주세요)"
+                val result = CarConnectionService.forwardCommand(text)
+                CarHub.log(WatchCommandLog.describe(text) + result.note)
+                // 폰이 일부러 막았으면 워치에 알려, 이 명령으로 켜거나 끈 빛 신호를 되돌리게 한다 (#300)
+                result.watchWhy?.let { why ->
+                    WatchLink.cmdBlocked(text, why)?.let { notice ->
+                        WatchBridge.sendAsync(applicationContext, WatchLink.MSG_CMD_BLOCKED, notice)
+                    }
                 }
-                CarHub.log(WatchCommandLog.describe(text) + note)
             }
             // 기록·폰 알림·못 보냈을 때 워치에 돌려주기는 forwardFall이 한다. 서비스가 꺼져 있어도 (#216)
             WatchLink.MSG_FALL -> CarConnectionService.forwardFall(applicationContext, text, fromWatch = true)
