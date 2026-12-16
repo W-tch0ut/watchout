@@ -86,6 +86,15 @@ test("명령을 로봇카 메시지 모양으로 바꾼다", () => {
   assert.deepEqual(parseReply(ai({ cmd: "move", dist_cm: null })).command, { cmd: "move", dist_cm: 30 });
 });
 
+test("집으로 가기·옆걸음도 명령으로 바꾼다 (2026-12-15)", () => {
+  assert.deepEqual(parseReply(ai({ cmd: "go_home" })).command, { cmd: "go_home" });
+  assert.deepEqual(parseReply(ai({ cmd: "strafe", dist_cm: -10 })).command, { cmd: "strafe", dist_cm: -10 });
+  // 옆은 15cm까지만, 방향(거리)이 없으면 보내지 않는다
+  assert.deepEqual(parseReply(ai({ cmd: "strafe", dist_cm: 80 })).command, { cmd: "strafe", dist_cm: 15 });
+  assert.equal(parseReply(ai({ cmd: "strafe", dist_cm: null })).command, null);
+  assert.match(SYSTEM_PROMPT, /go_home/);
+});
+
 test("목록 밖의 물건·명령, 너무 큰 숫자는 막는다", () => {
   assert.equal(parseReply(ai({ cmd: "grab", target: "knife" })).command, null);
   assert.equal(parseReply(ai({ cmd: "call_119" })).command, null);

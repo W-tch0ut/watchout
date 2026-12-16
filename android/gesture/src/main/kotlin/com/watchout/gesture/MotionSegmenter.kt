@@ -113,6 +113,9 @@ class MotionSegmenter(val config: SegmenterConfig = SegmenterConfig()) {
     private var ppgBase: Float? = null
     /** 가만히 있을 때 PPG 변화의 평균 크기 (맥박) */
     private var ppgNoise = 0f
+
+    /** 가만히 있을 때 [SegmenterConfig.ppgDeltaMs] 사이 PPG가 바뀌는 평균 크기(맥박, 원시 값). 아직 모르면 0 */
+    val ppgPulse: Float get() = ppgNoise
     private var ppgSinceMs: Long? = null
     /** 최근 [SegmenterConfig.ppgDeltaMs] 동안의 PPG 원시 값 (시각, 값) */
     private val ppgRecent = ArrayDeque<Pair<Long, Float>>()

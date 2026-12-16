@@ -1,5 +1,5 @@
 // 받아쓴 글자 → 로봇카 명령 (#69 워치 음성 명령). 상태 없는 순수 함수 모음.
-// 멈춤 → 재롱 → 가져오기 → 회전 → 따라오라는 말(다가오기) → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
+// 멈춤 → 재롱 → 집으로 → 가져오기 → 옆걸음 → 회전 → 따라오라는 말(다가오기) → 이동 → 다가오기 순서로 낱말을 찾고, 멈춤 단어는 섞여 있어도 이긴다.
 // VoiceResult(알아들음·물건 묻기·모름), VoiceCommandParser(해석, 멈춤 검사, 물건·짧은 대답 찾기).
 package com.watchout.command
 
@@ -25,7 +25,10 @@ sealed interface VoiceResult {
  *
  * 1. 멈춤     — 다른 말과 섞여 있어도 stop ("이리 와 아니 멈춰" → stop)
  * 1-1. 재롱   — "재롱 2·두 번째·묘기·개인기·재주" → 재롱 2, "재롱·춤춰·댄스" → 재롱 1 (#252). "춤"만은 보지 않는다("멈춤"에 들어 있다)
+ * 1-2. 집으로 — "집으로·집에 가·제자리로·충전하러" → 집 가기 (2026-12-15 사용자: "집으로 가"를 못 알아들음).
+ *        "집에 있는 리모컨 가져와"처럼 집이 장소로만 나오는 말은 가져오기로 가게 "집에" 뒤에 가기 말이 붙을 때만 본다
  * 2. 가져오기 — "가져다·갖다·…" + 물건. 물건이 없으면 [VoiceResult.AskTarget]
+ * 2-1. 옆걸음 — "옆으로·비켜·옆걸음" + 왼쪽/오른쪽 → [STRAFE_CM] 옆걸음(버튼과 같은 10cm). 방향이 없으면 다음 규칙으로
  * 3. 회전     — "돌아·회전·돌려" + 방향. "뒤로 돌아"가 5번(뒤로 이동)보다 먼저 걸리도록 앞에 둔다.
  * 4. "따라와"     — 따라오기 명령은 앱에서 뺐다(2026-12-15). 같은 뜻이라 다가오기로 보낸다. "따라와"의 "와"가 5번에 걸리지 않게 여기 둔다
  * 5. 이동     — "앞으로/뒤로" + "가·와·이동"
@@ -43,6 +46,8 @@ object VoiceCommandParser {
     // "2번"·"두 번째"만으로는 보지 않는다 ("2번 돌아"는 회전)
     private val DANCE2_WORDS = listOf("재롱2", "재롱둘", "재롱이", "두번째춤", "두번째재롱", "묘기", "개인기", "재주")
     private val DANCE_WORDS = listOf("재롱", "춤춰", "춤추", "춤을", "댄스")
+    private val HOME_WORDS = listOf("집으로", "집에가", "집에들어가", "집에돌아가", "제자리로", "충전하러", "충전해")
+    private val STRAFE_WORDS = listOf("옆으로", "비켜", "옆걸음")
     private val APPROACH_WORDS = listOf("이리와", "이리로와", "여기로와", "여기와", "와줘", "와봐", "오세요", "이리오")
 
     /**
@@ -65,6 +70,9 @@ object VoiceCommandParser {
     const val TURN_RIGHT_DEG = -90
     const val TURN_BACK_DEG = 180
     const val MOVE_CM = 30
+
+    /** 옆걸음 거리. 폰·워치 옆걸음 버튼과 같다 (#122) */
+    const val STRAFE_CM = 10
 
     /** 대답으로 볼 최대 낱말 수 ("휴대폰 좀 줘" = 3) */
     const val MAX_ANSWER_WORDS = 3
@@ -115,10 +123,21 @@ object VoiceCommandParser {
         if (t.containsAny(DANCE2_WORDS)) return understood(RobotCommand.Show(ShowKind.DANCE2))
         if (t.containsAny(DANCE_WORDS)) return understood(RobotCommand.Show(ShowKind.DANCE))
 
+        // 1-2. 집으로
+        if (t.containsAny(HOME_WORDS)) return understood(RobotCommand.GoHome)
+
         // 2. 가져오기
         if (t.containsAny(GRAB_WORDS)) {
             val target = findTarget(t) ?: return VoiceResult.AskTarget
             return understood(RobotCommand.Grab(target))
+        }
+
+        // 2-1. 옆걸음 — 방향이 있을 때만 ("왼쪽으로 돌아"는 옆 말이 없어 회전으로 간다)
+        if (t.containsAny(STRAFE_WORDS)) {
+            when {
+                "왼쪽" in t -> return understood(RobotCommand.Strafe(STRAFE_CM))
+                "오른쪽" in t -> return understood(RobotCommand.Strafe(-STRAFE_CM))
+            }
         }
 
         // 3. 회전 — 방향이 없으면("돌아와") 회전이 아니므로 다음 규칙으로 넘어간다.

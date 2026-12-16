@@ -6,11 +6,14 @@ package com.watchout.wear.core
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
 import com.watchout.gesture.FallDetector
@@ -21,6 +24,7 @@ import com.watchout.gesture.ImpactProbe
 import com.watchout.gesture.JoltDetector
 import com.watchout.gesture.MotionProbe
 import com.watchout.gesture.MotionSegmenter
+import com.watchout.gesture.ScreenGrace
 import com.watchout.gesture.SensorSample
 import com.watchout.gesture.WearingHand
 import com.watchout.gesture.WristTwistDetector
@@ -36,7 +40,8 @@ import com.watchout.wear.SensorStreamer
  *   (낙상 화면이 떠 있으면 부를지 말지는 낙상 흐름([FallFlow]·FallCoordinator)이 정한다)
  * - "괜찮으세요?"를 묻는 중인지·낙상 화면이 떠 있는지는 [fall]로 본다 (메인 전용 화면 상태를 센서 스레드에서 읽지 않는다, #215)
  * - 동작 하나가 끝날 때마다 "내 제스처"와 비교([DtwMatcher]) → 맞으면 [Listener.onGesture].
- *   [DetectionSettings.gestureScreenOnly]이면 화면이 켜져 있을 때(손목을 들어 화면을 볼 때)만 비교한다
+ *   [DetectionSettings.gestureScreenOnly]이면 화면이 켜져 있을 때(손목을 들어 화면을 볼 때)만 비교한다.
+ *   손목을 까딱하는 손짓에 Wear OS "손목 내리면 화면 끄기"가 걸려 제스처 도중 화면이 꺼지므로, 꺼진 지 3초 안이면 본 것으로 친다([ScreenGrace])
  * - 도구 앱이 데이터를 모으는 동안([DetectionSettings.collectPaused], #236)은 낙상·보러 오기·낙상 모델·내 제스처를
  *   모두 쉰다(센서는 그대로 받고 감지기에 넣지 않음). 일상 손짓이 "이리 와"로, 낙상 시연이 진짜 응급 흐름으로 가지 않게.
  *   다시 켜질 때 감지기를 처음부터 시작한다(쉬는 동안의 충격이 켜진 뒤에 불리지 않게)
@@ -71,14 +76,35 @@ class DetectionPipeline(
     private var sensorThread: HandlerThread? = null
     private var sensorHandler: Handler? = null
 
-    /** 화면이 켜져 있는가. 화면 켜짐·꺼짐 방송으로 바꾼다 (심박 광센서를 켤지 정할 때, #179) */
-    @Volatile
-    private var screenOn = true
+    /**
+     * 화면을 보고 있는가. 화면 켜짐·꺼짐 방송과 화면(디스플레이) 상태로 바꾸고, 꺼진 뒤 3초는 본 것으로 친다 ([ScreenGrace]).
+     * 손목을 들어 막 켠 화면은 잠깐 "반쯤 깬"(도즈 화면 켜짐) 상태라 상호작용(`isInteractive`)이 아니고 켜짐 방송도 늦거나 안 온다.
+     * 그래서 디스플레이가 완전히 켜져 있으면(`STATE_ON`) 켜짐으로 본다. 항상 켜진 화면(AOD)은 `STATE_DOZE`라 꺼짐으로 본다.
+     * 메인 스레드에서 바꾸고 센서 스레드에서 읽으니 [ScreenGrace]는 잠그고 쓴다.
+     */
+    private val screen = ScreenGrace()
+    private val displays = context.getSystemService(DisplayManager::class.java)
     private val screenReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, intent: Intent) {
-            screenOn = intent.action == Intent.ACTION_SCREEN_ON
+        override fun onReceive(c: Context, intent: Intent) = updateScreen()
+    }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) updateScreen()
         }
     }
+
+    private fun screenOnNow(): Boolean =
+        power.isInteractive || displays?.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON
+
+    private fun updateScreen() {
+        val on = screenOnNow()
+        synchronized(screen) { screen.onScreen(on, SystemClock.elapsedRealtime()) }
+    }
+
+    /** 화면을 보고 있거나 방금(3초 안) 꺼졌는가 (센서 스레드). 센서 시각과 같은 기기 시간으로 본다 */
+    private fun screenSeen(): Boolean = synchronized(screen) { screen.seen(SystemClock.elapsedRealtime()) }
 
     /** 감지 중인가. 메인에서 바꾸고, 메인에 넘긴 일이 실행될 때 본다 */
     @Volatile
@@ -140,8 +166,9 @@ class DetectionPipeline(
         sensorThread = thread
         val h = Handler(thread.looper)
         sensorHandler = h
-        screenOn = power.isInteractive
+        updateScreen()
         ScreenEvents.register(context, screenReceiver, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF)
+        displays?.registerDisplayListener(displayListener, main)
         streamer.start(
             onPressure = { t, hPa ->
                 height.onPressure(t, hPa)
@@ -162,6 +189,7 @@ class DetectionPipeline(
         if (running) {
             streamer.stop()
             ScreenEvents.unregister(context, screenReceiver)
+            displays?.unregisterDisplayListener(displayListener)
         }
         sensorThread?.quitSafely()
         sensorThread = null
@@ -288,8 +316,9 @@ class DetectionPipeline(
             gesturesVersion = WatchState.gesturesVersion
         }
         // 손목을 들어 화면을 볼 때만 제스처를 받는다 (삼성 손 제스처처럼). 평소 손짓으로 로봇카를 잘못 부르는 일을 줄인다.
-        // 항상 켜진 화면(AOD)은 꺼진 것으로 본다 (화면 꺼짐 방송 = 상호작용 안 됨)
-        val screenGate = settings.gestureScreenOnly && !screenOn
+        // 항상 켜진 화면(AOD)은 꺼진 것으로 본다. 손짓 도중 "손목 내리면 화면 끄기"로 꺼져도 3초는 본 것으로 친다
+        // (2026-12-15 실물: 켜고 약 1.7초 뒤 꺼져 부르기 손짓이 한 번도 비교되지 않았음)
+        val screenGate = settings.gestureScreenOnly && !screenSeen()
         val idle = WatchState.registering || fall.busy || gestures.isEmpty() || screenGate
         if (idle) {
             if (!segmenterIdle && screenGate && settings.devMode) Log.i("WatchOutGesture", "화면 꺼짐: 제스처 비교 안 함")
@@ -312,7 +341,8 @@ class DetectionPipeline(
         // 개발자 모드: 동작마다 가장 가까운 제스처와 거리/기준을 기록해서 기준을 맞출 수 있게 한다
         // 심박 광센서(PPG)가 동작 중 얼마나 변했는지도 같이 남긴다 (배율 맞추기용. "광 -"이면 PPG 값이 안 들어옴)
         if (settings.devMode) {
-            val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f".format(DtwMatcher.peakPpg(shape))
+            // 맥박: 가만히 있을 때 0.2초 사이 광센서가 바뀌는 평균 크기(원시 값). 워치마다 광센서 배율을 맞추려고 같이 남긴다
+            val ppg = if (s.ppg.isNaN()) "광 -" else "광 %.1f 맥박 %.0f".format(DtwMatcher.peakPpg(shape), segmenter.ppgPulse)
             DtwMatcher.explain(shape, gestures, slack)?.let {
                 Log.i("WatchOutGesture", "$it $ppg")
                 postMain { WatchState.log("· $it $ppg") }

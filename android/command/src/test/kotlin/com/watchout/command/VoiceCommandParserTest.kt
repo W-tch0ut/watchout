@@ -31,6 +31,42 @@ class VoiceCommandParserTest {
         assertEquals("""{"cmd":"stop"}""", json("멈춰"))
     }
 
+    // ── 1-2. 집으로 (2026-12-15 사용자: "집으로 가"를 못 알아들음) ──
+
+    @ParameterizedTest
+    @ValueSource(strings = ["집으로 가", "집으로 돌아가", "집에 가", "집에 들어가", "제자리로 가", "충전하러 가"])
+    fun `집으로 가라는 말은 집 가기`(text: String) {
+        assertEquals("""{"cmd":"go_home"}""", json(text))
+    }
+
+    @Test
+    fun `집이 장소로만 나오면 집 가기가 아니다`() {
+        assertEquals("""{"cmd":"grab","target":"remote"}""", json("집에 있는 리모컨 가져와"))
+    }
+
+    @Test
+    fun `집으로 가다가도 멈춰가 이긴다`() {
+        assertEquals("""{"cmd":"stop"}""", json("집으로 가 아니 멈춰"))
+    }
+
+    // ── 2-1. 옆걸음 ──
+
+    @Test
+    fun `왼쪽으로 비켜 - 왼쪽 옆걸음`() {
+        assertEquals("""{"cmd":"strafe","dist_cm":10}""", json("왼쪽으로 비켜"))
+        assertEquals("""{"cmd":"strafe","dist_cm":-10}""", json("오른쪽 옆으로 가"))
+    }
+
+    @Test
+    fun `방향 없는 비켜는 알아듣지 못함`() {
+        assertEquals(VoiceResult.NotUnderstood, VoiceCommandParser.parse("비켜"))
+    }
+
+    @Test
+    fun `옆 말이 없는 왼쪽으로 돌아는 그대로 회전`() {
+        assertEquals("""{"cmd":"turn","angle_deg":90}""", json("왼쪽으로 돌아"))
+    }
+
     // ── 1. 멈춤 ──
 
     @ParameterizedTest
