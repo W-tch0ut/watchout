@@ -12,7 +12,20 @@ import argparse
 from pathlib import Path
 
 from oled.draw import draw_frame, find_font, load_font
-from oled.face import CAR_OFF, HEIGHT, NO_BROKER, STATE_LOOKS, WAITING, WIDTH, make_frame
+from oled.face import (
+    CAR_OFF,
+    CHARGE,
+    DRIVING,
+    GOING_HOME,
+    HANDOVER,
+    HEIGHT,
+    NO_BROKER,
+    REASON_LOOKS,
+    STATE_LOOKS,
+    WAITING,
+    WIDTH,
+    make_frame,
+)
 
 GAP = 4  # 화면 사이 간격 (점)
 COLUMNS = 4
@@ -20,9 +33,12 @@ SCALE = 3  # 작은 화면을 보기 좋게 키우는 배율
 
 
 def preview_looks():
-    """(이름, 모습) 목록: 차 상태 전부 + 연결 상태."""
+    """(이름, 모습) 목록: 차 상태 전부 + 연결 상태 + OLED만의 모습 (#308)."""
     looks = list(STATE_LOOKS.items())
     looks += [("(waiting)", WAITING), ("(no mqtt)", NO_BROKER), ("(car off)", CAR_OFF)]
+    looks += [("(handover)", HANDOVER)]  # 팔이 물건을 다 내밀었을 때
+    looks += [("(going home)", GOING_HOME), ("(driving)", DRIVING), ("(charge)", CHARGE)]
+    looks += [(f"(reason {name})", look) for name, look in REASON_LOOKS.items()]
     return looks
 
 

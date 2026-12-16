@@ -14,6 +14,10 @@ package "로직 (기기·Pillow 없이 pytest)" {
         SAD
         SLEEPY
         SHOW
+        OFFER
+        ESTOP
+        HOME
+        DRIVE
     }
 
     class Look <<dataclass>> {
@@ -42,6 +46,28 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + WAITING: Look
         + NO_BROKER: Look
         + CAR_OFF: Look
+        + HANDOVER: Look
+        + HANDOVER_ASK_AFTER_S: float
+        + HANDOVER_MAX_S: float
+        + HANDOVER_RESULTS: tuple[str, ...]
+        + offer_shapes(t: float): list[Shape]
+        + GRABBING: Look
+        + GOING_HOME: Look
+        + DRIVING: Look
+        + CHARGE: Look
+        + REASON_LOOKS: dict[str, Look]
+        + REASON_PREFIX: str
+        + DRIVING_STATE: str
+        + HOME_STATE: str
+        + REASON_SHOW_S: float
+        + BATTERY_CHARGE: int
+        + GRAB_MAX_S: float
+        + RECORD_MAX_S: float
+        + WATCH_MAX_S: float
+        + estop_shapes(): list[Shape]
+        + house_icon(): list[Shape]
+        + camera_icon(): list[Shape]
+        + rec_dot(t: float): list[Shape]
         + look_for(state: str | None, connected: bool, car_online: bool | None): Look
         + is_blinking(t: float): bool
         + look_offset(t: float): int
@@ -52,7 +78,7 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + DOCKED: str
         + DOCKED_HAPPY_S: float
         + show_shapes(t: float): list[Shape]
-        + make_frame(look: Look, t: float, battery: int | None): Frame
+        + make_frame(look: Look, t: float, battery: int | None, drive: tuple[int, int], recording: bool, watched: bool): Frame
     }
 
     class FaceModel {
@@ -63,11 +89,26 @@ package "로직 (기기·Pillow 없이 pytest)" {
         - _car_online: bool | None
         - _battery: int | None
         - _battery_at: float
+        - _arm_task: str | None
+        - _arm_task_id: str | None
+        - _arm_task_at: float
+        - _drive: tuple[float, float, float]
+        - _drive_at: float | None
+        - _fall_at: float | None
+        - _camera_on: bool
+        - _record_until: float | None
         - _clock: Callable[[], float]
         + on_connected(connected: bool): None
         + on_state(state: str): None
         + on_online(online: bool): None
         + on_battery(percent: int): None
+        + on_handover(cmd_id: str | None): None
+        + on_arm_done(cmd_id: str | None, result: str | None): None
+        + on_arm_stop(): None
+        + on_grab(cmd_id: str | None): None
+        + on_drive(vx: float, vy: float, wz: float): None
+        + on_fall(): None
+        + on_camera(on: bool): None
         + battery(): int | None
         + look(): Look
         + frame(t: float): Frame
@@ -77,6 +118,10 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + FPS: int
         + SEARCH_WORD: str
         + DOCKED_WORDS: str
+        + DRIVE_WORDS: str
+        + HOME_WORD: str
+        + REASON_WORDS: tuple[tuple[str, str], ...]
+        + stop_reason(reason: object, text: str): str | None
         + parse_message(topic: str, payload: bytes, car_id: str): Event | None
         + apply(model: FaceModel, event: Event | None): None
         + topics(car_id: str): list[tuple[str, int]]
@@ -159,6 +204,14 @@ class "demo.protocol" as protocol <<module>> {
     + online_topic(car_id: str): str
     + parse_online(payload: bytes | str): bool | None
     + battery_topic(car_id: str): str
+    + cmd_topic(car_id: str): str
+    + fall_topic(car_id: str): str
+    + parse_command(payload: bytes | str): Command | None
+    + parse_fall(payload: bytes | str): FallEvent | None
+    + arm_camera(on: bool, exposure: int | None): str
+    + arm_cmd_topic(car_id: str): str
+    + arm_status_topic(car_id: str): str
+    + parse_arm_status(payload: bytes | str): ArmStatus | None
     + battery(mv: int, percent: int): str
     + parse_battery(payload: bytes | str): int | None
     + use_mqtt_login(client: Client, env: Mapping | None): bool
@@ -198,7 +251,7 @@ L -> MQ : 접속 (~/shared/mqtt.env 아이디·비밀번호)
 alt 거절 (Not authorized)
     L -> M : (연결 안 됨) 화면은 계속 "연결 끊김"
 end
-L -> MQ : 구독 status, online (qos 1), battery (qos 0)
+L -> MQ : 구독 status, online, arm/cmd, arm/status, fall (qos 1), battery, cmd (qos 0)
 MQ -> L : online {"online": true} (retained라 바로 옴)
 L -> M : on_connected(True), on_online(True)
 CAR -> MQ : status {"state":"moving"}
@@ -221,6 +274,32 @@ MQ -> L : 배터리
 L -> M : on_battery(64)
 R -> S : show(... + 오른쪽 위 배터리 그림)
 note right of M : 60초 넘게 안 오거나 MQTT가 끊기면\n배터리 그림을 지운다
+
+== 물어와 건네기 ==
+CAR -> MQ : arm/cmd {"cmd":"release","id":"r1"}
+MQ -> L : 팔 명령
+L -> M : on_handover("r1")
+note right of M : 팔은 약 10.5초 동안 다 뻗고\n4초 뒤 집게를 연다 (#304)
+R -> S : 10초 뒤 show(통통 웃는 눈, "잡아 주세요")
+MQ -> L : arm/status {"id":"r1","state":"done","result":"released"}
+L -> M : on_arm_done("r1", "released")
+R -> S : show(차 상태 그대로)
+
+== 멈춘 까닭 (#308) ==
+CAR -> MQ : status {"state":"idle","msg":"빛을 못 찾았어요…"}
+MQ -> L : 상태
+L -> L : stop_reason(): reason이 없으면 msg 글자로 어림
+L -> M : on_state("reason:beacon_not_found")
+R -> S : show(처진 눈, "빛을 못 찾았어요") 60초 뒤 쉬는 중
+
+== 출동 영상 녹화·보호자 실시간 (#308) ==
+MQ -> L : fall {"event":"fall_suspected",…}
+L -> M : on_fall()
+CAR -> MQ : arm/cmd {"cmd":"camera","on":true,"exposure":"auto","source":"car"}
+MQ -> L : 팔 명령
+L -> M : on_camera(True)
+R -> S : show(… + 왼쪽 위 ● 깜빡)
+note right of M : 낙상 신호 없이 켜졌거나 녹화 시간이 지났는데\n켜져 있으면 카메라 그림 + "보호자가 보는 중"
 
 == 차 노드가 죽음 ==
 MQ -> L : online {"online": false} (유언)
