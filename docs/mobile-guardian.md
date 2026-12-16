@@ -56,6 +56,7 @@
 | `inviteAttempts/{uid}` | `failures`, `windowStartMs` | 틀린 초대 코드 횟수 (#217). 서버만 읽고 쓴다 |
 | `users/{uid}/pushTokens/{토큰}` | `token`, `platform`(`android`), `updatedAt` | 이 폰의 푸시 주소 (#77). 본인만 쓰고 지운다 |
 | `users/{환자}/alerts/{자동 ID}` | `kind`(`fall`), `source`(`test`/`robot`/`unchecked`), `moving`, `call119`(`simulated`), `photo`(선택, JPEG ≤ 500KB), `createdAt` | 응급 알림 |
+| `users/{환자}/activity/{자동 ID}` | `text`(1~120자), `origin`(`watch`/`phone`/`chat`), `ok`, `createdAt` | 로봇카 활동 기록 (#302). 환자 폰이 쓰고 보호자가 읽음 |
 | | `ackedBy`, `ackedByName`, `ackedAt` | 처음 [확인했어요]를 누른 보호자 |
 
 - 사진: 무료(Spark) 요금제에서는 Cloud Storage를 새로 만들 수 없어서, 작게 줄인 JPEG을 알림 문서 안에 넣는다(문서 하나 1MB 제한 → 500KB까지).

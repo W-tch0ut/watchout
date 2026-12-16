@@ -22,18 +22,28 @@ object WatchCommandLog {
     fun describe(json: String): String {
         val m = runCatching { Json.parseFlat(json) }.getOrNull() ?: return "$PREFIX 명령"
         val gesture = m["gesture"] as? String
-        // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
-        val robot = RobotCommand.fromWire(m)
-        val label = when {
-            CarProtocol.isFetchGame(json) -> CarButtons.FETCH_GAME.title // 워치 🐶 물어와 (리모컨 가져오기와 같은 grab)
-            robot != null -> CarCommand.of(robot)?.label ?: robot.label
-            else -> m["cmd"] as? String ?: "?"
-        }
+        val label = labelOf(m, json)
         return when {
             gesture != null -> "$PREFIX 손짓 '$gesture' → $label"
             m["source"] == CarProtocol.SOURCE_VOICE -> "$PREFIX 음성 → $label" // 워치 음성 명령 (#71)
             m["source"] == CarButtons.SOURCE -> "$PREFIX 버튼 → $label"
             else -> "$PREFIX → $label"
+        }
+    }
+
+    /** 명령 JSON의 이름표만 (예: "이리 와 (다가오기)", "🐶 물어와"). 못 읽으면 "명령" (#302: 채팅 기록에도 씀) */
+    fun labelOf(json: String): String {
+        val m = runCatching { Json.parseFlat(json) }.getOrNull() ?: return "명령"
+        return labelOf(m, json)
+    }
+
+    private fun labelOf(m: Map<String, Any?>, json: String): String {
+        // 명령 표현은 RobotCommand 하나 (#215). 이름표가 있으면 그 이름, 없으면(뒤로 180° 등) 짧은 이름
+        val robot = RobotCommand.fromWire(m)
+        return when {
+            CarProtocol.isFetchGame(json) -> CarButtons.FETCH_GAME.title // 워치 🐶 물어와 (리모컨 가져오기와 같은 grab)
+            robot != null -> CarCommand.of(robot)?.label ?: robot.label
+            else -> m["cmd"] as? String ?: "?"
         }
     }
 

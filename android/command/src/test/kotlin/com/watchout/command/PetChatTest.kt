@@ -76,10 +76,11 @@ class PetChatTest {
     }
 
     @Test
-    fun `로봇카가 연결돼 있지 않으면 답장에 알린다`() = runTest {
+    fun `로봇카로 못 보내면 답장에 알린다`() = runTest {
         val lines = engine(carConnected = false).handle("멈춰", emptyList())
 
-        assertTrue("연결돼 있지 않아서" in lines[1].text)
+        // 연결 안 됨인지 폰이 막았는지는 🚗 최근 일에 남는다 (#300)
+        assertTrue(ChatEngine.NOT_SENT in lines[1].text)
     }
 
     @Test

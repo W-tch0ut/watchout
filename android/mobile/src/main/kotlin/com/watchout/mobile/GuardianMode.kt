@@ -47,6 +47,7 @@ fun GuardianMode(
             guardianName = { myName },
             linkRepo = container.linkRepository,
             alertRepo = container.alertRepository,
+            activityRepo = container.activityRepository,
         ),
     )
     val homeState by homeVm.state.collectAsStateWithLifecycle()

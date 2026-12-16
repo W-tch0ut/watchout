@@ -130,6 +130,8 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
             // 실수로 다른 명령이 가지 않게 다른 버튼은 숨긴다. 🛑 강제 정지는 그 아래에 늘 있다
             Box(Modifier.weight(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+                    // 🛑 강제 정지 뒤 아직 안 풀림 (#301): 차가 보호자 조종·자동 집 복귀를 받지 않는 까닭을 보이고 [🔓 풀기]
+                    if (state.estopped) EstopBanner(enabled = state.canCommand, onRelease = vm::releaseEstop)
                     state.stopNotice?.let { notice ->
                         // 로봇카가 하던 일을 멈춘 까닭 + 🔁 다시 하기 (#269). 저절로 다시 가지 않고 사람이 눌러야 한다.
                         // 기록 칸 맨 위에 둔다: 버튼 칸 자리는 그대로라 엄지 위치가 바뀌지 않는다
@@ -215,6 +217,34 @@ fun CarRequiredScreen(vm: CarViewModel) {
 }
 
 // ── 화면 조각 ──
+
+/**
+ * 🛑 강제 정지 중 띠 (#301). 강제 정지 뒤 차는 사람이 새로 시킬 때까지 보호자 조종·팔 이동 부탁·자동 집 복귀를 받지 않는다.
+ * 전에는 이것이 화면 어디에도 없어 "풀리는 조건이 없다"고 보였다. [🔓 풀기]는 움직이지 않고 잠금만 푼다.
+ */
+@Composable
+private fun EstopBanner(enabled: Boolean, onRelease: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CarColors.EMERGENCY, contentColor = Color.White),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("🛑 강제 정지 중", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("보호자 조종·자동 집 가기를 받지 않아요. 버튼으로 새로 시키면 풀려요", style = MaterialTheme.typography.bodySmall)
+            }
+            Button(
+                onClick = onRelease,
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = CarColors.EMERGENCY),
+            ) { Text("🔓 풀기", fontWeight = FontWeight.Bold) }
+        }
+    }
+}
 
 /**
  * 로봇카가 멈춘 까닭 카드 (#269): "⏸ 멈췄어요 · 장애물" + 차가 보낸 문구.

@@ -28,6 +28,7 @@ import com.watchout.command.ChatRole
  * | [MSG_REG] | 메시지 | 폰 → 워치 | 제스처 등록 조작 ([regStart], [regAction], [regDelete]) |
  * | [MSG_REG_STATE] | 메시지 | 워치 → 폰 | 제스처 등록 진행 상황 ([regState]) |
  * | [MSG_BEACON] | 메시지 | 폰 → 워치 | 폰(채팅·버튼)이 로봇카에 보낸 명령 이름 `{"cmd":"approach"}` → 워치 빛 신호 켜기/끄기 ([beaconNotice], #125) |
+ * | [MSG_CMD_BLOCKED] | 메시지 | 폰 → 워치 | 워치 명령을 폰이 막음 `{"cmd":"approach","why":"…"}` → 워치가 빛 신호를 되돌리고 까닭을 보임 ([cmdBlocked], #300) |
  * | [MSG_SAMSUNG_SIM] | 메시지 | 폰 → 워치 | 개발자 모드: 갤럭시 낙상 알림 흉내 `{"answer":"none"}`·`{"answer":"ok"}` ([samsungSim], #141) |
  *
  * 데이터 항목은 내용이 같으면 다시 전달되지 않는다. 그래서 상태에는 매번 ts를 넣는다.
@@ -46,6 +47,9 @@ object WatchLink {
 
     /** 폰 → 워치: 폰에서 로봇카로 명령을 보냈다 (빛 신호 켜기/끄기, #125). 내용은 [beaconNotice] */
     const val MSG_BEACON = "/watchout/msg/beacon"
+
+    /** 폰 → 워치: 워치가 보낸 명령을 폰이 막았다 (#300). 내용은 [cmdBlocked] */
+    const val MSG_CMD_BLOCKED = "/watchout/msg/cmd_blocked"
 
     /** 폰 → 워치: 개발자 모드 "갤럭시 낙상 알림 흉내" (#141). 내용은 [samsungSim] */
     const val MSG_SAMSUNG_SIM = "/watchout/msg/samsung_sim"
@@ -148,6 +152,27 @@ object WatchLink {
 
     /** 워치: [MSG_BEACON] 내용에서 명령 이름을 꺼낸다. 형식이 틀리면 null → 아무것도 안 한다 */
     fun parseBeaconNotice(text: String): String? = BeaconBlinker.wireCmdOf(text)
+
+    // ── 폰이 막은 워치 명령 (폰 → 워치, #300) ──
+
+    /** 폰이 막은 워치 명령 하나: 명령 이름과 보여 줄 까닭 */
+    data class CmdBlocked(val cmd: String, val why: String)
+
+    /**
+     * 폰: 워치가 보낸 [commandJson]을 로봇카로 보내지 않았다고 알릴 내용 (#300). 명령 형식이 아니면 null.
+     * 명령 이름과 까닭만 담는다 (제스처 이름·시각은 워치가 안다).
+     */
+    fun cmdBlocked(commandJson: String, why: String): String? {
+        val wireCmd = BeaconBlinker.wireCmdOf(commandJson) ?: return null
+        return Json.obj(linkedMapOf("cmd" to wireCmd, "why" to why))
+    }
+
+    /** 워치: [MSG_CMD_BLOCKED] 내용을 읽는다. 형식이 틀리면 null */
+    fun parseCmdBlocked(text: String): CmdBlocked? {
+        val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
+        val cmd = m["cmd"] as? String ?: return null
+        return CmdBlocked(cmd, m["why"] as? String ?: "")
+    }
 
     // ── 갤럭시 낙상 알림 흉내 (폰 → 워치, 개발자 모드 #141) ──
 

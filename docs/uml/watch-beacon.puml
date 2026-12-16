@@ -27,7 +27,9 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         + MAX_FLASHES_PER_SECOND: Int = 3
         + LINK_LOST_GRACE_MS: Long = 10_000
         + startsFor(wireCmd: String?): Boolean
-        + forWatchCommand(wireCmd: String?, carConnected: Boolean): WatchSend
+        + forWatchCommand(wireCmd: String?, carConnected: Boolean, blinking: Boolean): WatchSend
+        + UNDO_WINDOW_MS: Long = 10_000
+        + undoForBlocked(lastSend: WatchSend?, lastCmd: String?, wasBlinking: Boolean, blockedCmd: String?, sinceMs: Long): BlockedUndo
         + stopsFor(wireCmd: String?): Boolean
         + wireCmdOf(commandJson: String): String?
     }
@@ -42,8 +44,20 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         STOP
         NOT_CONNECTED
         NONE
+        KEEP
     }
     BeaconBlinker +-- WatchSend
+    enum BlockedUndo {
+        STOP
+        RESTART
+        NONE
+    }
+    BeaconBlinker +-- BlockedUndo
+    note bottom of BlockedUndo
+    #300: 폰이 워치 명령을 막으면(MSG_CMD_BLOCKED)
+    그 명령으로 켠 빛은 끄고, 깜빡이던 것을 껐으면 다시 켠다 (10초 안).
+    이미 깜빡이는 중 또 온 이리 와는 KEEP (처음부터 다시 세지 않음)
+    end note
     enum LinkState {
         OFF
         CONNECTING
@@ -61,8 +75,13 @@ package "com.watchout.wear (:wear)" {
     class Beacon <<object>> {
         - blinker: BeaconBlinker
         - test: Boolean
+        - lastSend: WatchSend?
+        - lastCmd: String?
+        - lastWasBlinking: Boolean
+        - lastAtMs: Long
         + onWatchCommand(context: Context, wireCmd: String?)
         + onPhoneCommand(context: Context, wireCmd: String?)
+        + onPhoneBlocked(context: Context, wireCmd: String)
         + start(context: Context, test: Boolean)
         + stop(context: Context)
         + onCarLink(context: Context, link: LinkState, carState: String?)
@@ -124,6 +143,9 @@ package "com.watchout.wear (:wear)" {
 package "com.watchout.gesture (:gesture) — 폰 ↔ 워치 규약" {
     class WatchLink <<object>> {
         + MSG_BEACON: String
+        + MSG_CMD_BLOCKED: String
+        + cmdBlocked(commandJson: String, why: String): String?
+        + parseCmdBlocked(text: String): CmdBlocked?
         + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
         + parseStatus(text: String): WatchStatus?
         + beaconNotice(commandJson: String, sentToCar: Boolean): String?
@@ -189,6 +211,7 @@ PhoneLink --> Beacon : onCarLink(연결, car_state) (#105·#242)
 PhoneLink --> WatchLink : parseStatus
 PhoneLinkListener --> Beacon : MSG_BEACON → onPhoneCommand (#125)
 PhoneLinkListener --> WatchLink : parseBeaconNotice
+PhoneLinkListener --> Beacon : MSG_CMD_BLOCKED → onPhoneBlocked (#300)
 @enduml
 
 @startuml

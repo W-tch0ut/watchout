@@ -297,6 +297,16 @@ class PhoneLinkListener : WearableListenerService() {
             // 폰(채팅·버튼)이 로봇카에 명령을 보냈다 (#125). 워치에서 보낼 때와 같은 규칙으로 빛을 켜고 끈다.
             // 그래서 로봇카가 도착하면 끄기(#105, applyStatus → Beacon.onCarLink)도 그대로 동작한다
             WatchLink.MSG_BEACON -> WatchLink.parseBeaconNotice(text)?.let { Beacon.onPhoneCommand(applicationContext, it) }
+            // 워치가 보낸 명령을 폰이 막았다 (#300: 로봇카가 일하는 중·물어와 중·같은 명령 되풀이 등).
+            // 빛을 되돌리고, 짧은 진동 두 번 + 기록으로 "안 갔다"를 알린다
+            WatchLink.MSG_CMD_BLOCKED -> WatchLink.parseCmdBlocked(text)?.let { blocked ->
+                val app = applicationContext
+                Beacon.onPhoneBlocked(app, blocked.cmd)
+                onMain {
+                    Haptics.pulse(app, longArrayOf(0, 60, 100, 60))
+                    WatchState.log("⏳ ${blocked.why.ifEmpty { "폰이 로봇카로 보내지 않았어요" }}")
+                }
+            }
             // 개발자 모드: 폰에서 누른 "갤럭시 낙상 알림 흉내" (#141)
             WatchLink.MSG_SAMSUNG_SIM -> WatchLink.parseSamsungSim(text)?.let { SamsungFallSim.start(applicationContext, it) }
         }

@@ -3,6 +3,8 @@
 
 package com.watchout.mobile.ui
 
+import com.watchout.mobile.activity.ActivityFormat
+import com.watchout.mobile.activity.CarActivity
 import android.Manifest
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -142,6 +144,11 @@ fun GuardianHomeScreen(
                     onCloseSituation = { reason -> vm.closeSituation(item, reason) },
                 )
             }
+            // 로봇카 최근 활동 (#302): 누가(워치 손짓·버튼·음성, 폰 버튼, 채팅) 어떤 명령을 보냈고 갔는지.
+            // 보호자는 한 가족만 돌본다 (#113)
+            s.patients.firstOrNull()?.let { p ->
+                item(key = "activity") { ActivityCard(s.activity[p.uid].orEmpty()) }
+            }
         }
     }
 }
@@ -178,6 +185,35 @@ private fun AlertCard(
         }
     }
 }
+
+/**
+ * 🚗 로봇카 최근 활동 (#302). 처음엔 [ACTIVITY_SHORT]줄, [더 보기]로 전부(최대 30줄).
+ * 글은 환자 폰 🚗 최근 일과 같다. 받아쓴 말·센서 값은 없다.
+ */
+@Composable
+private fun ActivityCard(lines: List<CarActivity>) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("🚗 로봇카 최근 활동", style = MaterialTheme.typography.titleMedium)
+            if (lines.isEmpty()) {
+                Text("아직 기록이 없어요. 가족이 워치·폰으로 로봇카에 시키면 여기에 남아요.", style = MaterialTheme.typography.bodySmall)
+                return@Column
+            }
+            val now = System.currentTimeMillis()
+            val shown = if (expanded) lines else lines.take(ACTIVITY_SHORT)
+            shown.forEach { a ->
+                val color = if (a.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                Text(ActivityFormat.line(a, now), style = MaterialTheme.typography.bodySmall, color = color)
+            }
+            if (lines.size > ACTIVITY_SHORT) {
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "접기" else "더 보기 (${lines.size}개)") }
+            }
+        }
+    }
+}
+
+private const val ACTIVITY_SHORT = 5
 
 /** Firestore에 담긴 JPEG을 그림으로 바꿔 보여준다. 깨진 데이터면 안내 글만. 누르면 크게 보기 (#198) */
 @Composable

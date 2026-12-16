@@ -37,7 +37,25 @@ class BeaconBlinker(
     enum class Light { OFF, BRIGHT, DARK }
 
     /** 워치가 명령을 보냈을 때 빛 신호를 어떻게 할지 ([forWatchCommand], #242) */
-    enum class WatchSend { START, STOP, NOT_CONNECTED, NONE }
+    enum class WatchSend {
+        START,
+        STOP,
+        NOT_CONNECTED,
+        NONE,
+
+        /** 이미 깜빡이는 중에 또 "이리 와": 처음부터 다시 세지 않고 그대로 둔다 (#300) */
+        KEEP,
+    }
+
+    /** 폰이 워치 명령을 막았을 때([WatchLink.MSG_CMD_BLOCKED]) 빛 신호를 어떻게 되돌릴지 (#300) */
+    enum class BlockedUndo {
+        /** 막힌 명령으로 켠 빛을 끈다 */
+        STOP,
+
+        /** 막힌 명령으로 끈 빛을 다시 켠다 */
+        RESTART,
+        NONE,
+    }
 
     // ── 상태 ──
 
@@ -201,10 +219,40 @@ class BeaconBlinker(
          * 연결 상태를 아직 모를 때(폰이 상태를 한 번도 안 알려 줌)도 연결 안 됨으로 본다.
          * 폰이 보낸 빛 알림([WatchLink.MSG_BEACON])은 폰이 로봇카에 실제로 보낸 뒤에만 오니 이 판단을 거치지 않는다.
          */
-        fun forWatchCommand(wireCmd: String?, carConnected: Boolean): WatchSend = when {
-            startsFor(wireCmd) -> if (carConnected) WatchSend.START else WatchSend.NOT_CONNECTED
+        fun forWatchCommand(wireCmd: String?, carConnected: Boolean, blinking: Boolean = false): WatchSend = when {
+            startsFor(wireCmd) -> when {
+                !carConnected -> WatchSend.NOT_CONNECTED
+                // 이미 깜빡이는 중이면 처음부터 다시 세지 않는다 (#300). 다시 세면 "움직였다" 기억이 지워져
+                // 로봇카가 와서 서도 꺼지지 않았다 (잘못 잡힌 제스처가 "이리 와"를 되풀이할 때)
+                blinking -> WatchSend.KEEP
+                else -> WatchSend.START
+            }
             stopsFor(wireCmd) -> WatchSend.STOP
             else -> WatchSend.NONE
+        }
+
+        /** 워치가 보낸 명령을 폰이 막았다고 알려 올 때, 이만큼 안에 그 명령으로 바꾼 빛만 되돌린다 */
+        const val UNDO_WINDOW_MS = 10_000L
+
+        /**
+         * 폰이 워치 명령 [blockedCmd]를 막았다 (#300: 로봇카가 일하는 중·물어와 중·같은 명령 되풀이·낙상 화면).
+         * 워치는 보내면서 먼저 빛을 켜거나 껐으니([forWatchCommand]) 되돌린다.
+         * - 그 명령으로 빛을 켰으면([lastSend] START) 끈다: 로봇카는 안 오는데 깜빡이면 안 된다
+         * - 그 명령으로 깜빡이던 빛을 껐으면([lastSend] STOP, [wasBlinking]) 다시 켠다: 물어와 중 잘못 잡힌 손짓이
+         *   주인을 찾던 빛을 꺼 버리지 않게
+         * - 다른 명령이거나 [UNDO_WINDOW_MS]보다 오래됐으면 그대로 둔다
+         */
+        fun undoForBlocked(
+            lastSend: WatchSend?,
+            lastCmd: String?,
+            wasBlinking: Boolean,
+            blockedCmd: String?,
+            sinceMs: Long,
+        ): BlockedUndo = when {
+            blockedCmd == null || blockedCmd != lastCmd || sinceMs !in 0..UNDO_WINDOW_MS -> BlockedUndo.NONE
+            lastSend == WatchSend.START -> BlockedUndo.STOP
+            lastSend == WatchSend.STOP && wasBlinking -> BlockedUndo.RESTART
+            else -> BlockedUndo.NONE
         }
 
         /**
