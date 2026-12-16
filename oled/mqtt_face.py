@@ -8,7 +8,12 @@ voice/mqtt_listener.py와 같은 방식이다. 차 노드(도커 안)가 보내�
 - 주행 코드를 고치지 않고, 도커에 SPI·GPIO 장치를 넘기지 않아도 된다.
 - 이 프로그램이 멈추거나 화면이 고장 나도 주행에는 영향이 없다.
 
-명령(cmd)은 듣지 않는다: 표정은 차가 실제로 하고 있는 일(상태)을 따른다.
+표정은 차가 실제로 하고 있는 일(상태)을 따른다. 그 밖에 듣는 것 (#308):
+- 차 → 팔 명령(arm/cmd)의 release·grab·stop·camera와 팔 답(arm/status)의 done: 팔이 물건을
+  다 내밀었다는 소식이 따로 없어서 release부터 시간을 재어 "잡아 주세요"를 띄우고, grab 동안
+  "집는 중", 차가 손목 카메라를 켜 둔 동안 녹화 ●·보호자 카메라 그림을 얹는다.
+- 폰 명령(cmd)은 조이스틱 drive의 속도만: 조종 중 눈이 가는 쪽으로 쏠린다.
+- 낙상 신호(fall): 곧 켜지는 손목 카메라가 출동 영상 녹화인지 가른다.
 받은 메시지 내용은 로그에 출력하지 않는다.
 """
 
@@ -21,11 +26,14 @@ import threading
 import time
 
 from demo import protocol
-from oled.face import DOCKED, FaceModel
+from oled.face import DOCKED, DRIVING_STATE, HOME_STATE, REASON_LOOKS, REASON_PREFIX, FaceModel
 
 FPS = 10  # 화면을 확인하는 횟수(초당). 바뀐 때만 실제로 그린다.
 
-Event = tuple[str, object]  # ("state", "moving"), ("online", True), ("battery", 64)
+# ("state", "moving"), ("online", True), ("battery", 64),
+# ("handover", "id"), ("grab", "id"), ("arm_done", ("id", "released")), ("arm_stop", None),
+# ("camera", True), ("fall", None), ("drive", (vx, vy, wz))
+Event = tuple[str, object]
 
 # 차 노드는 이리 와·물어와의 주인 찾기, 집 마커 찾기 동안에도 state를 "moving"으로 보내고
 # msg("주인을 찾는 중이에요" 등)로만 알린다. 이 글자가 있으면 "찾는 중" 표정을 보인다
@@ -33,6 +41,37 @@ Event = tuple[str, object]  # ("state", "moving"), ("online", True), ("battery",
 SEARCH_WORD = "찾"
 # 집 가기가 끝나 집에 들어가 서면 차 노드가 보내는 말 (car/home_return.py finish_message("docked"))
 DOCKED_WORDS = "집에 도착"
+DRIVE_WORDS = "조종 중"  # car/motion.py DRIVE_LABEL "🎮 조종 중"
+HOME_WORD = "집"  # 집 가기 중 msg ("집으로 돌아가요", "집 앞으로 가는 중" 등, car/home_return.py)
+
+# 멈춘 까닭 (#269): 차가 status에 reason을 넣으면 그것을 쓴다. 지금 차 노드는 아직 reason을
+# 보내지 않으므로(2026-12-16) 멈출 때의 msg 글자로 어림한다. 위에서부터 먼저 맞는 것을 쓴다.
+# (글자, 까닭). 글자는 car/ 의 finish 말들(approach_policy·owner_call·owner_approach·
+# object_approach·home_return·link_guard)에서 왔다.
+REASON_WORDS: tuple[tuple[str, str], ...] = (
+    ("강제 정지", "estop"),
+    ("와이파이가 끊겨", "wifi_lost"),
+    ("연결이 끊겨", "link_lost"),
+    ("빛을 못 찾", "beacon_not_found"),
+    ("주인을 놓쳐", "lost_person"),
+    ("사람을 못 찾", "lost_person"),
+    ("팔 응답이 없", "arm_no_reply"),
+    ("팔이 응답하지", "arm_no_reply"),
+    ("팔이 닿는 자리에서", "out_of_reach"),
+    ("물건 위치를 놓쳐", "lost_object"),
+    ("물건을 못 찾", "lost_object"),
+    ("못 잡았", "grab_failed"),
+    ("집을 못 찾", "marker_not_found"),
+    ("집 마커를 놓쳐", "marker_not_found"),
+    ("똑바로 못 섰", "marker_not_found"),
+    ("막혀", "obstacle"),
+    ("장애물", "obstacle"),
+    ("시간이 다 돼", "timeout"),
+    ("오래 걸려", "timeout"),
+    ("시간이 지나", "timeout"),
+)
+# 이 상태일 때만 까닭을 본다 (일하는 중의 msg는 까닭이 아니다)
+REASON_STATES = ("idle", "stopped")
 
 
 def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
@@ -43,6 +82,17 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
     if topic == protocol.online_topic(car_id):
         online = protocol.parse_online(payload)
         return None if online is None else ("online", online)
+    if topic == protocol.arm_cmd_topic(car_id):
+        return _parse_arm_cmd(payload)
+    if topic == protocol.cmd_topic(car_id):
+        return _parse_drive(payload)
+    if topic == protocol.fall_topic(car_id):
+        return None if protocol.parse_fall(payload) is None else ("fall", None)
+    if topic == protocol.arm_status_topic(car_id):
+        arm = protocol.parse_arm_status(payload)
+        if arm is None or arm.state != "done":
+            return None
+        return ("arm_done", (arm.cmd_id, arm.result))
     if topic != protocol.status_topic(car_id):
         return None
     try:
@@ -53,11 +103,81 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
         return None
     state = message["state"]
     text = message.get("msg")
-    if state == "moving" and isinstance(text, str) and SEARCH_WORD in text:
-        return ("state", "searching")
-    if state == "arrived" and isinstance(text, str) and DOCKED_WORDS in text:
+    text = text if isinstance(text, str) else ""
+    if state == "moving":
+        if DRIVE_WORDS in text:
+            return ("state", DRIVING_STATE)
+        if SEARCH_WORD in text:
+            return ("state", "searching")
+        if HOME_WORD in text:
+            return ("state", HOME_STATE)
+    if state == "arrived" and DOCKED_WORDS in text:
         return ("state", DOCKED)  # 잠깐 "도착!" 뒤 쉬는 중 (FaceModel.look)
+    if state in REASON_STATES:
+        reason = stop_reason(message.get("reason"), text)
+        if reason is not None:
+            return ("state", REASON_PREFIX + reason)
     return ("state", state)
+
+
+def stop_reason(reason: object, text: str) -> str | None:
+    """멈춘 까닭: 차가 보낸 reason이 있으면 그것, 없으면 msg 글자로 어림. 모르면 None."""
+    if isinstance(reason, str) and reason in REASON_LOOKS:
+        return reason
+    for word, guess in REASON_WORDS:
+        if word in text:
+            return guess
+    return None
+
+
+def _parse_drive(payload: bytes) -> Event | None:
+    """폰 명령 중 조이스틱 drive의 속도만 본다 (앞 +·왼쪽 +·왼쪽 돌기 +). 나머지는 None."""
+    command = protocol.parse_command(payload)
+    if command is None or command.cmd != "drive":
+        return None
+    speeds = []
+    for key in ("vx", "vy", "wz"):
+        value = command.args.get(key, 0.0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            value = 0.0
+        speeds.append(float(value))
+    return ("drive", tuple(speeds))
+
+
+def _parse_arm_cmd(payload: bytes) -> Event | None:
+    """차 → 팔 명령 중 release(건네기 시작)와 stop(멈춤)만 본다. 나머지(camera 등)는 None."""
+    try:
+        message = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(message, dict):
+        return None
+    cmd_id = message.get("id")
+    cmd_id = cmd_id if isinstance(cmd_id, str) else None
+    cmd = message.get("cmd")
+    if cmd == "release":
+        return ("handover", cmd_id)
+    if cmd == "grab":
+        return ("grab", cmd_id)
+    if cmd == "stop":
+        return ("arm_stop", None)
+    if cmd == "camera" and message.get("source") == "car":
+        return _parse_camera(message)
+    return None
+
+
+def _parse_camera(message: dict) -> Event | None:
+    """차가 보낸 손목 카메라 켜기·끄기 (protocol.arm_camera). 상황판 켜기(source 없음)는 뺀다.
+
+    녹화·보호자 실시간은 자동 밝기("auto")로 켠다. 노출 숫자를 적은 켜기는 이리 와 빛 찾기라
+    사람을 찍어 내보내지 않으므로 녹화 표시를 하지 않는다.
+    """
+    on = message.get("on")
+    if on is False:
+        return ("camera", False)
+    if on is True and message.get("exposure") == protocol.ARM_EXPOSURE_AUTO:
+        return ("camera", True)
+    return None
 
 
 def apply(model: FaceModel, event: Event | None) -> None:
@@ -70,6 +190,21 @@ def apply(model: FaceModel, event: Event | None) -> None:
         model.on_online(bool(value))
     elif kind == "battery" and isinstance(value, int):
         model.on_battery(value)
+    elif kind == "handover":
+        model.on_handover(value if isinstance(value, str) else None)
+    elif kind == "arm_done" and isinstance(value, tuple) and len(value) == 2:
+        cmd_id, result = value
+        model.on_arm_done(cmd_id if isinstance(cmd_id, str) else None, result)
+    elif kind == "arm_stop":
+        model.on_arm_stop()
+    elif kind == "grab":
+        model.on_grab(value if isinstance(value, str) else None)
+    elif kind == "camera":
+        model.on_camera(bool(value))
+    elif kind == "fall":
+        model.on_fall()
+    elif kind == "drive" and isinstance(value, tuple) and len(value) == 3:
+        model.on_drive(*value)
 
 
 def topics(car_id: str) -> list[tuple[str, int]]:
@@ -81,6 +216,10 @@ def topics(car_id: str) -> list[tuple[str, int]]:
         (protocol.status_topic(car_id), 1),
         (protocol.online_topic(car_id), 1),
         (protocol.battery_topic(car_id), 0),
+        (protocol.arm_cmd_topic(car_id), 1),  # 건네기·집기 시작, 멈춤, 손목 카메라
+        (protocol.arm_status_topic(car_id), 1),  # 팔이 끝냄
+        (protocol.fall_topic(car_id), 1),  # 낙상 신호 (녹화 가르기)
+        (protocol.cmd_topic(car_id), 0),  # 조이스틱 drive 속도 (0.15초마다 새로 옴)
     ]
 
 
