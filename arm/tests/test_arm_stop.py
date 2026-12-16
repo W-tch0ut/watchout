@@ -49,14 +49,17 @@ def test_move_sends_nothing_after_stop():
 
 
 def test_grip_wait_ends_when_bot_is_stopped():
-    # bot.stop()은 목표를 비워 그리퍼 기다리기(최대 4초)가 바로 끝나고, 확인에서 그만둔다
+    # 집게가 목표에 닿기를 기다리는 동안에도 0.05초마다 확인해서 바로 그만둔다
     bot = make_bot()
     quit_flag = threading.Event()
     skills = make_skills(bot, quit_flag)
-    bot.wait_until_settled = lambda timeout: (time.sleep(0.1), quit_flag.set(), True)[-1]
+    bot.driver.get_position = lambda sid: None  # 끝까지 도착했다고 못 봄 → 원래는 4초 넘게 기다림
+    threading.Timer(0.1, quit_flag.set).start()
 
+    t0 = time.monotonic()
     with pytest.raises(Stopped):
         skills.grip(0)
+    assert time.monotonic() - t0 < 1.0
 
 
 @pytest.fixture

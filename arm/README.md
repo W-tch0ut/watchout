@@ -10,7 +10,9 @@ ArmStudio 앱 없이 파이썬 코드가 USB 로 팔을 직접 움직인다. 같
 | `config.py` | **설정 모음** (카메라 번호, 사람 감지 규칙, 집을 물체 이름). 나중에 UI 도 이것을 씀 |
 | `arm_port.py` | 팔 포트를 안전하게 고름. 자동차 보드(`/dev/rrc`)·라이다는 거부 |
 | `arm_ik.py` | **좌표 → 관절 계산** (역기구학). 닿지 않는 곳(너무 멂·바닥 아래·뒤쪽)은 거부 |
-| `arm_skills.py` | 팔 기술: `pick_at(좌표)` · `handover()`(당기면 놓기) · `carry` · `fold`. **움직이는 도중에도 안전 확인** |
+| `arm_skills.py` | 팔 기술: `pick_at(좌표)` · `handover()`(뻗고 4초 뒤 놓기) · `carry` · `fold`. **움직이는 도중에도 안전 확인** |
+| `taught_grab.py` | **가르친 자세 집기** (#311): 손목 카메라로 물건이 몇 cm 어긋났나 한 번 재고, 가르친 자세를 그만큼 옮겨 집기. `measure_only` = 재기만 |
+| `taught_poses.py` | 손으로 가르친 쥐는 자세 저장 · 검사 · 옮기기 |
 | `arm_service.py` · `scripts/30_arm_service.py` | **지금 차에서 쓰는 팔 서비스** (#123). `arm/cmd` 를 듣고 단계별(잡기 · 건네기 등)로 움직임 |
 | `ros_common.py` | ROS2 켜기 · 끄기 공용 (깊이 카메라 · 차 연결이 같이 씀) |
 | `legacy/` | **예전 방식(#92 초안, 팔이 혼자 찾기~건네기)** 모음 — 운영에서 안 씀, 가상 시험 · 점검용 (#219). 아래 4줄 |
@@ -22,6 +24,7 @@ ArmStudio 앱 없이 파이썬 코드가 USB 로 팔을 직접 움직인다. 같
 | `vision/locate.py` | 화면 속 상자 → 차 기준 위치 (m). `DepthLocator` = 깊이 카메라의 잰 거리로 계산 |
 | `vision/depth_camera.py` | 차량 깊이 카메라(HP60C)를 ROS2 로 **받기만** (차 프로그램과 안 부딪힘) |
 | `vision/grip_align.py` | 손목 카메라로 **집기 직전 위치 맞춤** (`data/grip_cam.json` 사용) |
+| `vision/object_finder.py` · `live_view.py` | 재는 동안만 AI 모델(차는 Hailo)을 열기 · 시험 중 화면 보기 (`127.0.0.1` 에서만 열림) |
 | `vision/` | 카메라 읽기 · YOLO 인식 · 항상 켜진 안전 감시(`watcher`) |
 | `vision/hailo_detector.py` | 자동차 Pi 의 **Hailo-8** 로 인식 (InferVStreams 방식). 결과 모양은 YOLO 와 같음 |
 | `requirements-hailo.txt` | 자동차 Pi **도커 안**(h1-car: 파이썬 3.10.12 · OpenCV 4.5.4 · NumPy 1.26.4)에서 더 깔 것. **팀 공용이라 OpenCV · NumPy 는 덮어쓰지 않음** |
@@ -55,6 +58,27 @@ Pi 에서는 포트를 안 적어도 된다: 팔 보드 **일련번호**로 자�
 
 **고정 자세는 4개뿐**: `drive_fold`(빈손 주행) · `carry`(들고 주행) · `look`(찾기) · `handover`(건네기).
 물체를 집는 위치는 가르치지 않는다 — 차가 움직이므로 **카메라가 찾은 좌표로 그때그때 계산**한다.
+
+## 가르친 자세 집기 (#311)
+
+팔 서비스는 `grab`·`measure` 를 받으면 그 물건의 파일이 **다 있을 때만** 이 방식을 쓴다.
+`grab` 은 파일이 없으면 예전 방식(`pick_at`)으로 집고, `measure` 는 팔을 움직이지 않고 `not_ready` 로 답한다.
+
+| 파일 (`data/` 아래, **저장소에 없음**) | 내용 | 만드는 법 |
+|---|---|---|
+| `grab_poses/<집게>/<물건>.json` | 손으로 가르친 쥐는 자세 | `scripts/59_teach_by_hand.py <물건>` |
+| `grab_poses/지금_집게.txt` | 지금 달린 집게 이름 | 집게를 바꿀 때 |
+| `grab_presets/<물건>.json` | 벌림 · 힘 · 내려가는 속도 | 손으로 적음 (필요한 키: `taught_grab._with_preset`) |
+| `taught_ref/<집게>/<물건>.json` · 기준 사진 | 가르친 자리에서 카메라에 보이는 모습 | `scripts/53_taught_grab_test.py <물건> --ref` |
+| `grab_mode.txt` | 집는 방식. **`coarse`** (한 번 재기) 로 둔다 | 손으로 적음 |
+
+- 이 값들은 **팔 · 집게마다 달라서** 저장소에 넣지 않는다. 차에 있는 것이 원본이니 **차 파일을 덮어쓰거나 지우지 말 것**
+  (`data/` 를 통째로 복사하지 않기). 팔을 새로 조립하거나 집게를 바꾸면 다시 가르친다
+- 차에서는 `sh scripts/53_run_on_car.sh <물건>` · `59_run_on_car.sh <물건>` 으로 돌린다 (팔 서비스를 잠깐 쉬게 함)
+- 4cm 넘게 어긋나거나(`too_far`) 안 보이면(`not_seen`) 집지 않고 접은 뒤 잰 값을 차에 알린다
+- 문제가 생기면 `MOBILE_ARM_TAUGHT_GRAB=0` 으로 서비스를 켜면 예전 방식으로 돌아간다
+- `servo` 방식(가까이에서 다시 재기)은 코드는 있지만 실물에서 검증이 끝나지 않아 쓰지 않는다
+- 물체별 기준선(`config.HAILO_CLASS_CONFIDENCE`)은 2026-12-15 에 다시 학습한 모델 기준이다. 모델 파일은 저장소에 없고(#280) 차에 있다
 
 ## 안전 규칙
 

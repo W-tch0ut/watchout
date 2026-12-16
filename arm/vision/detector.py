@@ -17,15 +17,22 @@ class Detector:
         self.names = list(self.model.names.values())  # 이 모델이 아는 이름들
         self.conf = conf or config.CONFIDENCE
         self.imgsz = imgsz or config.IMG_SIZE
+        # 물체별 기준선: 기준선을 직접 준 경우(예: 관제 화면의 슬라이더용 0.10)엔 쓰지 않음
+        self.class_conf = class_conf(self.names) if conf is None else {}
 
     def detect(self, frame):
         """사진 한 장 → 찾은 것들의 목록"""
         h, w = frame.shape[:2]
-        r = self.model.predict(frame, conf=self.conf, imgsz=self.imgsz, verbose=False)[0]
+        low = min(
+            [self.conf, *self.class_conf.values()]
+        )  # 가장 낮은 기준선으로 한 번 찾고 아래에서 물체별로 거름
+        r = self.model.predict(frame, conf=low, imgsz=self.imgsz, verbose=False)[0]
         out = []
         for box, cls, cf in zip(
             r.boxes.xyxy.tolist(), r.boxes.cls.tolist(), r.boxes.conf.tolist(), strict=False
         ):
+            if cf < self.class_conf.get(r.names[int(cls)], self.conf):
+                continue  # 이 물체의 기준선보다 낮음
             x1, y1, x2, y2 = box
             out.append(
                 {
@@ -41,6 +48,15 @@ class Detector:
         return out
 
 
+def class_conf(names, hailo=False):
+    """물체별 기준선 — '내 물체 모델' 일 때만. hailo=True 면 칩용 표(HAILO_CLASS_CONFIDENCE)
+    기본 모델(80가지)에도 cup · remote 같은 이름이 있지만, 그쪽은 사람만 쓰므로 적용하지 않음"""
+    if "person" in names:
+        return {}
+    table = config.HAILO_CLASS_CONFIDENCE if hailo else config.CLASS_CONFIDENCE
+    return {n: v for n, v in table.items() if n in names}
+
+
 def hailo_ready():
     """Hailo 를 쓸 수 있나? → (가능 여부, 이유)"""
     import importlib.util
@@ -52,6 +68,13 @@ def hailo_ready():
         return False, "/dev/hailo0 없음 (Hailo 칩 미연결, 또는 도커에 --device /dev/hailo0 안 줌)"
     if not Path(config.HAILO_HEF).exists():
         return False, f"모델 파일 없음: {config.HAILO_HEF}"
+    if config.HAILO_SHARED:  # 서비스 공유 모드: 서비스 소켓이 보여야 함
+        sock = config.hailo_service_socket()
+        if not Path(sock).exists():
+            return False, (
+                f"공유 모드인데 hailort 서비스 소켓이 없음: {sock} "
+                "(차 본체 설정·HAILORT_SERVICE_ADDRESS 확인, 또는 MOBILE_ARM_HAILO_SHARED=0)"
+            )
     return True, "준비됨"
 
 
@@ -63,8 +86,9 @@ class MultiDetector:
 
     BASE_KEEP = ("person",)  # 기본 모델에서 남길 이름
 
-    def __init__(self, detectors):
+    def __init__(self, detectors, owner=None):
         self.detectors = detectors
+        self.owner = owner  # 모델들이 같이 쓰는 칩 연결 (HailoChip) — 마지막에 닫음
         self.names = list(self.BASE_KEEP) + [n for d in detectors[1:] for n in d.names]
 
     def detect(self, frame):
@@ -76,9 +100,13 @@ class MultiDetector:
         return found
 
     def close(self):
-        for d in self.detectors:
-            if hasattr(d, "close"):
-                d.close()
+        try:
+            for d in self.detectors:  # 모델(스트림) 먼저 닫고
+                if hasattr(d, "close"):
+                    d.close()
+        finally:
+            if self.owner is not None:  # 칩 연결은 맨 마지막에 한 번만 반납
+                self.owner.close()
 
 
 def load_my_labels():
@@ -101,16 +129,19 @@ def make_detector():
             print(f"Hailo 안 씀: {why}")
 
     if use_hailo:
-        from vision.hailo_detector import HailoDetector
+        from vision.hailo_detector import HailoChip, HailoDetector
 
         if config.MY_MODEL_HEF.exists() and config.MY_LABELS.exists():
-            # 모델 2개가 Hailo 칩 하나를 나눠 씀 → hailort 서비스(공유 모드) 필요
+            # 모델 2개가 칩 연결 하나를 번갈아 씀.
+            # HAILO_SHARED=1 → 서비스 경유(팀 사람 노드와도 동시에) / 0 → 이 프로그램 안에서만(칩을 잠깐 혼자 잡음)
+            chip = HailoChip(service=config.HAILO_SHARED)
+            how = "서비스 공유" if chip.service else "이 프로그램만"
             print(
-                f"인식기: Hailo-8 × 2  (사람: {config.HAILO_HEF} + 내 모델: {config.MY_MODEL_HEF})"
+                f"인식기: Hailo-8 × 2, {how}  (사람: {config.HAILO_HEF} + 내 모델: {config.MY_MODEL_HEF})"
             )
-            base = HailoDetector(shared=True)
-            mine = HailoDetector(hef_path=config.MY_MODEL_HEF, names=load_my_labels(), shared=True)
-            det = MultiDetector([base, mine])
+            base = HailoDetector(device=chip)
+            mine = HailoDetector(hef_path=config.MY_MODEL_HEF, names=load_my_labels(), device=chip)
+            det = MultiDetector([base, mine], owner=chip)
         else:
             print(f"인식기: Hailo-8 ({config.HAILO_HEF})")
             det = base = HailoDetector()

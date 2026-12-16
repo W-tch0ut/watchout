@@ -24,3 +24,9 @@ data/pi_hosts.json
 
 # 팀 저장소 .gitignore 가 모든 data/ 를 빼므로, 팔 설정(자세·보정값)은 다시 넣는다
 !data/
+# 가르친 자세 집기(#311)의 팔·집게마다 다른 값과 시험 사진: 차에 있는 것이 원본. 공개 저장소에 올리지 않는다
+data/grab_poses/
+data/grab_presets/
+data/taught_ref/
+data/taught_grab_logs/
+data/grab_mode.txt

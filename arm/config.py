@@ -46,6 +46,17 @@ MODEL = os.environ.get("MOBILE_ARM_MODEL") or str(
     MODEL_NCNN if (IS_PI and MODEL_NCNN.exists()) else MODEL_PT
 )
 CONFIDENCE = 0.45  # 이 확신도(0~1) 이상만 '찾았다' 로 봄
+# 내 물체 모델(my_best)의 물체별 기준선. 여기 없는 물체는 CONFIDENCE. 모델을 바꾸면 다시 정해야 한다
+CLASS_CONFIDENCE = {"glasses": 0.60, "phone": 0.70, "remote": 0.25}
+# 같은 모델을 Hailo 칩용(8비트)으로 바꾼 my_best.hef 의 기준선 (칩에선 점수 분포가 달라 따로 정함).
+# 2026-12-15 hef 66cffc66 기준, 차에서 쓰는 값. hef 를 바꾸면 다시 정해야 한다
+HAILO_CLASS_CONFIDENCE = {
+    "glasses": 0.55,
+    "phone": 0.60,
+    "remote": 0.60,
+    "cup": 0.60,
+    "teddy": 0.50,
+}
 IMG_SIZE = 320 if IS_PI else 640  # AI 에 넣는 사진 크기 (Pi 는 작게 → 빠르게)
 
 # ── Hailo-8 AI 가속기 (자동차 Pi 에만 있음) ─────────────────────────────
@@ -73,6 +84,17 @@ HAILO_HEF = os.environ.get("MOBILE_ARM_HEF") or str(
 )
 # 자동차 프로그램과 Hailo 칩을 '동시에' 쓸 때만 1 (hailort 서비스가 켜져 있어야 함). 평소엔 0
 HAILO_SHARED = os.environ.get("MOBILE_ARM_HAILO_SHARED", "0") == "1"
+# 팔의 물체 인식(vision/object_finder.py): auto = 차(칩 있음)면 my_best.hef, 아니면 my_best.pt(CPU)
+ARM_DETECTOR = os.environ.get("MOBILE_ARM_ARM_DETECTOR", "auto")
+CHIP_OPEN_RETRIES = 3  # 칩을 다른 프로그램이 쓰고 있을 때 몇 번 다시 열어 볼지
+CHIP_OPEN_WAIT = 1.0  # 다시 열기 전에 쉬는 시간 (초)
+
+
+def hailo_service_socket():
+    """hailort 서비스 소켓 파일 경로 (HAILORT_SERVICE_ADDRESS 가 없으면 Hailo 기본값)"""
+    addr = os.environ.get("HAILORT_SERVICE_ADDRESS", "unix:///tmp/hailort_uds.sock")
+    return addr[len("unix://") :] if addr.startswith("unix://") else addr
+
 
 # ── 사람 안전 ───────────────────────────────────────────────────────────
 PERSON_STOP_ANY = True  # True: 사람이 화면에 '보이기만' 해도 팔 멈춤 (가장 안전, 처음엔 이것)
