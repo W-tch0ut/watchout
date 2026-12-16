@@ -1,0 +1,70 @@
+@startuml grab-align
+title 잡기 전 맞추기 (car/grab_align.py)
+
+enum AlignKind {
+    TURN
+    STRAFE
+    MOVE
+    GRAB
+    GIVE_UP
+}
+
+class GripMeasure <<data>> {
+    + angle_deg: float | None
+    + fwd_cm: float | None
+    + left_cm: float | None
+    + {static} from_reply(reply: dict | None): GripMeasure | None
+}
+
+class AlignStep <<data>> {
+    + kind: AlignKind
+    + value: float
+    + reason: str
+}
+
+class GrabAlignConfig <<data>> {
+    + angle_ok_deg: float
+    + offset_ok_cm: float
+    + max_turn_deg: float
+    + max_step_cm: float
+    + max_moves: int
+    + worse_deg: float
+}
+
+class GrabAligner {
+    - _cfg: GrabAlignConfig
+    - _turn_sign: float
+    - _flipped: bool
+    - _angle_before_turn: float | None
+    - _moves: int
+    + moves: int
+    + turn_sign: float
+    + next_step(measure: GripMeasure | None): AlignStep
+}
+
+GrabAligner *-- GrabAlignConfig
+GrabAligner --> GripMeasure : 받음
+GrabAligner --> AlignStep : 만듦
+AlignStep --> AlignKind
+@enduml
+
+@startuml grab-align-sequence
+title 가져오기 도구 align_then_grab (차 전용 fetch_run.py)
+participant "가져오기 도구" as F
+participant "팔 서비스" as A
+participant "차 노드" as C
+loop 맞을 때까지 (차 움직임 최대 6번)
+  F -> A : measure (target)
+  A --> F : measured (angle, offset_cm)
+  alt 12°보다 돌아감
+    F -> C : turn (한 번, 최대 30°)
+  else 옆으로 3cm보다 어긋남
+    F -> C : strafe (한 번, 최대 10cm)
+  else 앞뒤로 3cm보다 어긋남
+    F -> C : move (한 번, 최대 10cm)
+  else 다 맞음
+    F -> A : grab
+  end
+end
+note over F, A : 팔이 measure를 모르면(bad_command) 바로 grab
+@enduml
