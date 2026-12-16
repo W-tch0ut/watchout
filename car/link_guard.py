@@ -11,6 +11,7 @@ MQTT 우체국(mosquitto)이 차 안에 있어서, 폰과 와이파이가 끊겨
   (한 번도 안 받았으면 판단하지 않는다: 시험 도구로 직접 움직일 때 방해하지 않게)
 - 차 와이파이(wlan0)가 내려가면 바로 "끊김"
 끊김이 되는 그 순간 한 번만 알린다. 무엇을 멈출지는 차 노드가 정한다.
+끊긴 채 10초가 지나면 집으로 간다 (LinkHomeTimer, 2026-12-15 사용자 결정).
 
 모터·네트워크에 직접 접근하지 않는다 (시각과 값만 받는다). 그래서 차 없이 테스트한다.
 """
@@ -26,6 +27,8 @@ MISSED_LETTERS = 3
 # 아무리 짧아도 이보다는 기다린다 (와이파이가 잠깐 흔들려도 괜히 서지 않게)
 MIN_TIMEOUT_S = 3.0
 WIFI_STATE_FILE = Path("/sys/class/net/wlan0/operstate")
+# 끊긴 채 이만큼 지나면 집으로 간다 (그 전에 다시 붙으면 가지 않음)
+HOME_AFTER_LOST_S = 10.0
 
 
 class LinkGuard:
@@ -79,6 +82,36 @@ class LinkGuard:
         return None
 
 
+class LinkHomeTimer:
+    """끊긴 채 HOME_AFTER_LOST_S가 지나면 집으로 가라고 알린다 (2026-12-15 사용자 결정).
+
+    끊기면 먼저 선다 (LinkGuard). 잠깐 흔들렸다 바로 붙는 일이 많아 곧장 집에 가면 하던 일이
+    자주 끊긴다. 그래서 정한 시간 동안 다시 안 붙을 때만 간다. 다시 붙으면 잊는다.
+    언제 갈 수 있는지(낙상 확인 중이 아닌지 등)는 차 노드가 정하고, 가거나 포기하면 clear()한다.
+    """
+
+    def __init__(self, delay_s: float = HOME_AFTER_LOST_S) -> None:
+        if delay_s <= 0:
+            raise ValueError("delay_s must be > 0")
+        self._delay_s = delay_s
+        self._lost_at: float | None = None
+
+    @property
+    def pending(self) -> bool:
+        return self._lost_at is not None
+
+    def on_lost(self, now: float) -> None:
+        self._lost_at = now
+
+    def clear(self) -> None:
+        """다시 이어졌거나, 집으로 출발했거나, 가지 않기로 했다."""
+        self._lost_at = None
+
+    def due(self, now: float) -> bool:
+        """끊긴 지 delay_s가 지났나. clear()할 때까지 계속 True (지금 못 가면 다음에 다시 본다)."""
+        return self._lost_at is not None and now - self._lost_at >= self._delay_s
+
+
 def read_wifi_up(path: Path = WIFI_STATE_FILE) -> bool | None:
     """wlan0이 켜져 있나. 파일이 없으면(PC·유선) None."""
     try:
@@ -93,3 +126,10 @@ def lost_message(reason: str) -> str:
     if reason == "wifi":
         return "로봇카 와이파이가 끊겨 스스로 멈췄어요"
     return "폰과 연결이 끊겨 스스로 멈췄어요"
+
+
+def home_message(reason: str) -> str:
+    """끊긴 채 시간이 지나 집으로 출발할 때 남길 말."""
+    if reason == "wifi":
+        return "로봇카 와이파이가 끊겨 집으로 돌아가요"
+    return "폰과 연결이 끊겨 집으로 돌아가요"

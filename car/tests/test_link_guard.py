@@ -2,7 +2,14 @@
 
 import pytest
 
-from car.link_guard import LinkGuard, lost_message, read_wifi_up
+from car.link_guard import (
+    HOME_AFTER_LOST_S,
+    LinkGuard,
+    LinkHomeTimer,
+    home_message,
+    lost_message,
+    read_wifi_up,
+)
 
 
 def test_never_seen_phone_is_not_judged():
@@ -71,3 +78,38 @@ def test_messages_and_bad_timeout():
     assert "폰" in lost_message("phone")
     with pytest.raises(ValueError):
         LinkGuard(timeout_s=0)
+
+
+def test_home_timer_waits_ten_seconds_after_lost():
+    timer = LinkHomeTimer()
+    assert HOME_AFTER_LOST_S == 10.0
+    assert not timer.due(100.0)  # 끊긴 적 없으면 안 감
+    timer.on_lost(100.0)
+    assert timer.pending
+    assert not timer.due(109.9)  # 먼저 서서 기다린다
+    assert timer.due(110.0)
+    assert timer.due(115.0)  # 지금 못 가면(낙상 확인 중 등) 다음 확인 때도 True
+
+
+def test_home_timer_forgets_when_link_comes_back():
+    timer = LinkHomeTimer(delay_s=10.0)
+    timer.on_lost(0.0)
+    timer.clear()  # 10초 안에 다시 붙음
+    assert not timer.pending
+    assert not timer.due(30.0)
+
+
+def test_home_timer_restarts_on_new_loss():
+    timer = LinkHomeTimer(delay_s=10.0)
+    timer.on_lost(0.0)
+    timer.clear()
+    timer.on_lost(20.0)  # 다시 끊기면 그때부터 센다
+    assert not timer.due(29.0)
+    assert timer.due(30.0)
+
+
+def test_home_message_and_bad_delay():
+    assert "와이파이" in home_message("wifi")
+    assert "집" in home_message("phone")
+    with pytest.raises(ValueError):
+        LinkHomeTimer(delay_s=0)
