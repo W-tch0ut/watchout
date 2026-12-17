@@ -56,7 +56,13 @@ PULL_HOLD = 0.3  # 그 상태가 이 초 동안 이어져야 인정 (흔들림�
 HANDOVER_MODE = os.environ.get("MOBILE_ARM_HANDOVER_MODE", "time")
 # 다 뻗은 뒤 놓기까지 (받는 사람이 잡을 시간)
 HANDOVER_HOLD_S = float(os.environ.get("MOBILE_ARM_HANDOVER_HOLD_S", "4"))
-HANDOVER_OPEN_MIN = 15.0  # 놓은 뒤 집게가 이 %p 넘게 벌어져야 '놓았다' (안 벌어지면 든 채 물러남)
+# 놓은 뒤 집게가 이 %p 이상 벌어지면 '놓았다' (안 벌어지면 든 채 물러남). 처음엔 15 였으나 2026-12-16 사용자:
+# 조금만 열려도 건넨 것으로. 2 는 위치 읽기 흔들림(1%p 안팎)만 거르는 값
+HANDOVER_OPEN_MIN = 2.0
+# 놓은 뒤 집게가 OPEN 에서 이 %p 안이면 '벌어졌다' (2026-12-16 사용자: 집게가 열렸는데 물어와가 실패로 끝남.
+# 큰 인형은 잡은 채로도 집게가 많이 벌어져 있어 더 벌어질 곳이 거의 없음).
+# 집게가 열리면 사람이 받았든 안 받았든 건넨 것으로 본다. 위치를 못 읽어도 놓으라고 보냈으니 건넨 것으로 본다
+HANDOVER_OPEN_NEAR = 10.0
 HANDOVER_LET_GO_S = 1.0  # 벌린 뒤 사람이 가져갈 시간. 그다음 천천히 물러남
 # 내려놓기: 손끝이 목표 높이보다 이만큼(m) 넘게 위에서 멈췄으면 = 바닥 말고 다른 것(손·발 등)에 막힘
 # → 놓지 않는다. 잡을 때와 같은 높이로 내리니 물건 바닥은 목표 높이에서 바닥에 닿는다 (계산 오차 1cm 안)
@@ -150,6 +156,17 @@ def safest_fold_order(start_raw, goal_raw):
 
 class Stopped(Exception):
     """비상정지 등으로 그만둠"""
+
+
+def _handover_opened(before, now):
+    """건네기에서 집게가 벌어졌나 (#304 뒤 2026-12-16 사용자 결정: 열리면 받았든 안 받았든 건넨 것).
+    - 위치를 못 읽음(None) → 놓으라고 보냈으니 벌어진 것으로 본다
+    - OPEN 근처(HANDOVER_OPEN_NEAR 안)까지 왔음 → 벌어짐 (잡을 때 이미 많이 벌어져 있던 큰 인형)
+    - 처음보다 조금이라도(HANDOVER_OPEN_MIN 2%p 이상) 더 벌어짐 → 벌어짐
+    그 밖(처음 자리에서 거의 안 움직임 = 물건이 끼었거나 집게가 막힘)만 안 벌어진 것이다."""
+    if now is None:
+        return True
+    return now >= OPEN - HANDOVER_OPEN_NEAR or now - before >= HANDOVER_OPEN_MIN
 
 
 class ArmSkills:
@@ -483,12 +500,15 @@ class ArmSkills:
         before = 0.0 if before is None else before
         self.grip(OPEN)  # 놓기 (팔은 움직이지 않음)
         now = self.bot.gripper_percent()
-        if now is None or now - before < HANDOVER_OPEN_MIN:
-            self.log(f"  ✗ 집게가 안 벌어짐 ({before:.0f}% → {now}) → 든 채로 물러남")
+        if not _handover_opened(before, now):
+            self.log(f"  ✗ 집게가 안 벌어짐 ({before:.0f}% → {now:.0f}%) → 든 채로 물러남")
             self.pose("carry", SLOW)
             return False
         self.holding = False
-        self.log("  ✓ 놓았습니다")
+        if now is None:
+            self.log("  ✓ 놓았습니다 (집게 위치는 못 읽음, 놓으라고는 보냄)")
+        else:
+            self.log(f"  ✓ 놓았습니다 (집게 {before:.0f}% → {now:.0f}%)")
         self._sleep(HANDOVER_LET_GO_S)  # 사람이 가져갈 시간
         self.pose("carry", SLOW)  # 사람 손에서 천천히 물러남
         return True
