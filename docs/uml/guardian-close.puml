@@ -83,12 +83,12 @@ package "com.watchout.mobile.car" {
 
 package "car (Python)" {
     class WatchoutCarNode {
-        - _start_fold_then_home(cmd: Command): None
-        - _run_fold_then_home(cmd: Command): None
+        - _start_fold_then_home(cmd: Command | None, auto: bool): None
+        - _run_fold_then_home(cmd: Command | None, auto: bool, gen: int): None
         - _owner_arm(cmd: dict, timeout_s: float): bool
         - _start_home(cmd: Command): None
     }
-    note right of WatchoutCarNode : fold_arm이면 팔 pose fold → pose_ok를 받은 뒤에만 집으로.\n못 접으면 가지 않는다. 멈춤이 오면 그만둔다
+    note right of WatchoutCarNode : 모든 집 가기(fold_arm 없어도, 자동 복귀도) 팔 pose fold → pose_ok를 받은 뒤에만 집으로.\n못 접으면 가지 않는다. 멈춤이 오면 그만둔다
 }
 @enduml
 

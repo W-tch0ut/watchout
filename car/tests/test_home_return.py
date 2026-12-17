@@ -34,9 +34,14 @@ NEVER = -math.inf
 FACING_WALL = math.pi
 
 
-def clear(stamp: float, center: float | None = None) -> ObstacleReading:
+def clear(
+    stamp: float,
+    center: float | None = None,
+    left: float | None = None,
+    right: float | None = None,
+) -> ObstacleReading:
     return ObstacleReading(
-        stamp=stamp, left_m=None, center_m=center, right_m=None, unknown_ratio=0.0
+        stamp=stamp, left_m=left, center_m=center, right_m=right, unknown_ratio=0.0
     )
 
 
@@ -242,11 +247,14 @@ def test_drives_to_entry_when_facing_it():
     assert cmd.linear_mps > 0 and cmd.reason == "to_entry"
 
 
-def test_close_obstacle_on_the_way_blocks():
+def test_close_obstacle_on_the_way_sidesteps():
+    """2026-12-16 사용자 결정: 입구로 가는 길이 막히면 멈추지 않고 옆걸음으로 비켜 간다."""
     home = HomeReturn()
     home.start(0.0, pose_known=True, last_fix_at=0.0)
-    home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.30), 0.0)
-    assert home.state is HomeState.BLOCKED and home.finish_reason == "obstacle"
+    cmd = home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.30), 0.0)
+    assert home.state is HomeState.SIDESTEP and home.active
+    assert cmd.linear_mps == 0 and cmd.side_mps != 0 and cmd.reason == "sidestep"
+    assert home.blocked_at_m == pytest.approx(0.30)
 
 
 def test_wall_beyond_entry_point_is_ignored():
@@ -1006,16 +1014,127 @@ def test_house_frame_close_ahead_does_not_block_leaving():
     cmd = home.update(Pose(), NEVER, clear(0.1, center=0.21), 0.1)
     assert home.state is HomeState.TO_ENTRY
     assert cmd.linear_mps == pytest.approx(cfg.approach_mps)
-    # 하우스 안이어도 30cm보다 먼 장애물은 그대로 막는다
-    home.update(Pose(0.1, 0.0, 0.0), NEVER, clear(0.2, center=0.35), 0.2)
-    assert home.state is HomeState.BLOCKED
+    # 하우스 안이어도 30cm보다 먼 장애물은 막힘으로 본다 → 옆은 하우스 벽이라 비키지 않고
+    # 바로 뒤의 주차 자리로 다시 들어간다 (2026-12-16)
+    cmd = home.update(Pose(0.1, 0.0, 0.0), NEVER, clear(0.2, center=0.35), 0.2)
+    assert home.state is HomeState.BACK
+    assert cmd.linear_mps < 0
 
 
-def test_close_obstacle_outside_house_still_blocks():
+def test_close_obstacle_outside_house_is_not_ignored():
+    """하우스 틀 무시(30cm)는 하우스 안에서만. 밖에서는 가까운 장애물도 막힘으로 보고 비켜 간다."""
     home = HomeReturn()
     home.start(0.0, pose_known=True, last_fix_at=0.0)
     home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.21), 0.0)
-    assert home.state is HomeState.BLOCKED
+    assert home.state is HomeState.SIDESTEP
+
+
+def test_sidestep_prefers_entry_side_then_returns_to_entry():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    # 벽을 보고 선 차가 집 기준 y=+0.15에 있다 → 입구(y=0)는 차의 왼쪽 앞
+    pose = Pose(1.5, 0.15, FACING_WALL)
+    cmd = home.update(pose, NEVER, clear(0.0, center=0.30), 0.0)
+    assert home.state is HomeState.SIDESTEP and cmd.side_mps > 0  # 왼쪽(+)으로
+    # 앞이 뚫리고 여유만큼 더 가면 비키기를 끝내고 다시 입구 쪽으로 간다
+    t = 0.1
+    while home.state is HomeState.SIDESTEP and t < 5:
+        home.update(pose, NEVER, clear(t), t)
+        t += 0.1
+    assert home.state is HomeState.TO_ENTRY
+
+
+def test_sidestep_pauses_without_obstacle_data():
+    home = HomeReturn()
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.30), 0.0)
+    cmd = home.update(Pose(1.5, 0.0, FACING_WALL), NEVER, None, 0.1)
+    assert cmd.is_stop and cmd.reason == "no_data" and home.state is HomeState.SIDESTEP
+
+
+def test_cannot_sidestep_goes_near_marker_and_aligns_there():
+    """2026-12-16 사용자 결정: 비켜 가지도 못하면 입구를 고집하지 않고, 그 자리에서 벽(마커)을 보고
+    서서 잰 뒤 마커를 보며 다가가 맞춘다 (조금 틀어져도 됨)."""
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    pose = Pose(1.2, 0.10, FACING_WALL)
+    walls = clear(0.0, center=0.30, left=0.2, right=0.2)  # 앞·양옆 다 막힘
+    home.update(pose, NEVER, walls, 0.0)
+    assert home.near_mode
+    assert home.state is HomeState.SETTLE  # 이미 벽을 보고 있다 → 서서 잰다
+    fix = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(pose, fix, clear(fix), fix)
+    assert home.state is HomeState.APPROACH  # 입구가 멀어도 다시 입구로 가지 않는다
+    # 좌우 10cm(near_lateral_m 15cm 안)면 앞으로 가면서 좌우를 같이 맞춘다
+    cmd = home.update(pose, fix, clear(fix), fix + 0.1)
+    assert cmd.linear_mps > 0 and cmd.side_mps != 0 and cmd.reason == "approach"
+    # 하지만 돌기는 좌우 4cm 안에서만
+    at_turn = Pose(cfg.back_m, 0.10, FACING_WALL)
+    home.update(at_turn, fix + 0.2, clear(fix + 0.2), fix + 0.2)
+    assert home.state is HomeState.APPROACH
+    home.update(Pose(cfg.back_m, 0.01, FACING_WALL), fix + 0.3, clear(fix + 0.3), fix + 0.3)
+    assert home.state in (HomeState.TURN, HomeState.BACK)
+
+
+def test_near_mode_far_off_sideways_aligns_before_moving():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    pose = Pose(2.0, 0.17, FACING_WALL)  # 입구 쪽 방향은 6° (돌지 않고 막힘을 봄)
+    home.update(pose, NEVER, clear(0.0, center=0.30, left=0.2, right=0.2), 0.0)
+    fix = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(pose, fix, clear(fix), fix)
+    cmd = home.update(pose, fix, clear(fix), fix + 0.1)
+    assert cmd.linear_mps == pytest.approx(0) and cmd.reason == "align"
+
+
+def test_near_mode_stops_for_obstacle_before_turn_point_only():
+    cfg = HomeConfig()
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    pose = Pose(1.2, 0.0, FACING_WALL)
+    home.update(pose, NEVER, clear(0.0, center=0.30, left=0.2, right=0.2), 0.0)
+    fix = cfg.settle_s + cfg.measure_s + 0.05
+    home.update(pose, fix, clear(fix), fix)
+    # 돌기 지점 너머(벽·하우스 틀)는 무시: 5cm 남았는데 35cm 앞
+    near_turn = Pose(cfg.back_m + 0.05, 0.0, FACING_WALL)
+    cmd = home.update(near_turn, fix, clear(fix, center=0.35), fix + 0.1)
+    assert cmd.linear_mps > 0
+    # 돌기 지점 앞의 장애물이면 끝낸다
+    home.update(pose, fix, clear(fix, center=0.30), fix + 0.2)
+    assert home.state is HomeState.BLOCKED and home.finish_reason == "obstacle"
+
+
+def test_sidesteps_are_limited_then_near_mode():
+    cfg = HomeConfig(max_sidesteps=1)
+    home = HomeReturn(cfg)
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    pose = Pose(1.5, 0.0, FACING_WALL)
+    home.update(pose, NEVER, clear(0.0, center=0.30), 0.0)
+    assert home.state is HomeState.SIDESTEP
+    t = 0.1
+    while home.state is HomeState.SIDESTEP and t < 10:  # 끝까지 비켜도 안 뚫림
+        home.update(pose, NEVER, clear(t, center=0.30), t)
+        t += 0.1
+    assert home.state is HomeState.TO_ENTRY
+    home.update(pose, NEVER, clear(t, center=0.30), t)  # 또 막힘 → 기회가 없다
+    assert home.near_mode and home.state is not HomeState.SIDESTEP
+
+
+def test_start_resets_sidestep_and_near_mode():
+    home = HomeReturn()
+    home.start(0.0, pose_known=True, last_fix_at=0.0)
+    home.update(Pose(1.2, 0.0, FACING_WALL), NEVER, clear(0.0, center=0.3, left=0.2, right=0.2), 0)
+    assert home.near_mode
+    home.start(1.0, pose_known=True, last_fix_at=1.0)
+    assert not home.near_mode and home.blocked_at_m is None
+    assert home.state is HomeState.TO_ENTRY
+
+
+def test_stage_message_for_sidestep():
+    assert stage_message(HomeState.SIDESTEP) == "장애물을 옆으로 비켜 가는 중"
 
 
 def test_finish_state_docked_is_arrived_for_the_sound():
