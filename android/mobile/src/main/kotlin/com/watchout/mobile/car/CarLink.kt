@@ -34,6 +34,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   [Timing.rediscoverAfterMs] 넘게 못 붙으면 [finder]로 같은 id의 차를 방송(UDP 47474)에서 다시 찾고,
  *   주소가 다르면 새 주소로 붙고 [Listener.onCarMoved]로 알린다 (찾기는 [Timing.rediscoverEveryMs]에 한 번까지).
  * - 네트워크 작업은 전용 스레드 하나에서 한다. 화면 스레드를 막지 않는다.
+ * - **확인 편지는 따로 보낸다 (#298).** 편지가 명령과 같은 줄([io])에 서면, 명령이 답(PUBACK)을 최대 [waitMs] 기다리는 동안
+ *   편지도 못 나가 차가 "폰과 끊김"으로 멈췄다 (2026-12-16 실물: 1초 간격인데 1~5초씩 끊김). 그래서 편지는 편지 전용 줄([pinger])에서
+ *   1초마다 보낸다. QoS 0이라 답을 기다리지 않는다. 다시 붙기·연결 버리기는 그대로 [io]가 한다.
  * - **멈춤이 먼저 (#216).** QoS 1 보내기는 브로커의 답(PUBACK)을 최대 [waitMs] 기다리며 그 스레드를 잡고 있다.
  *   그래서 `stop` 명령은 그 줄에 서지 않고 급한 줄([urgent])에서 바로 Paho에 넘긴다.
  *   멈춤보다 먼저 줄 서 있었지만 아직 나가지 않은 명령(cmd 토픽)은 버린다 — 멈춘 뒤에 "이리 와"가 늦게 나가면 위험하다.
@@ -112,6 +115,9 @@ class CarLink(
     /** 멈춤 전용 줄 (#216). [io]가 앞 메시지의 답을 기다리느라 막혀 있어도 멈춤은 바로 나간다 */
     private val urgent = Executors.newSingleThreadExecutor { Thread(it, "car-link-stop") }
 
+    /** 확인 편지 전용 줄 (#298). [io]가 앞 메시지의 답을 기다리느라 막혀 있어도 편지는 1초마다 나간다 */
+    private val pinger = Executors.newSingleThreadScheduledExecutor { Thread(it, "car-link-ping") }
+
     /**
      * 멈춤을 보낼 때마다 1씩 는다. cmd 토픽 메시지는 줄 설 때 이 값을 기억했다가, 차례가 왔을 때 값이 바뀌었으면
      * (그사이 멈춤이 먼저 나갔으면) 보내지 않는다.
@@ -164,9 +170,29 @@ class CarLink(
         downSince = clock()
         io.execute(::open)
         io.scheduleWithFixedDelay(::tick, LinkWatchdog.PING_EVERY_MS, LinkWatchdog.PING_EVERY_MS, TimeUnit.MILLISECONDS)
+        pinger.scheduleWithFixedDelay(::sendPing, LinkWatchdog.PING_EVERY_MS, LinkWatchdog.PING_EVERY_MS, TimeUnit.MILLISECONDS)
     }
 
-    /** 1초마다 (통신 스레드): 연결 상태를 확인하고 확인 편지를 보낸다. 끊겨 있으면 때가 됐을 때 다시 붙는다 */
+    /**
+     * 1초마다 (편지 전용 줄, #298): 붙어 있고 감시견이 괜찮다고 하면 확인 편지를 보낸다.
+     * 편지에는 간격 `every_ms`를 꼭 넣는다. 없으면 차가 예전 앱(5초 간격)으로 보고 12초를 기다린다.
+     */
+    private fun sendPing() {
+        if (closed || loginRejected) return
+        val c = client ?: return
+        val topic = pingTopic ?: return
+        if (!c.isConnected) return
+        when (watchdog.check(clock())) {
+            LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> {
+                val ping = CarProtocol.ping(System.currentTimeMillis(), LinkWatchdog.PING_EVERY_MS).toByteArray(Charsets.UTF_8)
+                runCatching { c.publish(topic, ping, QOS_PING, false) }
+            }
+            // 접속 중이거나 응답 없음: 연결 다시 만들기는 [tick]이 한다
+            LinkWatchdog.Verdict.NOT_CONNECTED, LinkWatchdog.Verdict.NO_REPLY -> Unit
+        }
+    }
+
+    /** 1초마다 (통신 스레드): 연결 상태를 확인한다. 끊겨 있으면 때가 됐을 때 다시 붙는다. 편지는 [sendPing]이 보낸다 */
     private fun tick() {
         if (closed || loginRejected) return
         val now = clock()
@@ -185,11 +211,7 @@ class CarLink(
                 drop(c)
                 retry(now)
             }
-            LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> {
-                val topic = pingTopic ?: return
-                val ping = CarProtocol.ping(System.currentTimeMillis(), LinkWatchdog.PING_EVERY_MS).toByteArray(Charsets.UTF_8)
-                runCatching { c.publish(topic, ping, QOS_PING, false) }
-            }
+            LinkWatchdog.Verdict.OK, LinkWatchdog.Verdict.CAR_OFFLINE -> Unit // 편지는 [sendPing]이 보낸다 (#298)
         }
     }
 
@@ -404,6 +426,7 @@ class CarLink(
         }
         io.shutdown() // 1초 확인 타이머도 함께 멈춘다
         urgent.shutdown()
+        pinger.shutdown() // 1초 편지도 멈춘다 (#298)
     }
 
     private inline fun tell(block: Listener.() -> Unit) {

@@ -904,7 +904,7 @@ class WatchOutCarNode(Node):
             if cmd is not None:
                 if cmd.source not in ESTOP_HELD_SOURCES:
                     with self._lock:
-                        self._link.on_alive(time.monotonic(), every_s=1.0)  # 명령: 3초
+                        self._link.on_alive(time.monotonic(), every_s=1.0)  # 명령: 8초
                 self._handle_command(cmd)
         elif message.topic == protocol.fall_topic(self.car_id):
             event = protocol.parse_fall(message.payload)
