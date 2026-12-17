@@ -65,6 +65,8 @@ SET_HIGH_COLUMN = 0x10
 # 화면 방향·줄 설정 (luma ssd1306 켤 때와 같은 값). 그림을 보낼 때마다 다시 보낸다.
 # bitbang 신호가 한 번 튀어 칩 설정이 바뀌면 위아래가 뒤집히고 절반쯤 밀려 보였다(2026-12-15 실물).
 # 다시 보내면 다음 그림부터 저절로 바로잡힌다.
+# 켤 때 luma가 보낸 나머지 설정(밝기·클럭·충전 시간 등)도 기억해 두었다가 같이 다시 보낸다
+# (아래 page_mode, 2026-12-17 실물: 차가 움직이면 화면이 떨리고 밀렸음).
 SETUP_COMMANDS = (
     0xA8, 0x3F,  # 줄 수 64
     0xD3, 0x00,  # 세로 밀기 0
@@ -76,7 +78,28 @@ SETUP_COMMANDS = (
     0xA6,  # 흑백 그대로 (뒤집지 않음)
     0xAF,  # 화면 켜기
 )  # fmt: skip
-REDRAW_EVERY_S = 5.0  # 그림이 그대로여도 이만큼마다 다시 보낸다 (튄 점·설정 바로잡기)
+# 그림이 그대로여도 이만큼마다 다시 보낸다 (튄 점·설정 바로잡기). 2026-12-17 5초 → 3초(사용자).
+# bitbang으로 한 장 보내는 데 수십 ms라 3초에 한 번은 파이에 부담이 거의 없다.
+REDRAW_EVERY_S = 3.0
+DISPLAY_OFF = 0xAE  # 화면 끄기 (다시 보낼 때는 빼서 깜빡이지 않게)
+DISPLAY_ON = 0xAF
+SET_CONTRAST = 0x81
+
+
+def remember_setting(settings: list[tuple[int, ...]], cmd: tuple[int, ...]) -> None:
+    """그림 밖에서 보낸 칩 설정 명령 하나를 다시 보낼 목록에 넣는다.
+
+    - 맨 앞 화면 끄기(0xAE)는 뺀다: 다시 보낼 때마다 화면이 꺼졌다 켜지면 깜빡인다.
+    - 화면 켜기·끄기만 있는 명령은 넣지 않는다 (켜기는 SETUP_COMMANDS 끝에 있음).
+    - 밝기(0x81)는 마지막 값 하나만 둔다.
+    """
+    if cmd and cmd[0] == DISPLAY_OFF:
+        cmd = cmd[1:]
+    if not cmd or cmd in ((DISPLAY_ON,), (DISPLAY_OFF,)):
+        return
+    if cmd[0] == SET_CONTRAST:
+        settings[:] = [c for c in settings if c[0] != SET_CONTRAST]
+    settings.append(tuple(cmd))
 
 
 def to_pages(pixels, width: int, height: int) -> bytearray:
@@ -105,17 +128,37 @@ def page_mode(base):
     한 번에 보낸다. 우리 2.42인치 SSD1309에서는 맨 윗줄에만 그림 조각이 덮어써지고 나머지는
     쓰레기 점으로 남았다(2026-12-15 실물). 아두이노 U8g2처럼 줄 8개를 하나씩 골라
     128바이트씩 보내는 한 줄씩 쓰기로 바꾸자 눈·글자가 제대로 나왔다.
+
+    그리고 켤 때 luma가 보낸 칩 설정(클럭·충전 시간·밝기 등)을 기억해 두었다가 그림마다
+    SETUP_COMMANDS 앞에 다시 보낸다. 신호가 튀어 어느 설정이 바뀌어도 다음 그림에서 바로잡힌다.
+    값을 우리가 정하지 않고 luma가 실제로 보낸 것을 그대로 쓰므로 켤 때와 다르게 바뀌지 않는다.
     """
 
     class PageMode(base):
+        def __init__(self, *args, **kwargs):
+            self._settings: list[tuple[int, ...]] = []  # 그림 밖에서 보낸 설정 명령
+            self._drawing = False
+            super().__init__(*args, **kwargs)
+
+        def command(self, *cmd):
+            if not self._drawing:
+                remember_setting(self._settings, cmd)
+            super().command(*cmd)
+
         def display(self, image):
             image = self.preprocess(image)  # 화면 돌리기(--rotate) 반영
             buf = to_pages(image.getdata(), self._w, self._h)
-            self.command(*SETUP_COMMANDS)
-            self.command(SET_MEMORY_MODE, PAGE_MODE)
-            for page in range(self._h // 8):
-                self.command(*page_mode_commands(page, getattr(self, "_colstart", 0)))
-                self.data(list(buf[page * self._w : (page + 1) * self._w]))
+            self._drawing = True
+            try:
+                for cmd in self._settings:
+                    self.command(*cmd)
+                self.command(*SETUP_COMMANDS)
+                self.command(SET_MEMORY_MODE, PAGE_MODE)
+                for page in range(self._h // 8):
+                    self.command(*page_mode_commands(page, getattr(self, "_colstart", 0)))
+                    self.data(list(buf[page * self._w : (page + 1) * self._w]))
+            finally:
+                self._drawing = False
 
     PageMode.__name__ = f"{base.__name__}_page_mode"
     return PageMode

@@ -420,10 +420,11 @@ def test_camera_after_fall_is_recording_then_guardian_watching():
     model.on_state("checking")
     model.on_fall()
     now[0] = 1.0
+    before = model.frame(0.2)
     model.on_camera(True)
-    frame = model.frame(0.2)  # 짝수 초: ● 보임
+    frame = model.frame(0.2)
     assert frame.label_ko == "괜찮으세요?"  # 녹화는 글자를 바꾸지 않는다
-    assert any(s.xy == (4, 1, 11, 8) for s in frame.shapes)
+    assert frame == before  # 녹화 ●는 뺐다 (2026-12-17 사용자): 표정 그대로
 
     now[0] = face.RECORD_MAX_S + 1  # 녹화 끝났는데 카메라가 켜져 있다 → 보호자가 보는 중
     model.on_state("idle")

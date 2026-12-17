@@ -72,7 +72,6 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + estop_shapes(): list[Shape]
         + house_icon(): list[Shape]
         + camera_icon(): list[Shape]
-        + rec_dot(t: float): list[Shape]
         + look_for(state: str | None, connected: bool, car_online: bool | None): Look
         + is_blinking(t: float): bool
         + look_offset(t: float): int
@@ -183,7 +182,8 @@ package "기기 (OLED, bitbang·SPI·I2C, luma.oled)" {
         + to_pages(pixels: Iterable[int], width: int, height: int): bytearray
         + page_mode_commands(page: int, colstart: int): tuple[int, ...]
         + SETUP_COMMANDS: tuple[int, ...]
-        + REDRAW_EVERY_S: float
+        + REDRAW_EVERY_S: float = 3.0
+        + remember_setting(settings: list[tuple[int, ...]], cmd: tuple[int, ...]): None
         + page_mode(base: type): type
         + prepare_i2c_pins(gpio: RPi.GPIO, rst: int | None, dc: int | None, sleep: Callable): None
     }
@@ -320,7 +320,7 @@ L -> M : on_fall()
 CAR -> MQ : arm/cmd {"cmd":"camera","on":true,"exposure":"auto","source":"car"}
 MQ -> L : 팔 명령
 L -> M : on_camera(True)
-R -> S : show(… + 왼쪽 위 ● 깜빡)
+R -> S : show(표정 그대로, 녹화 ●는 2026-12-17에 뺌)
 note right of M : 낙상 신호 없이 켜졌거나 녹화 시간이 지났는데\n켜져 있으면 카메라 그림 + "보호자가 보는 중"
 
 == 일하던 중 잠깐 선 idle 가리기 ==

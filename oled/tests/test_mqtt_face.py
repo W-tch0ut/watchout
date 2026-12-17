@@ -288,9 +288,11 @@ def test_recording_flow_through_messages():
     apply(model, parse_message(protocol.fall_topic(CAR), fall, CAR))
     arm_cmd = protocol.arm_cmd_topic(CAR)
     apply(model, parse_message(arm_cmd, protocol.arm_camera(True).encode(), CAR))
-    assert any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)  # 녹화 ●
+    frame = model.frame(0.2)  # 녹화 중: ●는 뺐고(2026-12-17) 보호자 그림도 아니다
+    assert frame.label_ko != "보호자가 보는 중"
+    assert not any(s.xy == (4, 1, 11, 8) for s in frame.shapes)
     apply(model, parse_message(arm_cmd, protocol.arm_camera(False).encode(), CAR))
-    assert not any(s.xy == (4, 1, 11, 8) for s in model.frame(0.2).shapes)
+    assert model.frame(0.2) == frame
 
 
 def test_commands_reach_the_model():

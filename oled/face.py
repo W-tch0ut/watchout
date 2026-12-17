@@ -288,11 +288,6 @@ def camera_icon() -> list[Shape]:
     ]
 
 
-def rec_dot(t: float) -> list[Shape]:
-    """왼쪽 위 녹화 표시 ●: 1초마다 껐다 켰다."""
-    return [Shape("ellipse", (4, 1, 11, 8))] if int(t) % 2 == 0 else []
-
-
 def _eyes(mood: Mood, t: float, drive: tuple[int, int] = (0, 0)) -> list[Shape]:
     xs = (LEFT_EYE_X, RIGHT_EYE_X)
 
@@ -402,14 +397,14 @@ def make_frame(
     """모습 + 시각(초) → 화면 한 장. 같은 모습이라도 t에 따라 깜빡임·둘러보기가 바뀐다.
 
     battery(0~100%)가 있으면 오른쪽 위에 배터리 그림을 더한다.
-    drive: 조종 중 눈을 옮길 양. recording: 왼쪽 위 녹화 ●. watched: 왼쪽 위 카메라 그림 +
-    글자 "보호자가 보는 중" (카메라가 켜진 것을 사람이 알 수 있게, #199·#200).
+    drive: 조종 중 눈을 옮길 양. watched: 왼쪽 위 카메라 그림 +
+    글자 "보호자가 보는 중" (카메라가 켜진 것을 사람이 알 수 있게, #200).
+    recording(출동 영상 녹화 중)은 아무것도 얹지 않는다: 왼쪽 위 ● 깜빡임을 뺐다(2026-12-17 사용자).
+    녹화 중에는 보호자 그림도 얹지 않으려고 값은 그대로 받는다.
     """
     shapes = _eyes(look.mood, t, drive)
     ko, en = look.ko, look.en
-    if recording:
-        shapes = shapes + rec_dot(t)
-    elif watched:
+    if watched and not recording:
         shapes = shapes + camera_icon()
         ko, en = WATCHED_LABEL
     if battery is not None:
@@ -424,7 +419,7 @@ class FaceModel:
 
     보여 줄 차례: 연결 끊김·차 꺼짐 → 건네기 "가져가 주세요" → 집는 중 → 차 상태(멈춘 까닭은
     REASON_SHOW_S 동안, 집 도착은 DOCKED_HAPPY_S 동안) → 쉬는 중인데 배터리가 낮으면 충전해 주세요.
-    녹화 ●·보호자 카메라 그림은 어떤 표정 위에도 얹는다.
+    보호자 카메라 그림은 어떤 표정 위에도 얹는다 (녹화 ●는 2026-12-17에 뺐다).
     """
 
     def __init__(self, clock=time.monotonic) -> None:
