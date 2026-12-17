@@ -12,6 +12,7 @@
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -190,6 +191,21 @@ class WristStream:
 DANCE_JOINTS = {1: "pan", 3: "elbow", 4: "tilt", 5: "twist"}
 
 
+# 가르친 자세 집기에서 retry=True 로 답할 이유. 차가 그대로면 못 봄·너무 멂은 다시 해도 같고,
+# 빈손만 물건이 밀렸을 수 있어 다시 재면 된다 (2026-12-11)
+TAUGHT_RETRY = ("empty",)
+
+
+def _taught_ok(target):
+    """이 물건을 가르친 자세로 집을 준비가 됐나 (자세·기준 사진·물건 설정이 data/ 에 다 있을 때만, #311).
+    파일은 팔·집게마다 달라 저장소에 없다 → 없으면 예전 방식(pick_at). 끄기: MOBILE_ARM_TAUGHT_GRAB=0"""
+    if os.environ.get("MOBILE_ARM_TAUGHT_GRAB", "1") == "0":
+        return False
+    import taught_grab
+
+    return taught_grab.available(target)
+
+
 class RealActions:
     """ArmService가 부르는 실제 팔 동작. 성완님 ArmSkills를 그대로 쓴다."""
 
@@ -199,11 +215,15 @@ class RealActions:
         self.stream = WristStream(log)
         self.log = log
         self._pick_xyz = None  # 지금 든 물건을 집은 자리 (팔 기준 m). place back 이 다시 놓는 곳
+        self._measure_held = (
+            False  # 팔이 measure 뒤 들어 둔 자세에 있나 (다음 measure 는 접었다 펴지 않음)
+        )
         self._idle = threading.Event()  # 동작이 없으면 set (stop이 동작이 그만두기를 기다릴 때 씀)
         self._idle.set()
 
     def _act(self, fn, *args):
         self._idle.clear()
+        self._measure_held = False  # 어떤 동작이든 시작하면 들어 둔 자세가 아니게 됨
         try:
             return fn(*args)
         except SkillStopped as err:
@@ -394,11 +414,37 @@ class RealActions:
         self._act(go)
 
     def measure(self, target):
-        # 재기만(#305)은 가르친 자세 + 기준 무늬로 재는 방법(taught_grab)이 있어야 한다. 지금은 차 판에만 있고
-        # dev 로 옮기는 일은 발표 뒤(#263 합의) → 팔을 움직이지 않고 not_ready 로 답한다
-        return MeasureResult(False, "not_ready")
+        """재기만 하고 집지 않는다 (#305). 잰 뒤 팔은 재는 자세 2cm 위에 들어 둔다."""
+        if not _taught_ok(target):
+            return MeasureResult(False, "not_ready")  # 재는 기준이 없음 → 팔을 움직이지 않는다
+        import taught_grab
+        from vision.object_finder import ChipBusy
+
+        held = self._measure_held  # _act 가 지우기 전에 기억
+
+        def go():
+            self.stream.set(False)  # 손목 카메라를 재기에 써야 하므로 영상 보내기는 끈다
+            try:
+                ok, why, read = taught_grab.measure_only(
+                    self.skills, target, log=self.log, held=held
+                )
+            except taught_grab.HoldNotReached as e:
+                self.log(f"  ✗ {e}")
+                return MeasureResult(False, "not_reached")
+            except taught_grab.TaughtGrabError as e:
+                self.log(f"  ✗ {e}")
+                return MeasureResult(False, "not_ready")
+            except ChipBusy as e:
+                self.log(f"  ✗ Hailo 칩을 못 씀: {e}")
+                return MeasureResult(False, "chip_busy")
+            self._measure_held = True
+            return MeasureResult(ok, why, read.get("angle"), read.get("offset_cm"))
+
+        return self._act(go)
 
     def grab(self, target, car_xy_m):
+        if _taught_ok(target):  # 가르친 자세 + 손목 카메라로 한 번 재기 (taught_grab.py)
+            return self._grab_taught(target)
         if car_xy_m is None:
             return GrabResult(False, "no_position", False)
         names = camera_names(target)
@@ -416,6 +462,37 @@ class RealActions:
                 return GrabResult(False, "empty", True)
             self._pick_xyz = xyz  # 낙상 때 place back 이면 여기에 다시 놓는다
             self.skills.carry()  # 들고 이동하는 자세 (35cm 안)
+            return GrabResult(True)
+
+        return self._act(go)
+
+    def _grab_taught(self, target):
+        """차가 물건 앞에 선 뒤: 손목 카메라로 물건이 가르친 자리에서 몇 cm 어긋났나 재고, 가까우면 가르친
+        쥐는 자세를 그만큼 옮겨 집는다. 못 보거나 멀면 이번은 끝 (차가 준 x_cm·y_cm 으로 대신 집지 않는다).
+        다시 해 볼지는 retry 로 차에 알린다 (TAUGHT_RETRY)."""
+        import taught_grab
+        from vision.object_finder import ChipBusy
+
+        def go():
+            self._pick_xyz = None
+            self.stream.set(False)  # 손목 카메라를 재기에 써야 하므로 영상 보내기는 끈다
+            try:
+                ok, why, info = taught_grab.grab(self.skills, target, log=self.log)
+            except taught_grab.TaughtGrabError as e:
+                self.log(f"  ✗ {e}")
+                return GrabResult(False, "not_ready", False)
+            except ChipBusy as e:  # 칩을 차 노드가 쓰는 중 (재기 전에 남 → 팔은 안 움직임)
+                self.log(f"  ✗ Hailo 칩을 못 씀: {e}")
+                return GrabResult(False, "chip_busy", False)
+            if not ok:
+                self.skills.fold(FOLD_SPEED)  # 팔을 뻗은 채 두지 않는다
+                again = why in TAUGHT_RETRY and "막힘" not in (info.get("fail_reason") or "")
+                read = info.get("report") or {}
+                return GrabResult(False, why, again, read.get("angle"), read.get("offset_cm"))
+            fwd, left = info.get("offset_cm") or (0.0, 0.0)  # 재지 않는 방식(none)이면 가르친 자리
+            floor = -config.ARM_BASE_HEIGHT + config.GRASP_HEIGHT
+            self._pick_xyz = (config.PICK_DIST + fwd / 100, left / 100, floor)  # place back 자리
+            self.skills.carry()
             return GrabResult(True)
 
         return self._act(go)
@@ -486,6 +563,7 @@ class RealActions:
         아무것도 안 해서, 그리퍼 기다리기 등에서 최대 약 4초 늦었다. 보드 선은 driver_sdk의
         Lock이 한 번에 하나씩만 쓰게 하므로 작업 스레드와 같이 불러도 된다.
         ArmService가 should_quit을 먼저 켜 두므로 작업 쪽은 다음 확인에서 Stopped로 그만둔다."""
+        self._measure_held = False
         self.bot.stop()
         if self._idle.is_set():
             return True

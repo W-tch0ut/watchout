@@ -48,7 +48,7 @@ RECORDINGS_DIR = DATA_DIR / "recordings"
 POSE_FORMAT = "normalized"  # 컨트롤러 앱 backend/controller.py 와 같은 값
 
 DEFAULT_SPEED = 200  # 서보 목표 속도 (틱/초). 200 ≈ 17.6°/s
-DEFAULT_ACCEL = 32
+DEFAULT_ACCEL = 10  # 가속 (서보 단위 ×100 틱/초²). 2026-12-07 떨림 시험: 32 → 10 이 가장 부드러움 (43_shake_test)
 
 # 관절 이름 → id. soarm.py 와 같은 이름 + LeRobot 이름도 받는다
 JOINT_BY_NAME = {
@@ -297,10 +297,13 @@ class Robot:
         """모든 관절을 가운데(0°)로. 접힌 자세에서는 어깨가 약 100° 움직이니 주변을 비운다"""
         self._move_positions({sid: POS_CENTER for sid in JOINT_IDS if sid != 6}, speed)
 
-    def stop(self) -> None:
-        """그 자리에서 멈춘다 (목표 = 지금 위치). 토크가 꺼진 관절은 건드리지 않는다"""
-        self._hold_here([sid for sid in JOINT_IDS if self.driver.get_torque(sid)])
-        self._goals = {}
+    def stop(self, keep_grip: bool = False) -> None:
+        """그 자리에서 멈춘다 (목표 = 지금 위치). 토크가 꺼진 관절은 건드리지 않는다.
+        keep_grip=True: 그리퍼(6)는 원래 목표 그대로 → 물건을 계속 쥔다 (잠깐 멈춤 · 오류 멈춤용).
+        False(기본): 그리퍼도 지금 자리 → 쥐는 힘이 풀림 (비상정지 · Ctrl+C: 손이 끼었을 수 있음)"""
+        ids = [sid for sid in JOINT_IDS if not (keep_grip and sid == 6)]
+        self._hold_here([sid for sid in ids if self.driver.get_torque(sid)])
+        self._goals = {s: g for s, g in self._goals.items() if keep_grip and s == 6}
 
     def wait_until_settled(
         self, tolerance_deg: float = 0.5, timeout: float = 5.0, still_sec: float = 0.5
@@ -337,8 +340,8 @@ class Robot:
     def _move_positions(self, raw: dict[int, int], speed: int | None) -> None:
         self._require_locked(list(raw))
         sp = self.speed if speed is None else speed
-        for sid in raw:
-            self._set_speed(sid, sp)
+        for sid in raw:  # speed 가 {관절: 속도} 면 관절마다 다른 속도 (동시에 도착시키기용)
+            self._set_speed(sid, sp.get(sid, self.speed) if isinstance(sp, dict) else sp)
         goals = {sid: self._clamp(sid, p) for sid, p in raw.items()}
         self._goals = goals
         self.driver.set_all_positions(goals)
@@ -498,7 +501,12 @@ class Robot:
         speed = max(0.1, min(5.0, float(speed)))
         first = {int(k): v for k, v in frames[0]["positions"].items() if v is not None}
         self._move_positions(first, start_speed)
-        self.wait_until_settled(timeout=10.0)
+        # 첫 자세에 못 닿았는데 재생을 이어가면 엉뚱한 자리에서 동작이 시작된다 → 여기서 멈춘다
+        if not self.wait_until_settled(timeout=10.0):
+            raise RobotError(
+                "녹화 재생 중단: 10초 안에 첫 자세에 도착하지 못했습니다. "
+                "팔이 걸렸는지, 전원·케이블을 확인하세요"
+            )
         for i, f in enumerate(frames):
             pos = {int(k): v for k, v in f["positions"].items() if v is not None}
             self.driver.set_all_positions({sid: self._clamp(sid, p) for sid, p in pos.items()})

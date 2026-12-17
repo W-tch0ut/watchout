@@ -270,8 +270,11 @@ BEACON_CFG = BeaconConfig(ring_allow=10_000, max_cells=300)
 WRIST_BUFFER_FRAMES = 80  # 손목 사진 약 9장/초 → 8초 남짓 (한 곳에서 최대 3.6초 본다)
 OWNER_POLL_S = 0.05
 OWNER_SOURCE = "owner"  # 빛 찾기 중 차 노드가 스스로 하는 회전
-# 보호자 상황 종료(#275): 팔을 접은 뒤 집으로. 접기는 높은 자세에서도 약 3초(서보 700)라 넉넉히
+# 집 가기 전 팔 접기 (#275, 2026-12-16 사용자 결정: 모든 집 가기).
+# 접기는 높은 자세에서도 약 3초(서보 700)라 넉넉히
 FOLD_BEFORE_HOME_S = 20.0
+FOLD_HOME_MESSAGE = "팔을 접고 집으로 가요"
+FOLD_FAILED_MESSAGE = "팔을 접지 못해 집에 가지 않았어요"
 OWNER_ARM_OK = "pose_ok"  # 팔 pose·pan·tilt 성공 답 (arm/arm_service.py)
 # 빛 찾기 화면 (car/owner_view.py): 상황판 "주인 찾기" 칸이 보는 토픽. 보는 사람이 있을 때만 그린다
 OWNER_VIEW_TOPIC = "/watchout/owner_view/image"
@@ -730,7 +733,7 @@ class WatchOutCarNode(Node):
         if not driving:
             self._release_person_detector()
         if go_home:
-            self._start_home(None, auto=True)
+            self._start_fold_then_home(None, auto=True)
 
     def _record_sent(self, out: tuple[float, float, float], now: float) -> None:
         """lock 안에서 부른다. 지난번 속도로 지난 시간만큼 위치를 옮기고, 새 속도를 적는다.
@@ -1025,10 +1028,7 @@ class WatchOutCarNode(Node):
         with self._lock:
             self._auto_home.on_user_command(time.monotonic())
         if cmd.cmd == "go_home":
-            if protocol.wants_fold_arm(cmd):
-                self._start_fold_then_home(cmd)
-            else:
-                self._start_home(cmd)
+            self._start_fold_then_home(cmd)  # fold_arm이 없어도 늘 팔부터 접는다 (2026-12-16)
             return
         if cmd.cmd == "grab" and self._fetch.available:
             self._start_fetch(cmd)
@@ -1335,17 +1335,24 @@ class WatchOutCarNode(Node):
             target=self._run_owner_call, args=(cmd, docked), daemon=True, name="owner-call"
         ).start()
 
-    # ---------- 팔 접고 집으로 (#275 보호자 상황 종료·직접 신고) ----------
+    # ---------- 팔 접고 집으로 (#275, 2026-12-16 사용자 결정: 집 가기는 늘 팔부터) ----------
 
-    def _start_fold_then_home(self, cmd: protocol.Command) -> None:
-        """MQTT 스레드에서 부른다. 팔 접기를 따로 스레드에서 기다린다 (그동안에도 멈춤을 받게).
+    def _start_fold_then_home(self, cmd: protocol.Command | None, *, auto: bool = False) -> None:
+        """집으로 가는 길의 입구 (앱·보호자 go_home, 자동 복귀). MQTT·타이머 스레드에서 부른다.
 
-        팔을 든 채 달리면 차가 넘어질 수 있어, 팔이 접혔다는 답(pose_ok)을 받은 뒤에만 집으로 간다.
+        팔 서비스에 pose fold를 보낸다. 팔 서비스는 지금 관절 값을 읽어 접힌 자세가 아니면 접고,
+        이미 접혀 있으면 바로 pose_ok로 답한다 (= 펴져 있는지 확인하고 접기).
+        팔을 든 채 달리면 차가 넘어지거나 하우스에 걸리니, pose_ok를 받은 뒤에만 집으로 간다.
+        접기는 따로 스레드에서 기다린다 (그동안에도 멈춤을 받게).
         빛 찾기와 같은 잠금(_owner_busy)·그만두기(_owner_cancel)를 쓴다:
         그동안 다른 명령은 멈춤만 받고,
         멈춤이 오면 팔도 그 자리에서 멈추고 집에 가지 않는다.
+        (연결이 끊겨 가는 집 가기 _link_home_run은 이미 접고 가므로 여기를 거치지 않는다.)
         """
         cmd_id = _cmd_id(cmd)
+        if self._marker is None:
+            self._status("idle", unsupported_message(GO_HOME), cmd_id)
+            return
         if not self._owner_busy.acquire(blocking=False):
             self._status("moving", "다른 일을 하는 중이에요", cmd_id)
             return
@@ -1359,26 +1366,41 @@ class WatchOutCarNode(Node):
             self._object_cmd = None
             self._person.stop()
             self._person_cmd = None
-        log(self, f"go_home ({cmd.source or 'app'}) → fold the arm first")
-        self._status("moving", "팔을 접고 집으로 가요", cmd_id)
+            gen = self._cmd_gen
+        who = "auto" if cmd is None else (cmd.source or "app")
+        log(self, f"go_home ({who}) → fold the arm first")
+        self._status("moving", FOLD_HOME_MESSAGE, cmd_id)
         threading.Thread(
-            target=self._run_fold_then_home, args=(cmd,), daemon=True, name="fold-home"
+            target=self._run_fold_then_home,
+            args=(cmd, auto, gen),
+            daemon=True,
+            name="fold-home",
         ).start()
 
-    def _run_fold_then_home(self, cmd: protocol.Command) -> None:
+    def _run_fold_then_home(self, cmd: protocol.Command | None, auto: bool, gen: int) -> None:
         """_owner_busy를 쥔 채로 들어오고, 접기가 끝나면 놓은 뒤 집으로 간다."""
+
+        def cancelled() -> bool:
+            return self._owner_cancel.is_set() or self._cmd_gen != gen
+
         try:
-            folded = self._owner_arm({"cmd": "pose", "name": "fold"}, FOLD_BEFORE_HOME_S)
-            cancelled = self._owner_cancel.is_set()
+            folded = self._owner_arm(
+                {"cmd": "pose", "name": "fold"}, FOLD_BEFORE_HOME_S, cancelled=cancelled
+            )
+            stopped = cancelled()
         finally:
             self._owner_busy.release()
-        if cancelled:
+        if stopped:
+            log(self, "go_home: stopped while folding the arm → not going home")
             return  # 멈춤이 왔다: 멈춤 쪽이 이미 답했다
         if not folded:
             self.get_logger().warn("arm not folded → go_home skipped")
-            self._status("idle", "팔을 접지 못해 집에 가지 않았어요", _cmd_id(cmd))
+            if auto:
+                with self._lock:
+                    self._auto_home.hold("arm_not_folded")  # 같은 실패를 되풀이하지 않는다
+            self._status("idle", FOLD_FAILED_MESSAGE, _cmd_id(cmd))
             return
-        self._start_home(cmd)
+        self._start_home(cmd, auto=auto)
 
     def _run_owner_call(self, cmd: protocol.Command, docked: bool) -> None:
         """빛 찾기 → 돌기 → 다가가기. _owner_busy를 쥔 채로 들어오고, 끝나면 놓는다."""
@@ -1786,7 +1808,8 @@ class WatchOutCarNode(Node):
         """집 가기 단계가 바뀌었다 → 폰에 지금 무엇을 하는지 보여 준다.
         id는 넣지 않는다 (명령의 답은 시작·끝 status).
         state가 계속 moving이라 소리 안내는 반복되지 않는다."""
-        log(self, f"go_home stage: {stage.value}")
+        near = " (near marker: entry blocked)" if self._home.near_mode else ""
+        log(self, f"go_home stage: {stage.value}{near}")
         msg = stage_message(stage)
         if msg is not None:
             self._status("moving", msg)
@@ -1808,6 +1831,11 @@ class WatchOutCarNode(Node):
         elif reason == "cannot_align":
             with self._lock:
                 why = align_detail(self._home.align_error)
+        elif reason == "obstacle":
+            with self._lock:
+                blocked_at = self._home.blocked_at_m
+            if blocked_at is not None:
+                why = f"앞 {blocked_at * 100:.0f}cm"
         if why:
             msg = f"{msg} ({why})"
             log(self, f"go_home finished: {reason} — {why}")

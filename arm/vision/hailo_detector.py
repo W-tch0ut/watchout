@@ -104,12 +104,55 @@ COCO_NAMES = [
 ]
 
 
+def _scheduled_vdevice(service):
+    """순서 관리자(스케줄러)를 켠 칩 연결. 모델 여러 개가 칩을 번갈아 씀.
+    service=True  → 차 본체의 hailort 서비스를 거침 = 다른 프로그램(팀 사람 노드)과도 동시에 (A)
+    service=False → 이 프로그램 안의 모델끼리만 나눠 씀, 서비스 필요 없음 (B′)"""
+    from hailo_platform import HailoSchedulingAlgorithm, VDevice
+
+    params = VDevice.create_params()
+    params.scheduling_algorithm = HailoSchedulingAlgorithm.ROUND_ROBIN  # 모델들이 번갈아 칩 사용
+    if service:
+        params.multi_process_service = True  # hailort 서비스가 칩을 나눠 줌
+        params.group_id = "SHARED"  # 같은 이름표끼리 같은 칩을 나눠 씀
+    return VDevice(params)
+
+
+class HailoChip:
+    """칩 연결 하나를 모델 여러 개가 같이 쓰게 해 줌 (사람 모델 + 내 물체 모델).
+
+    chip = HailoChip(service=False)
+    a = HailoDetector(device=chip); b = HailoDetector(hef_path=..., device=chip)
+    ...  a.close(); b.close(); chip.close()     # 모델 먼저, 칩 연결은 마지막에
+    """
+
+    def __init__(self, service=None):
+        self.service = config.HAILO_SHARED if service is None else service
+        self.vdevice = None
+
+    def get(self):
+        if self.vdevice is None:  # 첫 모델이 열 때 한 번만 연결
+            self.vdevice = _scheduled_vdevice(self.service)
+        return self.vdevice
+
+    def close(self):
+        if self.vdevice is not None:
+            self.vdevice.release()  # 칩 놓아주기 (팀 프로그램이 쓸 수 있게)
+            self.vdevice = None
+
+
 class HailoDetector:
-    def __init__(self, hef_path=None, conf=None, names=None, shared=None):
+    def __init__(self, hef_path=None, conf=None, names=None, shared=None, device=None):
         self.hef_path = str(hef_path or config.HAILO_HEF)
         self.conf = conf or config.CONFIDENCE
         self.names = names or COCO_NAMES  # 내가 학습한 모델이면 그 이름 목록을 넘김
+        from vision.detector import (
+            class_conf,  # 물체별 기준선 (내 모델만, 기준선을 직접 주면 안 씀)
+        )
+
+        self.class_conf = class_conf(self.names, hailo=True) if conf is None else {}  # 칩용 기준선
         self.shared = config.HAILO_SHARED if shared is None else shared
+        self.device = device  # HailoChip: 다른 모델과 같이 쓰는 칩 연결 (없으면 직접 엶)
         self._stack = None  # 열어 둔 Hailo 연결들 (닫을 때 한 번에 정리)
 
     # ── 열기 (첫 detect 때 자동으로) ────────────────────────────────────
@@ -127,19 +170,12 @@ class HailoDetector:
 
         hef = HEF(self.hef_path)  # 모델 파일 읽기
         stack = contextlib.ExitStack()  # 연 순서 반대로 안전하게 닫아 줌
+        scheduled = self.device is not None or self.shared  # 순서 관리자가 켜고 끄는 방식인가
         try:
-            if self.shared:  # 다른 모델 · 자동차 프로그램과 Hailo 를 '같이' 쓸 때
-                from hailo_platform import HailoSchedulingAlgorithm
-
-                params = VDevice.create_params()
-                params.scheduling_algorithm = (
-                    HailoSchedulingAlgorithm.ROUND_ROBIN
-                )  # 모델들이 번갈아 칩 사용
-                params.multi_process_service = (
-                    True  # hailort 서비스가 칩을 나눠 줌 (Pi 본체에서 켜 둬야 함)
-                )
-                params.group_id = "SHARED"
-                device = stack.enter_context(VDevice(params))
+            if self.device is not None:  # 칩 연결을 빌려 씀 (닫는 건 HailoChip 주인이)
+                device = self.device.get()
+            elif self.shared:  # 혼자서 서비스 경유로 열기 (예전 방식)
+                device = stack.enter_context(_scheduled_vdevice(service=True))
             else:
                 device = stack.enter_context(VDevice())  # Hailo 칩 혼자 쓰기
             cfg = ConfigureParams.create_from_hef(hef, interface=HailoStreamInterface.PCIe)
@@ -153,9 +189,9 @@ class HailoDetector:
             self._pipe = stack.enter_context(
                 InferVStreams(group, in_params, out_params)
             )  # ← InferVStreams 방식
-            if not self.shared:  # 혼자 쓸 때만 직접 켬
+            if not scheduled:  # 혼자 쓸 때만 직접 켬
                 stack.enter_context(group.activate(group.create_params()))  # 모델 켜기
-            # 공유 모드에서는 순서 관리자(스케줄러)가 알아서 켜고 끔 → 직접 activate 하면 오류
+            # 순서 관리자가 있으면 알아서 켜고 끔 → 직접 activate 하면 오류
         except Exception:
             stack.close()  # 중간에 실패하면 연 것 다 닫기
             raise
@@ -164,6 +200,15 @@ class HailoDetector:
         self._in_h, self._in_w = info.shape[0], info.shape[1]  # 모델 입력 크기 (보통 640×640)
         self._out_name = hef.get_output_vstream_infos()[0].name
         self._stack = stack
+
+    def open(self):
+        """칩에 모델 올리기 (이미 열려 있으면 아무것도 안 함). 칩을 다른 프로그램이 쓰고 있으면 오류"""
+        if self._stack is None:
+            self._open()
+
+    @property
+    def is_open(self):
+        return self._stack is not None
 
     # ── 사진 한 장 → 찾은 것들 ─────────────────────────────────────────
     def detect(self, frame):
@@ -175,8 +220,11 @@ class HailoDetector:
         per_class = result[self._out_name][0]  # 첫 번째(유일한) 사진의 결과
         out = []
         for cls, dets in enumerate(per_class):
+            name = self.names[cls] if cls < len(self.names) else str(cls)
             for y1, x1, y2, x2, score in np.asarray(dets).reshape(-1, 5):
-                if score < self.conf:
+                if score < self.class_conf.get(
+                    name, self.conf
+                ):  # 물체별 기준선 (없으면 공통 기준선)
                     continue
                 # 모델 입력(여백 포함) 비율 → 원래 사진의 픽셀 좌표로 되돌리기
                 bx1 = np.clip((x1 * self._in_w - pad_x) / scale, 0, w)
@@ -185,7 +233,7 @@ class HailoDetector:
                 by2 = np.clip((y2 * self._in_h - pad_y) / scale, 0, h)
                 out.append(
                     {
-                        "name": self.names[cls] if cls < len(self.names) else str(cls),
+                        "name": name,
                         "conf": round(float(score), 2),
                         "box": (int(bx1), int(by1), int(bx2), int(by2)),
                         "center": (

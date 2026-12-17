@@ -171,6 +171,30 @@ def test_object_too_far_sideways_at_measure_point_gives_up():
     assert approach.finish_reason == "out_of_range"
 
 
+def test_object_beside_the_car_turns_first_instead_of_giving_up():
+    # 2026-12-17 실물: 360° 찾기로 차 옆(앞 23cm·왼쪽 79cm)에서 찾은 리모컨을 돌기 전에
+    # "거의 다 옴"으로 보고 옆걸음 상한에 걸려 바로 포기했다
+    approach = started()
+
+    command = approach.update(seen(0.23, 0.79, stamp=0.1), clear(0.1), now=0.1)
+
+    assert command.reason == "turn"
+    assert command.angular_radps > 0  # 왼쪽으로 돈다
+    assert approach.state is ObjectApproachState.ALIGN
+
+
+def test_after_turning_toward_side_object_it_drives_then_settles():
+    approach = started()
+    approach.update(seen(0.23, 0.79, stamp=0.1), clear(0.1), now=0.1)
+
+    # 돈 뒤에는 물건이 앞 약 0.82m에 보인다
+    drive = approach.update(seen(0.82, 0.0, stamp=2.0), clear(2.0), now=2.0)
+    settle = approach.update(seen(STOP_X + 0.20, 0.0, stamp=5.0), clear(5.0), now=5.0)
+
+    assert drive.reason == "approach"
+    assert settle.reason == "settle"
+
+
 def test_short_gap_waits_and_long_gap_is_lost():
     approach = started()
     approach.update(seen(1.0, stamp=0.0), clear(0.0), now=0.0)

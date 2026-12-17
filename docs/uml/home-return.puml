@@ -130,12 +130,16 @@ class HomeConfig <<data>> {
     + max_explores: int
     + explore_min_open_m: float
     + obstacle_stop_m: float
+    + min_clearance_m: float
+    + max_sidesteps: int
+    + near_lateral_m: float
     + max_run_s: float
 }
 
 enum HomeState {
     IDLE
     TO_ENTRY
+    SIDESTEP
     FACE_WALL
     SETTLE
     SEARCH
@@ -171,7 +175,13 @@ class HomeReturn {
     - _explore_dist: float
     - _reanchor: bool
     - _turn_sign: float
+    - _sidestep: Sidestep
+    - _sidesteps: int
+    - _near: bool
+    - _blocked_at: float | None
     + active: bool
+    + near_mode: bool
+    + blocked_at_m: float | None
     + needs_marker: bool
     + finish_reason: str
     + align_error: tuple[float, float] | None
@@ -179,6 +189,9 @@ class HomeReturn {
     + take_reanchor(): bool
     + start(now: float, pose_known: bool, last_fix_at: float, pose: Pose | None, leave_dock: bool): None
     - _in_house(pose: Pose): bool
+    - _on_entry_blocked(pose: Pose, obstacle: ObstacleReading, left: float, center: float, in_house: bool, now: float): HomeCommand
+    - _sidestep_step(obstacle: ObstacleReading | None, now: float): HomeCommand
+    - _ahead_blocked(obstacle: ObstacleReading | None, remaining: float, now: float): bool
     + stop(): None
     + update(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
     - _search(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
@@ -186,7 +199,7 @@ class HomeReturn {
     - _try_explore(pose: Pose, now: float): HomeCommand
     - _explore(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
     - _explore_moved(pose: Pose): float
-    - _approach(pose: Pose, last_fix_at: float, now: float): HomeCommand
+    - _approach(pose: Pose, last_fix_at: float, obstacle: ObstacleReading | None, now: float): HomeCommand
     - _spin(angle_rad: float): float
     - _turn_reached(error: float, tolerance: float): bool
     - _toward_line(pose: Pose, forward_world: float, lateral: float): tuple[float, float]
@@ -240,6 +253,13 @@ HomeTracker --> MarkerSighting
 HomeTracker *-- Pose
 HomeTracker ..> GyroYaw : yaw_rate (노드가 넘겨 줌)
 HomeReturn *-- HomeConfig
+class Sidestep <<car.sidestep, #94>> {
+    + begin(reading: ObstacleReading, prefer: Side, now: float): bool
+    + update(reading: ObstacleReading, now: float): float | None
+    + pause(now: float): None
+    + blocked: bool
+}
+HomeReturn *-- Sidestep
 HomeReturn --> HomeState
 HomeReturn --> HomeCommand
 HomeReturn --> Pose
@@ -254,6 +274,9 @@ note bottom of HomeReturn
   가장 넓게 빈 쪽으로 최대 1m 가서(EXPLORE) 다시 둘러보기 (최대 2번)
   입구 15cm 안이면 더 돌아다니지 않고 벽을 본 채 옆걸음으로 좌우를 맞춘 뒤에만 앞으로 (12-09)
   못 맞춰도 멈추지 않는다. 제자리 회전은 0.6rad/s 이상, 지나치면 그 자리에서 멈춤
+  입구 가는 길이 막히면(12-16) SIDESTEP: 입구 쪽 먼저 옆걸음으로 비켜 감(최대 2번).
+  못 비키면 하우스 안이면 그대로 뒤로 주차, 밖이면 near_mode: 그 자리에서 벽 보기 → 서서 재기
+  → 마커 보며 다가가며 맞춤(좌우 15cm 안이면 가면서 맞춤, 돌기는 4cm 안, 돌기 지점 앞 장애물만 봄)
 end note
 note right of HomeTracker
   방향을 아직 모르면(아무 데서나 켬) 마커 각도를 평균 내고,
