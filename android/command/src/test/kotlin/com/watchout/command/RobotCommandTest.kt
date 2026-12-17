@@ -74,4 +74,10 @@ class RobotCommandTest {
         assertEquals(null, RobotCommand.fromWire(mapOf("cmd" to "show", "name" to "moonwalk")))
         assertEquals(listOf("dance", "dance2"), ShowKind.entries.map { it.id }) // demo/protocol.py SHOW_NAMES와 같다
     }
+
+    @Test
+    fun `물어와 JSON은 버튼과 같은 grab + game fetch (#325)`() {
+        assertEquals("""{"cmd":"grab","target":"remote","game":"fetch"}""", RobotCommand.FetchGame.toJson())
+        assertEquals("물어와", RobotCommand.FetchGame.label)
+    }
 }

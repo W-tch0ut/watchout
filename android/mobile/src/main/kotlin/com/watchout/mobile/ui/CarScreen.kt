@@ -154,7 +154,8 @@ fun CarScreen(vm: CarViewModel, manage: Boolean = true) {
                     modifier = Modifier.alpha(if (driving) 0f else 1f),
                 ) {
                     MoreCommands(enabled = canPress, onPress = vm::press)
-                    CommandButtons(enabled = canPress, onCall = vm::callCar, onStop = vm::stopCar)
+                    // ✋ 멈춰는 연결이 "응답 없음"·"프로그램 꺼짐"이어도 눌러 본다 (멈춤이 가장 먼저, #260·#325)
+                    CommandButtons(enabled = canPress, stopEnabled = !driving, onCall = vm::callCar, onStop = vm::stopCar)
                     // 🕹 조이스틱 조종 (#205): 평소엔 잠겨 있고, 조종 시작을 누르면 이 버튼 칸에 조이스틱이 나온다.
                     // 조종 시작과 조종 끝(DriveOverlay 맨 아래)은 둘 다 강제 정지 바로 위 같은 자리다
                     DrivePad(connected = canPress, onStart = vm::startDriving)
@@ -309,7 +310,7 @@ private fun ColumnScope.CarFinder(state: CarUiState, vm: CarViewModel) {
  * 멈춰는 실수로 못 누르는 일이 없게 이리 와와 같은 크기로 나란히 둔다.
  */
 @Composable
-private fun CommandButtons(enabled: Boolean, onCall: () -> Unit, onStop: () -> Unit) {
+private fun CommandButtons(enabled: Boolean, stopEnabled: Boolean, onCall: () -> Unit, onStop: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
             onClick = onCall,
@@ -319,7 +320,7 @@ private fun CommandButtons(enabled: Boolean, onCall: () -> Unit, onStop: () -> U
         ) { Text(CarButtons.CALL.title) }
         Button(
             onClick = onStop,
-            enabled = enabled,
+            enabled = stopEnabled,
             colors = ButtonDefaults.buttonColors(containerColor = CarColors.STOP, contentColor = Color.Black),
             modifier = Modifier.weight(1f),
         ) { Text(CarButtons.STOP.title) }

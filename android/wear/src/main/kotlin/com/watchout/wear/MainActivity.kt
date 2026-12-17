@@ -4,11 +4,15 @@
 // 폰이 필요 없는 개발 도구는 따로 설치하는 "WatchOut 도구" 앱(src/tools, ToolsActivity)에 있다 (#180).
 package com.watchout.wear
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -36,6 +40,7 @@ import com.watchout.wear.ui.NewGestureScreen
 import com.watchout.wear.ui.RegisterGestureScreen
 import com.watchout.wear.ui.RemoteRegOverlay
 import com.watchout.wear.ui.VoiceScreen
+import com.watchout.wear.ui.heartRatePermission
 import com.watchout.wear.voice.VoiceViewModel
 
 /**
@@ -44,7 +49,7 @@ import com.watchout.wear.voice.VoiceViewModel
  * menu ─┬─ car                 로봇카 연결 상태, 최근 기록 (연결은 폰 앱)  (사용자)
  *       ├─ gestures ─ gesture_new ─ gesture_register/{i}   내 제스처 목록 (등록은 폰 앱, 워치 등록은 개발자 모드)
  *       ├─ chat                펫 채팅 (말하기 → 폰 → 서버, #113)      (사용자)
- *       ├─ voice               음성 명령 (누른 채로 말하기, #69)       (개발자 모드)
+ *       ├─ voice               음성 명령 (삼성 음성 입력 #325, 없으면 누른 채로 말하기 #69) (개발자 모드)
  *       └─ fall                낙상 감지 켜기·테스트                   (개발자 모드)
  *
  * 실시간 인식·데이터 모으기·삼성 제스처 수집·빛 신호 테스트는 따로 설치하는 "WatchOut 도구" 앱(src/tools의 ToolsActivity, #180)에 있다.
@@ -84,6 +89,18 @@ class MainActivity : ComponentActivity() {
                 LifecycleResumeEffect(Unit) {
                     PhoneLink.onAppOpened(this@MainActivity)
                     onPauseOrDispose { }
+                }
+                // 앱을 열 때 한 번 묻는다 (#325: 전에는 🚗 화면에 들어가야 물어서, 새로 깐 워치는 알림이 꺼진 채
+                // 낙상 "괜찮으세요?" 화면이 안 떴다. 2026-12-17 실물)
+                // - 알림: 감지 중 알림·낙상 알림 (안드로이드 13+)
+                // - 심박: 제스처 인식에 심박 광센서(PPG)를 쓴다. 거절하면 가속도·자이로만으로 인식한다
+                val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+                LaunchedEffect(Unit) {
+                    val asks = buildList {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+                        add(heartRatePermission())
+                    }
+                    permissions.launch(asks.toTypedArray())
                 }
                 val nav = rememberSwipeDismissableNavController()
                 Box {

@@ -3,10 +3,6 @@
 // 낙상 화면은 FallScreens.kt.
 package com.watchout.wear.ui
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,17 +47,7 @@ import java.util.Locale
 
 @Composable
 fun CarScreen(vm: WatchViewModel) {
-    // 처음 들어올 때 한 번 묻는다
-    // - 알림: 감지 중 알림·낙상 알림 (안드로이드 13+)
-    // - 심박: 제스처 인식에 심박 광센서(PPG)를 쓴다. 거절하면 가속도·자이로만으로 인식한다
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
-    LaunchedEffect(Unit) {
-        val asks = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-            add(heartRatePermission())
-        }
-        permissions.launch(asks.toTypedArray())
-    }
+    // 알림·심박 권한은 앱을 열 때 MainActivity가 묻는다 (#325)
     val connected = WatchState.connection != WatchState.Connection.OFF
 
     // 로봇카 찾기·연결은 폰 앱에서 한다. 워치는 상태만 보여준다.

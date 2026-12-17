@@ -97,8 +97,23 @@ package "com.watchout.wear.core (워치 앱)" {
     class DetectionPipeline {
         - gate: GestureGate?
         - fallModel: FallModelDetector?
+        - gestureQuiet: GestureQuiet
+        - lookIn(jolt: Jolt, nowMs: Long): Unit
     }
 }
+
+package "com.watchout.gesture (보러 오기 쉬기, #325)" {
+    class GestureQuiet {
+        - quietMs: Long
+        - lastMs: Long
+        + onRegistering(nowMs: Long): Unit
+        + onGesture(nowMs: Long): Unit
+        + allowsCheckIn(nowMs: Long): Boolean
+        .. companion ..
+        + QUIET_MS: Long = 25_000
+    }
+}
+DetectionPipeline *-- GestureQuiet : 등록·알아들은 뒤 25초 보러 오기 안 부름
 
 GestureGate *-- GradientTrees
 FallModel *-- GradientTrees : v1·v2

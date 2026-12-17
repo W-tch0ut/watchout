@@ -16,6 +16,7 @@ import android.util.Log
 import android.view.Display
 import com.watchout.gesture.CustomGesture
 import com.watchout.gesture.DtwMatcher
+import com.watchout.gesture.GestureQuiet
 import com.watchout.gesture.MotionMeta
 import com.watchout.gesture.FallDetector
 import com.watchout.gesture.FallModelDetector
@@ -146,6 +147,9 @@ class DetectionPipeline(
     private var gesturesVersion = -1
     private var hand = WearingHand.LEFT
     private var lastHitMs = Long.MIN_VALUE / 2
+
+    /** 제스처 등록·연습 직후의 손짓 충격으로 "보러 오기"를 부르지 않게 (#325) */
+    private val gestureQuiet = GestureQuiet()
     private var wasCollectPaused = false
 
     /** 제스처를 볼 일이 없어 동작 자르기를 쉬는 중 (#259). 다시 볼 때 자르기를 처음부터 */
@@ -216,6 +220,7 @@ class DetectionPipeline(
     /** 순서: (데이터 모으는 중이면 여기서 끝) → 낙상·보러 오기 → 충격 요약 → 움직임 요약 → 손목 두 번 돌리기 → 내 제스처 */
     private fun onSample(s: SensorSample) {
         if (wantPpg() != streamer.ppgOn) streamer.setPpg(wantPpg())
+        if (WatchState.registering) gestureQuiet.onRegistering(s.timestampMs)
         if (collectPaused()) return
         if (settings.fallOn) checkFall(s)
         probeImpact(s)
@@ -252,7 +257,7 @@ class DetectionPipeline(
         fallDetector.onSample(s)?.let { g -> postMain { listener.onFallSuspected(g) } }
         // "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다 (#45, #141). 충격 뒤 17초 이상 지나서 나오므로,
         // 같은 넘어짐으로 이미 "괜찮으세요?"(2.5초 뒤 시작)가 떴으면 그쪽이 맡는다 (로봇카에 두 번 요청하지 않게)
-        joltDetector.onSample(s)?.let(::lookIn)
+        joltDetector.onSample(s)?.let { lookIn(it, s.timestampMs) }
         checkModel(s)
     }
 
@@ -266,11 +271,16 @@ class DetectionPipeline(
         val line = "모델 %.2f (%.1fg)%s".format(r.score.score, r.impactG, if (r.flagged) " 낙상 같음" else "")
         Log.i("WatchOutModel", line)
         if (settings.devMode) postMain { WatchState.log("· 🧠 $line") }
-        if (r.flagged && settings.fallModelOn) joltDetector.fromModel(s.timestampMs, r.impactG)?.let(::lookIn)
+        if (r.flagged && settings.fallModelOn) joltDetector.fromModel(s.timestampMs, r.impactG)?.let { lookIn(it, s.timestampMs) }
     }
 
     /** "보러 오기" → 로봇카가 강아지처럼 조용히 보러 온다. 낙상 처리 중이면 낙상 흐름이 그쪽에 맡긴다 */
-    private fun lookIn(jolt: JoltDetector.Jolt) {
+    private fun lookIn(jolt: JoltDetector.Jolt, nowMs: Long) {
+        // 제스처를 등록·연습하거나 알아들은 지 얼마 안 됐으면 그 손짓의 충격일 수 있어 부르지 않는다 (#325)
+        if (!gestureQuiet.allowsCheckIn(nowMs)) {
+            if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 안 부름: 제스처 등록·연습 직후 %.1fg".format(jolt.impactG))
+            return
+        }
         if (settings.devMode) Log.i("WatchOutJolt", "보러 오기 %s %.1fg".format(jolt.reason, jolt.impactG))
         postMain { listener.onJolt(jolt) }
     }
@@ -352,6 +362,7 @@ class DetectionPipeline(
         }
         val hit = DtwMatcher.match(shape, gestures, slack, meta) ?: return
         lastHitMs = s.timestampMs
+        gestureQuiet.onGesture(s.timestampMs)
         postMain { listener.onGesture(hit.gesture) }
     }
 

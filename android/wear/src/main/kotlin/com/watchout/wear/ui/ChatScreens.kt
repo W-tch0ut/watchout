@@ -4,10 +4,7 @@ package com.watchout.wear.ui
 
 import android.Manifest
 import android.app.Activity
-import android.app.RemoteInput
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -56,6 +53,7 @@ import com.watchout.gesture.WatchLink
 import com.watchout.wear.core.WatchState
 import com.watchout.wear.core.PhoneLink
 import com.watchout.wear.core.VoicePhase
+import com.watchout.wear.voice.SamsungVoiceInput
 import com.watchout.wear.voice.VoiceRecorder
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -67,9 +65,6 @@ private const val MAX_CHARS = 200
 
 /** 받아쓰기 답을 기다리는 최대 시간. 지나면 처음으로 */
 private const val TRANSCRIBE_TIMEOUT_MS = 15_000L
-
-/** 삼성 키보드(음성 입력기) 패키지 */
-private const val SAMSUNG_KEYBOARD = "com.samsung.android.honeyboard"
 
 private val TIME = SimpleDateFormat("a h:mm", Locale.KOREA)
 private val PetColor = Blue
@@ -98,21 +93,12 @@ fun ChatScreen() {
     }
 
     // 1) 삼성 음성 입력기 (있으면 이것만 쓴다)
-    val samsungVoice = remember {
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .setPackage(SAMSUNG_KEYBOARD)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "멍멍이에게 말하기")
-    }
-    val hasSamsungVoice = remember { samsungVoice.resolveActivity(context.packageManager) != null }
+    val samsungVoice = remember { SamsungVoiceInput.intent("멍멍이에게 말하기") }
+    val hasSamsungVoice = remember { SamsungVoiceInput.isAvailable(context) }
     val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val data = r.data ?: return@rememberLauncherForActivityResult
         // 음성 입력 결과(EXTRA_RESULTS) 또는 키보드 입력 결과(RemoteInput) 둘 다 받는다
-        val text = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            ?: RemoteInput.getResultsFromIntent(data)?.let { b -> b.keySet().firstNotNullOfOrNull { b.getCharSequence(it)?.toString() } }
-        text?.trim()?.takeIf { it.isNotEmpty() }?.let(::sendText)
+        SamsungVoiceInput.candidates(r.data).firstOrNull()?.let(::sendText)
     }
 
     // 2) 없으면: 앱이 직접 녹음 → 폰이 받아쓰기 → 확인 → 보내기

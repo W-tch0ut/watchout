@@ -122,4 +122,21 @@ class PetChatTest {
         assertTrue(sent.isEmpty())
         assertEquals(1, asked) // 낱말로는 명령이 아니니 AI에게 묻는다
     }
+
+    @Test
+    fun `물어와는 물건을 묻지 않고 AI 없이 바로 인형 물어오기 (#325)`() = runTest {
+        val lines = engine().handle("멍멍아 물어와 줘", emptyList())
+
+        assertEquals(listOf(RobotCommand.FetchGame), sent)
+        assertEquals(0, asked)
+        assertEquals("인형 물어올게요!", lines[1].text)
+        assertEquals("물어와", lines[1].commandLabel)
+    }
+
+    @Test
+    fun `서버 AI가 물어와(game fetch)를 주면 리모컨 가져오기로 바뀌지 않는다 (#325)`() {
+        val c = RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "remote", "game" to "fetch"))
+        assertEquals(RobotCommand.FetchGame, c)
+        assertEquals(RobotCommand.Grab(GrabTarget.REMOTE), RobotCommand.fromWire(mapOf("cmd" to "grab", "target" to "remote")))
+    }
 }

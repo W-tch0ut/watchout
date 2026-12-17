@@ -97,6 +97,17 @@ sealed interface RobotCommand {
     }
 
     /**
+     * 🐶 물어와 (2026-12-15 사용자 결정, #325): 인형 물어오기 놀이. 물건을 묻지 않는다.
+     * 차 쪽 물어와 도구는 `grab`이면 무엇이든 신호로 받으므로 `target`은 버튼과 같은 `remote`이고,
+     * `game:"fetch"`가 폰·워치 기록에서 "리모컨 가져오기"와 가르는 꼬리표다 (`CarProtocol.fetchGame`과 같은 모양).
+     */
+    data object FetchGame : RobotCommand {
+        override val wireCmd = "grab"
+        override val args: Map<String, Any> = mapOf("target" to GrabTarget.REMOTE.id, GAME_KEY to GAME_FETCH)
+        override val label = "물어와"
+    }
+
+    /**
      * 팔을 접은 뒤 집으로 (#275, 보호자 [상황 종료]·[직접 신고]). 차는 팔이 접혔다는 답을 받은 뒤에만 출발하고,
      * 못 접으면 가지 않는다. `fold_arm`을 모르는 옛 차는 그냥 집으로 간다(모르는 필드는 무시).
      * 버튼·채팅 명령이 아니라서 [fromWire]로는 만들지 않는다
@@ -110,6 +121,10 @@ sealed interface RobotCommand {
     companion object {
         /** approach·follow의 대상. 지금은 사용자 한 명뿐이다. */
         const val USER = "user"
+
+        /** 물어와 꼬리표 (`CarProtocol.GAME_KEY`·`GAME_FETCH`와 같은 값) */
+        const val GAME_KEY = "game"
+        const val GAME_FETCH = "fetch"
     }
 }
 
@@ -179,7 +194,8 @@ fun RobotCommand.Companion.fromWire(values: Map<String, Any?>): RobotCommand? {
         "approach" -> RobotCommand.Approach
         // 따라와(follow)는 앱에서 뺐다(2026-12-15 사용자 결정). 차에서는 다가가기와 똑같이 움직여서 이리 와로 읽는다
         "follow" -> RobotCommand.Approach
-        "grab" -> GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
+        // 물어와(game:"fetch")는 리모컨 가져오기가 아니다 (#325)
+        "grab" -> if (values[RobotCommand.GAME_KEY] == RobotCommand.GAME_FETCH) RobotCommand.FetchGame else GrabTarget.entries.firstOrNull { it.id == values["target"] }?.let { RobotCommand.Grab(it) }
         "turn" -> int("angle_deg")?.takeIf { it != 0 }?.let { RobotCommand.Turn(it.coerceIn(-MAX_ANGLE, MAX_ANGLE)) }
         "move" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Move(it.coerceIn(-MAX_DIST_CM, MAX_DIST_CM)) }
         "strafe" -> int("dist_cm")?.takeIf { it != 0 }?.let { RobotCommand.Strafe(it.coerceIn(-MAX_STRAFE_CM, MAX_STRAFE_CM)) }

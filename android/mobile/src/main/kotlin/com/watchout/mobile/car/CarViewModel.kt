@@ -54,6 +54,12 @@ interface CarSession {
      */
     fun sendFetchGame(): Boolean = sendCommand(CarButtons.FETCH_GAME.command)
 
+    /**
+     * 바로 앞 [sendCommand]·[sendFetchGame]이 연결 문제가 아니라 폰이 일부러 막아서 못 보냈으면 그 까닭
+     * ("물어와 중이라 안 보냈어요" 등, #300). 보냈거나 연결 문제면 null (#325: 전에는 늘 "연결을 확인해 주세요"가 떴다)
+     */
+    fun lastBlockReason(): String? = null
+
     /** 이 로봇카에 저장한 MQTT 아이디·비밀번호 (#189). 없으면 null */
     fun savedLogin(car: CarInfo): CarLogin?
 
@@ -110,9 +116,15 @@ class ServiceCarSession(context: Context) : CarSession {
     override val events: StateFlow<List<String>> = CarHub.events
     override fun connect(car: CarInfo) = CarConnectionService.connect(app, car)
     override fun disconnect() = CarConnectionService.disconnect(app)
+    /** 바로 앞 명령이 막힌 까닭 ([lastBlockReason]) */
+    @Volatile private var blockReason: String? = null
+
+    override fun lastBlockReason(): String? = blockReason
+
     override fun sendCommand(cmd: CarCommand): Boolean {
         val json = CarProtocol.command(cmd, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         val result = PhoneCarCommands.send(app, json)
+        blockReason = result.watchWhy
         record("📱 ${cmd.label}" + result.note, result == ForwardResult.SENT) // 막힌 까닭도 그대로 (#300)
         return result == ForwardResult.SENT
     }
@@ -120,6 +132,7 @@ class ServiceCarSession(context: Context) : CarSession {
     override fun sendFetchGame(): Boolean {
         val json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis())
         val result = PhoneCarCommands.sendWithBeacon(app, json)
+        blockReason = result.watchWhy
         val what = if (result == ForwardResult.SENT) " (빛으로 주인 찾고 인형 가져오기)" else result.note
         record("📱 ${CarButtons.FETCH_GAME.title}$what", result == ForwardResult.SENT)
         return result == ForwardResult.SENT
@@ -378,7 +391,7 @@ class CarViewModel(
         val message = if (session.sendCommand(CarCommand.APPROACH)) {
             "📣 불렀어요. 워치를 로봇카 쪽으로 보여 주면 더 잘 찾아요"
         } else {
-            SEND_FAILED
+            failedMessage()
         }
         tell(message)
     }
@@ -464,6 +477,9 @@ class CarViewModel(
      * ✋ 멈춰 (#124). 멈춤은 가장 먼저(CLAUDE.md): 연결 상태를 따지기 전에 일단 보낸다.
      * 로봇카에 못 갔어도 워치 빛 신호는 끈다 ([PhoneCarCommands]).
      */
+    /** 못 보냈을 때 안내: 폰이 일부러 막았으면 그 까닭, 아니면 연결 확인 (#325) */
+    private fun failedMessage(): String = session.lastBlockReason()?.let { "⏳ $it" } ?: SEND_FAILED
+
     fun stopCar() {
         val sent = session.sendCommand(CarCommand.STOP)
         val message = when {
@@ -491,7 +507,7 @@ class CarViewModel(
         }
         val sent = if (button === CarButtons.FETCH_GAME) session.sendFetchGame() else session.sendCommand(button.command)
         val message = when {
-            !sent -> SEND_FAILED
+            !sent -> failedMessage()
             button === CarButtons.FETCH_GAME -> FETCH_GAME_SENT
             else -> "${button.title} 보냈어요"
         }

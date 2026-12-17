@@ -104,6 +104,7 @@ class ChatEngine(
         fun localReply(c: RobotCommand): String = when (c) {
             RobotCommand.Stop -> "멈췄어요."
             RobotCommand.Approach -> "지금 갈게요."
+            RobotCommand.FetchGame -> "인형 물어올게요!"
             is RobotCommand.Grab -> "${c.target.label} 가져올게요."
             else -> "${label(c)} 할게요."
         }

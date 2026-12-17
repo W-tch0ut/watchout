@@ -222,4 +222,16 @@ class VoiceCommandParserTest {
         assertEquals("""{"cmd":"stop"}""", json("춤추지 말고 멈춰"))
         assertTrue(json("멈춤") != """{"cmd":"show","name":"dance"}""") // "멈춤"에 "춤"이 들어 있다
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["물어와", "물어 와", "멍멍아 물어와 줘", "인형 물어 와!", "인형 물어다 줘"])
+    fun `물어와는 물건을 묻지 않고 인형 물어오기 (#325)`(text: String) {
+        assertEquals(VoiceResult.Understood(RobotCommand.FetchGame), VoiceCommandParser.parse(text))
+    }
+
+    @Test
+    fun `물어와 중에도 멈춤이 이긴다, 물어봐는 물어와가 아니다`() {
+        assertEquals(VoiceResult.Understood(RobotCommand.Stop), VoiceCommandParser.parse("물어와 아니 멈춰"))
+        assertTrue(VoiceCommandParser.parse("날씨 물어봐") != VoiceResult.Understood(RobotCommand.FetchGame))
+    }
 }

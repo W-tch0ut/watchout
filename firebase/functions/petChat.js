@@ -16,7 +16,9 @@ const MAX_HISTORY_PET = 120; // 앞 대화의 펫 한 줄 (답장 80자 + 앱이
 // 따라와(follow)는 앱에서 뺐다(2026-12-15 사용자 결정): 차에서 이리 와와 똑같이 움직여서 approach로 보낸다
 // dance·dance2(재롱 1·2)는 AI에게만 쓰는 이름이고, 앱에는 재롱잔치 명령 {"cmd":"show","name":...}으로 보낸다 (#252)
 // go_home·strafe: "집으로 가"를 "아직 없는 기능"이라고 답했음 (2026-12-15 사용자)
-const COMMANDS = ["none", "stop", "approach", "turn", "move", "strafe", "go_home", "grab", "dance", "dance2"];
+// fetch(물어와)는 인형 물어오기 놀이(#325, 2026-12-17 사용자: "물어와"에 "무엇을 가져다드릴까요?"라고 되물었음).
+// 앱의 🐶 물어와 버튼과 같은 {"cmd":"grab","target":"remote","game":"fetch"}로 보낸다(차 물어와 도구는 grab이면 신호로 받음)
+const COMMANDS = ["none", "stop", "approach", "turn", "move", "strafe", "go_home", "grab", "fetch", "dance", "dance2"];
 const GRAB_TARGETS = ["phone", "medicine", "remote", "glasses", "cup"];
 const MAX_ANGLE = 180;
 const MAX_DIST_CM = 100;
@@ -40,6 +42,8 @@ const SYSTEM_PROMPT = `너는 환자 곁을 지키는 반려 로봇카 "멍멍�
 - "grab": 물건 가져오기. target은 phone(휴대폰·핸드폰·폰·전화기), medicine(약·약통·약봉지), remote(리모컨·리모콘·TV 리모컨),
   glasses(안경), cup(컵·물컵·물 한 잔) 중 하나. 가져오라는 말인데 물건이 없으면 "none"으로 하고 무엇을 가져올지 묻는다.
   목록에 없는 물건이면 cmd는 "none"으로 하고 그 물건은 아직 못 가져온다고 답한다.
+- "fetch": 물어와, 물어 와, 물어 와 줘, 인형 물어와, 공 물어와, 멍멍아 물어 와 등 "물어오기" 놀이. 물건 이름을 묻지 않는다.
+  "물어봐"(질문하기)는 fetch가 아니다. target은 null.
 - "dance": 재롱 부려 봐, 춤춰 봐, 심심해 놀아 줘, 재롱 1, 첫 번째 춤 등 재롱잔치(춤)를 보고 싶을 때.
 - "dance2": 재롱 2, 두 번째 춤, 다른 춤, 묘기·개인기·재주를 보여 달라고 할 때.
 - "none": 명령이 아닌 말(인사, 잡담, 질문), 또는 위 명령으로 정할 수 없는 말.
@@ -169,6 +173,9 @@ function parseReply(outputText) {
       break;
     case "grab":
       if (GRAB_TARGETS.includes(o.target)) out.command = { cmd: "grab", target: o.target };
+      break;
+    case "fetch":
+      out.command = { cmd: "grab", target: "remote", game: "fetch" };
       break;
     case "dance":
     case "dance2":
