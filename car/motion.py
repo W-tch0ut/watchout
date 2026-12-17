@@ -102,6 +102,9 @@ class Motion:
     angle_rad: float = 0.0
     """회전(turn)에서 돌 각도 (왼쪽 +). 0이 아니면 car/car_driver.py가 실제로 돈 각도(자이로)로
     멈춘다. duration_s는 보낸 속도로 셈한 예상 시간이다."""
+    distance_m: float = 0.0
+    """앞으로 가기(move)에서 갈 거리. 0이 아니면 car/car_driver.py가 시간이 아니라 보낸 속도로 쌓은
+    거리로 멈춘다 (장애물 감속으로 느려져도 서지 않고 끝까지, 2026-12-16)."""
     continuous: bool = False
     """조이스틱 조종(drive, #205)인가. 다음 drive가 오면 처음부터 다시 시작하지 않고 이어 간다
     (장애물 판단 기억을 지우지 않는다, car/car_driver.py의 CarDriver.renew)."""
@@ -167,7 +170,17 @@ def _plan_move(dist_cm: object, lim: MotionLimits, skip_obstacle_check: bool) ->
     speed = _speed_for(cm, lim.linear_speed_mps)
     duration = (cm / 100.0) / speed
     obstacle_check = not (skip_obstacle_check and cm <= PRECISE_MAX_CM)
-    return Motion(kind, sign * speed, 0.0, duration, label, obstacle_check=obstacle_check)
+    # 장애물 감속이 있는 앞으로 가기만 거리로 끝낸다 (뒤·장애물 판단 없는 이동은 늘 제 속도)
+    distance = cm / 100.0 if kind is MotionKind.FORWARD and obstacle_check else 0.0
+    return Motion(
+        kind,
+        sign * speed,
+        0.0,
+        duration,
+        label,
+        obstacle_check=obstacle_check,
+        distance_m=distance,
+    )
 
 
 def _plan_strafe(dist_cm: object, lim: MotionLimits) -> Motion | None:

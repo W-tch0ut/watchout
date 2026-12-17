@@ -23,11 +23,14 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         + msUntilChange(nowMs: Long): Long?
         + secondsLeft(nowMs: Long): Int?
         + onCarState(state: String?): Boolean
+        + onCarAtOwner(atOwner: Boolean, wasAtOwner: Boolean): Boolean
         .. companion ..
         + MAX_FLASHES_PER_SECOND: Int = 3
         + LINK_LOST_GRACE_MS: Long = 10_000
         + startsFor(wireCmd: String?): Boolean
-        + forWatchCommand(wireCmd: String?, carConnected: Boolean, blinking: Boolean): WatchSend
+        + startsFor(wireCmd: String?, carAtOwner: Boolean): Boolean
+        + skippedAtOwner(wireCmd: String?): Boolean
+        + forWatchCommand(wireCmd: String?, carConnected: Boolean, blinking: Boolean, carAtOwner: Boolean): WatchSend
         + UNDO_WINDOW_MS: Long = 10_000
         + undoForBlocked(lastSend: WatchSend?, lastCmd: String?, wasBlinking: Boolean, blockedCmd: String?, sinceMs: Long): BlockedUndo
         + stopsFor(wireCmd: String?): Boolean
@@ -43,6 +46,7 @@ package "com.watchout.gesture (:gesture, 순수 Kotlin)" {
         START
         STOP
         NOT_CONNECTED
+        AT_OWNER
         NONE
         KEEP
     }
@@ -85,6 +89,7 @@ package "com.watchout.wear (:wear)" {
         + start(context: Context, test: Boolean)
         + stop(context: Context)
         + onCarLink(context: Context, link: LinkState, carState: String?)
+        + onCarAtOwner(context: Context, atOwner: Boolean, wasAtOwner: Boolean)
         - tick: Runnable
         - finish(message: String)
         - newBlinker(): BeaconBlinker
@@ -146,9 +151,9 @@ package "com.watchout.gesture (:gesture) — 폰 ↔ 워치 규약" {
         + MSG_CMD_BLOCKED: String
         + cmdBlocked(commandJson: String, why: String): String?
         + parseCmdBlocked(text: String): CmdBlocked?
-        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
+        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?, carAtOwner: Boolean): String
         + parseStatus(text: String): WatchStatus?
-        + beaconNotice(commandJson: String, sentToCar: Boolean): String?
+        + beaconNotice(commandJson: String, sentToCar: Boolean, carAtOwner: Boolean): String?
         + parseBeaconNotice(text: String): String?
     }
     WatchLink --> BeaconBlinker : startsFor·wireCmdOf
@@ -157,6 +162,7 @@ package "com.watchout.gesture (:gesture) — 폰 ↔ 워치 규약" {
         + carName: String?
         + message: String
         + carState: String?
+        + carAtOwner: Boolean
     }
     WatchLink --> WatchStatus
 }
@@ -168,16 +174,29 @@ package "com.watchout.mobile (:mobile, 폰)" {
         + message: String
         + carState: String?
         + loginPrompt: LoginPrompt?
+        + carAtOwner: Boolean
     }
     class CarConnectionService {
+        - carAtOwner: Boolean {@Volatile}
         + onStatus(json: String)
+        + onCarAtOwner(atOwner: Boolean)
         - setState(state: LinkState, message: String, carState: String?, loginPrompt: LoginPrompt?)
     }
     CarConnectionService --> CarLinkState : 로봇카 status의 state를 담는다
     CarConnectionService --> WatchLink : WatchBridge.publishStatus
     class PhoneCarCommands <<object>> {
         + send(context: Context, json: String): ForwardResult
+        + sendWithBeacon(context: Context, json: String): ForwardResult
     }
+    note right of PhoneCarCommands
+      #297 차가 MQTT at_owner(retained)로 주인 앞을 알린다.
+      CarLinkState.carAtOwner가 true면 grab(가져와·물어와)은
+      워치 알림(beaconNotice = null)·폰 빛을 켜지 않는다.
+      approach(이리 와)는 그대로 켠다.
+      워치도 WatchStatus.carAtOwner로 같은 규칙(WatchSend.AT_OWNER).
+      깜빡이는 중 at_owner가 false→true가 되면 명령과 상관없이 끈다
+      (BeaconBlinker.onCarAtOwner, 폰 PhoneBeacon·워치 Beacon)
+    end note
     class ChatHub <<object>> {
         - sendToCar(context: Context, cmd: RobotCommand): Boolean
     }

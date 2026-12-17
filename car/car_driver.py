@@ -20,6 +20,13 @@ ROS 노드는 이 값을 그대로 /controller/cmd_vel로 보낸다.
 - 바퀴가 미끄러지거나 멈춰도 끝나게 예상 시간 × TURN_TIME_MARGIN + TURN_TIME_EXTRA_S가 지나면
   TIME_UP으로 끝낸다.
 
+앞으로 가기(move)도 갈 거리(Motion.distance_m)가 있으면 시간이 아니라 보낸 속도로 쌓은 거리로 멈춘다
+(2026-12-16). 시간만 보면 앞 0.70m 안의 무언가 때문에 30%로 느려질 때 63cm 명령에 12cm만 가고 서서,
+가져오기 도구가 남은 거리로 다시 보내기를 되풀이해 멈췄다 갔다 했다. 앞이 막혀 서면(HOLD_S) 그대로
+BLOCKED로 끝나고, 바퀴가 미끄러져도 끝나게 예상 시간 × MOVE_TIME_MARGIN + MOVE_TIME_EXTRA_S가
+지나면 TIME_UP. /odom도 보낸 속도를 쌓은 값이라 가져오기 도구가 잰 거리와 맞는다.
+움직이는 동안 본 가장 가까운 앞 거리를 closest_m로 남긴다 (노드가 끝날 때 기록, 원인 찾기용).
+
 조이스틱 조종(drive, #205)은 0.15초마다 새 움직임이 온다. start()로 받으면 매번 장애물 기억과
 "막혀 서 있던 시간"이 지워져서 막혀도 끝남(BLOCKED)이 안 나온다. 그래서 renew()로 이어 받는다.
 조이스틱은 막혀도 끝내지 않고(사각지대 기억을 지우지 않게, 돌기·옆은 계속 되게) 막힌 첫 tick부터
@@ -55,6 +62,11 @@ TURN_MIN_SPEED_RAD_S = 0.6
 # 미끄러짐·바퀴 멈춤에도 끝나게: 예상 시간의 이만큼 + 여유
 TURN_TIME_MARGIN = 2.0
 TURN_TIME_EXTRA_S = 1.0
+# 거리로 끝내는 앞으로 가기: 30%로 느려져도 다 가게 예상 시간의 이만큼 + 여유
+MOVE_TIME_MARGIN = 3.5
+MOVE_TIME_EXTRA_S = 1.0
+# 거리 목표까지 이만큼 남으면 끝 (보낸 속도 × 0.1초 tick의 반쯤)
+MOVE_TOLERANCE_M = 0.01
 
 
 class SpeedDecisionLike(Protocol):
@@ -120,6 +132,9 @@ class CarDriver:
         self._turned = 0.0
         self._last_tick = 0.0
         self._last_wz = 0.0
+        self._driven = 0.0
+        self._last_vx = 0.0
+        self._closest: float | None = None
 
     @property
     def active(self) -> Motion | None:
@@ -136,6 +151,9 @@ class CarDriver:
         self._turned = 0.0
         self._last_tick = now
         self._last_wz = 0.0
+        self._driven = 0.0
+        self._last_vx = 0.0
+        self._closest = None
 
     def renew(self, motion: Motion, now: float) -> None:
         """조이스틱 조종(Motion.continuous)을 이어 간다 (#205).
@@ -170,7 +188,19 @@ class CarDriver:
             return IDLE
         if motion.kind is MotionKind.TURN and motion.angle_rad:
             return self._turn_tick(motion, now, yaw_rate)
-        if now - self._started_at >= motion.duration_s:
+        by_distance = motion.distance_m > 0 and motion.uses_obstacle_check
+        if by_distance:
+            self._driven += self._last_vx * (now - self._last_tick)
+            self._last_tick = now
+            if self._driven >= motion.distance_m - MOVE_TOLERANCE_M:
+                self.stop()
+                return Tick(0.0, 0.0, Finish.REACHED.value, Finish.REACHED, motion)
+        limit_s = (
+            motion.duration_s * MOVE_TIME_MARGIN + MOVE_TIME_EXTRA_S
+            if by_distance
+            else motion.duration_s
+        )
+        if now - self._started_at >= limit_s:
             self.stop()
             return Tick(0.0, 0.0, Finish.TIME_UP.value, Finish.TIME_UP, motion)
         if not motion.uses_obstacle_check:
@@ -179,6 +209,9 @@ class CarDriver:
             )
 
         decision = self._gate.decide(reading, now)
+        if reading is not None and reading.center_m is not None:
+            if self._closest is None or reading.center_m < self._closest:
+                self._closest = reading.center_m
         reason = _reason_text(decision.reason)
         ratio = min(max(float(decision.ratio), 0.0), 1.0)
         blocked = ratio == 0.0 and reason in BLOCKING_REASONS
@@ -192,6 +225,7 @@ class CarDriver:
                 return Tick(0.0, 0.0, reason, Finish.BLOCKED, motion)
         elif not blocked:
             self._blocked_since = None
+        self._last_vx = motion.linear_x * ratio
         # 옆 속도도 같이 줄인다 (조이스틱으로 앞+옆을 같이 줄 때, #205)
         return Tick(
             motion.linear_x * ratio,
@@ -218,6 +252,11 @@ class CarDriver:
             speed = min(speed, max(TURN_MIN_SPEED_RAD_S, remaining * TURN_SLOW_GAIN))
         self._last_wz = sign * speed
         return Tick(0.0, self._last_wz, motion.kind.value)
+
+    @property
+    def closest_m(self) -> float | None:
+        """지금(또는 방금 끝난) 앞으로 가기에서 본 가장 가까운 앞 가운데 거리 (로그용)."""
+        return self._closest
 
     @property
     def turned_rad(self) -> float:

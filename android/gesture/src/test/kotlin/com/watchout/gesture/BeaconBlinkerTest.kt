@@ -233,6 +233,42 @@ class BeaconBlinkerTest {
         assertEquals(BeaconBlinker.WatchSend.NOT_CONNECTED, BeaconBlinker.forWatchCommand("approach", carConnected = false))
     }
 
+    // ── 주인 앞이면 가져와·물어와 빛 생략 (#297) ──
+
+    @Test
+    fun `로봇카가 주인 앞이면 워치가 보낸 가져와·물어와는 빛을 켜지 않는다 (#297)`() {
+        val grab = CarCommand.GRAB_REMOTE.wireCmd // 🐶 물어와도 grab이다
+        assertEquals(BeaconBlinker.WatchSend.AT_OWNER, BeaconBlinker.forWatchCommand(grab, carConnected = true, carAtOwner = true))
+        assertEquals(BeaconBlinker.WatchSend.START, BeaconBlinker.forWatchCommand(grab, carConnected = true, carAtOwner = false))
+        // 연결이 안 됐으면 주인 앞보다 "연결 안 됨"을 먼저 알린다 (워치가 긴 진동으로 알려 준다)
+        assertEquals(BeaconBlinker.WatchSend.NOT_CONNECTED, BeaconBlinker.forWatchCommand(grab, carConnected = false, carAtOwner = true))
+    }
+
+    @Test
+    fun `깜빡이는 중 주인 앞이 된 순간에만 끈다 (#297)`() {
+        val b = BeaconBlinker()
+        assertFalse(b.onCarAtOwner(atOwner = true, wasAtOwner = false)) // 깜빡이지 않으면 아무것도 안 함
+        b.start(0)
+        assertFalse(b.onCarAtOwner(atOwner = false, wasAtOwner = false)) // 아직 주인 앞 아님
+        assertFalse(b.onCarAtOwner(atOwner = true, wasAtOwner = true)) // 이미 주인 앞이었음 (이리 와로 다시 찾는 중)
+        assertTrue(b.active)
+        assertTrue(b.onCarAtOwner(atOwner = true, wasAtOwner = false)) // 주인 앞이 됨 → 끔
+        assertFalse(b.active)
+        assertEquals(BeaconBlinker.Light.OFF, b.tick(10))
+    }
+
+    @Test
+    fun `이리 와는 주인 앞이어도 빛을 켠다 (사용자가 일부러 다시 부른 것, #297)`() {
+        assertEquals(BeaconBlinker.WatchSend.START, BeaconBlinker.forWatchCommand("approach", carConnected = true, carAtOwner = true))
+        assertTrue(BeaconBlinker.startsFor("approach", carAtOwner = true))
+        assertFalse(BeaconBlinker.startsFor("grab", carAtOwner = true))
+        assertTrue(BeaconBlinker.startsFor("grab", carAtOwner = false))
+        assertFalse(BeaconBlinker.startsFor("turn", carAtOwner = false))
+        // 주인 앞에서 보낸 가져와가 다른 빛을 끄지도 않는다 (끄는 규칙은 그대로)
+        assertFalse(BeaconBlinker.stopsFor("grab"))
+        assertEquals(BeaconBlinker.WatchSend.STOP, BeaconBlinker.forWatchCommand("stop", carConnected = true, carAtOwner = true))
+    }
+
     @Test
     fun `다른 명령은 연결과 상관없이 끄고, 명령이 없으면 아무것도 안 한다`() {
         assertEquals(BeaconBlinker.WatchSend.STOP, BeaconBlinker.forWatchCommand("stop", carConnected = false))

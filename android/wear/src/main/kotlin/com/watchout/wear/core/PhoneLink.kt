@@ -157,6 +157,10 @@ object PhoneLink {
                 LinkState.ERROR -> WatchState.Connection.ERROR
             }
             WatchState.carName = status.carName
+            val wasAtOwner = WatchState.carAtOwner
+            WatchState.carAtOwner = status.state == LinkState.CONNECTED && status.carAtOwner // #297
+            // 로봇카가 주인 앞에 오면 빛 신호를 끈다 (어떤 명령으로 켰든, #297)
+            Beacon.onCarAtOwner(context, WatchState.carAtOwner, wasAtOwner)
             WatchState.connectionMessage = status.message
             WatchState.carStatus = if (status.state == LinkState.CONNECTED) status.message else ""
             // 로봇카가 "이리 와"로 왔다가 멈추면 워치 빛 신호를 끈다 (#105).

@@ -43,6 +43,9 @@ class BeaconBlinker(
         NOT_CONNECTED,
         NONE,
 
+        /** 가져와·물어와인데 로봇카가 이미 주인 앞이라 켜지 않음 (#297) */
+        AT_OWNER,
+
         /** 이미 깜빡이는 중에 또 "이리 와": 처음부터 다시 세지 않고 그대로 둔다 (#300) */
         KEEP,
     }
@@ -137,6 +140,21 @@ class BeaconBlinker(
         return true
     }
 
+    /**
+     * 로봇카가 주인 앞인지(차 `at_owner`, #297)를 받았다. 이걸로 빛을 껐으면 true.
+     *
+     * 규칙: 깜빡이는 중에 로봇카가 **주인 앞이 아니었다가([wasAtOwner] false) 주인 앞이 되면** 끈다.
+     * 이리 와·가져와·물어와 등 어떤 명령으로 켰든 같다: 로봇카가 사람 앞에 왔으니 더 찾을 빛이 필요 없다 (2026-12-16 사용자 결정).
+     * - **바뀐 순간만** 본다. 이미 주인 앞인 채로 이리 와를 보냈으면 끄지 않는다: 차가 빛으로 주인을 다시 찾는 중이다
+     *   (주인 앞 기억은 차가 안 움직였는지만 보므로, 사람이 자리를 옮겼을 수 있다). 그때는 차가 도착하면 [onCarState]가 끈다.
+     * - 지난 값([wasAtOwner])은 부르는 쪽이 기억한다 (깜빡임을 새로 켤 때마다 이 객체를 새로 만들기 때문이다).
+     */
+    fun onCarAtOwner(atOwner: Boolean, wasAtOwner: Boolean): Boolean {
+        if (!active || !atOwner || wasAtOwner) return false
+        active = false
+        return true
+    }
+
     /** 멈춘다. 깜빡이고 있었으면 true */
     fun stop(): Boolean {
         val was = active
@@ -207,6 +225,20 @@ class BeaconBlinker(
         private val STARTS = setOf("approach", "grab")
 
         /**
+         * 로봇카가 주인 앞(이리 와로 선 자리에서 안 움직임, 차 `at_owner`)이면 빛을 켜지 않는 명령 (#297).
+         * 가져와·물어와(`grab`)는 이미 주인 앞이면 사람을 다시 찾을 필요가 없다 (2026-12-16 사용자 결정).
+         * "이리 와"(`approach`)는 그대로 켠다: 사용자가 일부러 다시 부른 것이다.
+         */
+        fun skippedAtOwner(wireCmd: String?): Boolean = wireCmd == "grab"
+
+        /**
+         * [startsFor]에 로봇카가 주인 앞인지([carAtOwner])까지 본다 (#297). 주인 앞이면 가져와·물어와는 켜지 않는다.
+         * 끄는 쪽([stopsFor])은 바꾸지 않는다: 주인 앞에서 보낸 가져와가 다른 빛을 끄지도 않는다.
+         */
+        fun startsFor(wireCmd: String?, carAtOwner: Boolean): Boolean =
+            startsFor(wireCmd) && !(carAtOwner && skippedAtOwner(wireCmd))
+
+        /**
          * 깜빡이는 중에 이 명령을 보내면 빛을 끄나? "이리 와"가 아닌 다른 명령(멈춰, 돌기 등)을 보냈다는 건
          * 사용자가 차를 직접 움직이겠다는 뜻이라 찾기를 그만둔다.
          */
@@ -218,10 +250,18 @@ class BeaconBlinker(
          * 로봇카가 명령을 못 받아 오지 않으면 빛이 시간으로 꺼지지 않아(#172) 몇십 분씩 깜빡였기 때문이다 (2026-12-10 실물).
          * 연결 상태를 아직 모를 때(폰이 상태를 한 번도 안 알려 줌)도 연결 안 됨으로 본다.
          * 폰이 보낸 빛 알림([WatchLink.MSG_BEACON])은 폰이 로봇카에 실제로 보낸 뒤에만 오니 이 판단을 거치지 않는다.
+         * 가져와·물어와는 폰이 알려 준 로봇카가 주인 앞([carAtOwner])이면 켜지 않는다([WatchSend.AT_OWNER], #297).
          */
-        fun forWatchCommand(wireCmd: String?, carConnected: Boolean, blinking: Boolean = false): WatchSend = when {
+        fun forWatchCommand(
+            wireCmd: String?,
+            carConnected: Boolean,
+            blinking: Boolean = false,
+            carAtOwner: Boolean = false,
+        ): WatchSend = when {
             startsFor(wireCmd) -> when {
                 !carConnected -> WatchSend.NOT_CONNECTED
+                // 가져와·물어와인데 로봇카가 이미 주인 앞이면 켜지 않는다 (#297)
+                !startsFor(wireCmd, carAtOwner) -> WatchSend.AT_OWNER
                 // 이미 깜빡이는 중이면 처음부터 다시 세지 않는다 (#300). 다시 세면 "움직였다" 기억이 지워져
                 // 로봇카가 와서 서도 꺼지지 않았다 (잘못 잡힌 제스처가 "이리 와"를 되풀이할 때)
                 blinking -> WatchSend.KEEP

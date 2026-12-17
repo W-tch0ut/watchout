@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -33,9 +35,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 CAR_ID = "wo-test"  # 진짜 차(wo-pi)와 섞이지 않게 다른 id
-# 다가가기 최대 시간. 차 기본값은 5초인데, 팔 working 끊김(5초)·폰 끊김(3초) 판정이
+# 다가가기 최대 시간. 차 기본값은 5초인데, 팔 working 끊김(5초)·폰 끊김(8초, #298) 판정이
 # 달리는 도중에 일어나게 하려고 시험에서만 늘린다 (--approach-s).
-APPROACH_S = 10.0
+APPROACH_S = 20.0
+# 폰 편지(1초)가 끊긴 뒤 차가 멈출 때까지 (car/link_guard.py MIN_TIMEOUT_S와 같아야 한다, #298)
+LINK_LOST_S = 8.0
 
 
 # ---------------------------------------------------------------- 가짜 ROS2
@@ -241,7 +245,7 @@ class Peer:
         self.client.publish(f"watchout/cars/{CAR_ID}/ping/{self.name}", json.dumps(body), qos=0)
 
     def start_pinging(self) -> None:
-        """진짜 폰처럼 1초마다 확인 편지 (없으면 차가 3초 뒤 '폰 끊김'으로 멈춘다)."""
+        """진짜 폰처럼 1초마다 확인 편지 (없으면 차가 8초 뒤 '폰 끊김'으로 멈춘다)."""
         self._ping_stop = threading.Event()
 
         def loop() -> None:
@@ -547,6 +551,67 @@ def test_arm_timeout(phone: Peer, arm: Peer) -> None:
     settle(phone)
 
 
+# 가짜 가져오기 도구 (차의 fetch_run.py 대신): remote면 앞으로 가라고 하고 Ctrl+C를 기다린다.
+# Ctrl+C를 받으면 진짜 도구처럼 차에 stop(source fetch)을 보내고 끝난다. cup이면 바로 "가져옴"(0)
+FAKE_FETCH = """
+import json, os, sys, time
+import paho.mqtt.client as mqtt
+topic = "watchout/cars/{car_id}/cmd"
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="fake-fetch")
+c.connect("127.0.0.1", int(os.environ["FLOW_PORT"]))
+c.loop_start()
+if sys.argv[1] in ("cup", "teddy"):
+    time.sleep(0.3)
+    sys.exit(0)
+c.publish(topic, json.dumps({"cmd": "move", "dist_cm": 100, "source": "fetch"}), qos=1)
+try:
+    while True:
+        time.sleep(0.1)
+except KeyboardInterrupt:
+    c.publish(topic, json.dumps({"cmd": "stop", "source": "fetch"}), qos=1).wait_for_publish(2)
+    sys.exit(130)
+""".replace("{car_id}", CAR_ID)
+
+
+def test_fetch(phone: Peer, node) -> None:
+    print("\n[7] 가져와(grab) → 가져오기 도구 켜기·끄기")
+    cid = phone.cmd("grab", source="button", target="medicine")
+    r = phone.wait_reply(cid, "idle")
+    check("모르는 물건(약) → 못 찾는다고 답", r is not None and "못 찾는" in r["msg"])
+    cid = phone.cmd("grab", source="button", target="remote")
+    r = phone.wait_reply(cid, "moving")
+    check("리모컨 가져와 → 가져오러 간다고 답", r is not None and "가져오러" in r["msg"])
+    check("도구가 보낸 move(source fetch)로 출발", wait_moving(3.0))
+    cid2 = phone.cmd("grab", source="button", target="cup")
+    r = phone.wait_reply(cid2, "moving")
+    check("가져오는 중 또 가져와 → 이미 가져오는 중", r is not None and "이미" in r["msg"])
+    time.sleep(0.5)
+    check("도구 명령으로는 가져오기가 안 끊김", node._fetch.running)
+    cid3 = phone.cmd("approach", source="gesture", target="user")
+    r = phone.wait_reply(cid3, "moving")
+    check("가져오는 중 이리 와 → 가져오기 계속", r is not None and "이미" in r["msg"])
+    check("이리 와로 가져오기가 안 끊김", node._fetch.running)
+    t_stop = time.monotonic()
+    phone.cmd("stop", source="button")
+    lag = last_move_after(t_stop, 0.5)
+    check("멈춤 → 0.15초 안에 바퀴 멈춤", lag is None or lag < 0.15, fmt_lag(lag))
+    end = time.monotonic() + 5
+    while node._fetch.running and time.monotonic() < end:
+        time.sleep(0.05)
+    check("멈춤 → 가져오기 도구 꺼짐 (Ctrl+C)", not node._fetch.running)
+    still, n = stayed_still(t_stop + 0.15, time.monotonic())
+    check("도구가 꺼진 뒤에도 바퀴 0", still, f"속도 {n}번")
+    cid = phone.cmd("grab", source="button", target="cup")
+    r = phone.wait_reply(cid, "idle", timeout=5.0)
+    check("도구가 끝나면 같은 id로 가져왔다고 답", r is not None and "가져왔어요" in r["msg"])
+    cid = phone.cmd("grab", source="button", target="remote", game="fetch")
+    r = phone.wait_reply(cid, "moving")
+    check("🐶 물어와(game fetch) → 물어와로 답", r is not None and "물어와" in r["msg"])
+    r = phone.wait_reply(cid, "idle", timeout=5.0)
+    check("물어와가 끝나면 인형 물어왔다고 답", r is not None and "물어왔어요" in r["msg"])
+    settle(phone)
+
+
 def test_phone_link_lost(port: int) -> None:
     print("\n[3-6] 폰 연결 끊김(확인 편지 끊김) 뒤 정지 유지")
     watcher = Peer(port, "watcher")  # 먼저 붙여 둔다 (끊김 알림은 한 번만 온다)
@@ -556,27 +621,31 @@ def test_phone_link_lost(port: int) -> None:
     t_cmd = time.monotonic()
     phone.cmd("approach", source="gesture", target="user")  # 이 뒤로 명령은 안 보낸다
     check("출발", wait_moving())
-    # 명령만으로는 3초 뒤 끊김이다. 4.5초에도 달리고 있으면 편지(ping)가 차를 살려 둔 것
-    time.sleep(max(0.0, t_cmd + 4.5 - time.monotonic()))
+    # 명령만으로는 LINK_LOST_S 뒤 끊김이다. 그보다 1.5초 뒤에도 달리면 편지(ping)가 살려 둔 것
+    alive_s = LINK_LOST_S + 1.5
+    time.sleep(max(0.0, t_cmd + alive_s - time.monotonic()))
     check(
-        "명령 4.5초 뒤에도 편지 덕에 계속 달림",
+        f"명령 {alive_s:.1f}초 뒤에도 편지 덕에 계속 달림",
         moved_between(time.monotonic() - 0.4, time.monotonic()),
     )
     phone.stop_pinging()
     phone.close()  # 폰이 갑자기 사라짐
     time.sleep(0.2)  # 마지막 편지가 watcher 에 닿을 틈
-    # 기준: watcher 가 브로커에서 받은 마지막 편지 시각 (차는 3초 + 확인 간격 1초 안에 판정)
+    # 기준: watcher 가 브로커에서 받은 마지막 편지 시각 (차는 LINK_LOST_S + 확인 간격 1초 안에 판정)
     t0 = watcher.last_ping_from("phone-link") or time.monotonic()
-    r = watcher.wait_status(lambda d: "연결이 끊겨" in d.get("msg", ""), t0, timeout=6)
+    r = watcher.wait_status(
+        lambda d: "연결이 끊겨" in d.get("msg", ""), t0, timeout=LINK_LOST_S + 3
+    )
     t_lost = time.monotonic()
     check("편지 끊김 → 스스로 멈춤 알림", r is not None, f"{t_lost - t0:.1f}초, {r and r['msg']}")
     moves = [w for w, v in wheels_since(t0) if moving(v)]
     last = (moves[-1] - t0) if moves else None
     check(
-        f"마지막 편지 뒤 3~4초 사이에 움직임 끝 ({APPROACH_S:.0f}초 이동을 중간에 끊음)",
-        # 판정은 마지막 편지 3초 뒤 ~ 1초 간격 확인 안. 마지막 '움직임' 속도는 멈춤보다
+        f"마지막 편지 뒤 {LINK_LOST_S:.0f}~{LINK_LOST_S + 1:.0f}초 사이에 움직임 끝"
+        f" ({APPROACH_S:.0f}초 이동을 중간에 끊음)",
+        # 판정은 마지막 편지 LINK_LOST_S 뒤 ~ 1초 간격 확인 안. 마지막 '움직임' 속도는 멈춤보다
         # 제어 한 칸(0.1초) 앞이고, 차가 편지를 watcher 보다 조금 먼저 받을 수 있어 여유를 둔다
-        last is not None and 2.7 < last < 4.3,
+        last is not None and LINK_LOST_S - 0.3 < last < LINK_LOST_S + 1.3,
         f"마지막 편지 뒤 {last:.2f}초까지 움직임" if last else "움직임 없음",
     )
     time.sleep(2.0)
@@ -733,6 +802,10 @@ def main() -> int:
     broker.start()
     print(f"시험용 브로커 127.0.0.1:{port}")
 
+    fake_dir = Path(tempfile.mkdtemp(prefix="flow_fetch_"))
+    fake_fetch = fake_dir / "fetch_run.py"
+    fake_fetch.write_text(FAKE_FETCH, encoding="utf-8")
+    os.environ["FLOW_PORT"] = str(port)  # 가짜 도구가 물려받아 시험 브로커에 붙는다
     args = carnode.parse_args(
         [
             "--id", CAR_ID,
@@ -744,6 +817,7 @@ def main() -> int:
             "--home-start", "docked",
             "--approach-s", str(APPROACH_S),
             "--no-owner-call",  # 이리 와 빛 찾기(#208)는 팔·손목 카메라가 필요해 이 시험 범위 밖
+            "--fetch-script", str(fake_fetch),
         ]
     )  # fmt: skip
     node = carnode.WatchOutCarNode(args)
@@ -772,6 +846,7 @@ def main() -> int:
     test_motion_timeout(phone)
     test_arm_timeout(phone, arm)
     test_show(phone, arm)
+    test_fetch(phone, node)
     phone.stop_pinging()  # 끊김 시험은 다른 폰 하나만 붙은 것처럼
     time.sleep(1.2)
     test_phone_link_lost(port)

@@ -428,6 +428,7 @@ def test_camera_after_fall_is_recording_then_guardian_watching():
     assert not any(s.xy == (4, 1, 11, 8) for s in frame.shapes)
 
     model.on_camera(False)
+    now[0] += face.IDLE_HOLD_S  # 낙상 확인 뒤 잠깐은 앞 모습, 그다음 쉬는 중
     assert model.frame(0.2).label_ko == "쉬는 중"
 
 
@@ -456,3 +457,84 @@ def test_handover_face_has_no_arrow():
     for t in (0.2, 0.7):
         shapes = make_frame(face.HANDOVER, t).shapes
         assert all(s.kind == "line" for s in shapes)  # 눈 두 개뿐, ▼ 없음 (2026-12-16 사용자)
+
+
+# ---------- 일하던 중 잠깐 온 idle 가리기 (2026-12-16 사용자) ----------
+
+
+def test_short_idle_while_working_keeps_previous_face():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state("moving")
+    now[0] = 1.0
+    model.on_state("idle")  # 잠깐 섬
+    assert model.look() is STATE_LOOKS["moving"]
+    now[0] = 1.0 + face.IDLE_HOLD_S - 0.1
+    model.on_state("idle")  # 또 와도 처음 쉰 때부터 센다
+    assert model.look() is STATE_LOOKS["moving"]
+    now[0] = 1.0 + face.IDLE_HOLD_S + 0.1
+    assert model.look() is STATE_LOOKS["idle"]  # 오래 쉬면 쉬는 중
+
+
+def test_next_work_before_hold_ends_never_shows_idle():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_state("searching")
+    for step in range(5):
+        now[0] += 2.0
+        model.on_state("idle")
+        assert model.look() is STATE_LOOKS["searching"]
+        now[0] += 2.0
+        model.on_state("searching")
+        assert model.look() is STATE_LOOKS["searching"], step
+
+
+def test_stop_command_shows_idle_at_once():
+    model = _ready_model(lambda: 0.0)
+    model.on_state("moving")
+    model.on_command("stop")
+    model.on_state("idle")
+    assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_reason_and_docked_are_not_hidden():
+    model = _ready_model(lambda: 0.0)
+    model.on_state("moving")
+    model.on_state(face.REASON_PREFIX + "obstacle")
+    assert model.look() is face.REASON_LOOKS["obstacle"]
+    model.on_state("idle")  # 까닭 뒤의 idle은 가리지 않는다
+    assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_fetch_hides_idle_until_handover_done():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_command("grab")  # 폰 🐶 물어와
+    model.on_state("idle")  # 차 노드가 grab을 거절하며 보내는 idle (busy 기억 없음: 쉬는 중)
+    assert model.look() is STATE_LOOKS["idle"]
+    model.on_state("searching")
+    now[0] = 30.0
+    model.on_state("idle")
+    now[0] = 60.0  # IDLE_HOLD_S보다 오래 서 있어도 물어와 중이면 가린다
+    assert model.look() is STATE_LOOKS["searching"]
+    model.on_state("arrived")
+    model.on_state("idle")
+    model.on_handover("r1")
+    now[0] = 65.0  # 건네기 10초 전: 도착 그대로
+    assert model.look() is STATE_LOOKS["arrived"]
+    now[0] = 71.0
+    assert model.look() is face.HANDOVER
+    model.on_arm_done("r1", "released")
+    assert model.look() is STATE_LOOKS["arrived"]  # 끝난 뒤 잠깐 앞 모습
+    now[0] = 71.0 + face.IDLE_HOLD_S + 0.1
+    assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_fetch_gives_up_after_max_time():
+    now = [0.0]
+    model = _ready_model(lambda: now[0])
+    model.on_command("grab")
+    model.on_state("moving")
+    model.on_state("idle")
+    now[0] = face.FETCH_MAX_S + 1
+    assert model.look() is STATE_LOOKS["idle"]

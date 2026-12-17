@@ -33,17 +33,56 @@ def started(config=None):
 def test_drives_straight_when_centered_and_far():
     approach = started()
 
-    cmd = approach.update(person(), ahead(center=1.8), 0.0)
+    approach.update(person(), ahead(center=1.8), 0.0)
+    cmd = approach.update(person(stamp=0.6), ahead(stamp=0.6, center=1.8), 0.6)
+
+    assert cmd.linear_mps == pytest.approx(0.15)  # 0.5초쯤 걸려 다 올라간다
+    assert cmd.angular_radps == 0.0
+    assert approach.state is FallApproachState.DRIVING
+
+
+def test_speeds_up_gently_from_standstill():
+    approach = started()
+    speeds = []
+    for k in range(7):
+        t = k * STEP
+        speeds.append(approach.update(person(stamp=t), ahead(t, 1.8), t).linear_mps)
+
+    assert speeds[0] == 0.0
+    assert speeds[1] == pytest.approx(0.03)  # 1초에 0.3m/s씩
+    assert speeds == sorted(speeds)
+    assert speeds[-1] == pytest.approx(0.15)
+
+
+def test_short_miss_keeps_driving_toward_last_person():
+    approach = started()
+    for k in range(6):
+        t = k * STEP
+        approach.update(person(stamp=t), ahead(t, 1.8), t)
+
+    cmd = approach.update(None, ahead(0.8, 1.8), 0.8)  # 0.3초 놓침: 서지 않는다
 
     assert cmd.linear_mps == pytest.approx(0.15)
     assert cmd.angular_radps == 0.0
-    assert approach.state is FallApproachState.DRIVING
+    assert cmd.reason == "coast"
+    cmd = approach.update(None, ahead(1.1, 1.8), 1.1)  # 0.6초 놓침: 선다
+    assert cmd.is_stop
+
+
+def test_short_miss_does_not_turn_blind():
+    approach = started()
+    approach.update(person(u=100), ahead(0.0, 1.8), 0.0)  # 많이 틀어져 돌던 중
+
+    cmd = approach.update(None, ahead(0.2, 1.8), 0.2)
+
+    assert cmd.is_stop
 
 
 def test_keeps_going_while_depth_sees_nothing():
     approach = started()
 
-    cmd = approach.update(person(), ahead(center=None), 0.0)  # 2m보다 멀면 못 잰다
+    approach.update(person(), ahead(center=None), 0.0)
+    cmd = approach.update(person(stamp=0.2), ahead(0.2, None), 0.2)  # 2m보다 멀면 못 잰다
 
     assert cmd.linear_mps > 0
 
@@ -98,7 +137,8 @@ def test_turns_in_place_when_far_off_center():
 def test_small_offset_steers_while_driving():
     approach = started()
 
-    cmd = approach.update(person(u=360), ahead(center=1.8), 0.0)  # 오른쪽으로 약 4°
+    approach.update(person(u=360), ahead(center=1.8), 0.0)
+    cmd = approach.update(person(u=360, stamp=0.2), ahead(0.2, 1.8), 0.2)  # 오른쪽으로 약 4°
 
     assert cmd.linear_mps > 0
     assert cmd.angular_radps < 0
@@ -189,6 +229,8 @@ def test_stop_ends_and_ignores_updates():
         {"aligned_deg": 10.0, "turn_in_place_deg": 10.0},
         {"min_head_keypoint": 1.5},
         {"max_run_s": 0.0},
+        {"miss_grace_s": 1.5},  # 놓침(1.5초)보다 짧아야 한다
+        {"accel_mps2": 0.0},
     ],
 )
 def test_config_rejects_bad_values(kwargs):

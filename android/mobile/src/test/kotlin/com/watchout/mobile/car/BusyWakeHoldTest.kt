@@ -58,4 +58,36 @@ class BusyWakeHoldTest {
         assertFalse(hold.isHeld)
         assertEquals(1, released)
     }
+
+    @Test
+    fun `내내 깨워 두기 중에는 한가해져도 끊겨도 놓지 않고, 서비스가 끝나야 놓는다`() {
+        hold.keepAwake()
+        assertEquals(listOf(BusyWakeHold.STAY_MS), acquired)
+        hold.onCarState("moving") // 일하는 동안의 5분이 10분을 줄이지 않는다
+        hold.onCarState("idle") // 한가해짐
+        hold.drop() // 연결 끊김
+        assertTrue(hold.isHeld)
+        assertEquals(0, released)
+        hold.stop()
+        assertFalse(hold.isHeld)
+        assertEquals(1, released)
+    }
+
+    @Test
+    fun `내내 깨워 두기는 다시 부를 때마다 이어 쥔다`() {
+        hold.keepAwake()
+        now += BusyWakeHold.STAY_RENEW_MS
+        hold.keepAwake()
+        assertEquals(listOf(BusyWakeHold.STAY_MS, BusyWakeHold.STAY_MS), acquired)
+        assertTrue(BusyWakeHold.STAY_RENEW_MS < BusyWakeHold.STAY_MS)
+    }
+
+    @Test
+    fun `멈춘 뒤에는 다시 한가해지면 놓는다`() {
+        hold.keepAwake()
+        hold.stop()
+        hold.onCarState("moving")
+        hold.onCarState("idle")
+        assertFalse(hold.isHeld)
+    }
 }

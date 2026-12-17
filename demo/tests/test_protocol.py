@@ -142,6 +142,42 @@ def test_parse_arm_status_from_arm_program():
     assert done.result == "picked"
     assert protocol.parse_arm_status('{"id":"g1"}') is None
     assert protocol.parse_arm_status(b"not json") is None
+    assert working.angle_deg is None and working.offset_cm is None
+
+
+def test_parse_arm_status_reads_wrist_measure():
+    measured = protocol.parse_arm_status(
+        '{"id":"m1","state":"done","result":"measured","angle":-25.0,"offset_cm":[8.5,6.4]}'
+    )
+    assert measured.angle_deg == -25.0
+    assert measured.offset_cm == (8.5, 6.4)
+    zero = protocol.parse_arm_status(
+        '{"state":"done","result":"measured","angle":0,"offset_cm":[0,0]}'
+    )
+    assert zero.angle_deg == 0.0  # 0은 잰 값
+    assert zero.offset_cm == (0.0, 0.0)
+    angle_only = protocol.parse_arm_status(
+        '{"state":"done","result":"failed","reason":"turned","angle":40}'
+    )
+    assert angle_only.angle_deg == 40.0
+    assert angle_only.offset_cm is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '"angle":null,"offset_cm":null',
+        '"angle":true,"offset_cm":[1]',
+        '"angle":"x","offset_cm":[1,"y"]',
+        '"angle":1e999,"offset_cm":{"a":1}',
+    ],
+)
+def test_parse_arm_status_ignores_odd_measure(extra):
+    status = protocol.parse_arm_status('{"state":"done","result":"failed",' + extra + "}")
+
+    assert status is not None  # 예외 없이 읽는다
+    assert status.angle_deg is None
+    assert status.offset_cm is None
 
 
 # ── 낙상 ────────────────────────────────────────────
@@ -227,6 +263,30 @@ def test_online_message_round_trip():
     assert protocol.online_topic("wo-pi") == "watchout/cars/wo-pi/online"
     assert protocol.parse_online(protocol.online(True)) is True
     assert protocol.parse_online(protocol.online(False).encode("utf-8")) is False
+
+
+def test_at_owner_message_round_trip():
+    # 차가 주인 앞인지 (#297): 폰은 true면 가져와·물어와 빛을 켜지 않는다
+    assert protocol.at_owner_topic("wo-pi") == "watchout/cars/wo-pi/at_owner"
+    assert protocol.parse_at_owner(protocol.at_owner(True)) is True
+    assert protocol.parse_at_owner(protocol.at_owner(False).encode("utf-8")) is False
+
+
+def test_bad_at_owner_messages_are_ignored():
+    for bad in ["", "not json", "[]", '{"at_owner": 1}', '{"at_owner": "yes"}', '{"online": true}']:
+        assert protocol.parse_at_owner(bad) is None
+
+
+def test_publish_at_owner_is_retained():
+    # 늦게 붙은 폰도 바로 알게 붙여 둔다 (QoS 1, retained)
+    client = _FakeMqtt()
+    protocol.publish_at_owner(client, "wo-pi", True)
+    protocol.publish_at_owner(client, "wo-pi", False)
+    assert [protocol.parse_at_owner(p[1]) for p in client.published] == [True, False]
+    assert all(
+        p[0] == "watchout/cars/wo-pi/at_owner" and p[2] == 1 and p[3] is True
+        for p in client.published
+    )
 
 
 def test_video_auth_topic():

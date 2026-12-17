@@ -23,7 +23,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + MSG_REG: String
         + MSG_REG_STATE: String
         + MSG_BEACON: String
-        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
+        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?, carAtOwner: Boolean): String
         + parseStatus(text: String): WatchStatus?
         + gestureList(gestures: List<GestureSummary>): String
         + parseGestureList(text: String): List<GestureSummary>
@@ -33,7 +33,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + parseRegRequest(text: String): RegRequest?
         + regState(state: RegState): String
         + parseRegState(text: String): RegState?
-        + beaconNotice(commandJson: String, sentToCar: Boolean): String?
+        + beaconNotice(commandJson: String, sentToCar: Boolean, carAtOwner: Boolean): String?
         + parseBeaconNotice(text: String): String?
     }
     class CarScanner <<object>> {
@@ -141,7 +141,7 @@ package "com.watchout.mobile (폰)" {
         + resetCarStatus(): Unit
         + carStatus: MutableSharedFlow<CarStatus>
     }
-    note right of CarHub : #260 CarLinkState.changedForWatch(before): Boolean\n연결 상태·차·car_state·비밀번호 팝업(연결됐을 때는 문구도)이\n바뀔 때만 워치에 publishStatus. 끊긴 동안 다시 시도마다 깨우지 않게
+    note right of CarHub : #260 CarLinkState.changedForWatch(before): Boolean\n연결 상태·차·car_state·at_owner(#297)·비밀번호 팝업(연결됐을 때는 문구도)이\n바뀔 때만 워치에 publishStatus. 끊긴 동안 다시 시도마다 깨우지 않게
     class CarConnectionService {
         - link: CarLink? {@Volatile}
         - car: CarInfo? {@Volatile}
@@ -156,6 +156,7 @@ package "com.watchout.mobile (폰)" {
         + onStatus(json: String): Unit
         + onFallResult(json: String): Unit
         + onCarOnline(online: Boolean): Unit
+        + onCarAtOwner(atOwner: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + onLoginRejected(hadLogin: Boolean): Unit
         + onCarMoved(car: CarInfo): Unit
@@ -224,18 +225,37 @@ package "com.watchout.mobile (폰)" {
         - release: () -> Unit
         - clock: () -> Long
         - heldUntil: Long?
+        - stayAwake: Boolean
         + isHeld: Boolean
         + onCarState(state: String?): Unit
         + onCommandSent(): Unit
+        + keepAwake(): Unit
         + drop(): Unit
+        + stop(): Unit
+        - releaseNow(): Unit
         - hold(ms: Long): Unit
         + {static} BUSY_MS: Long
         + {static} COMMAND_MS: Long
     }
     note right of BusyWakeHold
-    #260 화면이 꺼진 폰이 잠들면 1초 ping이 멈춰 차가 3초 뒤 선다.
+    #260 화면이 꺼진 폰이 잠들면 1초 ping이 멈춰 차가 8초 뒤 선다.
     로봇카가 일하는 동안(한가하지 않은 status) 5분, 명령을 보낸 직후 15초만
     부분 wakelock을 쥐고, 한가해지거나 끊기면 놓는다 (늘 시간 상한)
+    #298 같은 동안 WifiAwake로 와이파이 절전도 끈다
+    (화면이 꺼지면 CPU가 깨어 있어도 편지가 1~5초씩 늦게 닿았다)
+    2026-12-17 keepAwake: 서비스가 로봇카를 맡는 동안 내내(10분씩 1분마다 이어 쥠)
+    쥐어 쉬는 중·다시 붙는 중에도 놓지 않는다. drop()은 이때 놓지 않고 stop()(서비스 끝)만 놓는다
+    end note
+    class WifiAwake {
+        - highPerf: WifiLock?
+        - lowLatency: WifiLock?
+        - releaseLater: Runnable
+        + hold(ms: Long): Unit
+        + release(): Unit
+    }
+    note right of WifiAwake
+    #298 HIGH_PERF(화면 꺼져도 절전 끔) + LOW_LATENCY(Android 10+, 화면 켜졌을 때)
+    와이파이 잠금은 시간 제한이 없어 ms 뒤 스스로 놓는다
     end note
     interface LastCarStore {
         + get(): CarInfo?
@@ -316,9 +336,11 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeacon {
         - now: () -> Long
         - blinker: BeaconBlinker
+        - lastAtOwner: Boolean
         + active: StateFlow<Boolean>
         + onCommandSent(wireCmd: String?, watchGotIt: Boolean): Boolean
         + onCarState(state: String?): Boolean
+        + onCarAtOwner(atOwner: Boolean): Boolean
         + stop(): Boolean
         + frame(): PhoneBeaconFrame?
         + {static} shared: PhoneBeacon
@@ -340,6 +362,7 @@ package "com.watchout.mobile (폰)" {
         - loginRejected: Boolean
         - waitMs: Long
         - urgent: ExecutorService
+        - pinger: ScheduledExecutorService
         - stopGeneration: AtomicLong
         - car: CarInfo {@Volatile}
         - finder: CarFinder?
@@ -354,6 +377,7 @@ package "com.watchout.mobile (폰)" {
         + sendFast(topic: String, json: String): Boolean
         + close(): Unit
         - tick(): Unit
+        - sendPing(): Unit
         - open(): Unit
         - drop(old: MqttClient): Unit
         - retry(now: Long): Unit
@@ -371,6 +395,7 @@ package "com.watchout.mobile (폰)" {
         + onConnected(): Unit
         + onDisconnected(reason: String): Unit
         + onCarOnline(online: Boolean): Unit
+        + onCarAtOwner(atOwner: Boolean): Unit
         + onStatus(json: String): Unit
         + onFallResult(json: String): Unit
         + onSendFailed(reason: String): Unit
@@ -632,11 +657,12 @@ CarLink *-- LinkWatchdog
 CarLink *-- CarLinkTiming
 CarLink --> CarFinder : 오래 못 붙으면 같은 id 다시 찾기 (#260)
 CarConnectionService *-- BusyWakeHold : 일하는 동안만 깨워 둠 (#260)
+CarConnectionService *-- WifiAwake : BusyWakeHold가 쥘 때 같이 쥠 (#298)
 LinkWatchdog --> Verdict
 note right of LinkWatchdog
 #126 Paho만 믿지 않는다.
 1초마다 자기한테 ping {ts, every_ms}, 15초 못 들으면 NO_REPLY → 연결 새로 만들기.
-차 노드도 이 ping을 듣고 3초 안 오면 스스로 멈춘다 (car/link_guard.py).
+차 노드도 이 ping을 듣고 8초 안 오면 스스로 멈춘다 (car/link_guard.py).
 차 유언 online:false → CAR_OFFLINE
 end note
 CarConnectionService --> CarHub

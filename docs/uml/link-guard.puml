@@ -12,8 +12,19 @@ class LinkGuard {
     + check(now: float): str | None
     - _reason(now: float): str | None
 }
+class LinkHomeTimer {
+    - _delay_s: float
+    - _lost_at: float | None
+    + pending: bool
+    + on_lost(now: float): None
+    + clear(): None
+    + due(now: float): bool
+}
 class WatchOutCarNode {
     - _link: LinkGuard
+    - _link_home: LinkHomeTimer
+    - _try_link_home(): None
+    - _link_home_run(reason: str, gen: int): None
     - _estopped: bool
     - _on_mqtt_message(client, userdata, message): None
     - _check_link(): None
@@ -23,7 +34,7 @@ class WatchOutCarNode {
 note right of LinkGuard
   ping/+ 편지(every_ms → every_s, protocol.parse_ping_every_s)
   또는 폰 명령(every_s=1.0)을 받으면 마감 시각을 늦춘다.
-  기다리는 시간 = max(3초, every_s × 3): 1초 편지 → 3초.
+  기다리는 시간 = max(8초, every_s × 3): 1초 편지 → 8초 (#298, 전에는 3초).
   every_ms가 없는 예전 폰(5초 편지)은 timeout_s 12초.
   폰이 여럿이면 가장 늦은 마감을 따른다.
   한 번도 못 받았으면 판단하지 않는다.
@@ -33,10 +44,14 @@ end note
 note bottom of WatchOutCarNode
   _check_link (1초마다): 끊김 + 움직이는 중 + 낙상 확인 아님
   → stop_now, 자동 집 복귀 막음, 폰에 알림.
+  끊긴 채 10초(LinkHomeTimer.due) → _try_link_home:
+  응급 확정·강제 정지·이미 집이면 안 감, 확인 중이면 끝난 뒤.
+  팔 fold → pose_ok 받은 뒤 _start_home. 그 사이 다시 붙으면 안 감
   강제 정지 {"cmd":"stop","emergency":true}:
   stop_now → 팔 stop → 0 여러 번 → _estopped.
   _estopped 동안 source arm·guardian 명령은 거절,
   사람이 새로 시키면 풀림
 end note
 WatchOutCarNode *-- LinkGuard
+WatchOutCarNode *-- LinkHomeTimer
 @enduml

@@ -285,7 +285,10 @@ class ObjectApproach:
         cfg = self._cfg
         bearing = sighting.bearing_rad
         remaining = sighting.x_m - cfg.stop_x_m
-        if remaining <= cfg.measure_remaining_m:
+        # 옆으로 많이 떨어진 물건은 앞 거리가 가까워도 먼저 돌아야 한다. 2026-12-17 실물:
+        # 360° 찾기로 차 옆(앞 23cm·왼쪽 79cm)에서 찾은 리모컨을 돌기 전에 "거의 다 옴"으로 보고
+        # 옆걸음 상한 15cm에 걸려 바로 포기했다
+        if remaining <= cfg.measure_remaining_m and abs(sighting.y_m) <= cfg.max_final_side_m:
             self._state = ObjectApproachState.SETTLE
             self._settle_from = now
             return _stop("settle")

@@ -1,4 +1,5 @@
 // CarLink 멈춤 먼저 시험 (#216): 답(PUBACK)을 주지 않는 브로커에서도 stop이 앞 메시지를 기다리지 않고 나가는지 본다.
+// 확인 편지도 막힌 줄을 기다리지 않고 1초마다 나가는지 본다 (#298).
 package com.watchout.mobile.car
 
 import com.watchout.gesture.CarCommand
@@ -62,6 +63,26 @@ class CarLinkStopTest {
         assertTrue(cmds[0].contains("\"approach\""))
         assertTrue(cmds[1].contains("\"stop\""))
         assertEquals(listOf(fall), broker.payloadsOn(CarProtocol.fallTopic(car.id)))
+    }
+
+    @Test
+    fun `앞 메시지가 답을 못 받아 막혀 있어도 확인 편지는 1초마다 나간다 (#298)`() {
+        connect(waitMs = LONG_WAIT_MS)
+        assertTrue(link.send(cmdTopic, command(CarCommand.APPROACH)))
+        waitUntil { broker.payloadsOn(cmdTopic).size == 1 } // 첫 명령은 나갔고 이제 답을 기다리며 막혀 있다
+
+        val before = pings().size
+        Thread.sleep(3_500) // 막혀 있는 동안 (LONG_WAIT_MS 8초보다 짧게)
+        val during = pings().drop(before)
+
+        // 예전에는 편지가 명령과 같은 줄에 서서 8초 동안 하나도 못 나갔다 (2026-12-16 실물 1~5초 끊김)
+        assertTrue(during.size >= 2, "막혀 있는 3.5초 동안 나간 편지: ${during.size}통")
+        // 차가 간격을 알게 every_ms는 꼭 넣는다 (없으면 차가 12초를 기다린다)
+        assertTrue(during.all { it.contains("\"every_ms\":1000") }, "편지: $during")
+    }
+
+    private fun pings(): List<String> = synchronized(broker.published) {
+        broker.published.filter { it.topic.startsWith("watchout/cars/${car.id}/ping/") }.map { it.payload }
     }
 
     // ── 도우미 ──

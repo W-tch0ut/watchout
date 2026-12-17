@@ -36,6 +36,9 @@ object WatchState {
     var connectionMessage by mutableStateOf("")
     var carName by mutableStateOf<String?>(null)
 
+    /** 폰이 알려 준 로봇카가 주인 앞인가 (차 `at_owner`, #297). true면 가져와·물어와 때 빛을 켜지 않는다 */
+    var carAtOwner by mutableStateOf(false)
+
     /** 로봇카가 지금 하는 일 ("사용자 쪽으로 다가갑니다" 등) */
     var carStatus by mutableStateOf("")
 

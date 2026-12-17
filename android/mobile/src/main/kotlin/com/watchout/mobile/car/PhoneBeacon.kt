@@ -78,6 +78,22 @@ class PhoneBeacon(private val now: () -> Long = System::currentTimeMillis) {
         return true
     }
 
+    /** 마지막으로 받은 로봇카 주인 앞 여부 (#297). 주인 앞이 "된 순간"을 알아보려고 기억한다 */
+    private var lastAtOwner = false
+
+    /**
+     * 로봇카가 주인 앞인지 받았다 (#297). 깜빡이는 중에 주인 앞이 되면 끈다 (어떤 명령으로 켰든). 이걸로 껐으면 true.
+     * 이미 주인 앞인 채로 켠 빛(이리 와)은 끄지 않는다 ([BeaconBlinker.onCarAtOwner]).
+     */
+    @Synchronized
+    fun onCarAtOwner(atOwner: Boolean): Boolean {
+        val was = lastAtOwner
+        lastAtOwner = atOwner
+        if (!blinker.onCarAtOwner(atOwner, was)) return false
+        _active.value = false
+        return true
+    }
+
     /** 끈다 (화면을 누름, 다른 명령). 깜빡이고 있었으면 true */
     @Synchronized
     fun stop(): Boolean {

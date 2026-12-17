@@ -1,0 +1,57 @@
+@startuml
+' 헤일로 자세 모델 (#46): 사진 → 사람 상자 + 관절 17개 → 쓰러짐 판단(FallJudge)의 입력
+title 자세 모델 (car/pose_detector.py, car/person_detector.py)
+
+class HailoModel {
+    - _model_path: str
+    - _model_width: int
+    - _model_height: int
+    + open(): None
+    + close(): None
+    # _infer(image_bgr: ndarray): tuple[dict, Letterbox]
+}
+note right of HailoModel
+  헤일로는 한 프로그램만 열 수 있다.
+  사람 찾기와 자세 모델을 동시에 열지 않는다.
+end note
+
+abstract class PersonDetector {
+    + {abstract} detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class HailoPersonDetector {
+    - _min_score: float
+    + detect(image_bgr: ndarray): list[PersonBox]
+}
+
+class HailoPoseDetector {
+    - _min_score: float
+    + detect(image_bgr: ndarray, stamp: float): list[PoseObservation]
+}
+
+class RawPose {
+    + score: float
+    + box: tuple[float, float, float, float]
+    + keypoints: ndarray
+}
+
+class "pose_detector (함수)" as PoseFunctions <<module>> {
+    + decode_pose(outputs: Mapping, model_width: int, min_score: float): list[RawPose]
+    + to_observations(poses: list[RawPose], letterbox: Letterbox, image_width: int, image_height: int, stamp: float): list[PoseObservation]
+}
+
+class "pose_check (도구)" as PoseCheck <<module>> {
+    + describe_people(people: list[PoseObservation], config: FallJudgeConfig): str
+    + main(): None
+}
+
+class PoseObservation <<car.fall_judge>>
+
+HailoModel <|-- HailoPersonDetector
+PersonDetector <|.. HailoPersonDetector
+HailoModel <|-- HailoPoseDetector
+HailoPoseDetector --> PoseFunctions
+PoseFunctions --> RawPose
+PoseFunctions --> PoseObservation
+PoseCheck --> HailoPoseDetector
+@enduml

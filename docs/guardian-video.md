@@ -23,7 +23,7 @@
 
 1. 차가 `fall/result`로 쓰러짐 확정을 보낸다 → 환자 폰이 보호자 알림 `users/{환자}/alerts/{알림}`을 만든다 (지금과 같음).
 2. 환자 폰이 서버 함수 **`carVideoToken({alertId})`**를 부른다.
-   - 서버: 부른 사람이 그 알림의 환자 본인이고, 알림 `source`가 `robot`이고, 만든 지 **10분** 안이면 Firebase 사용자 지정 토큰(custom token)을 만든다.
+   - 서버: 부른 사람이 그 알림의 환자 본인이고, 알림 `source`가 `robot`(또는 시연용 시험 알림 `test`, 2026-12-16 사용자 결정)이고, 만든 지 **10분** 안이면 Firebase 사용자 지정 토큰(custom token)을 만든다.
    - uid `car_{환자 uid}`, 추가 값(claims) `car_patient: 환자 uid`, `car_alert: 알림 id`. 이 값으로 보안 규칙이 **그 환자·그 알림 칸에만** 쓰게 한다.
 3. 환자 폰이 MQTT `watchout/cars/{id}/video/auth`로 차에 넘긴다 (QoS 1, retained 아님):
    ```json
@@ -61,7 +61,7 @@ Realtime Database 한 칸에 JPEG을 덮어쓴다(지나간 장면을 남기지 
 | `liveEnds/{환자}` | `<마지막 until ms>` | 서버 함수만 | 없음 (정리 함수만) |
 
 1. 보호자가 [📹 실시간 영상 보기]를 누르면 서버 함수 **`startLiveView({patientUid, alertId})`**:
-   - 부른 사람이 그 환자와 연결된 보호자이고, 알림 `source`가 `robot`이고 만든 지 **24시간** 안이면
+   - 부른 사람이 그 환자와 연결된 보호자이고, 알림 `source`가 `robot`·`test`이고 만든 지 **24시간** 안이면
    - `viewers/{보호자} = 지금 + 3분`(트랜잭션, `viewers/_rev` 하나 올림), `request = {until: 보호자들 중 가장 늦은 값, by, rev}`를 쓰고 `{until}`을 돌려준다.
    - `request`는 트랜잭션으로, 칸의 `rev`가 내 것보다 크면 쓰지 않는다 (#258). 끄기·켜기가 겹쳐 `request` 쓰기 순서가 바뀌어도 마지막 `viewers`에 맞는 값이 남는다(예: A 끄기의 "until=지금"이 B 켜기 뒤에 도착해 B의 영상을 끄는 일).
    - 켜기 전에 보던 사람이 없었으면 `frame`에 남은 지난 장면을 먼저 지운다. `liveEnds/{환자}`에 끝 시각을 적는다(정리용).

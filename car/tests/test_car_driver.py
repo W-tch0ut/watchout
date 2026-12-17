@@ -326,3 +326,62 @@ def test_side_speed_is_slowed_with_obstacle_ratio():
     t = d.tick(None, 0.1)
     assert t.linear_x == pytest.approx(0.1)
     assert t.linear_y == pytest.approx(0.05)
+
+
+MOVE_60 = Motion(MotionKind.FORWARD, 0.2, 0.0, 3.0, "앞으로 60cm", distance_m=0.6)
+
+
+def run_move(driver, until=20.0, step=0.1, center=None):
+    sent = []
+    t = 0.0
+    while t < until:
+        t = round(t + step, 6)
+        tick = driver.tick(None if center is None else reading(center, t), t)
+        if tick.finished is not None:
+            return tick, sent, t
+        sent.append(tick.linear_x)
+    return None, sent, t
+
+
+def test_move_with_distance_keeps_going_when_slowed():
+    """2026-12-16: 30%로 느려지면 63cm 명령에 12cm만 가고 서서 멈췄다 갔다 했다."""
+    d = CarDriver(FakeGate(ratio=0.3, reason="slow"))
+    d.start(MOVE_60, 0.0)
+
+    tick, sent, t = run_move(d, center=0.6)
+
+    assert tick.finished is Finish.REACHED
+    assert sum(v * 0.1 for v in sent) == pytest.approx(0.6, abs=0.02)
+    assert t > MOVE_60.duration_s  # 시간이 지나도 서지 않았다
+    assert min(sent) > 0  # 가는 동안 한 번도 서지 않았다
+    assert d.closest_m == pytest.approx(0.6)
+
+
+def test_move_with_distance_ends_at_full_speed_on_time():
+    d = CarDriver(FakeGate())
+    d.start(MOVE_60, 0.0)
+
+    tick, sent, t = run_move(d)
+
+    assert tick.finished is Finish.REACHED
+    assert t == pytest.approx(3.0, abs=0.15)
+    assert d.closest_m is None  # 앞 거리를 못 받았으면 남기지 않는다
+
+
+def test_move_with_distance_still_ends_when_blocked():
+    d = CarDriver(FakeGate(ratio=0.0, reason="obstacle"), hold_s=1.0)
+    d.start(MOVE_60, 0.0)
+
+    tick, _, _ = run_move(d, center=0.35)
+
+    assert tick.finished is Finish.BLOCKED
+
+
+def test_move_with_distance_has_a_time_cap():
+    d = CarDriver(FakeGate(ratio=0.01, reason="slow"))  # 거의 안 감
+    d.start(MOVE_60, 0.0)
+
+    tick, _, t = run_move(d, until=60.0)
+
+    assert tick.finished is Finish.TIME_UP
+    assert t == pytest.approx(3.0 * 3.5 + 1.0, abs=0.15)

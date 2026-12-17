@@ -40,6 +40,10 @@
     {"online": true}  차 프로그램이 브로커에 접속하면 붙여 둔다 (출생 신고).
     {"online": false} 차 프로그램이 끝날 때 붙인다. 갑자기 죽으면 브로커가 유언(Last Will)으로
     대신 붙인다. retained라서 폰이 나중에 접속해도 지금 차가 살아 있는지 바로 안다.
+- watchout/cars/{id}/at_owner (차 → 폰, retained, #297)
+    {"at_owner": true}  이리 와로 주인 앞에 선 자리에서 거의 안 움직였다
+    (car/owner_call.py still_at_owner).
+    바뀔 때만 붙인다. 폰·워치는 true면 가져와·물어와(grab) 때 빛 신호를 켜지 않는다.
 - watchout/cars/{id}/ping/{폰 client id} (폰 → 폰, #126)
     {"ts": ..., "every_ms": 1000}  폰이 1초마다 자기한테 보내는 확인 편지 (브로커 길이 살아 있는지
     폰이 확인). 차 노드도 같이 듣고, 끊기면 스스로 멈춘다 (car/link_guard.py, parse_ping_every_s).
@@ -111,6 +115,11 @@ def fall_result_topic(car_id: str) -> str:
 def online_topic(car_id: str) -> str:
     """차 프로그램이 살아 있는지 (retained, #126)."""
     return f"watchout/cars/{car_id}/online"
+
+
+def at_owner_topic(car_id: str) -> str:
+    """차가 주인 앞인지 (retained, 바뀔 때만, #297). 폰은 true면 가져와·물어와 빛을 켜지 않는다."""
+    return f"watchout/cars/{car_id}/at_owner"
 
 
 def ping_topic(car_id: str, client_id: str) -> str:
@@ -372,8 +381,12 @@ class ArmStatus:
     state: str
     """working(잡는 중) · done(끝남)"""
     result: str
-    """done일 때 결과 (picked, failed, released, holding, stopped …). 없으면 빈 문자열."""
+    """done일 때 결과 (picked, failed, released, holding, stopped, measured …). 없으면 빈 문자열."""
     cmd_id: str | None
+    angle_deg: float | None = None
+    """손목 카메라로 잰 물건 돌아감 (도, 차 위에서 보아 반시계 +, #305). 못 쟀으면 None."""
+    offset_cm: tuple[float, float] | None = None
+    """가르친 집기 자리 기준 [앞 +, 왼쪽 +] cm (#305). 못 쟀으면 None. 0은 잰 값이다."""
 
 
 def arm_stop() -> str:
@@ -410,7 +423,27 @@ def parse_arm_status(payload: bytes | str) -> ArmStatus | None:
         state=data["state"],
         result=_as_str(data.get("result")),
         cmd_id=cmd_id if isinstance(cmd_id, str) else None,
+        angle_deg=_opt_float(data.get("angle")),
+        offset_cm=_opt_pair(data.get("offset_cm")),
     )
+
+
+def _opt_float(value: object) -> float | None:
+    """있으면 실수, 없거나 이상하면 None (선택 항목: 0은 잰 값이라 그대로 둔다)."""
+    if value is None:
+        return None
+    number = _as_float(value, math.nan)
+    return number if math.isfinite(number) else None
+
+
+def _opt_pair(value: object) -> tuple[float, float] | None:
+    """[앞, 왼] 두 숫자면 튜플, 아니면 None."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    first, second = _opt_float(value[0]), _opt_float(value[1])
+    if first is None or second is None:
+        return None
+    return first, second
 
 
 # ── 낙상 (폰 → 차 → 폰) ──────────────────────────────
@@ -488,6 +521,26 @@ def parse_online(payload: bytes | str) -> bool | None:
     if data is None or not isinstance(data.get("online"), bool):
         return None
     return data["online"]
+
+
+# ── 주인 앞 (at_owner, #297) ──────────────────────
+
+
+def at_owner(value: bool) -> str:
+    return json.dumps({"at_owner": bool(value)})
+
+
+def parse_at_owner(payload: bytes | str) -> bool | None:
+    """{"at_owner": true/false} → True/False. 형식이 틀리면 None."""
+    data = _load(payload)
+    if data is None or not isinstance(data.get("at_owner"), bool):
+        return None
+    return data["at_owner"]
+
+
+def publish_at_owner(client, car_id: str, value: bool):
+    """주인 앞 여부를 붙여 둔다 (QoS 1, retained). 늦게 붙은 폰도 바로 안다."""
+    return client.publish(at_owner_topic(car_id), at_owner(value), qos=1, retain=True)
 
 
 # ── 배터리 (OLED 얼굴) ──────────────────────────

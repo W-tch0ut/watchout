@@ -130,7 +130,8 @@ def test_miss_longer_than_grace_waits():
     flow.update(Sighting([FAR_OWNER], 0.1), clear(0.1), 0.1)
 
     assert flow.update(Sighting([], 0.4), clear(0.4), 0.4).reason == "coast"
-    cmd = flow.update(Sighting([], 0.7), clear(0.7), 0.7)  # 0.6초 못 봄
+    assert flow.update(Sighting([], 0.9), clear(0.9), 0.9).reason == "coast"  # 0.8초
+    cmd = flow.update(Sighting([], 1.2), clear(1.2), 1.2)  # 1.1초 못 봄
 
     assert cmd.is_stop and cmd.reason == "wait"
 
@@ -155,19 +156,36 @@ def test_starts_smoothly_but_stops_at_once():
     assert speeds[0] < 0.15
     assert speeds == sorted(speeds)
     assert speeds[4] == pytest.approx(0.15)  # 0.5초 뒤
-    off = (140.0, 150.0, 295.0, 330.0)  # 같은 주인이 왼쪽 약 10.6° → 제자리 회전
-    assert flow.update(Sighting([off], 0.9), clear(0.9), 0.9).linear_mps == 0.0
+    for i, x0 in enumerate((200.0, 100.0, 0.0)):  # 같은 주인이 왼쪽으로 옮겨 약 30° → 제자리 회전
+        t = 0.9 + 0.1 * i
+        cmd = flow.update(Sighting([(x0, 150.0, x0 + 60.0, 330.0)], t), clear(t), t)
+    assert cmd.reason == "turn"
+    assert cmd.linear_mps == 0.0
 
 
 def test_turns_in_place_when_owner_is_off_center():
     flow = started()
     flow.update(Sighting([(200.0, 150.0, 260.0, 330.0)], 0.1), clear(0.1), 0.1)  # 왼쪽 9.3°
+    flow.update(Sighting([(100.0, 150.0, 160.0, 330.0)], 0.2), clear(0.2), 0.2)  # 19.6°
 
-    cmd = flow.update(Sighting([(130.0, 150.0, 190.0, 330.0)], 0.2), clear(0.2), 0.2)  # 16.5°
+    cmd = flow.update(Sighting([(0.0, 150.0, 60.0, 330.0)], 0.3), clear(0.3), 0.3)  # 29.9°
 
     assert cmd.reason == "turn"
     assert cmd.linear_mps == 0.0
     assert cmd.angular_radps > 0  # 왼쪽으로
+
+
+def test_moderate_offset_steers_while_driving():
+    """2026-12-16: 10°만 틀어져도 서서 돌아 멈췄다 갔다 했다 → 25° 안은 가면서 맞춘다."""
+    flow = started()
+    flow.update(Sighting([(200.0, 150.0, 260.0, 330.0)], 0.1), clear(0.1), 0.1)  # 왼쪽 9.3°
+    left18 = (120.0, 150.0, 180.0, 330.0)  # 같은 주인이 왼쪽 약 17.5°
+
+    cmd = flow.update(Sighting([left18], 0.2), clear(0.2), 0.2)
+
+    assert cmd.reason == "approach"
+    assert cmd.linear_mps > 0
+    assert cmd.angular_radps > 0  # 가면서 왼쪽으로
 
 
 def test_small_offset_corrects_while_driving():
@@ -386,7 +404,7 @@ def test_overlap():
         {"close_box_ratio": 0.0},
         {"arrive_distance_m": 0.3},
         {"arrive_distance_m": 0.8},
-        {"aligned_deg": 12.0},
+        {"aligned_deg": 30.0},
         {"lost_timeout_s": 0.0},
         {"min_person_top_m": -0.1},
         {"max_sidesteps": -1},
@@ -440,3 +458,46 @@ def test_low_readings_after_the_window_are_not_a_person():
     flow.update(Sighting([CLOSE_OWNER], 0.7), clear(0.7, center=0.9), 0.7, LOW_FRONT)
 
     assert not flow.front_is_person()
+
+
+def test_late_depth_keeps_driving_when_last_reading_was_far():
+    flow = started()
+    flow.update(Sighting([FAR_OWNER], 0.1), clear(0.1, center=1.5), 0.1)
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.2), clear(0.1, center=1.5), 1.2)
+
+    assert not cmd.is_stop and cmd.reason == "depth_late"
+    assert cmd.linear_mps > 0
+
+
+def test_late_depth_with_nothing_ahead_keeps_driving():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1), 1.0)
+
+    assert cmd.reason == "depth_late"
+
+
+def test_late_depth_stops_when_last_reading_was_near():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1, center=0.9), 1.0)
+
+    assert cmd.is_stop and cmd.reason == "no_data"
+
+
+def test_depth_too_late_stops_even_when_far():
+    flow = started()
+
+    cmd = flow.update(Sighting([FAR_OWNER], 2.5), clear(0.1, center=1.9), 2.5)
+
+    assert cmd.is_stop and cmd.reason == "no_data"
+
+
+def test_late_depth_respects_overhead_obstacle():
+    flow = started()
+    overhead = OverheadSighting(0.6, 0.1, -0.1, 2.0)
+
+    cmd = flow.update(Sighting([FAR_OWNER], 1.0), clear(0.1, overhead=overhead), 1.0)
+
+    assert cmd.is_stop and cmd.reason == "no_data"

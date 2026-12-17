@@ -13,7 +13,7 @@
   max_jump_px 안인 가장 가까운 사람 (fall_flow.pick_person과 같은 방식). 다른 사람이 화면에
   들어와도 그쪽으로 가지 않는다.
 - 천천히(0.15m/s) 간다. 팔이 35cm를 넘는 자세라 낙상 흐름과 이리 와에서만 허락된 움직임이다.
-  주인 상자 가운데가 10°보다 틀어지면 제자리에서 돌고, 3° 안이면 곧장 간다.
+  주인 상자 가운데가 25°보다 틀어지면 제자리에서 돌고, 그 안은 가면서 맞추고, 3° 안이면 곧장 간다.
 - 도착: 차 깊이 카메라로 잰 앞 거리가 arrive_distance_m 안이고, 주인 상자가 화면 높이의
   close_box_ratio 이상(가까이 있음)이고, 앞을 막은 것이 사람으로 보일 때(앞을 막은 것의 꼭대기가
   min_person_top_m 이상, 최근 0.5초 최고값)만 arrived. 2026-12-10 실물: 다른 물건 바로 뒤에
@@ -68,16 +68,25 @@ MAX_DRIVE_MPS = 0.20
 DEFAULT_MAX_DISTANCE_M = 4.0  # 한 공간(약 4m × 4m) 안
 DEFAULT_MAX_ANGULAR_RADPS = 0.3
 DEFAULT_TURN_GAIN = 1.0
-DEFAULT_TURN_IN_PLACE_DEG = 10.0
+# 이보다 틀어져야 서서 돈다. 그 안은 가면서 방향을 맞춘다. 10°는 주인이 조금만 움직여도 서고
+# 돌고 다시 출발해 멈췄다 갔다 했다 (2026-12-16 사용자 결정, 사람 다가가기 #84는 20°)
+DEFAULT_TURN_IN_PLACE_DEG = 25.0
 DEFAULT_ALIGNED_DEG = 3.0
 DEFAULT_SIGHTING_MAX_AGE_S = 0.5
 DEFAULT_LOST_TIMEOUT_S = 1.5
 # 주인을 이만큼 짧게 놓친 것은 서지 않고 마지막으로 본 쪽으로 곧장 간다. 2026-12-11 실물: 손목
-# 사진 두 장 중 한 장꼴로 사람을 놓쳐, 그때마다 서고 가기를 되풀이해 팔이 휘청거렸다
-DEFAULT_MISS_GRACE_S = 0.5
+# 사진 두 장 중 한 장꼴로 사람을 놓쳐, 그때마다 서고 가기를 되풀이해 팔이 휘청거렸다.
+# 2026-12-16 가까이서 더 오래 놓쳐 서기에 0.5초 → 1초 (사용자 결정, lost_timeout_s보다 짧아야 함)
+DEFAULT_MISS_GRACE_S = 1.0
 # 앞으로 가는 속도를 1초에 이만큼씩만 올린다 (0 → 0.15m/s 약 0.5초). 멈출 때는 바로 0
 DEFAULT_ACCEL_MPS2 = 0.3
 DEFAULT_OBSTACLE_MAX_AGE_S = 0.5
+# 차 깊이 카메라 값이 늦게 와도(0.5초 넘게) 마지막 값이 충분히 멀었으면 이만큼까지는 서지 않고
+# 간다. 2026-12-16 실물: 22초 다가가는 동안 깊이 값이 0.7~2초씩 6번 늦어 그때마다 서서 멈칫거림.
+# 마지막 앞 거리에서 그동안 간 거리(속도 × 늦은 시간)와 여유를 빼도 0.70m(close_arrive_m)보다
+# 멀 때만.
+DEFAULT_STALE_DEPTH_MAX_S = 2.0
+DEFAULT_STALE_DEPTH_MARGIN_M = 0.15
 DEFAULT_OBSTACLE_STOP_M = 0.40  # #80 멈춤 거리와 같음
 DEFAULT_MAX_RUN_S = 60.0  # 비켜 가기가 들어가 45초에서 늘림
 # 앞을 막은 것의 꼭대기가 이보다 낮으면 사람이 아니다 (바닥의 줄자·신발·책). 차 깊이 카메라는
@@ -148,6 +157,8 @@ class OwnerApproachConfig:
     miss_grace_s: float = DEFAULT_MISS_GRACE_S
     accel_mps2: float = DEFAULT_ACCEL_MPS2
     obstacle_max_age_s: float = DEFAULT_OBSTACLE_MAX_AGE_S
+    stale_depth_max_s: float = DEFAULT_STALE_DEPTH_MAX_S
+    stale_depth_margin_m: float = DEFAULT_STALE_DEPTH_MARGIN_M
     obstacle_stop_m: float = DEFAULT_OBSTACLE_STOP_M
     max_run_s: float = DEFAULT_MAX_RUN_S
     min_person_top_m: float = DEFAULT_MIN_PERSON_TOP_M
@@ -185,6 +196,8 @@ class OwnerApproachConfig:
         )
         if any(v <= 0 for v in positives):
             raise ValueError("limits and times must be positive")
+        if self.stale_depth_max_s < self.obstacle_max_age_s or self.stale_depth_margin_m < 0:
+            raise ValueError("need stale_depth_max_s >= obstacle_max_age_s and margin >= 0")
 
 
 @dataclass(frozen=True)
@@ -335,7 +348,8 @@ class OwnerApproach:
             if coasting:
                 return self._hold("wait")  # 못 보는 채로 돌지는 않는다
             return self._hold("turn", self._turn_speed(bearing))
-        if obstacle is None or obstacle.age(now) > cfg.obstacle_max_age_s:
+        late = obstacle is not None and obstacle.age(now) > cfg.obstacle_max_age_s
+        if obstacle is None or (late and not self._late_depth_ok(obstacle, now)):
             return self._hold("no_data")  # 장애물 카메라가 끊겼으면 서서 기다린다
         if obstacle.center_m is not None and obstacle.center_m <= cfg.arrive_distance_m:
             if self.is_close(owner) and self.front_is_person():
@@ -351,7 +365,20 @@ class OwnerApproach:
         angular = 0.0 if aligned else self._turn_speed(bearing)
         linear = min(cfg.drive_mps, self._last_linear + cfg.accel_mps2 * dt)
         self._last_linear = linear
-        return OwnerApproachCommand(linear, angular, "coast" if coasting else "approach")
+        reason = "coast" if coasting else "depth_late" if late else "approach"
+        return OwnerApproachCommand(linear, angular, reason)
+
+    def _late_depth_ok(self, obstacle: ObstacleReading, now: float) -> bool:
+        """늦게 온 깊이 값이라도 그대로 가도 되나: 오래되지 않았고, 그동안 갔을 거리를 빼도 멀다."""
+        cfg = self._cfg
+        age = obstacle.age(now)
+        if age > cfg.stale_depth_max_s:
+            return False
+        moved = cfg.drive_mps * age + cfg.stale_depth_margin_m
+        if obstacle.center_m is not None and obstacle.center_m - moved < cfg.close_arrive_m:
+            return False
+        overhead = obstacle.overhead
+        return overhead is None or overhead.distance_m - moved > cfg.obstacle_stop_m
 
     # ---------- 화면 판단 ----------
 

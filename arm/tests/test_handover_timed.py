@@ -67,3 +67,37 @@ def test_hold_stays_inside_service_wait(skills, monkeypatch):
     skills.log = said.append
     skills.handover(wait_s=1.2)
     assert any("0초 뒤 놓아요" in s for s in said)
+
+
+def test_big_object_already_wide_counts_as_opened(skills):
+    # 큰 인형은 잡은 채로도 집게가 58% 쯤 벌어져 있다 → OPEN 70% 까지 12%p 만 더 벌어져도
+    # 열린 것이니 건넨 것으로 본다 (2026-12-16 사용자: 집게가 열렸는데 물어와가 실패로 끝남)
+    reads = iter([58.0, 70.0])
+    skills.bot.gripper_percent = lambda: next(reads)
+    assert skills.handover(wait_s=10.0) is True
+    assert skills.holding is False
+    assert skills.poses_went == ["handover", "carry"]
+
+
+def test_unreadable_gripper_counts_as_opened(skills):
+    # 집게 위치를 못 읽어도 놓으라고 보냈으니 건넨 것으로 본다
+    skills.bot.gripper_percent = lambda: None
+    assert skills.handover(wait_s=10.0) is True
+    assert skills.holding is False
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "opened"),
+    [
+        (0.0, 70.0, True),  # 끝까지 닫혀 있던 말랑한 물건 → 활짝
+        (58.0, 69.5, True),  # 큰 물건, OPEN 근처
+        (5.0, 25.0, True),  # OPEN 근처는 아니지만 더 벌어짐
+        (30.0, 33.0, True),  # 조금만 열려도 건넴 (2026-12-16 사용자)
+        (30.0, 32.0, True),
+        (30.0, 31.0, False),  # 위치 읽기 흔들림 = 안 벌어짐
+        (0.0, 0.0, False),
+        (40.0, None, True),  # 못 읽음
+    ],
+)
+def test_handover_opened_rule(before, now, opened):
+    assert arm_skills._handover_opened(before, now) is opened

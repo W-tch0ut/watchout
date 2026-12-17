@@ -51,13 +51,14 @@ object Beacon {
      * 워치(제스처·버튼·음성, [PhoneCommands])가 명령을 보냈을 때 부른다 (#242).
      * "이리 와"는 로봇카에 연결돼 있을 때만 켜고, 아니면 긴 진동 한 번(제스처 알아들음 진동과 다르게)과 기록만 남긴다. 다른 명령이면 끈다.
      * 연결 상태는 폰이 알려 준 [WatchState.connection]이다 (아직 모르면 OFF로 본다).
+     * 가져와·물어와는 폰이 알려 준 로봇카가 주인 앞([WatchState.carAtOwner])이면 켜지 않는다 (#297).
      */
     fun onWatchCommand(context: Context, wireCmd: String?) {
         val app = context.applicationContext
         main.post {
             val connected = WatchState.connection == WatchState.Connection.CONNECTED
             val blinking = blinker.active && !test
-            val send = BeaconBlinker.forWatchCommand(wireCmd, connected, blinking)
+            val send = BeaconBlinker.forWatchCommand(wireCmd, connected, blinking, WatchState.carAtOwner)
             lastSend = send
             lastCmd = wireCmd
             lastWasBlinking = blinking
@@ -71,6 +72,8 @@ object Beacon {
                 }
                 // 이미 깜빡이는 중: 처음부터 다시 세지 않는다 (#300)
                 BeaconBlinker.WatchSend.KEEP, BeaconBlinker.WatchSend.NONE -> Unit
+                // 로봇카가 이미 주인 앞: 사람을 다시 찾지 않으니 깜빡이지 않는다 (#297, 2026-12-16 사용자 결정)
+                BeaconBlinker.WatchSend.AT_OWNER -> WatchState.log("💡 로봇카가 이미 앞에 있어 빛 신호를 켜지 않았어요")
             }
         }
     }
@@ -154,6 +157,21 @@ object Beacon {
                 PhoneLink.cancelNotification(app, Notifications.ID_BEACON)
                 Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
                 finish("🚗 로봇카가 와서 빛 신호 끔")
+            }
+        }
+    }
+
+    /**
+     * 폰이 알려 준 로봇카 주인 앞 여부를 받았다 (#297). 깜빡이는 중에 주인 앞이 **되면** 끈다 (이리 와·가져와·물어와 모두).
+     * 이미 주인 앞인 채로 켠 빛(이리 와)은 끄지 않는다: 차가 빛으로 주인을 다시 찾는 중이다 ([BeaconBlinker.onCarAtOwner]).
+     */
+    fun onCarAtOwner(context: Context, atOwner: Boolean, wasAtOwner: Boolean) {
+        val app = context.applicationContext
+        main.post {
+            if (blinker.onCarAtOwner(atOwner, wasAtOwner)) {
+                PhoneLink.cancelNotification(app, Notifications.ID_BEACON)
+                Haptics.pulse(app, longArrayOf(0, 60, 80, 60))
+                finish("🚗 로봇카가 주인 앞에 와서 빛 신호 끔")
             }
         }
     }

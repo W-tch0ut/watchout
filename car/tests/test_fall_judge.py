@@ -196,3 +196,34 @@ def test_moving_unknown_until_enough_time():
 def test_invalid_config_is_rejected(kwargs):
     with pytest.raises(ValueError):
         FallJudgeConfig(**kwargs)
+
+
+WRIST = FallJudgeConfig(image_height_px=480)
+
+
+def test_thin_box_at_top_or_bottom_edge_is_not_lying_by_shape():
+    # 2026-12-15 실물: 빈 곳 화면 맨 위 [230, 1, 380, 44] 조각을 사람으로 봄 (모양만 보면 누움)
+    top = person(box=(230, 1, 380, 44))
+    bottom = person(box=(100, 420, 300, 479))
+    for sliver in (top, bottom):
+        assert read_posture(sliver, CFG).posture is Posture.LYING  # 사진 높이를 모르면 예전대로
+        reading = read_posture(sliver, WRIST)
+        assert reading.posture is Posture.UNKNOWN
+        assert reading.method == "edge"
+
+
+def test_tall_enough_box_at_edge_and_tilt_are_still_trusted():
+    # 머리가 차 반대쪽으로 누운 실물: 위 끝에 닿았지만 높이 138px → 모양 그대로
+    assert read_posture(person(box=(59, 0, 637, 138)), WRIST).posture is Posture.LYING
+    # 관절로 잰 기울기는 화면 끝이어도 믿는다
+    flat = person(box=(0, 0, 220, 40), kp=keypoints((100, 20), (220, 25)))
+    assert read_posture(flat, WRIST).posture is Posture.LYING
+    # 화면 가운데의 얇은 상자는 그대로 누움
+    assert read_posture(person(box=(100, 200, 300, 260)), WRIST).posture is Posture.LYING
+
+
+def test_edge_settings_are_checked():
+    with pytest.raises(ValueError):
+        FallJudgeConfig(image_height_px=0)
+    with pytest.raises(ValueError):
+        FallJudgeConfig(edge_px=-1)

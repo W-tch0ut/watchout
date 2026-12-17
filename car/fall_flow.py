@@ -10,8 +10,14 @@
    손목 카메라로 머리 쪽을 보며 사람 앞 1m까지 천천히 다가간다 (fall_approach).
    팔을 접으면 차 카메라로는 소파에 누운 사람이 안 보이고, 막힐 때까지 가면 몸이 잘린다.
 3. 다시 확인: 찾았던 숙임 각도 그대로 최대 6초 본다. 쓰러짐이 다시 확정되면
-   "확정"(움직임 포함)으로 끝낸다. 아니면 "아님"으로 끝낸다. 사진은 실행하는 쪽이 이때 찍는다.
-끝나면 팔을 접는다. 병명·원인은 판단하지 않는다.
+   "확정"(움직임 포함)으로 끝낸다. 사람을 봤는데 아니면 "아님", 한 장도 못 봤으면 "아님"이 아니라
+   "모름"(not_seen)으로 끝낸다. 사진은 실행하는 쪽이 이때 찍는다.
+끝나면 팔을 접는다(확정이면 실행하는 쪽이 접지 않고 든 채 따라 본다). 병명·원인은 판단하지 않는다.
+
+후보 (2026-12-15 실물): 머리가 차 반대쪽으로 누우면 손목 화면에 몸이 짧은 덩어리로 보여
+"모름"만 나온다. 둘러보는 동안 서 있음이 아닌 사람을 같은 자리에서 3번 넘게 보면 그 방향을
+기억해 두고, 끝내 못 찾으면
+결과에 넣는다(candidate_deg). 실행하는 쪽이 가까이·옆에서 다시 본다 (fall_recheck).
 
 이 모듈은 "다음에 무엇을 할지"만 정한다 (object_search와 같은 방식).
 실행하는 쪽: next_action() 실행 → action_done(), 사진마다 update(사람 한 명 또는 None).
@@ -46,6 +52,10 @@ DEFAULT_MAX_RUN_S = 180.0
 # 같은 사람 따라가기: 앞 사진의 상자와 겹치는 사람이 없으면, 가운데가 이 안에 있는 가장 가까운 사람.
 # 사진 10장/초에 차가 0.3rad/s로 돌면 한 장에 약 16px 움직인다. 그보다 넉넉히.
 DEFAULT_MAX_JUMP_PX = 120.0
+DEFAULT_IMAGE_HEIGHT_PX = 480
+# 손목 카메라 가로 화면 높이를 알려 화면 끝 조각을 누움으로 보지 않게 한다 (fall_judge)
+DEFAULT_JUDGE = FallJudgeConfig(image_height_px=DEFAULT_IMAGE_HEIGHT_PX)
+DEFAULT_CANDIDATE_MIN_SIGHTINGS = 3
 
 
 def pick_person(
@@ -95,7 +105,7 @@ class FallStage(Enum):
 @dataclass(frozen=True)
 class FallFlowConfig:
     scan: SearchConfig = DEFAULT_SCAN
-    judge: FallJudgeConfig = FallJudgeConfig()
+    judge: FallJudgeConfig = DEFAULT_JUDGE
     observe_max_s: float = DEFAULT_OBSERVE_MAX_S
     no_person_skip_s: float = DEFAULT_NO_PERSON_SKIP_S
     upright_skip_s: float = DEFAULT_UPRIGHT_SKIP_S
@@ -104,6 +114,8 @@ class FallFlowConfig:
     hfov_deg: float = DEFAULT_HFOV_DEG
     min_turn_deg: float = DEFAULT_MIN_TURN_DEG
     max_run_s: float = DEFAULT_MAX_RUN_S
+    candidate_min_sightings: int = DEFAULT_CANDIDATE_MIN_SIGHTINGS
+    max_jump_px: float = DEFAULT_MAX_JUMP_PX
 
     def __post_init__(self) -> None:
         positives = (
@@ -118,16 +130,22 @@ class FallFlowConfig:
             raise ValueError("times, field of view and image width must be positive")
         if self.observe_max_s <= self.judge.confirm_s or self.confirm_max_s <= self.judge.confirm_s:
             raise ValueError("observe windows must be longer than the fall confirm time")
+        if self.candidate_min_sightings < 1 or self.max_jump_px <= 0:
+            raise ValueError("candidate_min_sightings must be >= 1 and max_jump_px positive")
 
 
 @dataclass(frozen=True)
 class FallFlowResult:
     confirmed: bool
     reason: str
-    """confirmed · not_found(둘러봐도 없음) · not_fallen(다가가 보니 아님) · time_limit · error"""
+    """confirmed · not_found(둘러봐도 없음) · not_fallen(다가가 보니 아님)
+    · not_seen(다가가 보니 사람이 한 장도 안 보임 = 모름) · time_limit · error"""
     moving: bool | None = None
     bearing_deg: float | None = None
     """찾았을 때 차 기준 방향 (왼쪽 +)."""
+    candidate_deg: float | None = None
+    """not_found일 때 서 있지 않은 사람을 이어서 본 방향 (지금 차 기준, 왼쪽 +). 없으면 None."""
+    candidate_seen: int = 0
 
 
 class FallFlow:
@@ -147,6 +165,9 @@ class FallFlow:
         self._started_at = 0.0
         self._result: FallFlowResult | None = None
         self._bearing: float | None = None
+        self._confirm_seen = 0
+        self._candidates: dict[View, list[float]] = {}
+        self._candidate_box: tuple[float, float, float, float] | None = None
 
     @property
     def stage(self) -> FallStage:
@@ -169,6 +190,7 @@ class FallFlow:
         self._started_at = now
         self._stage = FallStage.SCAN
         self._result = None
+        self._candidates = {}
         first = self._views.popleft()
         self._go(None, first, [Action(ActionKind.ARM_POSE, SEARCH_POSE)])
 
@@ -213,11 +235,16 @@ class FallFlow:
 
         watched = now - self._observe_from
         if self._stage is FallStage.CONFIRM:
+            if person is not None:
+                self._confirm_seen += 1
             if watched >= cfg.confirm_max_s:
-                return self._finish(FallFlowResult(False, "not_fallen", bearing_deg=self._bearing))
+                reason = "not_fallen" if self._confirm_seen else "not_seen"
+                return self._finish(FallFlowResult(False, reason, bearing_deg=self._bearing))
             return self._stage
 
         reading = verdict.reading
+        if person is not None and reading is not None and reading.posture is not Posture.UPRIGHT:
+            self._note_candidate(person)
         if reading is not None and reading.posture is Posture.UPRIGHT and verdict.lying_s == 0.0:
             self._upright_since = self._upright_since or now
         else:
@@ -268,14 +295,47 @@ class FallFlow:
         self._actions = deque(moves)
         return self._stage
 
+    def _note_candidate(self, person: PoseObservation) -> None:
+        """서 있지 않은 사람 한 장. 같은 자리에서 이어서 보일 때만 센다 (튀면 처음부터)."""
+        assert self._view is not None
+        prev = self._candidate_box
+        self._candidate_box = person.box
+        sightings = self._candidates.setdefault(self._view, [])
+        if prev is not None and sightings:
+            pcx, pcy = (prev[0] + prev[2]) / 2, (prev[1] + prev[3]) / 2
+            if math.dist(person.center, (pcx, pcy)) > self._cfg.max_jump_px:
+                sightings.clear()
+        heading = self._view.car_heading_deg
+        sightings.append(heading + self.bearing_of(person, self._view.pan_deg))
+
+    def _best_candidate(self) -> tuple[float, int] | None:
+        """가장 많이 본 후보의 (지금 차 기준 방향, 본 횟수). 모자라면 None."""
+        if not self._candidates:
+            return None
+        bearings = max(self._candidates.values(), key=len)
+        if len(bearings) < self._cfg.candidate_min_sightings:
+            return None
+        heading = self._view.car_heading_deg if self._view is not None else 0.0
+        relative = sum(bearings) / len(bearings) - heading
+        return (relative + 180.0) % 360.0 - 180.0, len(bearings)
+
     def _next_view(self) -> None:
         if not self._views:
-            self._finish(FallFlowResult(False, "not_found"))
+            best = self._best_candidate()
+            if best is None:
+                self._finish(FallFlowResult(False, "not_found"))
+            else:
+                self._finish(
+                    FallFlowResult(
+                        False, "not_found", candidate_deg=round(best[0], 1), candidate_seen=best[1]
+                    )
+                )
             return
         nxt = self._views.popleft()
         self._go(self._view, nxt, [])
 
     def _go(self, before: View | None, after: View, first: list[Action]) -> None:
+        self._candidate_box = None
         self._actions = deque([*first, *plan_moves(before, after)])
         self._view = after
         self._observing = False
@@ -287,6 +347,7 @@ class FallFlow:
         self._observe_from = now + self._cfg.scan.settle_s
         self._last_person = self._observe_from
         self._upright_since = None
+        self._confirm_seen = 0
         self._judge = FallJudge(self._cfg.judge)
 
     def _finish(self, result: FallFlowResult) -> FallStage:
