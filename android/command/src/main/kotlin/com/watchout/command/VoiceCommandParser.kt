@@ -37,6 +37,8 @@ sealed interface VoiceResult {
 object VoiceCommandParser {
     // ── 낱말 목록 ──
 
+    /** 🐶 물어와(인형 물어오기, #325). "물어봐"(묻기)는 넣지 않는다. "물어와 줘"의 "와줘"가 이리 와로 가지 않게 먼저 본다 */
+    private val FETCH_WORDS = listOf("물어와", "물어오", "물어다")
     private val STOP_WORDS = listOf("멈춰", "멈춰라", "멈추세요", "정지", "스톱", "스탑", "그만")
     private val GRAB_WORDS = listOf("가져다", "갖다", "가져와", "가지고와", "집어")
     private val TURN_WORDS = listOf("돌아", "회전", "돌려")
@@ -118,6 +120,9 @@ object VoiceCommandParser {
 
         // 1. 멈춤
         if (t.containsAny(STOP_WORDS)) return understood(RobotCommand.Stop)
+
+        // 1-0. 물어와 (#325): 물건을 묻지 않고 인형 물어오기
+        if (t.containsAny(FETCH_WORDS)) return understood(RobotCommand.FetchGame)
 
         // 1-1. 재롱잔치 (#252) — 재롱 2를 먼저 본다 ("재롱 2 해 줘"에는 "재롱"도 들어 있다)
         if (t.containsAny(DANCE2_WORDS)) return understood(RobotCommand.Show(ShowKind.DANCE2))

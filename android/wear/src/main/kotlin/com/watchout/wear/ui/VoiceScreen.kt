@@ -1,8 +1,9 @@
-// 음성 명령 화면 (#69, 개발자 모드): 가운데 동그란 버튼을 누르고 있는 동안만 듣고, 손을 떼면 명령을 보낸다.
+// 음성 명령 화면 (#69): 가운데 동그란 버튼을 누르면 삼성 음성 입력 창이 열리고(#325), 없으면 누르고 있는 동안만 듣는다.
 // 상태와 동작은 voice/VoiceViewModel에 있다.
 package com.watchout.wear.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,14 +37,16 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
+import com.watchout.wear.voice.SamsungVoiceInput
 import com.watchout.wear.voice.VoiceUiState
 import com.watchout.wear.voice.VoiceViewModel
 
 /**
  * 음성 명령 화면 (#69).
  *
- * 가운데 동그란 버튼을 **누르고 있는 동안만** 듣는다(무전기처럼). 손을 떼면 들은 말을 해석해
- * 명령을 보낸다. 듣지 않을 때는 마이크를 쓰지 않으므로 TV 소리에 잘못 반응하지 않는다.
+ * 삼성 음성 입력이 있으면(#325) 버튼을 누를 때 삼성 입력 창이 열리고, 말이 끝나면 들은 말을 해석해 명령을 보낸다
+ * (펫 채팅 #113과 같은 입력 창). 없으면 버튼을 **누르고 있는 동안만** 기기 안 인식으로 듣는다(무전기처럼).
+ * 어느 쪽이든 버튼을 누를 때만 들으므로 TV 소리에 잘못 반응하지 않는다.
  */
 @Composable
 fun VoiceScreen(vm: VoiceViewModel) {
@@ -55,6 +58,10 @@ fun VoiceScreen(vm: VoiceViewModel) {
         )
     }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+    // 삼성 음성 입력 창 (#325). 취소하면 빈 목록
+    val samsungInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        vm.onSamsungResult(if (r.resultCode == Activity.RESULT_OK) SamsungVoiceInput.candidates(r.data) else emptyList())
+    }
 
     KeepScreenOn()
     DisposableEffect(Unit) { onDispose { vm.leave() } }
@@ -68,7 +75,7 @@ fun VoiceScreen(vm: VoiceViewModel) {
         ) {
             if (state is VoiceUiState.Unavailable) {
                 Text(
-                    "이 워치는 기기 안 음성 인식을 지원하지 않아요.\n목소리를 밖으로 보내지 않기 위해 음성 명령을 끕니다.",
+                    "이 워치에는 쓸 수 있는 음성 인식이 없어요.\n(삼성 키보드 음성 입력이 필요해요)",
                     style = MaterialTheme.typography.caption2,
                     color = WarnPink,
                     textAlign = TextAlign.Center,
@@ -77,7 +84,7 @@ fun VoiceScreen(vm: VoiceViewModel) {
             }
 
             Text(
-                text = statusText(state, micGranted),
+                text = (if (vm.useSamsung) samsungHint(state) else null) ?: statusText(state, micGranted || vm.useSamsung),
                 style = MaterialTheme.typography.caption2,
                 color = Color.Gray,
                 textAlign = TextAlign.Center,
@@ -86,7 +93,14 @@ fun VoiceScreen(vm: VoiceViewModel) {
             TalkButton(
                 listening = state is VoiceUiState.Listening,
                 onPress = {
-                    if (micGranted) {
+                    if (vm.useSamsung) {
+                        // 삼성 입력 창이 듣고 결과를 돌려준다. 손을 떼기를 기다리지 않는다
+                        if (vm.openSamsung()) {
+                            runCatching { samsungInput.launch(SamsungVoiceInput.intent("로봇카에게 말하기")) }
+                                .onFailure { vm.onSamsungResult(emptyList()) }
+                        }
+                        false
+                    } else if (micGranted) {
                         vm.startListening()
                         true
                     } else {
@@ -111,9 +125,14 @@ fun VoiceScreen(vm: VoiceViewModel) {
 private fun statusText(state: VoiceUiState, micGranted: Boolean): String = when {
     !micGranted -> "버튼을 눌러 마이크를 허용해 주세요"
     state is VoiceUiState.Listening -> state.heard.ifEmpty { "듣는 중…" }
+    state is VoiceUiState.SamsungOpen -> "듣는 중…"
     state is VoiceUiState.Idle && state.hint != null -> state.hint
     else -> "누른 채로 말하세요\n\"이리 와\" \"멈춰\""
 }
+
+/** 삼성 음성 입력을 쓸 때의 기본 안내 (누르고 있을 필요 없음) */
+private fun samsungHint(state: VoiceUiState): String? =
+    if (state is VoiceUiState.Idle && state.hint == null) "눌러서 말하세요\n\"이리 와\" \"멈춰\"" else null
 
 /**
  * 누르는 동안만 듣는 동그란 버튼.

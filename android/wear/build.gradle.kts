@@ -55,6 +55,17 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        // 안드로이드 클래스를 부르면 예외 대신 기본값(0, null)을 돌려준다 (:mobile과 같음)
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+// 단위 테스트는 JUnit 5(Jupiter)로 실행한다 (:mobile·:gesture와 같은 방식, #325에서 처음 넣음)
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    testLogging { events("passed", "failed", "skipped") }
 }
 
 dependencies {
@@ -74,4 +85,7 @@ dependencies {
 
     // 폰 앱과 설정·상태를 주고받는다 (Wear OS Data Layer)
     implementation(libs.play.services.wearable)
+
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }

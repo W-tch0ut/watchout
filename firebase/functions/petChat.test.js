@@ -13,6 +13,7 @@ const {
   MAX_HISTORY_PET,
   HISTORY_HEADER,
   SYSTEM_PROMPT,
+  COMMANDS,
 } = require("./petChat");
 
 const ai = (o) => JSON.stringify({ reply: "멍!", cmd: "none", target: null, angle_deg: null, dist_cm: null, ...o });
@@ -125,4 +126,10 @@ test("재롱잔치: dance·dance2(재롱 1·2)는 앱에 show 명령으로 보�
   assert.equal(parseReply(ai({ cmd: "trick" })).command, null); // 예전 묘기는 이제 목록 밖
   // AI가 show를 직접 주면 목록 밖이라 버린다 (이름을 마음대로 못 넣게)
   assert.equal(parseReply(ai({ cmd: "show" })).command, null);
+});
+
+test("물어와(fetch)는 🐶 물어와 버튼과 같은 grab 명령으로 보낸다 (#325)", () => {
+  assert.deepEqual(parseReply(ai({ cmd: "fetch" })).command, { cmd: "grab", target: "remote", game: "fetch" });
+  assert.ok(COMMANDS.includes("fetch"));
+  assert.ok(SYSTEM_PROMPT.includes("물어와"));
 });
