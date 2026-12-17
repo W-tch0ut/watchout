@@ -704,6 +704,8 @@ class WatchOutCarNode(Node):
             self._docked_sent = docked
         if at_owner is not self._at_owner_sent:
             self._at_owner_pub.publish(Bool(data=at_owner))
+            # 폰·워치도 안다: 주인 앞이면 가져와·물어와 때 빛 신호를 켜지 않는다 (#297)
+            protocol.publish_at_owner(self.mqtt, self.car_id, at_owner)
             self._at_owner_sent = at_owner
             log(self, f"at owner: {at_owner}")
         if show_tick is not None:
@@ -858,6 +860,8 @@ class WatchOutCarNode(Node):
 
     def close_mqtt(self) -> None:
         # 정상 종료(Ctrl+C)에는 유언이 안 나가서 직접 "꺼져요"를 붙이고 나간다
+        # 다음에 켤 때 남은 true를 믿지 않게 (#297)
+        protocol.publish_at_owner(self.mqtt, self.car_id, False)
         protocol.announce_offline(self.mqtt, self.car_id)
         self.mqtt.loop_stop()
         self.mqtt.disconnect()
@@ -878,6 +882,9 @@ class WatchOutCarNode(Node):
             client.subscribe(protocol.video_auth_topic(self.car_id), qos=1)  # #200
         log(self, f"MQTT connected ({reason_code})")
         protocol.publish_online(client, self.car_id, True)  # 출생 신고 (retained, #126)
+        # 주인 앞 여부도 다시 붙인다 (#297): 지난번 차 프로그램이 남긴 true(retained)를 지우고,
+        # 접속 전에 바뀐 값도 알린다. 아직 계산 전이면 False (켤 때는 주인 앞을 기억하지 않는다)
+        protocol.publish_at_owner(client, self.car_id, self._at_owner_sent is True)
         self._status("idle", "대기 중")
 
     def _on_mqtt_disconnect(self, client, userdata, flags, reason_code, properties) -> None:

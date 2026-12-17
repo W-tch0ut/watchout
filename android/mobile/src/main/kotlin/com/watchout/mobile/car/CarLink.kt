@@ -79,6 +79,9 @@ class CarLink(
 
         /** 차 프로그램이 살아 있는지 (`online` 토픽, #126) */
         fun onCarOnline(online: Boolean)
+
+        /** 로봇카가 주인 앞인지 (`at_owner` 토픽, retained, #297). 가져와·물어와 빛 신호를 켤지 정한다 */
+        fun onCarAtOwner(atOwner: Boolean) = Unit
         fun onStatus(json: String)
         fun onFallResult(json: String)
 
@@ -212,9 +215,10 @@ class CarLink(
                             CarProtocol.statusTopic(car.id),
                             CarProtocol.fallResultTopic(car.id),
                             CarProtocol.onlineTopic(car.id),
+                            CarProtocol.atOwnerTopic(car.id),
                             ping,
                         ),
-                        intArrayOf(QOS, QOS, QOS, QOS_PING),
+                        intArrayOf(QOS, QOS, QOS, QOS, QOS_PING),
                     )
                 } catch (e: Exception) {
                     // 구독이 안 되면 확인 편지도 안 돌아온다 → 15초 뒤 감시견이 연결을 새로 만든다
@@ -243,6 +247,9 @@ class CarLink(
                     CarProtocol.onlineTopic(car.id) -> CarProtocol.parseOnline(text)?.let { online ->
                         watchdog.onCarOnline(online, clock())
                         tell { onCarOnline(online) }
+                    }
+                    CarProtocol.atOwnerTopic(car.id) -> CarProtocol.parseAtOwner(text)?.let { atOwner ->
+                        tell { onCarAtOwner(atOwner) }
                     }
                     // 확인 편지(ping)는 onHeard로 충분하다
                 }

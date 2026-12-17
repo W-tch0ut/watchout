@@ -38,6 +38,28 @@ class PhoneBeaconTest {
     }
 
     @Test
+    fun `깜빡이는 중 로봇카가 주인 앞이 되면 어떤 명령으로 켰든 끈다 (#297)`() {
+        for (cmd in listOf("approach", "grab")) {
+            beacon.onCarAtOwner(false)
+            beacon.onCommandSent(cmd, watchGotIt = false)
+            assertTrue(beacon.active.value)
+            assertTrue(beacon.onCarAtOwner(true), cmd)
+            assertFalse(beacon.active.value)
+        }
+    }
+
+    @Test
+    fun `이미 주인 앞인 채로 켠 이리 와는 주인 앞이라는 말로 끄지 않는다 (차가 다시 찾는 중, #297)`() {
+        beacon.onCarAtOwner(true)
+        beacon.onCommandSent("approach", watchGotIt = false)
+        assertFalse(beacon.onCarAtOwner(true)) // 같은 값이 또 옴 (다른 상태와 함께)
+        assertTrue(beacon.active.value)
+        // 차가 움직였다가 서면(도착) 그때 끈다
+        beacon.onCarState("moving")
+        assertTrue(beacon.onCarState("arrived"))
+    }
+
+    @Test
     fun `다른 명령을 보내면 끈다`() {
         beacon.onCommandSent("approach", watchGotIt = false)
         beacon.onCommandSent("stop", watchGotIt = false)

@@ -19,6 +19,7 @@ import com.watchout.command.ShowKind
  * | `watchout/cars/{carId}/fall` | 폰 → 차 | 낙상 의심 `{"event":"fall_suspected","ts":...,"impact_g":3.1,"source":"sensor"}` |
  * | `watchout/cars/{carId}/fall/result` | 차 → 폰 | 확인 결과 `{"confirmed":true,"msg":"…","ts":낙상 시각,"impact_g":3.1,"moving":false,"photo_b64":"…"}`. 카메라로 판단하지 못했으면 `"checked":false` (#257) |
  * | `watchout/cars/{carId}/online` | 차 → 폰 | 차 프로그램이 살아 있나 `{"online":true}` / 유언 `{"online":false}` (retained, #126) |
+ * | `watchout/cars/{carId}/at_owner` | 차 → 폰 | 주인 앞인가 `{"at_owner":true}` (retained, 바뀔 때만, #297) → 가져와·물어와 빛 생략 |
  * | `watchout/cars/{carId}/ping/{clientId}` | 폰 → 폰 | 폰이 1초마다 자기한테 보내는 확인 편지 (QoS 0, #126, 간격은 `every_ms`) |
  * | `watchout/cars/{carId}/video/auth` | 폰 → 차 | 출동 영상·실시간 영상을 서버에 올릴 토큰 ([videoAuth], #200) |
  *
@@ -126,6 +127,13 @@ object CarProtocol {
 
     /** 차 프로그램이 살아 있는지. 차가 retained로 붙여 두고, 죽으면 브로커가 유언으로 false를 붙인다 (#126) */
     fun onlineTopic(carId: String) = "watchout/cars/$carId/online"
+
+    /**
+     * 로봇카가 주인 앞인지 (#297). 차가 바뀔 때마다 retained로 붙여 둔다: `{"at_owner":true}`.
+     * 이리 와로 주인 앞에 선 자리에서 거의 안 움직였으면 true (`car/owner_call.py` `still_at_owner`).
+     * 폰·워치는 true면 가져와·물어와(`grab`) 때 빛 신호를 켜지 않는다 (`demo/protocol.py` `at_owner_topic`과 같아야 함).
+     */
+    fun atOwnerTopic(carId: String) = "watchout/cars/$carId/at_owner"
 
     /** 폰이 자기한테 보내는 확인 편지 토픽. 폰마다 따로라서 다른 폰의 편지와 섞이지 않는다 (#126) */
     fun pingTopic(carId: String, clientId: String) = "watchout/cars/$carId/ping/$clientId"
@@ -346,6 +354,10 @@ object CarProtocol {
     /** `{"online":true}` → true. 형식이 틀리면 null */
     fun parseOnline(text: String): Boolean? =
         runCatching { Json.parseFlat(text)["online"] as? Boolean }.getOrNull()
+
+    /** `{"at_owner":true}` → true. 형식이 틀리면 null (#297) */
+    fun parseAtOwner(text: String): Boolean? =
+        runCatching { Json.parseFlat(text)["at_owner"] as? Boolean }.getOrNull()
 
     // ── 로봇카 찾기 (UDP 방송) ──
 

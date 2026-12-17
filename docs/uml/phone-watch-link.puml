@@ -23,7 +23,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + MSG_REG: String
         + MSG_REG_STATE: String
         + MSG_BEACON: String
-        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?): String
+        + status(state: LinkState, carName: String?, message: String, ts: Long, carState: String?, carAtOwner: Boolean): String
         + parseStatus(text: String): WatchStatus?
         + gestureList(gestures: List<GestureSummary>): String
         + parseGestureList(text: String): List<GestureSummary>
@@ -33,7 +33,7 @@ package "com.watchout.gesture (:gesture, 폰·워치 공용)" {
         + parseRegRequest(text: String): RegRequest?
         + regState(state: RegState): String
         + parseRegState(text: String): RegState?
-        + beaconNotice(commandJson: String, sentToCar: Boolean): String?
+        + beaconNotice(commandJson: String, sentToCar: Boolean, carAtOwner: Boolean): String?
         + parseBeaconNotice(text: String): String?
     }
     class CarScanner <<object>> {
@@ -141,7 +141,7 @@ package "com.watchout.mobile (폰)" {
         + resetCarStatus(): Unit
         + carStatus: MutableSharedFlow<CarStatus>
     }
-    note right of CarHub : #260 CarLinkState.changedForWatch(before): Boolean\n연결 상태·차·car_state·비밀번호 팝업(연결됐을 때는 문구도)이\n바뀔 때만 워치에 publishStatus. 끊긴 동안 다시 시도마다 깨우지 않게
+    note right of CarHub : #260 CarLinkState.changedForWatch(before): Boolean\n연결 상태·차·car_state·at_owner(#297)·비밀번호 팝업(연결됐을 때는 문구도)이\n바뀔 때만 워치에 publishStatus. 끊긴 동안 다시 시도마다 깨우지 않게
     class CarConnectionService {
         - link: CarLink? {@Volatile}
         - car: CarInfo? {@Volatile}
@@ -156,6 +156,7 @@ package "com.watchout.mobile (폰)" {
         + onStatus(json: String): Unit
         + onFallResult(json: String): Unit
         + onCarOnline(online: Boolean): Unit
+        + onCarAtOwner(atOwner: Boolean): Unit
         + onSendFailed(reason: String): Unit
         + onLoginRejected(hadLogin: Boolean): Unit
         + onCarMoved(car: CarInfo): Unit
@@ -316,9 +317,11 @@ package "com.watchout.mobile (폰)" {
     class PhoneBeacon {
         - now: () -> Long
         - blinker: BeaconBlinker
+        - lastAtOwner: Boolean
         + active: StateFlow<Boolean>
         + onCommandSent(wireCmd: String?, watchGotIt: Boolean): Boolean
         + onCarState(state: String?): Boolean
+        + onCarAtOwner(atOwner: Boolean): Boolean
         + stop(): Boolean
         + frame(): PhoneBeaconFrame?
         + {static} shared: PhoneBeacon
@@ -371,6 +374,7 @@ package "com.watchout.mobile (폰)" {
         + onConnected(): Unit
         + onDisconnected(reason: String): Unit
         + onCarOnline(online: Boolean): Unit
+        + onCarAtOwner(atOwner: Boolean): Unit
         + onStatus(json: String): Unit
         + onFallResult(json: String): Unit
         + onSendFailed(reason: String): Unit

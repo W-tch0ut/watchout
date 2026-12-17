@@ -84,5 +84,14 @@ class CarHubTest {
         assertTrue(error.copy(loginPrompt = LoginPrompt.REQUIRED).changedForWatch(error))
     }
 
+    @Test
+    fun `로봇카가 주인 앞이 되거나 벗어나면 워치에 알린다 (#297)`() {
+        val connected = CarLinkState(LinkState.CONNECTED, car, "주인 앞에 왔어요", carState = "arrived")
+        assertFalse(connected.carAtOwner) // 모르면 주인 앞이 아니다 (빛을 켜는 쪽이 안전)
+        val atOwner = connected.copy(carAtOwner = true)
+        assertTrue(atOwner.changedForWatch(connected))
+        assertTrue(connected.changedForWatch(atOwner))
+    }
+
     private val car = CarInfo("wo-pi", "WatchOut 로봇카", "192.168.0.10", 1883)
 }

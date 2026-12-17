@@ -265,6 +265,30 @@ def test_online_message_round_trip():
     assert protocol.parse_online(protocol.online(False).encode("utf-8")) is False
 
 
+def test_at_owner_message_round_trip():
+    # 차가 주인 앞인지 (#297): 폰은 true면 가져와·물어와 빛을 켜지 않는다
+    assert protocol.at_owner_topic("wo-pi") == "watchout/cars/wo-pi/at_owner"
+    assert protocol.parse_at_owner(protocol.at_owner(True)) is True
+    assert protocol.parse_at_owner(protocol.at_owner(False).encode("utf-8")) is False
+
+
+def test_bad_at_owner_messages_are_ignored():
+    for bad in ["", "not json", "[]", '{"at_owner": 1}', '{"at_owner": "yes"}', '{"online": true}']:
+        assert protocol.parse_at_owner(bad) is None
+
+
+def test_publish_at_owner_is_retained():
+    # 늦게 붙은 폰도 바로 알게 붙여 둔다 (QoS 1, retained)
+    client = _FakeMqtt()
+    protocol.publish_at_owner(client, "wo-pi", True)
+    protocol.publish_at_owner(client, "wo-pi", False)
+    assert [protocol.parse_at_owner(p[1]) for p in client.published] == [True, False]
+    assert all(
+        p[0] == "watchout/cars/wo-pi/at_owner" and p[2] == 1 and p[3] is True
+        for p in client.published
+    )
+
+
 def test_video_auth_topic():
     assert protocol.video_auth_topic("wo-pi") == "watchout/cars/wo-pi/video/auth"
 

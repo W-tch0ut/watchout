@@ -48,7 +48,10 @@ object WatchBridge {
 
     /** 로봇카 연결 상태를 워치에 알린다. 로봇카 state(`carState`)도 실어 워치가 도착을 알게 한다 (#105) */
     fun publishStatus(context: Context, state: CarLinkState) {
-        val json = WatchLink.status(state.state, state.car?.name, state.message, System.currentTimeMillis(), state.carState)
+        val json = WatchLink.status(
+            state.state, state.car?.name, state.message, System.currentTimeMillis(), state.carState,
+            carAtOwner = state.carAtOwner, // 주인 앞이면 워치가 가져와·물어와 빛을 켜지 않는다 (#297)
+        )
         putData(context, WatchLink.PATH_STATUS) { putString(WatchLink.KEY_JSON, json) }
     }
 }
