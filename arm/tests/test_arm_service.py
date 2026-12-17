@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from arm_service import (  # noqa: E402
+    BOW_BEATS,
     BOW_COUNT,
     BOW_DEG,
     DANCE_FRAMES_PER_BEAT,
@@ -1059,14 +1060,19 @@ def test_hello_bows_facing_front():
 def test_hello_bows_twice_quickly_like_the_first_show():
     # 2026-12-15 실물 본 사용자: 1박 숙이고 2박 멈추고 2박 드는 인사는 느려서 인사처럼 안 보임
     # → 처음 판처럼 꾸벅꾸벅 두 번. 한 번은 2박 (반 박 숙임, 반 박 멈춤, 1박 듦), 그 뒤 가만히
+    # #333 (2026-12-17 사용자): 2박에 한 번도 느리고 한 번만 꾸벅이는 것처럼 보임 → 1.5박에 한 번,
+    # 들고 나서 다음 숙이기 전에 고개 든 칸을 두어 두 번이 따로 보이게
     tilts = [f.tilt for f in dance_frames(["hello"], 8)]
     bottoms = [i for i, t in enumerate(tilts) if t == -BOW_DEG]
     groups = [i for i in bottoms if i - 1 not in bottoms]  # 가장 깊이 숙인 덩어리마다 첫 칸
-    assert len(groups) == BOW_COUNT
+    assert len(groups) == BOW_COUNT == 2
     beat = DANCE_FRAMES_PER_BEAT
     assert groups[0] <= beat // 2  # 반 박 만에 다 숙임
-    assert groups[1] - groups[0] == 2 * beat  # 2박마다 한 번
-    assert all(t == 0 for t in tilts[BOW_COUNT * 2 * beat :])  # 끝나면 고개 든 채 가만히
+    gap = groups[1] - groups[0]
+    assert gap == round(BOW_BEATS * beat) and BOW_BEATS < 2  # 2박보다 빠르게 한 번씩
+    # 두 꾸벅 사이에 고개를 다 든 칸이 있다 (들기와 다음 숙이기가 붙지 않음)
+    assert any(t == 0 for t in tilts[groups[0] : groups[1]])
+    assert all(t == 0 for t in tilts[round(BOW_COUNT * BOW_BEATS * beat) :])  # 끝나면 가만히
 
 
 def test_dance_moves_are_big():

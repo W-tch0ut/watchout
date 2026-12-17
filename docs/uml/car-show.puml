@@ -61,6 +61,7 @@ package "car/show.py (모터·MQTT 없음)" {
         + BEAT_S: float = 0.4
         + LOOK_BACK_S: float = 1.6
         + ARM_DANCE_BEATS: int = 8
+        + ARM_CENTER: dict = {"cmd":"pan","pan_deg":0}
         - _look_back(label: str, cue: bool): tuple[ShowStep, ShowStep]
         - _arm_dance(label: str, moves: tuple[str, ...], cue: bool): ShowStep
         - _dance_cmd(moves: tuple[str, ...]): dict
@@ -116,14 +117,18 @@ class make_show_clips <<module>> {
 }
 class "arm_service" as arm_mod <<module>> {
     + DANCE_MOVES = ("hello", "wave", "groove")
+    + BOW_COUNT: int = 2
+    + BOW_BEATS: float = 1.5
     + dance_frames(moves: list[str], beats: int): list[DanceFrame]
+    - _bow(beat: float): float
 }
 
 note right of show_mod
   바퀴는 제자리 돌기만 (vx·vy 없음)
   도리도리(centered)는 가운데를 두고 좌우로
   실룩은 왕복이 끝나는 자리에서 멈춘다 → 제자리로
-  팔은 high로 들고(빠른 펴기) dance 명령 한 번(웨이브 → 그루브 → 정면 꾸벅 인사), 끝에 fold
+  팔은 high로 들고(빠른 펴기) 받침만 정면(pan 0, #333) → dance 명령 한 번(웨이브 → 그루브 → 정면 꾸벅 인사), 끝에 fold
+  꾸벅 인사는 1.5박에 한 번씩 두 번 (숙임 0.5 → 멈춤 0.25 → 듦 0.5 → 쉼 0.25박, #333)
   팔 춤은 팔 서비스가 0.1초마다 다음 목표를 미리 보내 서지 않고 흐른다
   재롱 중 소리는 음악만 (효과음 없음, 2026-12-11)
   high부터 fold 끝까지 바퀴 0, 그 사이 팔 답이 끊기면 바로 끝
@@ -171,12 +176,17 @@ CAR -> ARM : arm/cmd
 ARM -> CAR : arm/status {"id":"show-1","state":"done"}
 note right of CAR : id가 show-로 시작하면\n가져오기 "잡는 중"(#122)으로 보지 않는다
 CAR -> SR : on_arm_done("show-1")
-SR --> CAR : arm_cmd {"cmd":"dance","moves":["wave","groove","hello"],"bpm":150,"beats":8,"id":"show-2"}
+SR --> CAR : arm_cmd {"cmd":"pan","pan_deg":0,"id":"show-2"}
+CAR -> ARM : arm/cmd (받침만 정면으로, 이미 정면이면 바로 답)
+note right of ARM : 강제 정지로 받침이 돌아간 채여도\n춤 첫 칸에서 휙 돌지 않게 (#333)
+ARM -> CAR : arm/status {"id":"show-2","state":"done","result":"pose_ok"}
+CAR -> SR : on_arm_done("show-2")
+SR --> CAR : arm_cmd {"cmd":"dance","moves":["wave","groove","hello"],"bpm":150,"beats":8,"id":"show-3"}
 CAR -> ARM : arm/cmd (바퀴는 서 있음)
 loop 0.1초마다 (9.6초)
     ARM -> ARM : 다음 관절 목표를 미리 보냄 (도착을 기다리지 않아 흐르듯)
 end
-ARM -> CAR : arm/status {"id":"show-2","state":"done","result":"dance_ok"}
+ARM -> CAR : arm/status {"id":"show-3","state":"done","result":"dance_ok"}
 ... 꾸벅 인사 → 팔 접기로 끝 (약 23초) ...
 alt 끝까지 함
     SR --> CAR : finished

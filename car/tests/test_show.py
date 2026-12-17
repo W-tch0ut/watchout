@@ -34,8 +34,16 @@ def short_shows(monkeypatch):
     monkeypatch.setitem(show.SHOWS, "spin", ("빙글 시험", TEST_SPIN))
 
 
-def run(runner: ShowRunner, until: float, start: float = 0.0, arm_answer_s: float | None = 1.0):
+def run(
+    runner: ShowRunner,
+    until: float,
+    start: float = 0.0,
+    arm_answer_s: float | None = 1.0,
+    pan_answer_s: float | None = None,
+):
     """runner를 DT마다 돌린다. 팔 명령은 arm_answer_s초 뒤 done으로 답한다 (None이면 답 안 함).
+
+    pan_answer_s를 주면 받침 돌리기(pan)만 그 시간 뒤에 답한다 (이미 정면이면 팔이 바로 답함).
 
     (끝난 시각, 바퀴 기록 [(t, out)], 팔 명령들, 소리 신호들, arm_lost 시각들)을 돌려준다.
     """
@@ -51,8 +59,11 @@ def run(runner: ShowRunner, until: float, start: float = 0.0, arm_answer_s: floa
         outs.append((t, tick.out))
         if tick.arm_cmd is not None:
             arms.append(tick.arm_cmd)
-            if arm_answer_s is not None:
-                waiting.append((t + arm_answer_s, tick.arm_cmd["id"]))
+            answer_s = arm_answer_s
+            if pan_answer_s is not None and tick.arm_cmd.get("cmd") == "pan":
+                answer_s = pan_answer_s
+            if answer_s is not None:
+                waiting.append((t + answer_s, tick.arm_cmd["id"]))
         if tick.cue:
             cues.append(tick.cue)
         if tick.arm_lost:
@@ -157,10 +168,12 @@ def test_dance_with_arm_runs_all_steps_and_returns_to_spot():
     end, outs, arms, cues, lost = run(runner, 60)
     assert end is not None and not runner.active
     cmds = [a["cmd"] for a in arms]
-    assert cmds == ["pose", "dance", "pose"]  # 들기 → 팔 춤 한 번에(멈추지 않고 흐름) → 접기
+    # 들기 → 받침 가운데(#333) → 팔 춤 한 번에(멈추지 않고 흐름) → 접기
+    assert cmds == ["pose", "pan", "dance", "pose"]
     assert arms[0]["name"] == "high" and arms[-1]["name"] == "fold"
-    assert arms[1]["moves"] == ["wave", "groove", "hello"]  # 꾸벅 인사(정면)는 마지막
-    assert arms[1]["bpm"] == show.SHOW_BPM  # 음악과 같은 박자
+    assert arms[1]["pan_deg"] == 0
+    assert arms[2]["moves"] == ["wave", "groove", "hello"]  # 꾸벅 인사(정면)는 마지막
+    assert arms[2]["bpm"] == show.SHOW_BPM  # 음악과 같은 박자
     assert all(a["id"].startswith(ARM_ID_PREFIX) and a["source"] == "car" for a in arms)
     assert len({a["id"] for a in arms}) == len(arms)  # id가 겹치지 않는다
     assert cues == ["휙 돌아보기", "도리도리", "팔 번쩍", "팔 춤"]
@@ -282,8 +295,8 @@ def test_dance_is_about_twenty_five_seconds_with_a_real_arm():
     # 팔: high 약 3.7초, 접기 약 3.4초라 3.6초로 본다. 팔 춤 칸은 춤 길이(9.6초)만큼 간다
     runner = ShowRunner()
     runner.start("dance", arm_ready=True)
-    end, _, arms, _, _ = run(runner, 60, arm_answer_s=3.6)
-    assert len(arms) == 3
+    end, _, arms, _, _ = run(runner, 60, arm_answer_s=3.6, pan_answer_s=0.2)
+    assert [a["cmd"] for a in arms] == ["pose", "pan", "dance", "pose"]
     assert end == pytest.approx(show.DANCE_TARGET_S, abs=1.5)
 
 
@@ -421,8 +434,8 @@ def test_dance2_with_arm_spins_then_dances_and_bows_last():
     end, outs, arms, cues, lost = run(runner, 60)
     assert end is not None and not runner.active and lost == []
     assert outs[0][1] == (0.0, 0.0, show.SPIN_WZ)  # 빙글로 시작
-    assert [a["cmd"] for a in arms] == ["pose", "dance", "pose"]
-    assert arms[1]["moves"] == ["groove", "wave", "hello"]  # 재롱 1과 다른 순서, 끝은 꾸벅
+    assert [a["cmd"] for a in arms] == ["pose", "pan", "dance", "pose"]
+    assert arms[2]["moves"] == ["groove", "wave", "hello"]  # 재롱 1과 다른 순서, 끝은 꾸벅
     assert cues == ["실룩실룩", "팔 번쩍", "팔 춤"]
     x, y, a = integrate(outs)
     assert x == 0.0 and y == pytest.approx(0.0, abs=0.01)
@@ -433,8 +446,8 @@ def test_dance2_with_arm_spins_then_dances_and_bows_last():
 def test_dance2_is_about_twenty_six_seconds_with_a_real_arm():
     runner = ShowRunner()
     runner.start("dance2", arm_ready=True)
-    end, _, arms, _, _ = run(runner, 60, arm_answer_s=3.6)
-    assert len(arms) == 3
+    end, _, arms, _, _ = run(runner, 60, arm_answer_s=3.6, pan_answer_s=0.2)
+    assert [a["cmd"] for a in arms] == ["pose", "pan", "dance", "pose"]
     assert end == pytest.approx(show.DANCE2_TARGET_S, abs=1.5)
 
 
@@ -451,3 +464,15 @@ def test_both_dances_end_with_the_bow_then_fold(steps):
     # 2026-12-15 사용자 결정: 마무리는 꾸벅 인사 → 팔 접기로 끝 (뒤에 바퀴 동작 없음)
     assert steps[-1].arm == show.ARM_FOLD
     assert steps[-2].arm["cmd"] == "dance" and steps[-2].arm["moves"][-1] == "hello"
+
+
+@pytest.mark.parametrize("steps", [show.DANCE, show.DANCE2])
+def test_base_turns_to_front_after_raise_before_the_arm_dance(steps):
+    # #333: 강제 정지로 받침이 돌아간 채 시작하면 팔 춤 첫 칸에서 받침이 휙 돌았다.
+    # 팔을 든 다음, 춤 전에 받침만 정면(0°)으로 천천히 돌린다 (바퀴는 서 있음)
+    arms = [s for s in steps if s.arm is not None]
+    names = [s.arm.get("name") or s.arm["cmd"] for s in arms]
+    assert names[:3] == ["high", "pan", "dance"]
+    center = arms[1]
+    assert center.arm == show.ARM_CENTER == {"cmd": "pan", "pan_deg": 0}
+    assert center.wz == center.vy == 0.0 and not center.cue
