@@ -42,11 +42,12 @@ test("시각: Timestamp·숫자를 받고 모르는 값은 NaN", () => {
   assert.ok(Number.isNaN(v.toMillis({ toMillis: () => { throw new Error("x"); } })));
 });
 
-test("차 토큰: 로봇카 확정 알림, 만든 지 10분 안만", () => {
+test("차 토큰: 로봇카 확정 알림·시험 알림, 만든 지 10분 안만", () => {
   assert.equal(v.checkAlertForToken(alert(), NOW), null);
+  assert.equal(v.checkAlertForToken(alert({ source: "test" }), NOW), null); // 시연용 (2026-12-16)
   assert.equal(v.checkAlertForToken(alert({ createdAt: NOW - v.TOKEN_WINDOW_MS }), NOW), null);
   assert.equal(v.checkAlertForToken(alert({ createdAt: NOW - v.TOKEN_WINDOW_MS - 1 }), NOW).code, "failed-precondition");
-  for (const source of ["test", "unchecked", undefined]) {
+  for (const source of ["unchecked", "robotX", undefined]) {
     assert.equal(v.checkAlertForToken(alert({ source }), NOW).code, "failed-precondition");
   }
   assert.equal(v.checkAlertForToken(null, NOW).code, "failed-precondition");
@@ -61,7 +62,8 @@ test("알림 시각이 서버보다 조금 앞서면 받고, 많이 앞서면 �
 test("실시간 영상: 확정 뒤 24시간 안만", () => {
   assert.equal(v.checkAlertForLive(alert({ createdAt: ts(NOW - 23 * 3600 * 1000) }), NOW), null);
   assert.notEqual(v.checkAlertForLive(alert({ createdAt: ts(NOW - 25 * 3600 * 1000) }), NOW), null);
-  assert.notEqual(v.checkAlertForLive(alert({ source: "test" }), NOW), null);
+  assert.equal(v.checkAlertForLive(alert({ source: "test" }), NOW), null);
+  assert.notEqual(v.checkAlertForLive(alert({ source: "unchecked" }), NOW), null);
 });
 
 test("차 uid와 claims", () => {
