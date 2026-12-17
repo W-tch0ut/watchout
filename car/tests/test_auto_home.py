@@ -82,3 +82,40 @@ def test_search_failure_is_not_repeated():
     auto.note_busy(6.0)  # 찾으며 도는 동안 바쁨
     auto.hold("home_not_found")
     assert not ready(auto, 100.0)
+
+
+def test_default_delay_is_one_minute():
+    """2026-12-17 사용자 결정: 20초 → 1분."""
+    auto = AutoHome()
+    auto.note_busy(0.0)
+    assert not ready(auto, 59.9)
+    assert ready(auto, 60.0)
+
+
+def test_command_without_moving_does_not_start_countdown():
+    """켜자마자 멈춤·스피커 같은 움직이지 않는 명령만 받았으면 켠 자리(집)에 그대로 있다."""
+    auto = AutoHome(delay_s=60)
+    auto.on_user_command(10.0)
+    assert not auto.worked
+    assert not ready(auto, 1000.0)
+    auto.note_busy(1000.0)  # 그다음 명령으로 움직였다
+    assert auto.worked
+    assert not ready(auto, 1059.0)
+    assert ready(auto, 1060.0)
+
+
+def test_command_while_counting_restarts_countdown():
+    auto = AutoHome(delay_s=60)
+    auto.note_busy(0.0)
+    auto.on_user_command(50.0)
+    assert not ready(auto, 100.0)
+    assert ready(auto, 110.0)
+
+
+def test_worked_stays_after_departure():
+    """자동으로 출발해도 '켠 뒤 일했다'는 그대로 (연결 끊김 집 가기 판단에 씀)."""
+    auto = AutoHome(delay_s=1)
+    assert not auto.worked
+    auto.note_busy(0.0)
+    auto.on_departed()
+    assert auto.worked

@@ -3,6 +3,8 @@
 규칙
 - 차가 일을 하는 동안(움직임, 집 가기, 낙상 확인, 팔이 잡는 중)은 "바쁨"이다.
 - 바쁨이 끝나고 delay_s 동안 새 명령이 없으면 집으로 간다.
+- 켠 뒤 한 번도 일하지(움직이지) 않았으면 가지 않는다. 켠 자리가 집이다(--home-start docked).
+  움직이지 않는 명령(멈춤·스피커 등)만 받은 것으로는 세기 시작하지 않는다 (2026-12-17 사용자 결정).
 - 이미 집 안이면, 또는 집 마커 기능이 꺼져 있으면(aruco 없음) 가지 않는다.
 - 집 마커를 아직 못 봤으면(어디인지 모르고 켬) 마커부터 찾으러 간다. 못 찾으면 잠금이 걸려
   되풀이하지 않는다.
@@ -17,7 +19,8 @@
 from __future__ import annotations
 
 # 일이 끝나고 이만큼 조용하면 집으로 간다. 같이 놀다가 잠깐 쉬는 동안 바로 가 버리지 않게 넉넉히.
-DEFAULT_DELAY_S = 20.0
+# 2026-12-17 사용자 결정: 20초 → 1분
+DEFAULT_DELAY_S = 60.0
 
 AUTO_HOME_MESSAGE = "일이 끝나서 집으로 돌아가요"
 AUTO_SEARCH_MESSAGE = "자동 복귀를 위해 마커를 찾습니다"
@@ -34,6 +37,7 @@ class AutoHome:
             raise ValueError("delay_s must not be negative")
         self._delay_s = delay_s
         self._last_busy_at: float | None = None
+        self._worked = False  # 켠 뒤 한 번이라도 일했나 (출발해도 그대로)
         self._held = False
         self._hold_reason = ""
 
@@ -41,6 +45,11 @@ class AutoHome:
     def enabled(self) -> bool:
         """delay_s가 0이면 자동 복귀를 끈다."""
         return self._delay_s > 0
+
+    @property
+    def worked(self) -> bool:
+        """켠 뒤 한 번이라도 일(움직임 등)을 했나. False면 아직 켠 자리(집)에 그대로 있다."""
+        return self._worked
 
     @property
     def held(self) -> bool:
@@ -53,6 +62,7 @@ class AutoHome:
     def note_busy(self, now: float) -> None:
         """차가 일하는 중이다 (0.1초마다 부른다). 기다리는 시간을 처음부터 다시 센다."""
         self._last_busy_at = now
+        self._worked = True
 
     def hold(self, reason: str) -> None:
         """새 명령이 올 때까지 자동 복귀를 멈춘다."""
@@ -60,10 +70,15 @@ class AutoHome:
         self._hold_reason = reason
 
     def on_user_command(self, now: float) -> None:
-        """사용자 명령이 왔다 → 잠금을 풀고, 기다리는 시간을 처음부터 센다."""
+        """사용자 명령이 왔다 → 잠금을 풀고, 세고 있었으면 기다리는 시간을 처음부터 센다.
+
+        아직 세지 않고 있었으면(켠 뒤 일하지 않음·자동으로 출발한 뒤) 명령만으로는 세기 시작하지
+        않는다. 그 명령으로 차가 움직이면 note_busy가 센다.
+        """
         self._held = False
         self._hold_reason = ""
-        self._last_busy_at = now
+        if self._last_busy_at is not None:
+            self._last_busy_at = now
 
     def should_go_home(self, now: float, *, idle: bool, docked: bool, marker_on: bool) -> bool:
         """지금 집으로 출발할까.

@@ -236,6 +236,8 @@ class "auto_home" as auto_mod <<module>> {
 class AutoHome {
     - _delay_s: float
     - _last_busy_at: float | None
+    - _worked: bool
+    + worked: bool {readOnly}
     - _held: bool
     + note_busy(now: float): None
     + hold(reason: str): None
@@ -290,7 +292,9 @@ note bottom of GyroYaw
   0.2초보다 오래된 값이면 None → 보낸 회전 속도로 어림
 end note
 note bottom of AutoHome
-  바쁨이 끝나고 20초 조용하면 집으로.
+  바쁨이 끝나고 1분 조용하면 집으로 (2026-12-17, 전에는 20초).
+  켠 뒤 한 번도 움직이지 않았으면 가지 않는다 (켠 자리가 집).
+  움직이지 않는 명령만으로는 세기 시작하지 않는다.
   마커를 아직 못 봤으면 "자동 복귀를 위해 마커를 찾습니다" → 찾으며 돌기.
   잠금(hold): 응급 확정 · 멈춤 명령 · 집 가기 실패 → 다음 명령까지
 end note

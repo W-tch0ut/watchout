@@ -1930,6 +1930,7 @@ class WatchOutCarNode(Node):
         """끊긴 채 10초가 지났다 → 팔을 접고 집으로 간다 (2026-12-15 사용자 결정).
 
         응급 확정 뒤(곁에 남음)·강제 정지 뒤·이미 집이면 가지 않는다.
+        켠 뒤 한 번도 움직이지 않았으면(켠 자리가 집) 가지 않는다 (2026-12-17 사용자 결정).
         낙상 확인·빛 찾기·팔 잡기·따라 보기가 아직 끝나지 않았으면 다음 확인 때 다시 본다.
         """
         with self._lock:
@@ -1941,6 +1942,7 @@ class WatchOutCarNode(Node):
                 or self._arm_up_hold
                 or self._auto_home.hold_reason in LINK_HOME_NEVER
                 or self._tracker.docked
+                or not self._auto_home.worked
                 or self._home.active
             )
             if drop:

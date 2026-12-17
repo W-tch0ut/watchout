@@ -9,7 +9,8 @@
 #   --vision pose      낙상 확인은 손목 카메라 자세 모델(헤일로)로 누운 사람을 찾아 확정 (2026-12-16 사용자 결정, 전에는 none)
 #                      (checked:false → 폰이 보호자에게 "확인 못 한 낙상 의심"으로 알림, #262.
 #                      전에는 deny("쓰러지지 않음")라 차를 켜 두면 진짜 낙상도 알림이 안 갔다)
-#   --home-after-s 0   자동 집 복귀 끔 (폰의 집 가기 버튼은 된다)
+#   --home-after-s 60  일이 끝나고 1분 조용하면 팔을 접고 집으로 (2026-12-17 사용자 결정, 전에는 0 = 끔).
+#                      켠 뒤 한 번도 움직이지 않았으면 가지 않는다 (켠 자리가 집)
 #   --home-start docked  차는 집(주차 자리)에서 켠다고 보고 처음 위치를 기억한다 (#142).
 #                        켠 뒤 손으로 옮겨도, 집 가기 때 먼저 둘러보고 마커로 다시 잡으니 괜찮다
 
@@ -95,5 +96,5 @@ fi
 # MQTT 아이디·비밀번호 (#135): 차 본체 ~/shared/mqtt.env(= 컨테이너 /home/ubuntu/shared/mqtt.env)가 있으면
 # 컨테이너 안에서 읽는다. 비밀번호가 명령 줄(ps)에 보이지 않게 파일을 그 자리에서 읽기만 한다. 없으면 비밀번호 없이.
 LOAD_ENV="if [ -f $MQTT_ENV ]; then set -a; . $MQTT_ENV; set +a; fi"
-start_in_container "$LOAD_ENV; python3 -m $NODE --vision pose --home-after-s 0 --home-start docked --host $HOST > /tmp/car_node.log 2>&1"
+start_in_container "$LOAD_ENV; python3 -m $NODE --vision pose --home-after-s 60 --home-start docked --host $HOST > /tmp/car_node.log 2>&1"
 say "started car node, host $HOST"
