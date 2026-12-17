@@ -299,6 +299,53 @@ def test_page_mode_writes_each_page_separately():
     ]
 
 
+class InitSendingBase(RecordingBase):
+    """luma처럼 켤 때 설정을 보내는 가짜 기기 (끄기 → 설정들, 화면 켜기, 밝기)."""
+
+    def __init__(self):
+        super().__init__()
+        self.command(0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0x8D, 0x14, 0xD9, 0xF1)
+        self.command(0xAF)
+        self.command(0x81, 0xCF)
+
+    def contrast(self, level):
+        self.command(0x81, level)
+
+
+def test_page_mode_resends_settings_sent_at_start():
+    dev = display.page_mode(InitSendingBase)()
+    dev.contrast(255)  # 켠 뒤 밝기를 바꾸면 마지막 값만 다시 보낸다
+    dev.sent.clear()
+    dev.display(FakeImage([0] * 64))
+    assert dev.sent[:3] == [
+        ("cmd", (0xD5, 0x80, 0xA8, 0x3F, 0x8D, 0x14, 0xD9, 0xF1)),  # 끄기(0xAE)는 빼서 안 깜빡임
+        ("cmd", (0x81, 255)),
+        ("cmd", display.SETUP_COMMANDS),
+    ]
+    assert ("cmd", (0xAF,)) not in dev.sent  # 켜기는 SETUP_COMMANDS 끝에 있음
+    dev.sent.clear()
+    dev.display(FakeImage([0] * 64))
+    assert dev.sent[:3][0] == ("cmd", (0xD5, 0x80, 0xA8, 0x3F, 0x8D, 0x14, 0xD9, 0xF1))
+    # 그림을 보내는 동안의 명령(줄 고르기 등)은 설정으로 기억하지 않는다
+    assert dev._settings == [(0xD5, 0x80, 0xA8, 0x3F, 0x8D, 0x14, 0xD9, 0xF1), (0x81, 255)]
+
+
+def test_remember_setting_skips_on_off():
+    settings = []
+    display.remember_setting(settings, (0xAE,))
+    display.remember_setting(settings, (0xAF,))
+    display.remember_setting(settings, ())
+    assert settings == []
+    display.remember_setting(settings, (0x81, 10))
+    display.remember_setting(settings, (0xA1,))
+    display.remember_setting(settings, (0x81, 20))
+    assert settings == [(0xA1,), (0x81, 20)]
+
+
+def test_redraw_every_three_seconds():
+    assert display.REDRAW_EVERY_S == 3.0
+
+
 def test_setup_commands_fix_orientation_and_offset():
     cmds = display.SETUP_COMMANDS
     assert 0xC8 in cmds and 0xA1 in cmds  # 위아래·좌우 방향 (luma 켤 때와 같음)
