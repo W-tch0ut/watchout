@@ -81,9 +81,17 @@ MAX_DANCE_TOTAL_BEATS = 64  # 동작 수 × 박 수 (가장 느린 60BPM에도 6
 # → 끝을 키우고(받침 40→45·팔꿈치 6→10·손목 20→40·비틀기 25→40) 손목 속도 상한을 올림
 DANCE_LIMIT_DEG = {"pan": 45.0, "elbow": 10.0, "tilt": 40.0, "twist": 40.0}
 DANCE_MAX_SPEED = {"pan": 900, "elbow": 600, "tilt": 1800, "twist": 2000}
-# 꾸벅 인사(hello): BOW_COUNT번, 한 번에 BOW_BEATS박, 깊이 BOW_DEG(손목 속도 상한 안에서 반 박에 닿게)
+# 꾸벅 인사(hello): BOW_COUNT번, 한 번에 BOW_BEATS박, 깊이 BOW_DEG(손목 속도 상한 안에서 반 박에 닿게).
+# 한 번 = 반 박 숙임 → 1/4박 멈춤 → 반 박 듦 → 1/4박 고개 든 채 쉼 (#333, 2026-12-17 사용자: 2박에
+# 한 번은 느리고, 들기와 다음 숙이기가 붙어 한 번만 꾸벅이는 것처럼 보였다 → 빠르게, 사이에 쉼)
 BOW_COUNT = 2
-BOW_BEATS = 2
+BOW_DOWN_BEATS = 0.5
+BOW_HOLD_BEATS = 0.25
+BOW_UP_BEATS = 0.5
+BOW_REST_BEATS = 0.25
+BOW_BEATS = (
+    BOW_DOWN_BEATS + BOW_HOLD_BEATS + BOW_UP_BEATS + BOW_REST_BEATS
+)  # 1.5박 (150BPM에 0.6초)
 BOW_DEG = 30.0  # 처음 판 25°보다 조금 깊게. 35°는 반 박에 손목 속도 상한(1800)을 넘음
 # 꾸벅 인사(hello)를 다른 동작처럼 처음·끝 박에서 줄이지 않는다 (모양 자체가 0에서 시작해 0으로 끝남)
 DANCE_NO_FADE = ("hello",)
@@ -696,10 +704,10 @@ def twist_goal(now: int, delta: int, center: int, limit: int) -> int:
 def _dance_move(name: str, beat: float) -> DanceFrame:
     """동작 name의 beat 박 자리 자세 (늦게 따라오는 관절은 dance_frames의 부드러운 시작·끝이 0으로).
 
-    hello  꾸벅 인사: 받침은 앞(0°), 비틀기 없이 고개(손목)를 꾸벅꾸벅 두 번 (한 번에 2박: 반 박에
-           휙 숙이고, 반 박 멈추고, 1박에 듦) 한 뒤 4박 가만히. 좌우로 흔들면 도리도리처럼 보여서
-           꾸벅으로 (2026-12-15 사용자). 처음 판(손목 tilt 명령 숙이기·들기 두 번)처럼 빠르게:
-           1박 숙이고 2박 멈추고 2박 들기는 느려서 인사처럼 안 보였다 (2026-12-15 실물 본 사용자)
+    hello  꾸벅 인사: 받침은 앞(0°), 비틀기 없이 고개(손목)를 꾸벅꾸벅 두 번 (한 번에 1.5박: 반 박에
+           휙 숙이고, 1/4박 멈추고, 반 박에 들고, 1/4박 쉼) 한 뒤 가만히. 좌우로 흔들면 도리도리처럼
+           보여서 꾸벅으로 (2026-12-15 사용자). 1박 숙이고 2박 멈추고 2박 들기는 느려서 인사처럼 안
+           보였고(2026-12-15), 2박에 한 번(1박 들기)도 느리고 한 번만 꾸벅이는 것처럼 보였다(#333)
     wave   웨이브: 받침 → 손목 끄덕 → 손목 비틀기가 4박 주기로 차례차례 늦게 따라와 물결처럼,
            팔꿈치도 4박 주기로 들썩
     groove 그루브: 받침이 8박에 걸쳐 크게 좌우로, 박마다 고개를 콕 숙이고 팔꿈치가 콩
@@ -733,15 +741,22 @@ def _smooth(x: float) -> float:
 
 
 def _bow(beat: float) -> float:
-    """꾸벅 깊이 0~1: 2박마다 한 번씩 BOW_COUNT번 (반 박 숙임 → 반 박 멈춤 → 1박 듦), 그 뒤 쉼."""
+    """꾸벅 깊이 0~1: BOW_BEATS박마다 한 번씩 BOW_COUNT번, 그 뒤 고개 든 채 가만히.
+
+    한 번은 숙임(BOW_DOWN_BEATS) → 멈춤(BOW_HOLD_BEATS) → 듦(BOW_UP_BEATS) → 쉼(BOW_REST_BEATS).
+    """
     if beat >= BOW_COUNT * BOW_BEATS:
         return 0.0
     b = beat % BOW_BEATS
-    if b < 0.5:
-        return _smooth(b / 0.5)
-    if b < 1.0:
+    if b < BOW_DOWN_BEATS:
+        return _smooth(b / BOW_DOWN_BEATS)
+    b -= BOW_DOWN_BEATS
+    if b < BOW_HOLD_BEATS:
         return 1.0
-    return 1.0 - _smooth(b - 1.0)
+    b -= BOW_HOLD_BEATS
+    if b < BOW_UP_BEATS:
+        return 1.0 - _smooth(b / BOW_UP_BEATS)
+    return 0.0
 
 
 def dance_frames(moves: list[str], beats: int) -> list[DanceFrame]:
