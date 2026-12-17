@@ -88,7 +88,7 @@ package "car (Python)" {
         - _owner_arm(cmd: dict, timeout_s: float): bool
         - _start_home(cmd: Command): None
     }
-    note right of WatchoutCarNode : 모든 집 가기(fold_arm 없어도, 자동 복귀도) 팔 pose fold → pose_ok를 받은 뒤에만 집으로.\n못 접으면 가지 않는다. 멈춤이 오면 그만둔다
+    note right of WatchoutCarNode : 모든 집 가기(fold_arm 없어도, 자동 복귀도) 팔 pose fold → 접기가 끝난 뒤 집으로.\n못 접어도 그 자세로 집에 간다. 멈춤이 오면 그만둔다
 }
 @enduml
 
@@ -111,5 +111,5 @@ P -> P : 최근 일 기록 + 폰 알림(상황 종료만)
 C -> A : arm/cmd {"cmd":"pose","name":"fold"}
 A --> C : arm/status done pose_ok
 C -> C : _start_home (하우스로, 후면주차)
-note over C : 🛑 강제 정지 뒤에는 source guardian을 따르지 않는다.\n팔을 못 접으면 "팔을 접지 못해 집에 가지 않았어요"
+note over C : 🛑 강제 정지 뒤에는 source guardian을 따르지 않는다.\n팔을 못 접어도 "팔을 다 접지 못했지만 집으로 가요" 뒤 집으로
 @enduml
