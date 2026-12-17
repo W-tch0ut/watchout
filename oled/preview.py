@@ -13,11 +13,13 @@ from pathlib import Path
 
 from oled.draw import draw_frame, find_font, load_font
 from oled.face import (
+    ARM_OFF,
     CAR_OFF,
     CHARGE,
     DRIVING,
     GOING_HOME,
     HANDOVER,
+    HANDOVER_WAIT,
     HEIGHT,
     NO_BROKER,
     REASON_LOOKS,
@@ -36,8 +38,9 @@ def preview_looks():
     """(이름, 모습) 목록: 차 상태 전부 + 연결 상태 + OLED만의 모습 (#308)."""
     looks = list(STATE_LOOKS.items())
     looks += [("(waiting)", WAITING), ("(no mqtt)", NO_BROKER), ("(car off)", CAR_OFF)]
-    looks += [("(handover)", HANDOVER)]  # 팔이 물건을 다 내밀었을 때
+    looks += [("(handover wait)", HANDOVER_WAIT), ("(handover)", HANDOVER)]  # 건네기
     looks += [("(going home)", GOING_HOME), ("(driving)", DRIVING), ("(charge)", CHARGE)]
+    looks += [("(arm off)", ARM_OFF)]  # 팔 서비스 소식이 끊김
     looks += [(f"(reason {name})", look) for name, look in REASON_LOOKS.items()]
     return looks
 

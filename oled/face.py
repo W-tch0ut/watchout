@@ -31,11 +31,11 @@ DOCKED = "docked"
 DOCKED_HAPPY_S = 3.0
 # 물어와 건네기 (#304): 팔 서비스는 release를 받으면 사람 쪽으로 천천히 다 뻗고(약 10.5초,
 # #304 실물) 4초 뒤 집게를 연다. 다 뻗었다는 소식은 따로 오지 않아서, OLED가 차 → 팔 release를
-# 들은 때부터 시간을 재어 다 뻗을 무렵 "잡아 주세요"를 띄운다(집게가 열리기 전에 보이게,
+# 들은 때부터 시간을 재어 다 뻗을 무렵 "가져가 주세요"를 띄운다(집게가 열리기 전에 보이게,
 # 2026-12-16 사용자: 소리 대신 화면으로). 팔이 끝났다고 답하거나(done) 멈춤이 오면 내린다.
-HANDOVER_ASK_AFTER_S = 10.0  # release부터 이만큼 뒤 "잡아 주세요" (다 뻗기 10.5초보다 조금 앞)
+HANDOVER_ASK_AFTER_S = 10.0  # release부터 이만큼 뒤 "가져가 주세요" (다 뻗기 10.5초보다 조금 앞)
 HANDOVER_MAX_S = 60.0  # 답을 놓쳐도 이만큼 지나면 내린다 (팔 서비스 release 최대 시간 60초)
-HANDOVER_BOB_S = 0.5  # 잡아 주세요 눈이 위아래로 통통 튀는 간격
+HANDOVER_BOB_S = 0.5  # 가져가 주세요 눈이 위아래로 통통 튀는 간격
 # 건네기 답 (arm/arm_service.py _do_release): id를 몰라도 이 답이면 건네기가 끝난 것이다
 HANDOVER_RESULTS = ("released", "holding")
 GRAB_RESULTS = ("picked",)  # 집기 답: 잡았어요 (실패는 그 명령 id의 done으로 내린다)
@@ -43,6 +43,9 @@ GRAB_MAX_S = 90.0  # 집는 중: 답을 놓쳐도 이만큼 뒤 내린다 (팔 �
 # 멈춘 까닭 표정을 보이는 시간. 그 뒤엔 쉬는 중 (폰 "다시 하기" 카드도 60초, #269 RETRY_VALID_S)
 REASON_SHOW_S = 60.0
 BATTERY_CHARGE = 10  # 이 % 이하인데 쉬는 중이면 "충전해 주세요"
+# 팔 서비스 (#123)는 켜져 있으면 2초마다 arm/status로 ready·working을 보낸다. 이만큼 아무 소식이
+# 없으면(MQTT에 붙은 뒤 한 번도 못 들었어도) 팔 서비스가 꺼진 것으로 보고 쉬는 중에 "팔 꺼짐".
+ARM_SILENT_S = 10.0
 DRIVE_FRESH_S = 0.6  # 조이스틱 drive가 이보다 오래되면 눈을 가운데로 (폰은 0.15초마다 보냄)
 DRIVE_EYE_DX = 6  # 조종 중 눈을 옆으로 옮기는 양
 DRIVE_EYE_DY = 3  # 조종 중 눈을 위(앞)·아래(뒤)로 옮기는 양
@@ -106,11 +109,15 @@ STATE_LOOKS: dict[str, Look] = {
 WAITING = Look(Mood.NORMAL, "기다리는 중", "waiting")  # 아직 상태를 못 받음
 NO_BROKER = Look(Mood.SLEEPY, "연결 끊김", "no mqtt")  # MQTT 방송국과 끊김
 CAR_OFF = Look(Mood.SLEEPY, "차 꺼짐", "car off")  # 차 노드가 {"online": false}
-HANDOVER = Look(Mood.OFFER, "잡아 주세요", "take it")  # 팔이 물건을 다 내밀었을 때
+# 팔이 사람 쪽으로 뻗는 동안 (release부터 HANDOVER_ASK_AFTER_S까지): "가는 중" 대신
+# (2026-12-17 사용자)
+HANDOVER_WAIT = Look(Mood.NORMAL, "기다려 주세요", "please wait")
+HANDOVER = Look(Mood.OFFER, "가져가 주세요", "take it")  # 팔이 물건을 다 내밀었을 때
 GRABBING = STATE_LOOKS["grabbing"]  # 팔이 물건을 잡는 동안 (차 → 팔 grab)
 GOING_HOME = Look(Mood.HOME, "집에 가는 중", "going home")
 DRIVING = Look(Mood.DRIVE, "조종 중", "driving")
 CHARGE = Look(Mood.SLEEPY, "충전해 주세요", "charge me")
+ARM_OFF = Look(Mood.SLEEPY, "팔 꺼짐", "arm off")  # 팔 서비스 소식이 끊김 (쉬는 중에만)
 WATCHED_LABEL = ("보호자가 보는 중", "guardian watching")  # 보호자 실시간 영상 (#200)
 
 # 멈춘 까닭 (#269 status의 reason, demo/protocol.py STOP_REASONS) → 모습.
@@ -415,7 +422,7 @@ class FaceModel:
 
     MQTT 콜백(다른 스레드)이 on_*()를 부르고, 화면 루프가 frame()을 부르므로 잠금을 쓴다.
 
-    보여 줄 차례: 연결 끊김·차 꺼짐 → 건네기 "잡아 주세요" → 집는 중 → 차 상태(멈춘 까닭은
+    보여 줄 차례: 연결 끊김·차 꺼짐 → 건네기 "가져가 주세요" → 집는 중 → 차 상태(멈춘 까닭은
     REASON_SHOW_S 동안, 집 도착은 DOCKED_HAPPY_S 동안) → 쉬는 중인데 배터리가 낮으면 충전해 주세요.
     녹화 ●·보호자 카메라 그림은 어떤 표정 위에도 얹는다.
     """
@@ -428,6 +435,9 @@ class FaceModel:
         self._state: str | None = None
         self._state_at = 0.0  # 지금 상태를 받은 때 (집 도착·멈춘 까닭을 잠깐만 보이기)
         self._connected = False
+        self._connected_at = 0.0  # MQTT에 붙은 때 (팔 소식을 한 번도 못 들었을 때 셈)
+        self._arm_heard_at: float | None = None  # 팔 서비스 소식(arm/status)을 마지막으로 들은 때
+        self._arm_usb: bool | None = None  # 팔 보드 USB가 꽂혀 있나 (None = 모름·못 봄)
         self._car_online: bool | None = None
         # 팔이 하는 일 (차 → 팔 명령으로 앎): "release"(건네기)·"grab"(집기) 또는 None
         self._arm_task: str | None = None
@@ -448,7 +458,32 @@ class FaceModel:
 
     def on_connected(self, connected: bool) -> None:
         with self._lock:
+            if connected and not self._connected:
+                self._connected_at = self._clock()
+                self._arm_heard_at = None  # 끊긴 동안의 일은 모른다: 붙은 때부터 다시 센다
             self._connected = connected
+
+    def on_arm_alive(self) -> None:
+        """팔 서비스가 arm/status로 무엇이든(ready·working·done) 보냈다: 켜져 있다."""
+        with self._lock:
+            self._arm_heard_at = self._clock()
+
+    def on_arm_usb(self, present: bool | None) -> None:
+        """팔 보드 USB가 꽂혀 있나 (None = 볼 수 없음).
+        뽑혀 있으면 팔 서비스가 ready를 보내도 꺼짐으로 본다."""
+        with self._lock:
+            self._arm_usb = present
+
+    def _arm_off(self) -> bool:
+        """잠금 안에서: 팔 보드가 뽑혔거나 팔 서비스 소식이 ARM_SILENT_S 넘게 없나."""
+        if self._arm_usb is False:
+            return True
+        last = self._arm_heard_at if self._arm_heard_at is not None else self._connected_at
+        return self._clock() - last > ARM_SILENT_S
+
+    def arm_off(self) -> bool:
+        with self._lock:
+            return self._connected and self._arm_off()
 
     def on_state(self, state: str) -> None:
         with self._lock:
@@ -534,7 +569,7 @@ class FaceModel:
                 self._fetch_until = None  # 건네기까지 끝: 물어와 끝
 
     def on_arm_stop(self) -> None:
-        """팔에 멈춤이 갔다: 놓지 않고 멈추므로 "잡아 주세요"·"집는 중"을 내린다."""
+        """팔에 멈춤이 갔다: 놓지 않고 멈추므로 "가져가 주세요"·"집는 중"을 내린다."""
         with self._lock:
             self._arm_task = None
             self._end_task()
@@ -548,7 +583,7 @@ class FaceModel:
             if elapsed >= HANDOVER_MAX_S:
                 self._arm_task = None  # 답을 놓쳤다: 내린다
                 return None
-            return HANDOVER if elapsed >= HANDOVER_ASK_AFTER_S else None
+            return HANDOVER if elapsed >= HANDOVER_ASK_AFTER_S else HANDOVER_WAIT
         if elapsed >= GRAB_MAX_S:
             self._arm_task = None
             return None
@@ -659,6 +694,8 @@ class FaceModel:
         battery = self._battery_now()
         if look is STATE_LOOKS["idle"] and battery is not None and battery <= BATTERY_CHARGE:
             return CHARGE
+        if (look is STATE_LOOKS["idle"] or look is WAITING) and self._arm_off():
+            return ARM_OFF  # 쉬는 중에만: 일하는 중 표정은 가리지 않는다
         return look
 
     def look(self) -> Look:

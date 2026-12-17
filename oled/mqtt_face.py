@@ -10,7 +10,7 @@ voice/mqtt_listener.py와 같은 방식이다. 차 노드(도커 안)가 보내�
 
 표정은 차가 실제로 하고 있는 일(상태)을 따른다. 그 밖에 듣는 것 (#308):
 - 차 → 팔 명령(arm/cmd)의 release·grab·stop·camera와 팔 답(arm/status)의 done: 팔이 물건을
-  다 내밀었다는 소식이 따로 없어서 release부터 시간을 재어 "잡아 주세요"를 띄우고, grab 동안
+  다 내밀었다는 소식이 따로 없어서 release부터 시간을 재어 "가져가 주세요"를 띄우고, grab 동안
   "집는 중", 차가 손목 카메라를 켜 둔 동안 녹화 ●·보호자 카메라 그림을 얹는다.
 - 폰 명령(cmd): 조이스틱 drive의 속도(조종 중 눈이 가는 쪽으로 쏠림)와 명령 이름. 일하던 중
   잠깐 온 idle은 앞 모습을 두는데(FaceModel IDLE_HOLD_S), stop이면 바로 쉬는 중, grab(물어와)이면
@@ -22,8 +22,11 @@ voice/mqtt_listener.py와 같은 방식이다. 차 노드(도커 안)가 보내�
 from __future__ import annotations
 
 import argparse
+import glob
 import json
+import os
 import signal
+import sys
 import threading
 import time
 
@@ -34,6 +37,7 @@ FPS = 10  # 화면을 확인하는 횟수(초당). 바뀐 때만 실제로 그�
 
 # ("state", "moving"), ("online", True), ("battery", 64),
 # ("handover", "id"), ("grab", "id"), ("arm_done", ("id", "released")), ("arm_stop", None),
+# ("arm_alive", None),
 # ("camera", True), ("fall", None), ("drive", (vx, vy, wz)), ("command", "stop")
 Event = tuple[str, object]
 
@@ -92,8 +96,10 @@ def parse_message(topic: str, payload: bytes, car_id: str) -> Event | None:
         return None if protocol.parse_fall(payload) is None else ("fall", None)
     if topic == protocol.arm_status_topic(car_id):
         arm = protocol.parse_arm_status(payload)
-        if arm is None or arm.state != "done":
+        if arm is None:
             return None
+        if arm.state != "done":
+            return ("arm_alive", None)  # ready·working: 팔 서비스가 켜져 있다
         return ("arm_done", (arm.cmd_id, arm.result))
     if topic != protocol.status_topic(car_id):
         return None
@@ -196,7 +202,10 @@ def apply(model: FaceModel, event: Event | None) -> None:
         model.on_battery(value)
     elif kind == "handover":
         model.on_handover(value if isinstance(value, str) else None)
+    elif kind == "arm_alive":
+        model.on_arm_alive()
     elif kind == "arm_done" and isinstance(value, tuple) and len(value) == 2:
+        model.on_arm_alive()  # 답도 팔 서비스가 켜져 있다는 소식
         cmd_id, result = value
         model.on_arm_done(cmd_id if isinstance(cmd_id, str) else None, result)
     elif kind == "arm_stop":
@@ -234,11 +243,35 @@ def report_callback_error(error: BaseException) -> None:
     print(f"[OLED] 메시지 처리 중 오류, 계속 듣습니다: {type(error).__name__}: {error}")
 
 
-def run_screen(model: FaceModel, screen, stop: threading.Event, clock=time.monotonic) -> None:
-    """stop이 켜질 때까지 FPS마다 지금 화면을 만들어 보여 준다."""
+# 팔 서보 보드 USB (arm/arm_port.py와 같은 이름): udev 고정 이름 /dev/so_arm, 없으면 일련번호로
+# 리눅스가 만든 /dev/serial/by-id/*_<일련번호>-if*. 팔 서비스는 USB를 뽑아도 ready를 계속 보내므로
+# (2026-12-17 실물) OLED가 보드가 꽂혀 있는지 직접 본다. 팔을 바꾸면 MOBILE_ARM_SERIAL로 고친다.
+ARM_SERIAL = os.environ.get("MOBILE_ARM_SERIAL", "5AAF218605")
+ARM_USB_CHECK_S = 1.0  # 이만큼마다 팔 보드가 꽂혀 있는지 본다
+
+
+def arm_usb_present(serial: str = ARM_SERIAL) -> bool | None:
+    """팔 보드가 꽂혀 있나. 리눅스가 아니면(볼 수 없음) None."""
+    if not sys.platform.startswith("linux"):
+        return None
+    if os.path.exists("/dev/so_arm"):
+        return True
+    return bool(glob.glob(f"/dev/serial/by-id/*_{serial}-if*"))
+
+
+def run_screen(
+    model: FaceModel, screen, stop: threading.Event, clock=time.monotonic, arm_usb=None
+) -> None:
+    """stop이 켜질 때까지 FPS마다 지금 화면을 만들어 보여 준다.
+    arm_usb가 있으면 ARM_USB_CHECK_S마다 불러 팔 보드가 꽂혀 있는지 모델에 알린다."""
     start = clock()
+    checked_at: float | None = None
     while not stop.is_set():
-        screen.show(model.frame(clock() - start))
+        now = clock()
+        if arm_usb is not None and (checked_at is None or now - checked_at >= ARM_USB_CHECK_S):
+            model.on_arm_usb(arm_usb())
+            checked_at = now
+        screen.show(model.frame(now - start))
         stop.wait(1 / FPS)
 
 
@@ -324,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     # pkill(SIGTERM)로 꺼도 finally가 돌아 화면이 지워지게 한다
     signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
     try:
-        run_screen(model, screen, stop)
+        run_screen(model, screen, stop, arm_usb=arm_usb_present)
     except KeyboardInterrupt:
         pass
     finally:
