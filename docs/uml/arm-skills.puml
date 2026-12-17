@@ -167,7 +167,7 @@ if (HANDOVER_MODE = "time" 이고 실물 팔? (기본, #304)) then (예)
         stop
     endif
     :그리퍼 열기 (팔은 그대로);
-    if (집게가 15%p 넘게 벌어짐?) then (예)
+    if (벌어짐? _handover_opened\n2%p 이상 더 벌어짐 · OPEN 70%에서 10%p 안 · 위치 못 읽음) then (예)
         :1초 기다림 (사람이 가져감);
         :carry 자세로 천천히 물러남;
         :True (건넴);
