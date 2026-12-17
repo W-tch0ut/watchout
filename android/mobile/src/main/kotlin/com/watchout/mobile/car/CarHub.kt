@@ -26,19 +26,24 @@ data class CarLinkState(
     val carState: String? = null,
     /** 차가 아이디·비밀번호로 접속을 거절했으면 무엇 때문인지 (#189). 아니면 null */
     val loginPrompt: LoginPrompt? = null,
+    /**
+     * 로봇카가 주인 앞인가 (차 `at_owner`, #297). true면 가져와·물어와 때 워치·폰 빛 신호를 켜지 않는다.
+     * 연결돼 있고 차가 알려 줬을 때만 true. 끊기거나 모르면 false (빛을 켜는 쪽이 안전하다)
+     */
+    val carAtOwner: Boolean = false,
 )
 
 /**
  * 워치에 다시 알릴 만큼 바뀌었나 (#260). 시각(ts)만 다른 같은 상태는 알리지 않는다.
  *
- * - 연결 상태(state)·차·로봇카 state(`car_state`, 워치 빛 끄기 #105)·비밀번호 팝업이 바뀌면 알린다.
+ * - 연결 상태(state)·차·로봇카 state(`car_state`, 워치 빛 끄기 #105)·주인 앞(`at_owner`, #297)·비밀번호 팝업이 바뀌면 알린다.
  * - 연결됐을 때는 로봇카 문구(msg)가 바뀌어도 알린다 (워치가 "지금 하는 일"로 보여 준다, 실제 일이 있을 때만 온다).
  * - 끊긴 동안의 이유 문구("연결 실패: …")만 바뀐 것은 알리지 않는다: 차가 꺼진 밤에 다시 연결을 시도할 때마다
  *   급한 Data Layer 동기화로 폰·워치를 깨우던 원인이다.
  */
 fun CarLinkState.changedForWatch(before: CarLinkState): Boolean =
     state != before.state || car?.name != before.car?.name || carState != before.carState ||
-        loginPrompt != before.loginPrompt || (state == LinkState.CONNECTED && message != before.message)
+        carAtOwner != before.carAtOwner || loginPrompt != before.loginPrompt || (state == LinkState.CONNECTED && message != before.message)
 
 /** 로봇카 비밀번호 팝업을 띄우는 까닭 (#189) */
 enum class LoginPrompt {

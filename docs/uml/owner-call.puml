@@ -197,6 +197,7 @@ alt 빛 찾음
   node -> person : 빛 가진 사람 앞 0.5m까지 (옆걸음 포함)
   person -> phone : status arrived
   node -> node : 이 자리를 주인 앞으로 기억 (/watchout/at_owner true)
+  node -> phone : MQTT at_owner {"at_owner": true} (retained, #297)\n→ 폰·워치는 가져와·물어와 빛을 켜지 않음
   opt keep_arm 아님 (물어와 도중이 아님)
     call -> arm : pose fold
   end

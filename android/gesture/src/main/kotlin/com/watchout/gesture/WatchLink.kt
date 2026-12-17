@@ -20,7 +20,7 @@ import com.watchout.command.ChatRole
  *
  * | 경로 | 종류 | 방향 | 내용 |
  * |---|---|---|---|
- * | [PATH_STATUS] | 데이터 | 폰 → 워치 | 로봇카 연결 상태 `{"state":"connected","car":"데모 로봇카","msg":"사용자 쪽으로 다가갑니다","car_state":"moving","ts":..}` |
+ * | [PATH_STATUS] | 데이터 | 폰 → 워치 | 로봇카 연결 상태 `{"state":"connected","car":"데모 로봇카","msg":"사용자 쪽으로 다가갑니다","car_state":"moving","at_owner":true,"ts":..}` (`at_owner`는 주인 앞일 때만, #297) |
  * | [PATH_GESTURES] | 데이터 | 워치 → 폰 | 내 제스처 목록 ([gestureList]) |
  * | [MSG_CMD] | 메시지 | 워치 → 폰 | 명령 ([CarProtocol.command] 그대로) → 폰이 로봇카에 전달 |
  * | [MSG_FALL] | 메시지 | 워치 → 폰 | 낙상 의심 ([CarProtocol.fallSuspected] 그대로) → 폰이 로봇카에 전달 |
@@ -116,10 +116,20 @@ object WatchLink {
      * [carState]는 로봇카가 `status`로 보낸 `state`(idle·moving·checking 등) 그대로다 (#105).
      * 워치는 이걸 보고 "이리 와" 빛 신호를 로봇카가 도착하면 끈다. 모르면 null → JSON에 넣지 않는다.
      * (`state`는 폰 ↔ 로봇카 **연결** 상태라서 로봇카가 하는 일과 다르다. 그래서 이름을 나눴다)
+     * [carAtOwner]는 로봇카가 주인 앞인지(차 `at_owner`, #297). 워치는 이걸 보고 가져와·물어와 빛을 켜지 않는다.
      */
-    fun status(state: LinkState, carName: String?, message: String, ts: Long, carState: String? = null): String = Json.obj(
+    fun status(
+        state: LinkState,
+        carName: String?,
+        message: String,
+        ts: Long,
+        carState: String? = null,
+        carAtOwner: Boolean = false,
+    ): String = Json.obj(
         linkedMapOf<String, Any?>("state" to state.id, "car" to carName, "msg" to message).apply {
             if (carState != null) put("car_state", carState)
+            // 로봇카가 주인 앞이면 워치가 가져와·물어와 빛을 켜지 않는다 (#297). 아니면 넣지 않는다 (옛 워치와 같게)
+            if (carAtOwner) put("at_owner", true)
             put("ts", ts)
         },
     )
@@ -127,7 +137,10 @@ object WatchLink {
     fun parseStatus(text: String): WatchStatus? {
         val m = runCatching { Json.parseFlat(text) }.getOrNull() ?: return null
         val state = LinkState.fromId(m["state"] as? String ?: return null) ?: return null
-        return WatchStatus(state, m["car"] as? String, m["msg"] as? String ?: "", m["car_state"] as? String)
+        return WatchStatus(
+            state, m["car"] as? String, m["msg"] as? String ?: "", m["car_state"] as? String,
+            carAtOwner = m["at_owner"] == true,
+        )
     }
 
     // ── 폰에서 보낸 명령 → 워치 빛 신호 (폰 → 워치, #125) ──
@@ -143,10 +156,12 @@ object WatchLink {
      * - 다른 명령(멈춰 등)은 못 보냈어도 알린다. 빛을 끄는 쪽은 언제 해도 안전하다.
      * - 명령 형식이 아니면 null.
      * - 내용은 명령 이름만 담는다 (시각·출처 등은 워치에 필요 없다).
+     * - 가져와·물어와는 로봇카가 주인 앞([carAtOwner])이면 알리지 않는다: 사람을 다시 찾지 않으니 빛이 필요 없다 (#297).
      */
-    fun beaconNotice(commandJson: String, sentToCar: Boolean): String? {
+    fun beaconNotice(commandJson: String, sentToCar: Boolean, carAtOwner: Boolean = false): String? {
         val wireCmd = BeaconBlinker.wireCmdOf(commandJson) ?: return null
         if (BeaconBlinker.startsFor(wireCmd) && !sentToCar) return null
+        if (BeaconBlinker.startsFor(wireCmd) && !BeaconBlinker.startsFor(wireCmd, carAtOwner)) return null
         return Json.obj(linkedMapOf("cmd" to wireCmd))
     }
 
@@ -312,8 +327,15 @@ enum class LinkState(val id: String, val label: String) {
 /**
  * 폰이 워치에 알려준 로봇카 상태. [message]는 로봇카가 보낸 지금 하는 일
  * @property carState 로봇카가 하는 일 상태(idle·moving 등). 옛 폰 앱이 보냈거나 모르면 null
+ * @property carAtOwner 로봇카가 주인 앞이라 가져와·물어와 때 빛을 켜지 않는다 (차 `at_owner`, #297)
  */
-data class WatchStatus(val state: LinkState, val carName: String?, val message: String, val carState: String? = null)
+data class WatchStatus(
+    val state: LinkState,
+    val carName: String?,
+    val message: String,
+    val carState: String? = null,
+    val carAtOwner: Boolean = false,
+)
 
 /** 폰 화면에 보여줄 제스처 요약 (동작 모양 데이터는 워치에만 있다) */
 data class GestureSummary(val id: String, val name: String, val command: CarCommand, val samples: Int)

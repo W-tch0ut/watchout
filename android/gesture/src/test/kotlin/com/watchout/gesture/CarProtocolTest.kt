@@ -269,6 +269,17 @@ class CarProtocolTest {
     }
 
     @Test
+    fun `주인 앞 토픽과 메시지를 읽는다 (#297)`() {
+        assertEquals("watchout/cars/wo-pi/at_owner", CarProtocol.atOwnerTopic("wo-pi"))
+        // demo/protocol.py at_owner()가 만드는 모양 그대로 (콜론 뒤 띄어쓰기)
+        assertEquals(true, CarProtocol.parseAtOwner("""{"at_owner": true}"""))
+        assertEquals(false, CarProtocol.parseAtOwner("""{"at_owner":false}"""))
+        for (bad in listOf("", "not json", """{"at_owner":"yes"}""", """{"at_owner":1}""", """{"online":true}""")) {
+            assertNull(CarProtocol.parseAtOwner(bad), bad)
+        }
+    }
+
+    @Test
     fun `조이스틱 조종 메시지는 drive와 세 속도를 담는다 (#205, 파이썬 protocol drive와 같은 모양)`() {
         val json = CarProtocol.drive(0.2, -0.1, 0.5, "button", 123)
 

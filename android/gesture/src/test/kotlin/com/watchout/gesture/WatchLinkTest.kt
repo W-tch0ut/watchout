@@ -38,6 +38,33 @@ class WatchLinkTest {
     }
 
     @Test
+    fun `로봇카가 주인 앞인지를 워치 상태에 싣고 읽는다 (#297)`() {
+        val text = WatchLink.status(LinkState.CONNECTED, "로봇카", "주인 앞에 왔어요", ts = 5, carState = "arrived", carAtOwner = true)
+        assertTrue(text.contains(""""at_owner":true"""))
+        assertEquals(
+            WatchStatus(LinkState.CONNECTED, "로봇카", "주인 앞에 왔어요", "arrived", carAtOwner = true),
+            WatchLink.parseStatus(text),
+        )
+        // 주인 앞이 아니면 넣지 않는다 (옛 워치·옛 폰과 같은 모양). 없으면 false로 읽는다
+        val notAtOwner = WatchLink.status(LinkState.CONNECTED, "로봇카", "대기 중", ts = 6)
+        assertFalse(notAtOwner.contains("at_owner"))
+        assertFalse(WatchLink.parseStatus(notAtOwner)!!.carAtOwner)
+    }
+
+    @Test
+    fun `주인 앞이면 폰이 보낸 가져와·물어와는 워치에 빛 켜기를 알리지 않는다 (#297)`() {
+        val grab = CarProtocol.command(CarCommand.GRAB_PHONE, "button", null, ts = 1)
+        val fetchGame = CarProtocol.fetchGame("button", ts = 2)
+        val approach = CarProtocol.command(CarCommand.APPROACH, "button", null, ts = 3)
+
+        assertNull(WatchLink.beaconNotice(grab, sentToCar = true, carAtOwner = true))
+        assertNull(WatchLink.beaconNotice(fetchGame, sentToCar = true, carAtOwner = true))
+        assertEquals("""{"cmd":"grab"}""", WatchLink.beaconNotice(grab, sentToCar = true, carAtOwner = false))
+        // 이리 와는 주인 앞이어도 알린다
+        assertEquals("""{"cmd":"approach"}""", WatchLink.beaconNotice(approach, sentToCar = true, carAtOwner = true))
+    }
+
+    @Test
     fun `이리 와를 로봇카에 못 보냈으면 워치를 깜빡이지 않는다 (#125)`() {
         val button = CarProtocol.command(CarCommand.APPROACH, "button", null, ts = 1)
 

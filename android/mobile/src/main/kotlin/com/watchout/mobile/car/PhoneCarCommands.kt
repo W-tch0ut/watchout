@@ -3,6 +3,7 @@
 package com.watchout.mobile.car
 
 import android.content.Context
+import com.watchout.gesture.BeaconBlinker
 import com.watchout.gesture.CarButtons
 import com.watchout.gesture.CarCommand
 import com.watchout.gesture.CarProtocol
@@ -46,6 +47,8 @@ object PhoneCarCommands {
     fun sendWithBeacon(context: Context, json: String): ForwardResult {
         val result = CarConnectionService.forwardCommand(json)
         if (result != ForwardResult.SENT) return result
+        // 로봇카가 이미 주인 앞이면 사람을 다시 찾지 않으니 빛을 켜지 않는다 (#297, 2026-12-16 사용자 결정)
+        if (CarHub.link.value.carAtOwner && BeaconBlinker.skippedAtOwner(BeaconBlinker.wireCmdOf(json))) return result
         val call = CarProtocol.command(CarCommand.APPROACH, CarButtons.SOURCE, gesture = null, ts = System.currentTimeMillis())
         WatchLink.beaconNotice(call, sentToCar = true)?.let { notice ->
             val app = context.applicationContext
@@ -60,7 +63,8 @@ object PhoneCarCommands {
     /** [json] 명령을 로봇카로 보내고 워치 빛 신호를 맞춘다. 결과는 로봇카로 보냈는지 */
     fun send(context: Context, json: String): ForwardResult {
         val result = CarConnectionService.forwardCommand(json)
-        WatchLink.beaconNotice(json, sentToCar = result == ForwardResult.SENT)?.let { notice ->
+        // 가져와·물어와는 로봇카가 주인 앞이면 빛을 켜지 않는다 (#297)
+        WatchLink.beaconNotice(json, sentToCar = result == ForwardResult.SENT, carAtOwner = CarHub.link.value.carAtOwner)?.let { notice ->
             val app = context.applicationContext
             scope.launch {
                 // 워치가 받았으면 워치가 깜빡인다. 받은 워치가 없으면 폰 화면이 대신 깜빡인다 (#148)

@@ -80,6 +80,10 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 차 프로그램이 살아 있나 (`online`, #126). 아직 모르면 null → 살아 있다고 본다 */
     @Volatile
     private var carOnline: Boolean? = null
+
+    /** 로봇카가 주인 앞인가 (차 `at_owner`, retained, #297). 연결·끊김마다 잊고, 다시 붙으면 차가 붙여 둔 값이 온다 */
+    @Volatile
+    private var carAtOwner = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** 로봇카를 맡는 동안 [busyHold]를 이어 쥐는 일 (서비스가 끝나면 멈춤) */
@@ -243,6 +247,7 @@ class CarConnectionService : Service(), CarLink.Listener {
 
     override fun onConnected() {
         carOnline = null // 차가 붙여 둔 online(retained)이 곧 다시 온다
+        carAtOwner = false // 차가 붙여 둔 at_owner(retained)도 곧 다시 온다 (#297)
         // 끊긴 동안의 로봇카 상태는 모른다 → 지난 "moving"으로 보러 오기를 2분 기다리다 버리지 않게 (#260)
         router.onCarGone()
         setState(LinkState.CONNECTED, "연결됨")
@@ -256,12 +261,14 @@ class CarConnectionService : Service(), CarLink.Listener {
         if (CarHub.link.value.state == LinkState.CONNECTED) CarHub.log("⚠ ${car?.name} $reason")
         router.onCarGone() // 다시 붙어 status가 올 때까지 상태를 모른다 (#260)
         busyHold.drop() // 일하는 동안 쥔 것만 놓는다. 내내 깨워 두기(keepAwake) 중이면 그대로 둬 다시 붙기를 이어 간다
+        carAtOwner = false // 끊긴 동안 차가 움직였을 수 있다 (#297)
         setState(LinkState.ERROR, reason)
     }
 
     override fun onCarOnline(online: Boolean) {
         val before = carOnline
         carOnline = online
+        if (!online) carAtOwner = false // 차 프로그램이 꺼졌으면 남은 at_owner(retained)를 믿지 않는다 (#297)
         when {
             online && before == false -> {
                 CarHub.log("🔗 ${car?.name} 프로그램이 다시 켜졌어요")
@@ -273,6 +280,15 @@ class CarConnectionService : Service(), CarLink.Listener {
                 setState(LinkState.ERROR, CAR_OFFLINE)
             }
         }
+    }
+
+    override fun onCarAtOwner(atOwner: Boolean) {
+        // 차가 꺼진 뒤 남은 값(retained)은 믿지 않는다. 다시 켜지면 차가 새로 붙인다 (#297)
+        carAtOwner = atOwner && carOnline != false
+        val now = CarHub.link.value
+        if (now.state != LinkState.CONNECTED) return // 연결되면 그때 같이 알린다
+        // 하던 연결 문구·로봇카 state는 그대로 두고 주인 앞 여부만 바꿔 워치에 알린다
+        setState(now.state, now.message, carState = now.carState)
     }
 
     override fun onLoginRejected(hadLogin: Boolean) {
@@ -372,9 +388,12 @@ class CarConnectionService : Service(), CarLink.Listener {
         carState: String? = null,
         loginPrompt: LoginPrompt? = null,
     ) {
-        val after = CarLinkState(state, car, message, carState, loginPrompt)
+        // 주인 앞(#297)은 연결돼 있을 때만 믿는다: 끊긴 동안은 빛을 켜는 쪽이 안전하다
+        val after = CarLinkState(state, car, message, carState, loginPrompt, carAtOwner = carAtOwner && state == LinkState.CONNECTED)
         if (carState == null) busyGate.reset() // 연결·끊김: 지난 로봇카 상태를 잊는다
         val before = CarHub.link.getAndUpdate { after }
+        // 로봇카가 주인 앞에 오면 폰 빛 신호도 끈다 (어떤 명령으로 켰든, #297)
+        PhoneBeacon.shared.onCarAtOwner(after.carAtOwner)
         // 워치에는 정말 바뀌었을 때만 (#260): 다시 연결 시도마다 같은 "끊김"을 급하게 보내 폰·워치를 깨우지 않게
         if (after.changedForWatch(before)) WatchBridge.publishStatus(this, after)
         // 상시 알림은 고쳐 쓰지 않는다 (#164): 다시 연결을 시도할 때마다 바뀌어 시끄러웠다. 상태는 앱 화면에서 본다
