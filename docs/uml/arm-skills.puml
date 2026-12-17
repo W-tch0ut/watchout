@@ -14,10 +14,12 @@ class ArmSkills {
     - should_quit: Callable[[], bool]
     - sim: SimWorld | None
     + pose(name: str, speed: int): None
-    + reach(xyz: tuple, speed: int, label: str): None
+    + reach(xyz: tuple, speed: int, label: str, allow_block: bool, roll: float): str
     + grip(percent: float, speed: int): None
     + align(x: float, y: float, z: float, names: list): tuple | None
     + pick_at(xyz: tuple, names: list | None): bool
+    + pick_taught(above: dict, down: dict): bool
+    + move_safely(goals: dict, label: str, speed: int, avoid_car: bool): None
     + carry(): None
     + fold(speed: int): None
     + is_folded(tol_deg: float): bool
@@ -25,7 +27,9 @@ class ArmSkills {
     + handover(wait_s: float): bool
     + place_at(xyz: tuple): str
     + missing_poses(): list[str]
-    - _move(goals: dict, label: str, speed: int, timeout: float): None
+    - _move(goals: dict, label: str, speed: int, timeout: float, allow_block: bool): str
+    - _hold_arm(goals: dict, last: dict): None
+    - _move_sync(goals: dict, label: str, speed: int, allow_block: bool): str
     - _ease_grip(): None
     - _holding(when: str): tuple[bool, float]
     - _wait_until_safe(label: str): None
@@ -44,7 +48,7 @@ class Robot {
     + gripper_percent(): float | None
     + gripper_load(samples: int): float | None
     + gripper(percent: float, speed: int): None
-    + stop(): None
+    + stop(keep_grip: bool): None
     + wait_until_settled(timeout: float): bool
     + poses(): dict[str, dict]
     - _move_positions(raw: dict, speed: int): None
@@ -133,7 +137,7 @@ end
 
 Skills -> Bot : 물체 높이로 내려가기 (천천히)
 Skills -> Bot : 그리퍼 닫기 (0%)
-Skills -> Bot : 단단한 물체에 막혔으면\n목표를 '멈춘 자리 - 3%'로 (모터 과부하 꺼짐 막기)
+Skills -> Bot : 단단한 물체에 막혔으면\n목표를 '멈춘 자리 - SQUEEZE(8%)'로 (모터 과부하 꺼짐 막기)
 Skills -> Bot : gripper_percent(), gripper_load()
 note right : 닫은 뒤 잡았나 판단
 Skills -> Bot : 물체 위 ABOVE(기본 6cm)로 들어 올리기
@@ -148,7 +152,9 @@ end
 note over Skills
   모든 이동(_move)은 도중에
   · should_quit() → 바로 멈추고 Stopped
-  · is_unsafe() → 멈췄다가 안전해지면 다시 출발
+  · is_unsafe() → 멈췄다가 안전해지면 다시 출발 (쥔 물건은 놓지 않음)
+  · 막힘·시간 초과·위치 못 읽음 → 그 자리에 세우고 RobotError
+    (물건에 닿는 게 정상인 내려가기·들기는 막혀도 계속)
 end note
 @enduml
 

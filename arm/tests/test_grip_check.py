@@ -152,7 +152,7 @@ def _grab_heights(monkeypatch, grip_dy):
     monkeypatch.setattr(arm_skills, "GRIP_DY", grip_dy)
     s = picker(30.0, 200, moves=[(0.0, 0.0)])
     went = []
-    s.reach = lambda xyz, _speed, label: went.append((label, xyz))  # 어디로 갔는지 적기
+    s.reach = lambda xyz, _speed, label, **_k: went.append((label, xyz))  # 어디로 갔는지 적기
     assert s.pick_at((0.24, 0.0, -0.09), names=["orange"])
     return [xyz[:2] for label, xyz in went if label == "물체 높이"][0]
 

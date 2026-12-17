@@ -29,7 +29,7 @@ def test_move_stops_with_clear_error_when_no_joint_answers():
     bot, skills = make_skills()
     bot.positions = lambda: {sid: None for sid in range(1, 7)}
     stops = []
-    bot.stop = lambda: stops.append(True)
+    bot.stop = lambda **_k: stops.append(True)
 
     t0 = time.monotonic()
     with pytest.raises(RobotError, match="12V"):
