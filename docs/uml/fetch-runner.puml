@@ -26,7 +26,7 @@ class "fetch_run.py (차 전용, 리포 밖)" as FetchTool {
 }
 note right of FetchRunner
   start: python3 fetch_run.py <target>
-  --call-node --return-to-spot --all-around --grab arm --release arm
+  --call-node --return-to-spot --turn-away 180 --all-around --grab arm --release arm
   (도구 폴더에서, 기록은 /tmp/fetch_run.log)
   cancel: SIGINT (윈도우 시험은 terminate),
   5초 안에 안 끝나면 kill.

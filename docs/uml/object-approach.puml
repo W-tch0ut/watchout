@@ -142,7 +142,7 @@ if (다시 재는 중(settle)?) then (예)
   endif
   stop
 endif
-if (남은 거리 25cm 안?) then (예)
+if (남은 거리 25cm 안\n그리고 옆 15cm 안?) then (예)
   :멈추고 다시 재기 시작 (settle);
 elseif (방향이 10도보다 틀어짐\n또는 아직 3도 안으로 안 맞춤?) then (예)
   :제자리에서 돌기 (turn);
