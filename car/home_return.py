@@ -26,6 +26,7 @@ from car.home_marker import MarkerSighting
 from car.motion import MAX_BACKWARD_CM
 from car.obstacle_sensor import ObstacleReading
 from car.overhead_memory import Pose
+from car.sidestep import Side, Sidestep, SidestepConfig
 
 # 주차했을 때 차 중심 → 벽(마커) 거리. 차 뒤 끝이 벽에서 몇 cm 떨어지게 둔다.
 DEFAULT_DOCK_GAP_M = 0.20
@@ -93,6 +94,13 @@ DEFAULT_MIN_CLEARANCE_M = 0.15
 # 거리 카메라가 앞 20~28cm, 좌우 ±10cm, 높이 2~4cm에 늘 점을 봐서 "앞이 막힘"으로 못 나갔다.
 DEFAULT_HOUSE_HALF_WIDTH_M = 0.25
 DEFAULT_HOUSE_IGNORE_M = 0.30
+# 입구로 가는 길이 막히면 옆걸음으로 비켜 간다 (#94 Sidestep 그대로, 2026-12-16 사용자 결정).
+# 한 번 집 가는 동안 최대 몇 번 (이리 와 다가가기와 같은 2번)
+DEFAULT_MAX_SIDESTEPS = 2
+# 비켜 가지도 못하면 입구 지점을 고집하지 않고 그 자리에서 벽(마커)을 보고 서서 잰 뒤
+# 마커를 보며 다가가 맞춘다 ("가까이" 맞추기, 2026-12-16 사용자 결정: 조금 틀어져도 됨).
+# 이때는 좌우가 이만큼 안이면 앞으로 가면서 좌우를 같이 맞춘다 (멀리서 옆걸음만 오래 하지 않게).
+DEFAULT_NEAR_LATERAL_M = 0.15
 # 둘러보기(한 번 약 25초) × 최대 4번(처음·넓은 쪽 2번·입구) + 가는 길
 DEFAULT_MAX_RUN_S = 180.0
 # 마커로 잰 위치를 이 비율만큼 믿는다 (한 장의 흔들림을 줄인다, 0.1초마다)
@@ -162,6 +170,8 @@ class HomeConfig:
     min_clearance_m: float = DEFAULT_MIN_CLEARANCE_M
     house_half_width_m: float = DEFAULT_HOUSE_HALF_WIDTH_M
     house_ignore_m: float = DEFAULT_HOUSE_IGNORE_M
+    max_sidesteps: int = DEFAULT_MAX_SIDESTEPS
+    near_lateral_m: float = DEFAULT_NEAR_LATERAL_M
     max_run_s: float = DEFAULT_MAX_RUN_S
 
     def __post_init__(self) -> None:
@@ -217,6 +227,10 @@ class HomeConfig:
             raise ValueError("entry_reach_m must be at least position_tolerance_m")
         if self.min_clearance_m < 0:
             raise ValueError("min_clearance_m must not be negative")
+        if self.max_sidesteps < 0:
+            raise ValueError("max_sidesteps must not be negative")
+        if self.near_lateral_m < self.lateral_tolerance_m:
+            raise ValueError("near_lateral_m must be at least lateral_tolerance_m")
 
 
 # ---------- 위치 기억 ----------
@@ -425,6 +439,7 @@ class HomeTracker:
 class HomeState(Enum):
     IDLE = "idle"
     TO_ENTRY = "to_entry"
+    SIDESTEP = "sidestep"
     FACE_WALL = "face_wall"
     SETTLE = "settle"
     SEARCH = "search"
@@ -481,8 +496,15 @@ def _to_car(pose: Pose, wx: float, wy: float) -> tuple[float, float]:
 class HomeReturn:
     """집으로 돌아가 후면주차하는 판단. update()를 0.1초마다 부른다. 스레드 안전하지 않다."""
 
-    def __init__(self, config: HomeConfig | None = None) -> None:
+    def __init__(
+        self, config: HomeConfig | None = None, sidestep: SidestepConfig | None = None
+    ) -> None:
         self._cfg = config or HomeConfig()
+        self._sidestep = Sidestep(sidestep)
+        self._sidesteps = 0  # 이번 집 가기에서 비켜 간 횟수
+        # 입구까지 못 가서 그 자리에서 마커를 보고 다가가 맞추는 중 (입구 지점을 고집하지 않음)
+        self._near = False
+        self._blocked_at: float | None = None  # 마지막으로 막힌 앞 장애물 거리 (m, 로그용)
         self._state = HomeState.IDLE
         self._started_at = 0.0
         self._phase_from = 0.0
@@ -534,6 +556,16 @@ class HomeReturn:
         return self._finish_reason
 
     @property
+    def near_mode(self) -> bool:
+        """입구까지 못 가서 마커 가까이에서 맞추는 중."""
+        return self._near
+
+    @property
+    def blocked_at_m(self) -> float | None:
+        """마지막으로 막힌 앞 장애물 거리 (m). 막힌 적 없으면 None."""
+        return self._blocked_at
+
+    @property
     def align_error(self) -> tuple[float, float] | None:
         """마지막으로 서서 잰 (좌우 어긋남 m, 각도 어긋남 rad). 못 맞춘 까닭을 알리는 데 쓴다."""
         return self._align_error
@@ -566,6 +598,10 @@ class HomeReturn:
         self._explores = 0
         self._reanchor = False
         self._turn_sign = 0.0
+        self._sidestep.cancel()
+        self._sidesteps = 0
+        self._near = False
+        self._blocked_at = None
         if leave_dock:
             self._relocalize = True
             self._settle_counts = True
@@ -594,11 +630,12 @@ class HomeReturn:
             return self._finish(HomeState.TIME_LIMIT, "time_limit")
         step = {
             HomeState.TO_ENTRY: lambda: self._to_entry(pose, obstacle, now),
+            HomeState.SIDESTEP: lambda: self._sidestep_step(obstacle, now),
             HomeState.FACE_WALL: lambda: self._face_wall(pose, now),
             HomeState.SETTLE: lambda: self._settle(pose, last_fix_at, now),
             HomeState.SEARCH: lambda: self._search(pose, last_fix_at, obstacle, now),
             HomeState.EXPLORE: lambda: self._explore(pose, last_fix_at, obstacle, now),
-            HomeState.APPROACH: lambda: self._approach(pose, last_fix_at, now),
+            HomeState.APPROACH: lambda: self._approach(pose, last_fix_at, obstacle, now),
             HomeState.TURN: lambda: self._turn_around(pose),
             HomeState.BACK: lambda: self._back(pose),
         }
@@ -633,12 +670,61 @@ class HomeReturn:
             and center <= cfg.obstacle_stop_m
             and center - distance < cfg.min_clearance_m
         ):
-            return self._finish(HomeState.BLOCKED, "obstacle")
+            return self._on_entry_blocked(pose, obstacle, left, center, in_house, now)
         angular = 0.0 if abs(bearing) <= cfg.aligned_rad else self._turn(bearing)
         speed = min(cfg.drive_mps, max(distance, cfg.approach_mps))  # 다 와 가면 늦춘다
         if in_house:
             speed = cfg.approach_mps  # 하우스에서 나오는 동안은 천천히
         return HomeCommand(speed, 0.0, angular, "to_entry")
+
+    def _on_entry_blocked(
+        self,
+        pose: Pose,
+        obstacle: ObstacleReading,
+        left: float,
+        center: float,
+        in_house: bool,
+        now: float,
+    ) -> HomeCommand:
+        """입구로 가는 길이 막혔다 (2026-12-16 사용자 결정: 멈추지 말고 비켜 가거나 가까이서 맞춤).
+
+        1. 옆걸음으로 비켜 간다 (입구 쪽 먼저, 최대 max_sidesteps번). 하우스 안에서는 옆이 하우스
+           벽이라 비키지 않는다.
+        2. 못 비키면
+           - 하우스 안·바로 앞: 바로 뒤가 주차 자리다 → 그대로 뒤로 들어가 선다
+             (안에서 돌면 벽에 닿음).
+           - 그 밖: 입구 지점을 고집하지 않고 여기서 벽(마커)을 보고 서서 잰 뒤, 마커를 보며
+             다가가 좌우를 맞춘다 (조금 틀어져도 됨).
+        """
+        cfg = self._cfg
+        self._blocked_at = center
+        if not in_house and self._sidesteps < cfg.max_sidesteps:
+            prefer = Side.LEFT if left >= 0 else Side.RIGHT
+            if self._sidestep.begin(obstacle, prefer, now):
+                self._sidesteps += 1
+                self._state = HomeState.SIDESTEP
+                return self._sidestep_step(obstacle, now)
+        if in_house:
+            self._state = HomeState.BACK  # 입구 쪽이 막혔다 → 다시 주차 자리로
+            return self._back(pose)
+        self._near = True
+        return self._begin_face_wall(pose, now)
+
+    def _sidestep_step(self, obstacle: ObstacleReading | None, now: float) -> HomeCommand:
+        """옆걸음 중. 앞이 뚫리면 다시 입구로, 더 못 비키면 가까이서 맞추기로."""
+        cfg = self._cfg
+        if obstacle is None or obstacle.age(now) > cfg.obstacle_max_age_s:
+            self._sidestep.pause(now)  # 서 있는 동안은 비킨 거리에 넣지 않는다
+            return _stop("no_data")
+        side = self._sidestep.update(obstacle, now)
+        if side is not None:
+            return HomeCommand(0.0, side, 0.0, "sidestep")
+        if self._sidestep.blocked:
+            # 비켜도 앞이 안 뚫렸다 → 남은 비키기 기회로 반대쪽을 다시 보거나 가까이서 맞춘다
+            self._state = HomeState.TO_ENTRY
+            return _stop("sidestep_blocked")
+        self._state = HomeState.TO_ENTRY  # 뚫렸다 → 다시 입구 쪽으로
+        return _stop("sidestep_done")
 
     def _in_house(self, pose: Pose) -> bool:
         """하우스 안이나 바로 앞(주차 자리 ~ 입구, 좌우 house_half_width_m 안)에서 방 쪽을 본다."""
@@ -686,6 +772,10 @@ class HomeReturn:
         self._align_error = (lateral, heading_error)
         forward, left = self._entry_offset(pose)
         near_entry = math.hypot(forward, left) <= cfg.entry_reach_m
+        if self._near:
+            # 입구까지 못 간다 → 여기서 마커를 보며 다가가 맞춘다
+            self._state = HomeState.APPROACH
+            return _stop("approach")
         if not self._settle_counts:
             # 찾은 자리에서 잰 것 → 입구가 멀면 입구로, 가까우면 바로 맞추며 다가간다
             self._settle_counts = True
@@ -775,12 +865,22 @@ class HomeReturn:
         moved = math.hypot(pose.x - self._explore_from[0], pose.y - self._explore_from[1])
         return 0.0 if moved < 0.005 else moved
 
-    def _approach(self, pose: Pose, last_fix_at: float, now: float) -> HomeCommand:
+    def _approach(
+        self,
+        pose: Pose,
+        last_fix_at: float,
+        obstacle: ObstacleReading | None,
+        now: float,
+    ) -> HomeCommand:
         """벽(마커)을 보며 돌기 지점까지. 좌우·각도가 맞기 전에는 앞으로 가지 않는다.
 
         벽을 향해 가므로 장애물 판단 대신 마커를 보면서 아주 천천히 간다.
         좌우는 옆걸음, 각도는 천천히 돌기로 고치고, 좌우가 lateral_tolerance 안일 때만 앞으로 간다
         (똑바로 서지 못해도 멈추지 않고 맞추며 들어간다, 2026-12-09 사용자 결정).
+
+        가까이서 맞추기(입구까지 못 감, near_mode): 입구 지점이 아니라 막힌 자리에서 시작하므로
+        - 좌우가 near_lateral_m 안이면 앞으로 가면서 좌우를 같이 맞춘다 (돌기는 4cm 안에서만).
+        - 돌기 지점 앞에 장애물이 있으면(그 너머의 벽·하우스 틀은 빼고) 앞으로 가지 않고 끝낸다.
         """
         cfg = self._cfg
         fix_age = now - last_fix_at
@@ -798,12 +898,37 @@ class HomeReturn:
             self._state = HomeState.TURN
             self._turn_sign = 0.0
             return self._turn_around(pose)
+        may_go = straight
+        if self._near:
+            may_go = (
+                abs(lateral) <= cfg.near_lateral_m and abs(heading_error) <= cfg.turn_in_place_rad
+            )
         speed = 0.0
-        if straight and remaining > 0:
+        if may_go and remaining > 0:
             speed = max(min(cfg.approach_mps, remaining / _SLOW_DOWN_M), cfg.forward_tolerance_m)
+            if self._near and self._ahead_blocked(obstacle, remaining, now):
+                return self._finish(HomeState.BLOCKED, "obstacle")
         forward, side = self._toward_line(pose, -speed, lateral)
         angular = _clip(cfg.turn_gain * heading_error, cfg.max_angular_radps)
         return HomeCommand(forward, side, angular, "approach" if speed else "align")
+
+    def _ahead_blocked(
+        self, obstacle: ObstacleReading | None, remaining: float, now: float
+    ) -> bool:
+        """돌기 지점까지 가는 길에 장애물이 있나 (그 너머의 벽·하우스 틀은 무시).
+
+        거리 값이 없으면 막히지 않은 것으로 본다 (원래 다가가기처럼 마커만 보고 아주 천천히 간다).
+        """
+        cfg = self._cfg
+        if obstacle is None or obstacle.age(now) > cfg.obstacle_max_age_s:
+            return False
+        center = obstacle.center_m
+        if center is None or center > cfg.obstacle_stop_m:
+            return False
+        if center - remaining < cfg.min_clearance_m:
+            self._blocked_at = center
+            return True
+        return False
 
     def _turn_around(self, pose: Pose) -> HomeCommand:
         # 자이로로 잰 각도로 방 쪽(0, 기울기 보정 heading_trim)을 볼 때까지 제자리에서 돈다
@@ -909,6 +1034,7 @@ def stage_message(state: HomeState) -> str | None:
     """집에 가는 중 단계가 바뀌었을 때 폰에 보여 줄 말. 끝난 상태는 finish_message가 맡는다."""
     return {
         HomeState.TO_ENTRY: "집 앞으로 가는 중",
+        HomeState.SIDESTEP: "장애물을 옆으로 비켜 가는 중",
         HomeState.FACE_WALL: "집 쪽으로 도는 중",
         HomeState.SETTLE: "집 마커를 보는 중",
         HomeState.SEARCH: "집 마커를 찾으며 도는 중",
