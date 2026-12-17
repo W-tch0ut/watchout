@@ -34,7 +34,7 @@ class WatchOutCarNode {
 note right of LinkGuard
   ping/+ 편지(every_ms → every_s, protocol.parse_ping_every_s)
   또는 폰 명령(every_s=1.0)을 받으면 마감 시각을 늦춘다.
-  기다리는 시간 = max(3초, every_s × 3): 1초 편지 → 3초.
+  기다리는 시간 = max(8초, every_s × 3): 1초 편지 → 8초 (#298, 전에는 3초).
   every_ms가 없는 예전 폰(5초 편지)은 timeout_s 12초.
   폰이 여럿이면 가장 늦은 마감을 따른다.
   한 번도 못 받았으면 판단하지 않는다.

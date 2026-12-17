@@ -30,12 +30,18 @@ def test_phone_silence_is_reported_once_then_back():
     assert not guard.lost
 
 
-def test_one_second_letters_stop_after_three_seconds():
-    """새 폰 앱은 1초마다 every_ms=1000 → 3초 조용하면 끊김."""
+def test_one_second_letters_stop_after_eight_seconds():
+    """새 폰 앱은 1초마다 every_ms=1000 → 8초 조용하면 끊김 (#298, 전에는 3초)."""
     guard = LinkGuard()
     guard.on_alive(0.0, every_s=1.0)
-    assert guard.check(3.0) is None
-    assert guard.check(3.1) == "phone"
+    assert guard.check(3.1) is None  # 예전 기준(3초)으로는 이제 끊김이 아니다
+    assert guard.check(8.0) is None
+    assert guard.check(8.1) == "phone"
+
+
+def test_min_timeout_is_between_five_and_ten_seconds():
+    """사용자 결정(#298): 넉넉히 5초 이상 10초 이하."""
+    assert 5.0 <= LinkGuard().wait_for(1.0) <= 10.0
 
 
 def test_old_phone_without_interval_keeps_twelve_seconds():
@@ -49,9 +55,11 @@ def test_any_phone_still_there_is_enough():
     """새 폰(1초)이 끊겨도 예전 폰이 아직 붙어 있으면 끊김 아님."""
     guard = LinkGuard()
     guard.on_alive(0.0)  # 예전 폰 → 12초까지
-    guard.on_alive(1.0, every_s=1.0)  # 새 폰 → 4초까지
-    assert guard.check(5.0) is None
-    assert guard.wait_for(0.2) == 3.0  # 아주 짧아도 3초는 기다린다
+    guard.on_alive(1.0, every_s=1.0)  # 새 폰 → 9초까지
+    assert guard.check(11.9) is None  # 새 폰은 9초에 끊겼지만 예전 폰이 12초까지 있다
+    assert guard.check(12.1) == "phone"
+    assert guard.wait_for(0.2) == 8.0  # 아주 짧아도 8초는 기다린다
+    assert guard.wait_for(5.0) == 15.0  # 느린 편지는 간격 × 3
 
 
 def test_wifi_down_is_lost_at_once():
