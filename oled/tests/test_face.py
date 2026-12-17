@@ -260,12 +260,14 @@ def test_handover_asks_after_arm_reaches_out():
     model, now = _handover_model()
     model.on_handover("r1")
     now[0] = face.HANDOVER_ASK_AFTER_S - 0.1
-    assert model.look() is STATE_LOOKS["moving"]  # 아직 뻗는 중: 차 상태 그대로
+    look = model.look()
+    assert look is face.HANDOVER_WAIT  # 아직 뻗는 중: "가는 중" 대신 기다려 주세요
+    assert look.ko == "기다려 주세요"
     now[0] = face.HANDOVER_ASK_AFTER_S
     look = model.look()
     assert look is face.HANDOVER
-    assert look.ko == "잡아 주세요"
-    model.on_state("idle")  # 차 상태가 와도 건네는 동안은 잡아 주세요
+    assert look.ko == "가져가 주세요"
+    model.on_state("idle")  # 차 상태가 와도 건네는 동안은 가져가 주세요
     assert model.look() is face.HANDOVER
 
 
@@ -308,7 +310,7 @@ def test_offer_face_bobs_and_stays_on_screen():
     b = make_frame(face.HANDOVER, face.HANDOVER_BOB_S)
     assert a.shapes != b.shapes  # 통통 튄다
     for frame in (a, b):
-        assert frame.label_ko == "잡아 주세요"
+        assert frame.label_ko == "가져가 주세요"
         for shape in frame.shapes:
             xs, ys = shape.xy[0::2], shape.xy[1::2]
             assert min(xs) >= 0 and max(xs) < WIDTH
@@ -334,6 +336,7 @@ def test_reason_shows_for_a_while_then_idle():
     now[0] = face.REASON_SHOW_S - 0.1
     assert model.look() is face.REASON_LOOKS["beacon_not_found"]
     now[0] = face.REASON_SHOW_S + 0.1
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.look() is STATE_LOOKS["idle"]
 
 
@@ -407,6 +410,7 @@ def test_grab_shows_busy_until_arm_answers():
 
     model.on_grab("g2")
     now[0] = face.GRAB_MAX_S + 1
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.look() is STATE_LOOKS["idle"]  # 답을 놓쳐도 내린다
 
 
@@ -429,6 +433,7 @@ def test_camera_after_fall_is_recording_then_guardian_watching():
 
     model.on_camera(False)
     now[0] += face.IDLE_HOLD_S  # 낙상 확인 뒤 잠깐은 앞 모습, 그다음 쉬는 중
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.frame(0.2).label_ko == "쉬는 중"
 
 
@@ -439,6 +444,7 @@ def test_camera_without_fall_is_guardian_watching():
     model.on_camera(True)
     assert model.frame(1.0).label_ko == "보호자가 보는 중"
     now[0] = face.WATCH_MAX_S + 1  # 끄기를 놓쳤다
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.frame(1.0).label_ko == "쉬는 중"
 
 
@@ -520,13 +526,14 @@ def test_fetch_hides_idle_until_handover_done():
     model.on_state("arrived")
     model.on_state("idle")
     model.on_handover("r1")
-    now[0] = 65.0  # 건네기 10초 전: 도착 그대로
-    assert model.look() is STATE_LOOKS["arrived"]
+    now[0] = 65.0  # 건네기 10초 전: 팔이 뻗는 중
+    assert model.look() is face.HANDOVER_WAIT
     now[0] = 71.0
     assert model.look() is face.HANDOVER
     model.on_arm_done("r1", "released")
     assert model.look() is STATE_LOOKS["arrived"]  # 끝난 뒤 잠깐 앞 모습
     now[0] = 71.0 + face.IDLE_HOLD_S + 0.1
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.look() is STATE_LOOKS["idle"]
 
 
@@ -537,4 +544,69 @@ def test_fetch_gives_up_after_max_time():
     model.on_state("moving")
     model.on_state("idle")
     now[0] = face.FETCH_MAX_S + 1
+    model.on_arm_alive()  # 팔 서비스는 켜져 있다 (꺼짐은 따로 시험)
     assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_arm_off_after_silence_only_when_idle():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("idle")
+    now[0] = face.ARM_SILENT_S - 0.1
+    assert model.look() is STATE_LOOKS["idle"]  # 붙은 직후: 아직 모름
+    now[0] = face.ARM_SILENT_S + 0.1
+    assert model.look() is face.ARM_OFF  # 붙은 뒤 한 번도 못 들음
+    assert model.arm_off()
+    model.on_arm_alive()  # ready 한 번
+    assert model.look() is STATE_LOOKS["idle"]
+    now[0] += face.ARM_SILENT_S + 0.1  # 다시 조용함
+    assert model.look() is face.ARM_OFF
+    model.on_state("moving")
+    assert model.look() is STATE_LOOKS["moving"]  # 일하는 중 표정은 가리지 않는다
+
+
+def test_arm_off_waits_after_reconnect_and_charge_comes_first():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("idle")
+    now[0] = 100.0
+    assert model.look() is face.ARM_OFF
+    model.on_connected(False)
+    model.on_connected(True)  # 다시 붙음: 붙은 때부터 다시 센다
+    model.on_online(True)
+    assert model.look() is STATE_LOOKS["idle"]
+    assert not model.arm_off()
+    model.on_battery(face.BATTERY_CHARGE)
+    now[0] += face.ARM_SILENT_S + 1
+    assert model.look() is face.CHARGE  # 배터리가 먼저
+
+
+def test_arm_usb_unplugged_is_arm_off_even_with_ready():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("idle")
+    model.on_arm_alive()  # 팔 서비스는 ready를 보내는 중
+    model.on_arm_usb(True)
+    assert model.look() is STATE_LOOKS["idle"]
+    model.on_arm_usb(False)  # USB를 뽑음: 바로 꺼짐 (기다리지 않음)
+    assert model.look() is face.ARM_OFF
+    model.on_arm_usb(None)  # 볼 수 없으면 팔 소식으로만 판단
+    assert model.look() is STATE_LOOKS["idle"]
+    model.on_arm_usb(True)
+    model.on_state("moving")
+    model.on_arm_usb(False)
+    assert model.look() is STATE_LOOKS["moving"]  # 일하는 중 표정은 그대로
+
+
+def test_arm_off_also_while_waiting_for_car_state():
+    model = FaceModel(clock=lambda: 0.0)
+    model.on_connected(True)  # 차 online 소식도 상태도 아직 못 받음
+    assert model.look() is face.WAITING
+    model.on_arm_usb(False)
+    assert model.look() is face.ARM_OFF

@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from demo import protocol
-from oled import face
+from oled import face, mqtt_face
 from oled.face import CAR_OFF, STATE_LOOKS, FaceModel
 from oled.mqtt_face import apply, parse_message, run_screen, topics
 
@@ -105,12 +105,33 @@ def test_arm_release_and_stop_messages():
     assert parse_message(arm_cmd, b"{broken", CAR) is None
 
 
-def test_arm_status_done_only():
+def test_arm_status_done_and_alive():
     arm_status = protocol.arm_status_topic(CAR)
     done = msg({"id": "fetch-3", "state": "done", "result": "released"})
     assert parse_message(arm_status, done, CAR) == ("arm_done", ("fetch-3", "released"))
     working = msg({"id": "fetch-3", "state": "working"})
-    assert parse_message(arm_status, working, CAR) is None
+    assert parse_message(arm_status, working, CAR) == ("arm_alive", None)
+    assert parse_message(arm_status, msg({"state": "ready"}), CAR) == ("arm_alive", None)
+    assert parse_message(arm_status, b"{broken", CAR) is None
+
+
+def test_arm_messages_keep_arm_on():
+    now = [0.0]
+    model = FaceModel(clock=lambda: now[0])
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("idle")
+    arm_status = protocol.arm_status_topic(CAR)
+    now[0] = 9.0
+    apply(model, parse_message(arm_status, msg({"state": "ready"}), CAR))
+    now[0] = 18.0
+    assert not model.arm_off()
+    done = msg({"id": "x", "state": "done", "result": "pose_ok"})
+    apply(model, parse_message(arm_status, done, CAR))  # 답도 켜져 있다는 소식
+    now[0] = 27.0
+    assert not model.arm_off()
+    now[0] = 28.5
+    assert model.look() is face.ARM_OFF
 
 
 def test_handover_flow_through_messages():
@@ -284,3 +305,38 @@ def test_commands_reach_the_model():
     apply(model, parse_message(cmd, msg({"cmd": "stop"}), CAR))
     apply(model, ("state", "idle"))
     assert model.look() is STATE_LOOKS["idle"]
+
+
+def test_run_screen_checks_arm_usb_every_second():
+    model = FaceModel()
+    model.on_connected(True)
+    model.on_online(True)
+    model.on_state("idle")
+    model.on_arm_alive()
+    stop = threading.Event()
+    screen = FakeScreen(stop, limit=4)
+    ticks = iter([0.0, 0.0, 0.5, 1.0, 1.5])  # 시작, 화면마다
+    calls = []
+
+    def usb():
+        calls.append(1)
+        return False  # 뽑힘
+
+    run_screen(model, screen, stop, clock=lambda: next(ticks), arm_usb=usb)
+    assert len(calls) == 2  # 0초와 1초에만 본다
+    assert screen.frames[-1].label_ko == "팔 꺼짐"
+
+
+def test_arm_usb_present_finds_board(monkeypatch):
+    monkeypatch.setattr(mqtt_face.sys, "platform", "linux")
+    monkeypatch.setattr(mqtt_face.os.path, "exists", lambda path: False)
+    monkeypatch.setattr(mqtt_face.glob, "glob", lambda pattern: [])
+    assert mqtt_face.arm_usb_present("ABC") is False
+    seen = []
+    monkeypatch.setattr(mqtt_face.glob, "glob", lambda pattern: seen.append(pattern) or ["x"])
+    assert mqtt_face.arm_usb_present("ABC") is True
+    assert seen == ["/dev/serial/by-id/*_ABC-if*"]
+    monkeypatch.setattr(mqtt_face.os.path, "exists", lambda path: path == "/dev/so_arm")
+    assert mqtt_face.arm_usb_present("ABC") is True
+    monkeypatch.setattr(mqtt_face.sys, "platform", "win32")
+    assert mqtt_face.arm_usb_present("ABC") is None

@@ -46,6 +46,7 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + WAITING: Look
         + NO_BROKER: Look
         + CAR_OFF: Look
+        + HANDOVER_WAIT: Look
         + HANDOVER: Look
         + HANDOVER_ASK_AFTER_S: float
         + HANDOVER_MAX_S: float
@@ -55,12 +56,14 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + GOING_HOME: Look
         + DRIVING: Look
         + CHARGE: Look
+        + ARM_OFF: Look
         + REASON_LOOKS: dict[str, Look]
         + REASON_PREFIX: str
         + DRIVING_STATE: str
         + HOME_STATE: str
         + REASON_SHOW_S: float
         + BATTERY_CHARGE: int
+        + ARM_SILENT_S: float
         + GRAB_MAX_S: float
         + RECORD_MAX_S: float
         + WATCH_MAX_S: float
@@ -102,11 +105,18 @@ package "로직 (기기·Pillow 없이 pytest)" {
         - _busy_state: str | None
         - _idle_since: float | None
         - _fetch_until: float | None
+        - _connected_at: float
+        - _arm_heard_at: float | None
+        - _arm_usb: bool | None
         - _clock: Callable[[], float]
         + on_connected(connected: bool): None
         + on_state(state: str): None
         + on_online(online: bool): None
         + on_battery(percent: int): None
+        + on_arm_alive(): None
+        + on_arm_usb(present: bool | None): None
+        - _arm_off(): bool
+        + arm_off(): bool
         + on_handover(cmd_id: str | None): None
         + on_arm_done(cmd_id: str | None, result: str | None): None
         + on_arm_stop(): None
@@ -134,7 +144,10 @@ package "로직 (기기·Pillow 없이 pytest)" {
         + apply(model: FaceModel, event: Event | None): None
         + topics(car_id: str): list[tuple[str, int]]
         + report_callback_error(error: BaseException): None
-        + run_screen(model: FaceModel, screen: OledScreen, stop: Event, clock: Callable): None
+        + ARM_SERIAL: str
+        + ARM_USB_CHECK_S: float
+        + arm_usb_present(serial: str): bool | None
+        + run_screen(model: FaceModel, screen: OledScreen, stop: Event, clock: Callable, arm_usb: Callable | None): None
         + main(argv: list[str] | None): int
     }
 }
@@ -288,7 +301,8 @@ CAR -> MQ : arm/cmd {"cmd":"release","id":"r1"}
 MQ -> L : 팔 명령
 L -> M : on_handover("r1")
 note right of M : 팔은 약 10.5초 동안 다 뻗고\n4초 뒤 집게를 연다 (#304)
-R -> S : 10초 뒤 show(통통 웃는 눈, "잡아 주세요")
+R -> S : show(동그란 눈, "기다려 주세요")
+R -> S : 10초 뒤 show(통통 웃는 눈, "가져가 주세요")
 MQ -> L : arm/status {"id":"r1","state":"done","result":"released"}
 L -> M : on_arm_done("r1", "released")
 R -> S : show(차 상태 그대로)
@@ -328,4 +342,12 @@ R -> S : show(감은 눈, "차 꺼짐")
 L -> M : on_connected(False)
 R -> S : show(감은 눈, "연결 끊김")
 note over L, S : 화면 쪽이 멈추거나 고장 나도\n주행에는 영향이 없다
+
+== 팔 서비스 꺼짐 (2026-12-17) ==
+MQ -> L : arm/status {"state":"ready"} (2초마다)
+L -> M : on_arm_alive()
+R -> M : on_arm_usb(arm_usb_present()) (1초마다)
+... 10초(ARM_SILENT_S) 넘게 팔 소식 없음\n또는 팔 보드 USB 빠짐 ...
+L -> M : frame(t)
+M --> L : 쉬는 중이면 "팔 꺼짐"\n(일하는 중 표정·충전해 주세요가 먼저)
 @enduml
