@@ -2,7 +2,7 @@
  * 보호자 응급 영상 (#200) — 서버 함수 carVideoToken·startLiveView·stopLiveView의 판단만 모은다.
  *
  * 흐름과 값은 docs/guardian-video.md가 기준이다.
- * - carVideoToken: 쓰러짐 확정 알림(source "robot", 만든 지 10분 안)의 환자 본인이 부르면
+ * - carVideoToken: 쓰러짐 확정 알림(source "robot"·"test", 만든 지 10분 안)의 환자 본인이 부르면
  *   차가 그 환자·그 알림 칸에만 쓸 수 있는 사용자 지정 토큰을 만든다.
  * - startLiveView / stopLiveView: 연결된 보호자가 실시간 영상(최대 3분)을 켜고 끈다.
  *   Realtime Database live/{환자}/viewers/{보호자} = 끝나는 시각(ms), live/{환자}/request = {until, by}.
@@ -18,6 +18,8 @@
 const TOKEN_WINDOW_MS = 10 * 60 * 1000; // 확정 알림을 만든 뒤 이만큼 안에만 차 토큰을 준다
 const LIVE_WINDOW_MS = 24 * 3600 * 1000; // 확정 뒤 이만큼 안에만 실시간 영상을 켤 수 있다
 const LIVE_MS = 3 * 60 * 1000; // 한 번 켜면 최대 3분
+// 영상(차 토큰·실시간)을 쓸 수 있는 알림 source. 앱 VideoButtons.SOURCES와 같다 (test는 시연용, 2026-12-16)
+const VIDEO_SOURCES = ["robot", "test"];
 const CLOCK_SKEW_MS = 60 * 1000; // 알림 시각이 서버 시계보다 이만큼까지 앞서도 받아 준다
 const MAX_FRAME_BYTES = 200 * 1024; // 실시간 JPEG 한 장 (database.rules.json과 같음)
 const MAX_CLIP_BYTES = 30 * 1024 * 1024; // 출동 영상 (storage.rules와 같음)
@@ -69,13 +71,14 @@ function toMillis(value) {
 
 /**
  * 알림이 영상에 쓸 수 있는지. 되면 null, 안 되면 {code, message} (index.js가 HttpsError로 바꾼다).
- * 로봇카가 확정한 알림(source "robot")만 된다. "test"(시험 버튼)·"unchecked" 등은 영상이 없다.
+ * 로봇카가 확정한 알림(source "robot")과 시험 알림("test", 시연용, 2026-12-16 사용자 결정)만 된다.
+ * "unchecked"(로봇카가 확인 못 한 낙상 의심) 등은 영상이 없다.
  */
 function checkAlert(alert, nowMs, maxAgeMs) {
   if (!alert || typeof alert !== "object") {
     return { code: "failed-precondition", message: "알림을 찾을 수 없어요" };
   }
-  if (alert.source !== "robot") {
+  if (!VIDEO_SOURCES.includes(alert.source)) {
     return { code: "failed-precondition", message: "로봇카가 확인한 알림만 영상이 있어요" };
   }
   const createdAt = toMillis(alert.createdAt);
@@ -221,6 +224,7 @@ module.exports = {
   TOKEN_WINDOW_MS,
   LIVE_WINDOW_MS,
   LIVE_MS,
+  VIDEO_SOURCES,
   CLOCK_SKEW_MS,
   MAX_FRAME_BYTES,
   MAX_CLIP_BYTES,

@@ -33,8 +33,13 @@ class VideoRulesTest {
     }
 
     @Test
-    fun `테스트 알림은 영상 버튼이 없다`() {
-        assertEquals(VideoButtons.Shown(false, false), VideoButtons.visible(alert(source = AlertSource.TEST), now))
+    fun `테스트 알림도 영상 버튼이 있다 (시연용)`() {
+        assertEquals(VideoButtons.Shown(true, true), VideoButtons.visible(alert(source = AlertSource.TEST), now))
+    }
+
+    @Test
+    fun `확인 못 한 낙상 의심은 영상 버튼이 없다`() {
+        assertEquals(VideoButtons.Shown(false, false), VideoButtons.visible(alert(source = AlertSource.UNCHECKED), now))
     }
 
     // ── 환자 폰 "보고 있어요" ──
