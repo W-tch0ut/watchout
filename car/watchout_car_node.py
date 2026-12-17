@@ -274,7 +274,8 @@ OWNER_SOURCE = "owner"  # 빛 찾기 중 차 노드가 스스로 하는 회전
 # 접기는 높은 자세에서도 약 3초(서보 700)라 넉넉히
 FOLD_BEFORE_HOME_S = 20.0
 FOLD_HOME_MESSAGE = "팔을 접고 집으로 가요"
-FOLD_FAILED_MESSAGE = "팔을 접지 못해 집에 가지 않았어요"
+# 못 접어도 서 있지 않고 그 자세로 집에 간다 (2026-12-17 사용자 결정)
+FOLD_FAILED_MESSAGE = "팔을 다 접지 못했지만 집으로 가요"
 OWNER_ARM_OK = "pose_ok"  # 팔 pose·pan·tilt 성공 답 (arm/arm_service.py)
 # 빛 찾기 화면 (car/owner_view.py): 상황판 "주인 찾기" 칸이 보는 토픽. 보는 사람이 있을 때만 그린다
 OWNER_VIEW_TOPIC = "/watchout/owner_view/image"
@@ -1342,7 +1343,9 @@ class WatchOutCarNode(Node):
 
         팔 서비스에 pose fold를 보낸다. 팔 서비스는 지금 관절 값을 읽어 접힌 자세가 아니면 접고,
         이미 접혀 있으면 바로 pose_ok로 답한다 (= 펴져 있는지 확인하고 접기).
-        팔을 든 채 달리면 차가 넘어지거나 하우스에 걸리니, pose_ok를 받은 뒤에만 집으로 간다.
+        팔을 든 채 달리면 차가 넘어지거나 하우스에 걸리니, 접기가 끝날 때까지 기다린 뒤 집으로 간다.
+        못 접었으면(실패·팔 서비스 답 없음·시간 초과) 서 있지 않고 그 자세 그대로 집으로 간다
+        (2026-12-17 사용자 결정: "못 접어서 못 갔어요"로 멈추지 말 것).
         접기는 따로 스레드에서 기다린다 (그동안에도 멈춤을 받게).
         빛 찾기와 같은 잠금(_owner_busy)·그만두기(_owner_cancel)를 쓴다:
         그동안 다른 명령은 멈춤만 받고,
@@ -1394,12 +1397,8 @@ class WatchOutCarNode(Node):
             log(self, "go_home: stopped while folding the arm → not going home")
             return  # 멈춤이 왔다: 멈춤 쪽이 이미 답했다
         if not folded:
-            self.get_logger().warn("arm not folded → go_home skipped")
-            if auto:
-                with self._lock:
-                    self._auto_home.hold("arm_not_folded")  # 같은 실패를 되풀이하지 않는다
-            self._status("idle", FOLD_FAILED_MESSAGE, _cmd_id(cmd))
-            return
+            self.get_logger().warn("arm not folded → going home as it is")
+            self._status("moving", FOLD_FAILED_MESSAGE)  # 기록만: 명령의 답은 _start_home이 한다
         self._start_home(cmd, auto=auto)
 
     def _run_owner_call(self, cmd: protocol.Command, docked: bool) -> None:
