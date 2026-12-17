@@ -1,6 +1,7 @@
 // 일하는 중 새 명령 막기 시험 (2026-12-15): 가져오기 도중 이리 와가 끼어들지 않게.
 package com.watchout.mobile.car
 
+import com.watchout.gesture.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -139,4 +140,41 @@ class CarBusyGateTest {
         gate.onSent("""{"cmd":"stop"}""")
         assertNull(gate.check(call), "멈춘 뒤 다시 부르는 것은 보낸다")
     }
+
+    // ── 물어와 끝을 id로 (#325) ──
+
+    @Test
+    fun `물어와에는 id를 붙이고 다른 명령과 이미 id가 있는 물어와는 그대로`() {
+        val tagged = gate.tagFetch(fetch)
+        val m = Json.parseFlat(tagged)
+        assertTrue((m["id"] as String).startsWith("fetch-"))
+        assertEquals("fetch", m["game"])
+        assertEquals(1L, m["ts"])
+        assertEquals(call, gate.tagFetch(call))
+        val withId = """{"cmd":"grab","target":"cup","id":"x"}"""
+        assertEquals(withId, gate.tagFetch(withId))
+    }
+
+    @Test
+    fun `차가 그 물어와 id로 한가한 답을 보내면 바로 끝나 집으로를 보낸다`() {
+        val sent = gate.tagFetch(fetch)
+        val id = Json.parseFlat(sent)["id"] as String
+        gate.onSent(sent)
+        gate.onCarState("moving", id)
+        assertEquals(BusyBlock.CAR_BUSY, gate.check(home))
+        gate.onCarState("idle", "other-id") // 도구가 시킨 다른 명령의 답
+        assertEquals(BusyBlock.FETCH, gate.check(home))
+        gate.onCarState("idle", id) // "인형 물어왔어요"
+        assertNull(gate.check(home))
+    }
+
+    @Test
+    fun `차가 물어와를 바로 거절해도 같은 id의 idle이면 풀린다`() {
+        val sent = gate.tagFetch(fetch)
+        gate.onSent(sent)
+        gate.onCarState("idle", Json.parseFlat(sent)["id"] as String)
+        assertNull(gate.check(home))
+    }
+
+    private val home = """{"cmd":"go_home","source":"button"}"""
 }

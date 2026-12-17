@@ -317,7 +317,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         CarHub.carStatus.tryEmit(status) // 조종 중 "장애물 때문에 못 가요" (#205)
         PhoneBeacon.shared.onCarState(status.state) // 로봇카가 도착하면 폰 빛 신호도 끈다 (#148)
         busyHold.onCarState(status.state) // 일하는 동안만 폰을 깨워 둔다 (#260)
-        busyGate.onCarState(status.state) // 일하는 중 새 명령 막기 (2026-12-15)
+        busyGate.onCarState(status.state, status.id) // 일하는 중 새 명령 막기 (2026-12-15), 물어와 끝 (#325)
         // 기다리던 "보러 오기"가 있고 로봇카가 한가해졌으면 지금 보낸다 (#141)
         router.onCarState(status.state) { send(CarProtocol::fallTopic, it) }?.let(CarHub::log)
         // 낙상 확인 중이라 거절된 집 가기를 확인이 끝나면 다시 보낸다 (#275)
@@ -542,18 +542,20 @@ class CarConnectionService : Service(), CarLink.Listener {
         /** 워치가 보낸 명령을 로봇카로 */
         private const val GO_HOME_CMD = "go_home"
 
-        fun forwardCommand(json: String): ForwardResult {
+        fun forwardCommand(command: String): ForwardResult {
             val service = instance ?: return ForwardResult.NOT_CONNECTED
             // 🆘 낙상 화면이 떠 있으면 멈춤 말고는 보내지 않는다: 상황 종료·직접 신고로만 끝낸다 (2026-12-15 사용자 결정)
-            if (service.container.fallAlarm.blocks(json)) return ForwardResult.FALL_ALARM
+            if (service.container.fallAlarm.blocks(command)) return ForwardResult.FALL_ALARM
             // 로봇카가 일하는 중·물어와 중·방금 같은 명령이면 멈춤·조이스틱·팔 접고 집으로 말고는 보내지 않는다 (2026-12-15, #300).
             // 기록은 부른 쪽이 [ForwardResult.note]로 남긴다 (누가 보낸 명령인지와 한 줄로)
-            when (service.busyGate.check(json)) {
+            when (service.busyGate.check(command)) {
                 BusyBlock.CAR_BUSY -> return ForwardResult.CAR_BUSY
                 BusyBlock.FETCH -> return ForwardResult.FETCH_BUSY
                 BusyBlock.REPEAT -> return ForwardResult.REPEAT
                 null -> Unit
             }
+            // 물어와면 id를 붙여 끝(같은 id의 답)을 알아본다 (#325)
+            val json = service.busyGate.tagFetch(command)
             val sent = service.send(CarProtocol::cmdTopic, json)
             if (sent) {
                 service.busyGate.onSent(json)

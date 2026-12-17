@@ -182,8 +182,11 @@ package "com.watchout.mobile (폰)" {
         - fetchAt: Long?
         - fetchSawWork: Boolean
         - fetchFreeSince: Long?
+        - fetchId: String?
+        - fetchSeq: Int
         - lastKey: Map<String, Any?>?
-        + onCarState(carState: String?): Unit
+        + tagFetch(commandJson: String): String
+        + onCarState(carState: String?, statusId: String?): Unit
         + reset(): Unit
         + onSent(commandJson: String): Unit
         + busy(): Boolean
@@ -218,6 +221,7 @@ package "com.watchout.mobile (폰)" {
     note bottom of CarBusyGate
     #300: 물어와(grab)를 보낸 뒤 멈춤·움직인 뒤 40초 서 있음·3분까지 막는다
     (차 노드는 grab을 거절하며 idle). 같은 명령 5초 안 되풀이는 버린다.
+    #325: 보낼 때 grab에 id(fetch-시각-번호)를 붙이고, 같은 id의 한가한 답이 오면 바로 푼다
     stop·drive·go_home+fold_arm은 늘 보낸다
     end note
     class BusyWakeHold {

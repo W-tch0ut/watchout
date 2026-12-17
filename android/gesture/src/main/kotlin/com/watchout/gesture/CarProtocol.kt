@@ -228,8 +228,8 @@ object CarProtocol {
     fun isFetchGame(commandJson: String): Boolean =
         runCatching { Json.parseFlat(commandJson)[GAME_KEY] == GAME_FETCH }.getOrDefault(false)
 
-    private const val GAME_KEY = "game"
-    private const val GAME_FETCH = "fetch"
+    private const val GAME_KEY = RobotCommand.GAME_KEY
+    private const val GAME_FETCH = RobotCommand.GAME_FETCH
 
     /** 이름표 붙은 명령(제스처·버튼)도 같은 모양으로 보낸다 */
     fun command(cmd: CarCommand, source: String, gesture: String?, ts: Long): String = command(cmd.robot, source, gesture, ts)
@@ -345,6 +345,7 @@ object CarProtocol {
             message = m["msg"] as? String ?: "",
             reason = (m["reason"] as? String)?.takeIf { it.isNotBlank() },
             retry = m["retry"] as? Boolean,
+            id = (m["id"] as? String)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -389,7 +390,14 @@ data class CarInfo(val id: String, val name: String, val host: String, val port:
  * @property reason 하던 일을 멈춘 까닭 (#269, 예: `obstacle`). 없으면 null
  * @property retry 🔁 다시 하기를 할 수 있나 (#269). 차가 보내지 않았으면 null
  */
-data class CarStatus(val state: String, val message: String, val reason: String? = null, val retry: Boolean? = null)
+data class CarStatus(
+    val state: String,
+    val message: String,
+    val reason: String? = null,
+    val retry: Boolean? = null,
+    /** 이 답이 어느 명령의 답인가 (명령에 `id`가 있었으면 같은 값, #122). 물어와 끝을 알아보는 데 쓴다 (#325) */
+    val id: String? = null,
+)
 
 /**
  * 로봇카의 낙상 확인 결과 (#78).

@@ -26,6 +26,8 @@ enum class BusyBlock {
  *    그래서 상태만 보면 한가해 보여 잘못 잡힌 "이리 와"가 그대로 가 물어와를 끊었다(2026-12-15 실물).
  *    폰이 물어와를 보낸 때부터 아래 중 하나까지 일하는 중으로 본다.
  *    - 멈춤(✋·🛑)을 보냄
+ *    - 로봇카가 그 물어와 명령의 `id`로 한가한 답(`idle` "인형 물어왔어요"·거절 등)을 보냄 (#325: 전에는 끝난 뒤에도
+ *      [FETCH_QUIET_MS] 동안 🏠 집으로가 막혔다). 폰이 보낼 때 [tagFetch]로 `id`를 붙인다
  *    - 로봇카가 한 번이라도 움직인 뒤 [FETCH_QUIET_MS] 동안 계속 서 있음 (잡는 동안 약 27초 서 있어서 그보다 길게)
  *    - 보낸 지 [FETCH_MAX_MS] (끝을 놓쳐도 영영 막히지 않게)
  * 3. **같은 명령 되풀이** ([BusyBlock.REPEAT], #300): 출처·시각·id를 뺀 내용이 같은 명령을 [REPEAT_MS] 안에 또 보내려 하면 버린다.
@@ -48,17 +50,37 @@ class CarBusyGate(private val clock: () -> Long = System::currentTimeMillis) {
     private var fetchAt: Long? = null
     private var fetchSawWork = false
     private var fetchFreeSince: Long? = null
+    private var fetchId: String? = null
+    private var fetchSeq = 0
 
     // 되풀이 거르기 (#300)
     private var lastKey: Map<String, Any?>? = null
     private var lastAt = 0L
 
-    /** 로봇카 `status`를 받았다 */
+    /**
+     * 물어와(`grab`) 명령에 `id`가 없으면 붙인다 (#325). 차는 물어와가 끝나거나 거절할 때 같은 `id`로 답한다(#122).
+     * 다른 명령은 그대로 돌려준다
+     */
     @Synchronized
-    fun onCarState(carState: String?) {
+    fun tagFetch(commandJson: String): String {
+        val m = parse(commandJson) ?: return commandJson
+        if (m["cmd"] != FETCH_CMD || m["id"] != null) return commandJson
+        fetchSeq += 1
+        return Json.obj(LinkedHashMap(m).apply { put("id", "fetch-${clock()}-$fetchSeq") })
+    }
+
+    /** 로봇카 `status`를 받았다. [statusId]는 답의 `id` (없으면 null) */
+    @Synchronized
+    fun onCarState(carState: String?, statusId: String? = null) {
         state = carState
         at = clock()
         if (fetchAt == null || carState == null) return
+        // 그 물어와 명령의 한가한 답 = 물어와가 끝났거나 차가 거절했다 (#325)
+        if (statusId != null && statusId == fetchId && CarProtocol.isCarFree(carState)) {
+            fetchAt = null
+            fetchId = null
+            return
+        }
         if (!CarProtocol.isCarFree(carState)) {
             fetchSawWork = true
             fetchFreeSince = null
@@ -85,6 +107,7 @@ class CarBusyGate(private val clock: () -> Long = System::currentTimeMillis) {
             "drive" -> Unit
             else -> {
                 if (m["cmd"] == FETCH_CMD) {
+                    fetchId = m["id"] as? String
                     fetchAt = clock()
                     fetchSawWork = false
                     fetchFreeSince = null

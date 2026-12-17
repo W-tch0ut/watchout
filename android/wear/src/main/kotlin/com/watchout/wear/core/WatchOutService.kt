@@ -88,11 +88,12 @@ class WatchOutService : Service(), DetectionPipeline.Listener {
             ACTION_SEND -> CarCommand.fromId(intent.getStringExtra(EXTRA_CMD) ?: "")?.let {
                 PhoneCommands.send(this, it, CarButtons.SOURCE, null)
             }
-            // 🐶 물어와: grab remote + 이리 와처럼 빛 신호(로봇카 연결돼 있을 때) → 차가 빛으로 주인을 찾고 인형을 가져온다
+            // 🐶 물어와: grab remote + 빛 신호(로봇카 연결돼 있을 때) → 차가 빛으로 주인을 찾고 인형을 가져온다.
+            // 빛 판단에는 실제 명령 이름 grab을 넘긴다 (#325): 주인 앞이면 켜지 않고(#297), 폰이 막으면 되돌린다(#300)
             ACTION_FETCH_GAME -> PhoneCommands.send(
                 this,
                 json = CarProtocol.fetchGame(CarButtons.SOURCE, System.currentTimeMillis()),
-                wireCmd = CarCommand.APPROACH.wireCmd,
+                wireCmd = CarCommand.GRAB_REMOTE.wireCmd,
                 logLine = "▶ ${CarButtons.FETCH_GAME.title}",
             )
             ACTION_TEST_FALL -> fallFlow.trigger(3.0f, CarProtocol.SOURCE_TEST_BUTTON)
