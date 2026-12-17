@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
  * - 연결 문제는 따로 알리지 않는다 (#164). 예전(#138) "연결하지 못했어요" 알림은 앱을 꺼 둬도 자꾸 떠서 없앴다.
  *   연결 상태는 앱의 로봇카 탭에서 보고, 끊기면 [CarLink]가 스스로 다시 붙는다.
  * - **로봇카가 일하는 동안만 폰을 깨워 둔다 (#260, [BusyWakeHold]).** 화면이 꺼진 폰이 잠들면 1초 확인 편지가 멈추고,
- *   차는 3초 뒤 "폰과 끊김"으로 하던 일을 멈춘다. 차가 움직이는 동안(status가 한가하지 않음)과 명령을 보낸 직후만
+ *   차는 8초(#298) 뒤 "폰과 끊김"으로 하던 일을 멈춘다. 차가 움직이는 동안(status가 한가하지 않음)과 명령을 보낸 직후만
  *   부분 wakelock을 쥐고, 한가해지거나 끊기면 놓는다. 쥐는 시간에 상한이 있다.
  * - 워치에는 연결 상태가 **정말 바뀌었을 때만** 알린다 (#260, [CarLinkState.changedForWatch]). 차가 꺼진 밤에
  *   다시 연결을 시도할 때마다 급한 Data Layer 동기화로 폰·워치를 깨우지 않게.
@@ -82,6 +82,9 @@ class CarConnectionService : Service(), CarLink.Listener {
     private var carOnline: Boolean? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** 로봇카를 맡는 동안 [busyHold]를 이어 쥐는 일 (서비스가 끝나면 멈춤) */
+    private var keepAwakeJob: kotlinx.coroutines.Job? = null
+
     /** 차마다 저장한 MQTT 아이디·비밀번호 (#189) */
     private val loginStore: CarLoginStore by lazy { PrefsCarLoginStore(this) }
 
@@ -93,12 +96,25 @@ class CarConnectionService : Service(), CarLink.Listener {
     /** 낙상 의심·결과의 길잡이 (보러 오기 기다림 포함, #141·#216). 앱에 하나라 서비스가 다시 켜져도 이어진다 */
     private val router: FallRouter get() = container.fallRouter
 
-    /** 로봇카가 일하는 동안 CPU를 깨워 둔다 (#260). 확인 편지가 멈춰 차가 스스로 서지 않게 */
+    /**
+     * 로봇카가 일하는 동안 CPU를 깨워 두고(#260) 와이파이 절전도 끈다(#298, [WifiAwake]).
+     * 확인 편지가 멈추거나 늦게 닿아 차가 스스로 서지 않게
+     */
     private val busyHold: BusyWakeHold by lazy {
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchOut:carBusy")
             .apply { setReferenceCounted(false) }
-        BusyWakeHold(acquire = { ms -> lock.acquire(ms) }, release = { if (lock.isHeld) lock.release() })
+        val wifiAwake = WifiAwake(this)
+        BusyWakeHold(
+            acquire = { ms ->
+                lock.acquire(ms)
+                wifiAwake.hold(ms)
+            },
+            release = {
+                if (lock.isHeld) lock.release()
+                wifiAwake.release()
+            },
+        )
     }
 
     // ── 서비스 시작·끝 ──
@@ -167,6 +183,15 @@ class CarConnectionService : Service(), CarLink.Listener {
             return START_NOT_STICKY
         }
         if (requested != null) container.lastCarStore.save(requested)
+        // 로봇카를 맡는 동안 내내 폰 CPU·와이파이를 깨워 둔다 (2026-12-17 사용자 결정: 화면이 꺼져도 안 끊기게)
+        if (keepAwakeJob == null) {
+            keepAwakeJob = scope.launch {
+                while (true) {
+                    busyHold.keepAwake()
+                    delay(BusyWakeHold.STAY_RENEW_MS)
+                }
+            }
+        }
         // 처음 연결하거나, 다른 로봇카로 바꿨거나(id가 같아도 주소가 다르면 다른 차),
         // 같은 차를 다시 눌렀는데 지금 통하지 않는다 (#126)
         if (car?.key != info.key || CarHub.link.value.state != LinkState.CONNECTED) {
@@ -203,7 +228,9 @@ class CarConnectionService : Service(), CarLink.Listener {
         link?.close()
         link = null
         car = null
-        busyHold.drop()
+        keepAwakeJob?.cancel()
+        keepAwakeJob = null
+        busyHold.stop()
         router.onCarGone()
         CarHub.link.value = CarLinkState()
         WatchBridge.publishStatus(this, CarHub.link.value)
@@ -228,7 +255,7 @@ class CarConnectionService : Service(), CarLink.Listener {
         // 잘 되다가 끊겼을 때만 기록에 남긴다 (다시 연결 시도마다 쌓이지 않게)
         if (CarHub.link.value.state == LinkState.CONNECTED) CarHub.log("⚠ ${car?.name} $reason")
         router.onCarGone() // 다시 붙어 status가 올 때까지 상태를 모른다 (#260)
-        busyHold.drop() // 확인 편지가 어차피 안 가니 깨워 둘 까닭이 없다. 차는 스스로 선다
+        busyHold.drop() // 일하는 동안 쥔 것만 놓는다. 내내 깨워 두기(keepAwake) 중이면 그대로 둬 다시 붙기를 이어 간다
         setState(LinkState.ERROR, reason)
     }
 

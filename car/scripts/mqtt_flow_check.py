@@ -35,9 +35,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 CAR_ID = "wo-test"  # 진짜 차(wo-pi)와 섞이지 않게 다른 id
-# 다가가기 최대 시간. 차 기본값은 5초인데, 팔 working 끊김(5초)·폰 끊김(3초) 판정이
+# 다가가기 최대 시간. 차 기본값은 5초인데, 팔 working 끊김(5초)·폰 끊김(8초, #298) 판정이
 # 달리는 도중에 일어나게 하려고 시험에서만 늘린다 (--approach-s).
-APPROACH_S = 10.0
+APPROACH_S = 20.0
+# 폰 편지(1초)가 끊긴 뒤 차가 멈출 때까지 (car/link_guard.py MIN_TIMEOUT_S와 같아야 한다, #298)
+LINK_LOST_S = 8.0
 
 
 # ---------------------------------------------------------------- 가짜 ROS2
@@ -243,7 +245,7 @@ class Peer:
         self.client.publish(f"watchout/cars/{CAR_ID}/ping/{self.name}", json.dumps(body), qos=0)
 
     def start_pinging(self) -> None:
-        """진짜 폰처럼 1초마다 확인 편지 (없으면 차가 3초 뒤 '폰 끊김'으로 멈춘다)."""
+        """진짜 폰처럼 1초마다 확인 편지 (없으면 차가 8초 뒤 '폰 끊김'으로 멈춘다)."""
         self._ping_stop = threading.Event()
 
         def loop() -> None:
@@ -619,27 +621,31 @@ def test_phone_link_lost(port: int) -> None:
     t_cmd = time.monotonic()
     phone.cmd("approach", source="gesture", target="user")  # 이 뒤로 명령은 안 보낸다
     check("출발", wait_moving())
-    # 명령만으로는 3초 뒤 끊김이다. 4.5초에도 달리고 있으면 편지(ping)가 차를 살려 둔 것
-    time.sleep(max(0.0, t_cmd + 4.5 - time.monotonic()))
+    # 명령만으로는 LINK_LOST_S 뒤 끊김이다. 그보다 1.5초 뒤에도 달리면 편지(ping)가 살려 둔 것
+    alive_s = LINK_LOST_S + 1.5
+    time.sleep(max(0.0, t_cmd + alive_s - time.monotonic()))
     check(
-        "명령 4.5초 뒤에도 편지 덕에 계속 달림",
+        f"명령 {alive_s:.1f}초 뒤에도 편지 덕에 계속 달림",
         moved_between(time.monotonic() - 0.4, time.monotonic()),
     )
     phone.stop_pinging()
     phone.close()  # 폰이 갑자기 사라짐
     time.sleep(0.2)  # 마지막 편지가 watcher 에 닿을 틈
-    # 기준: watcher 가 브로커에서 받은 마지막 편지 시각 (차는 3초 + 확인 간격 1초 안에 판정)
+    # 기준: watcher 가 브로커에서 받은 마지막 편지 시각 (차는 LINK_LOST_S + 확인 간격 1초 안에 판정)
     t0 = watcher.last_ping_from("phone-link") or time.monotonic()
-    r = watcher.wait_status(lambda d: "연결이 끊겨" in d.get("msg", ""), t0, timeout=6)
+    r = watcher.wait_status(
+        lambda d: "연결이 끊겨" in d.get("msg", ""), t0, timeout=LINK_LOST_S + 3
+    )
     t_lost = time.monotonic()
     check("편지 끊김 → 스스로 멈춤 알림", r is not None, f"{t_lost - t0:.1f}초, {r and r['msg']}")
     moves = [w for w, v in wheels_since(t0) if moving(v)]
     last = (moves[-1] - t0) if moves else None
     check(
-        f"마지막 편지 뒤 3~4초 사이에 움직임 끝 ({APPROACH_S:.0f}초 이동을 중간에 끊음)",
-        # 판정은 마지막 편지 3초 뒤 ~ 1초 간격 확인 안. 마지막 '움직임' 속도는 멈춤보다
+        f"마지막 편지 뒤 {LINK_LOST_S:.0f}~{LINK_LOST_S + 1:.0f}초 사이에 움직임 끝"
+        f" ({APPROACH_S:.0f}초 이동을 중간에 끊음)",
+        # 판정은 마지막 편지 LINK_LOST_S 뒤 ~ 1초 간격 확인 안. 마지막 '움직임' 속도는 멈춤보다
         # 제어 한 칸(0.1초) 앞이고, 차가 편지를 watcher 보다 조금 먼저 받을 수 있어 여유를 둔다
-        last is not None and 2.7 < last < 4.3,
+        last is not None and LINK_LOST_S - 0.3 < last < LINK_LOST_S + 1.3,
         f"마지막 편지 뒤 {last:.2f}초까지 움직임" if last else "움직임 없음",
     )
     time.sleep(2.0)
